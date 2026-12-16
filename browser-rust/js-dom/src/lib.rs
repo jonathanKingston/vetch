@@ -11,6 +11,8 @@ include!("web_file_profile.rs");
 
 #[cfg(feature = "audio-buffer-host")]
 include!("audio_buffer_profile.rs");
+#[cfg(feature = "canvas-pixels-host")]
+include!("canvas_pixels_profile.rs");
 
 /// A node handle valid within the current browser callback.
 pub struct Element {

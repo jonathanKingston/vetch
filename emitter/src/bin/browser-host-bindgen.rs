@@ -88,6 +88,7 @@ enum ResultType {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Expr {
+    Array(Vec<Expr>),
     Arg(u8),
     Handle(u8),
     Global(String),
@@ -118,6 +119,8 @@ enum Expr {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Op {
     Read(Expr),
+    // Distinguish a successful void method (undefined) from a caught exception.
+    TryCall(Expr),
     Set {
         on: Expr,
         key: String,
@@ -246,6 +249,7 @@ fn args(a: &[Expr], n: u8, m: &Manifest) -> Result<String, String> {
 
 fn expr(e: &Expr, n: u8, m: &Manifest) -> Result<String, String> {
     Ok(match e {
+        Expr::Array(a) => format!("[{}]", args(a, n, m)?),
         Expr::Arg(i) => arg(*i, n)?,
         Expr::Handle(i) => format!("object({})", arg(*i, n)?),
         Expr::Global(k) => {
@@ -365,6 +369,11 @@ fn generate(m: &Manifest) -> Result<String, String> {
                     ResultType::Number => format!("return Number({v} ?? 0);"),
                     ResultType::Bool => format!("return Boolean({v});"),
                 }
+            }
+            Op::TryCall(call @ Expr::Call { .. })
+                if b.guarded && matches!(b.result, ResultType::Bool) =>
+            {
+                format!("{}; return true;", expr(call)?)
             }
             Op::Set { on, key, value } if matches!(b.result, ResultType::Void) => format!(
                 "({})[{}] = {};",
@@ -746,6 +755,35 @@ mod tests {
         assert!(serde_json::from_str::<Manifest>(&input.replace("&str", "*mut u8")).is_err());
         let keyword = serde_json::from_str(&input.replace("find", "type")).unwrap();
         assert!(rust_declarations(&keyword).is_err());
+    }
+
+    #[test]
+    fn canvas_pixels_declarations_and_guarded_calls_match_the_profile() {
+        let profile = include_str!("../../../browser-rust/js-dom/profiles/canvas_pixels.json");
+        let module = include_str!("../../../browser-rust/js-dom/src/canvas_pixels_imports.rs");
+        let mut profile: Manifest = serde_json::from_str(profile).unwrap();
+        assert_eq!(rust_declarations(&profile).unwrap(), module);
+        let output = generate(&profile).unwrap();
+        assert!(output.contains(r#"["set"]([a2, a3, a4, a5], a1); return true;"#));
+        profile.bindings.get_mut("pixel_write").unwrap().args = Arguments::Arity(5);
+        assert!(generate(&profile).unwrap_err().contains("argument 5"));
+    }
+
+    #[test]
+    fn try_call_requires_a_guard_a_method_and_a_boolean_result() {
+        let input = include_str!("../../../browser-rust/js-dom/profiles/canvas_pixels.json");
+        let mut profile: Manifest = serde_json::from_str(input).unwrap();
+        let put = profile.bindings.get_mut("pixel_put").unwrap();
+        put.guarded = false;
+        assert!(generate(&profile).is_err());
+        let put = profile.bindings.get_mut("pixel_put").unwrap();
+        put.guarded = true;
+        put.result = ResultType::Word;
+        assert!(generate(&profile).is_err());
+        let put = profile.bindings.get_mut("pixel_put").unwrap();
+        put.result = ResultType::Bool;
+        put.op = Op::TryCall(Expr::Handle(0));
+        assert!(generate(&profile).is_err());
     }
 
     #[test]
