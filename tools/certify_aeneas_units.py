@@ -63,6 +63,8 @@ FIXTURES = [
     # through the default emitter).
     ("CompareNotU8", "tools/compare_not.rs", "compare_not", "CompareNotSource",
      ["le_u8", "lt_u8"]),
+    ("IntegerToString", "tools/integer_to_string.rs", "integer_to_string", "IntegerToStringSource",
+     ["signed_decimal", "unsigned_decimal"]),
     ("Generics", "tools/generics.rs", "generics", "GenericsModel",
      ["pick_u32", "pick_bool", "sides_total", "square_total", "rect_total", "mixed", "scores", "chosen_total"],
      ["--inline-record-calls"]),
@@ -71,7 +73,7 @@ FIXTURES = [
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
-DEFAULT_EMITTER = {"DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems"}
+DEFAULT_EMITTER = {"IntegerToString", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems"}
 
 # Default-emitter exports whose edits are not run: refuting a false claim about
 # nested loops makes the kernel exhaust memory (rotate and calls cover loop edits).
@@ -127,6 +129,7 @@ EQUIVALENT = {
 
 # The default emitter's spellings: checked helpers from scalar.mjs and numbered locals.
 DEFAULT_MUTATIONS = {
+    "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
     "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),
