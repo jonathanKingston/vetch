@@ -31,6 +31,7 @@ from time import monotonic
 
 # name, Rust source, crate, Aeneas namespace, exports that must certify[, extra exporter flags]
 FIXTURES = [
+    ("StrParse", "tools/str_parse.rs", "str_parse", "StrParseSource", ["parse_u32", "parse_i32"]),
     ("Loops", "tools/aeneas_loop_fixture.rs", "loop_proof_source", "LoopProof",
      ["rotate", "flip", "classify", "record", "calls", "captured", "nested", "guarded"]),
     ("Options", "tools/llbc_optional_scalar_fixture.rs", "optional_scalar_fixture", "OptionSource",
@@ -71,7 +72,7 @@ FIXTURES = [
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
-DEFAULT_EMITTER = {"DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems"}
+DEFAULT_EMITTER = {"StrParse", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems"}
 
 # Default-emitter exports whose edits are not run: refuting a false claim about
 # nested loops makes the kernel exhaust memory (rotate and calls cover loop edits).
@@ -127,6 +128,7 @@ EQUIVALENT = {
 
 # The default emitter's spellings: checked helpers from scalar.mjs and numbered locals.
 DEFAULT_MUTATIONS = {
+    "decimal limit excluded": (r"if \(value > limit\)", "if (value >= limit)"),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
     "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),

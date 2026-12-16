@@ -401,6 +401,7 @@ enum Helper {
     UnwrapOr,
     UnwrapOk,
     UnwrapOkOr,
+    ParseDecimal,
     Checked,
     FloatCast,
     Text,
@@ -525,6 +526,24 @@ function $checked_i32_rem(left, right) {
             Self::UnwrapOkOr => {
                 r#"function $unwrap_ok_or(result, fallback) {
   return Object.hasOwn(result, "ok") ? result.ok : fallback;
+}"#
+            }
+            // Each step starts within 32 bits, so even the first overflowing
+            // multiply-add is exact in JS. Unlike parseInt, consume all input.
+            Self::ParseDecimal => {
+                r#"function $parse_decimal(text, signed) {
+  const negative = signed && text[0] === "-";
+  const start = negative || text[0] === "+" ? 1 : 0;
+  const limit = signed ? (negative ? 2147483648 : 2147483647) : 4294967295;
+  if (start === text.length) return { err: undefined };
+  let value = 0;
+  for (let i = start; i < text.length; i++) {
+    const digit = text.charCodeAt(i) - 48;
+    if (digit < 0 || digit > 9) return { err: undefined };
+    value = value * 10 + digit;
+    if (value > limit) return { err: undefined };
+  }
+  return { ok: negative && value !== 0 ? -value : value };
 }"#
             }
             // `Range::next` and `RangeInclusive::next` for u32 and i32
@@ -2164,6 +2183,31 @@ impl<'a> FunctionEmitter<'a> {
         }
     }
 
+    /// Recognise only Result<u32/i32, core::num::error::ParseIntError>.
+    /// The opaque error stays private: only unwrap_or can discard it. This
+    /// does not make ParseIntError a supported record or public result type.
+    fn decimal_result(&self, ty: &Type) -> Option<bool> {
+        let Type::Adt(adt) = ty else { return None };
+        let [ok, err] = adt.generics.get("types")?.as_slice() else {
+            return None;
+        };
+        let ok: Untagged<Type> = decode(ok).ok()?;
+        let err: Untagged<Type> = decode(err).ok()?;
+        let Type::Adt(error) = err.get() else {
+            return None;
+        };
+        let meta = &self.module.records.get(&error.id)?.item_meta;
+        if !self.module.is_result(adt)
+            || meta.is_local
+            || !matches!(meta.name.as_slice(), [root, num, module, item]
+                if root.ident() == Some("core") && num.ident() == Some("num")
+                    && module.ident() == Some("error") && item.ident() == Some("ParseIntError"))
+        {
+            return None;
+        }
+        (ok.get().unsigned("U32") || ok.get().i32()).then_some(ok.get().i32())
+    }
+
     /// `unwrap`, `expect` and `unwrap_or` on `Option<u32>`/`Option<i32>` and
     /// on default-mode `Result<T, E>`. Rust's panic message is not observable
     /// here (every panic is `Error("Rust panic")`), so `expect` ignores it.
@@ -2187,7 +2231,10 @@ impl<'a> FunctionEmitter<'a> {
             && owner.ident() == Some("result")
             && matches!(receiver, Type::Adt(adt) if self.module.owned_result(adt)
                 && matches!(self.module.result_sides(adt), Ok((result::Side::Unit | result::Side::Value(_), _))));
-        if !option && !result {
+        let parsed = owner.ident() == Some("result")
+            && name == "unwrap_or"
+            && self.decimal_result(receiver).is_some();
+        if !option && !result && !parsed {
             return None;
         }
         let (helper, function) = match (name, operands, option) {
@@ -2470,6 +2517,18 @@ impl<'a> FunctionEmitter<'a> {
                 return Err("generic call".into());
             }
             return Ok(format!("{}({joined})", self.module.function_name(decl)?));
+        }
+        if name == "parse"
+            && matches!(meta.name.as_slice(), [root, owner, PathPart::Other(_), _]
+                if root.ident() == Some("core") && owner.ident() == Some("str"))
+            && let [text] = call.args.as_slice()
+            && text.ty().borrowed_str()
+            && let Type::Adt(result) = destination
+            && reference.generics.get("types") == result.generics.get("types")
+            && let Some(signed) = self.decimal_result(destination)
+        {
+            self.emission.helpers.insert(Helper::ParseDecimal);
+            return Ok(format!("$parse_decimal({joined}, {signed})"));
         }
         if let Some((code, helper)) = scalar_method(meta, name, &call.args, &args, destination)? {
             if self.module.bindings.checked_add_only {
