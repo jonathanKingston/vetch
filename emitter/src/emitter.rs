@@ -19,6 +19,9 @@ mod callbacks;
 #[path = "numeric_enum.rs"]
 mod numeric_enum;
 
+#[path = "format_macro.rs"]
+mod format_macro;
+
 #[path = "owned.rs"]
 mod owned;
 
@@ -2394,6 +2397,15 @@ impl<'a> FunctionEmitter<'a> {
         let decl = lookup(&self.module.functions, id, "callee")?;
         let meta = &decl.item_meta;
         let name = short_name(meta)?;
+        if !meta.is_local
+            && self.module.is_string(destination)
+            && matches!(meta.name.as_slice(), [root, owner, _] if root.ident() == Some("core") && owner.ident() == Some("hint"))
+            && name == "must_use"
+            && let [input] = call.args.as_slice()
+            && self.module.is_string(input.ty())
+        {
+            return self.operand(input);
+        }
         if let Some(code) = self.text_mut_call(meta, name, call)? {
             return Ok(code);
         }
@@ -3137,6 +3149,18 @@ impl<'a> FunctionEmitter<'a> {
                     let rhs = self.value(value, dest.ty.get())?;
                     lines.push(format!("{indent}{}.set({rhs});", self.place(base, false)?));
                 }
+                StatementKind::Assign(
+                    dest,
+                    Rvalue::Aggregate(Aggregate::Adt(adt, None, None), fields),
+                ) if adt.builtin.as_deref() == Some("Tuple")
+                    && !fields.is_empty()
+                    && let Some((out, used, rhs)) = self.format_macro(dest, fields, rest) =>
+                {
+                    resume = position
+                        + 1
+                        + used
+                        + self.assignment(out, &rhs?, &rest[used..], &indent, lines)?;
+                }
                 StatementKind::Assign(dest, value) => {
                     let rhs = self.value(value, dest.ty.get())?;
                     if self.module.bindings.readable_locals
@@ -3163,6 +3187,16 @@ impl<'a> FunctionEmitter<'a> {
                         resume =
                             position + 1 + self.assignment(dest, &rhs, rest, &indent, lines)?;
                     }
+                }
+                StatementKind::Call(step)
+                    if matches!(step.dest.ty.get(), Type::Adt(adt) if self.module.std_type(adt,"core","fmt","Arguments"))
+                        && let Some((out, used, rhs)) =
+                            self.literal_format(&statement.kind, rest) =>
+                {
+                    resume = position
+                        + 1
+                        + used
+                        + self.assignment(out, &rhs?, &rest[used..], &indent, lines)?;
                 }
                 StatementKind::Call(statement) => {
                     if statement
