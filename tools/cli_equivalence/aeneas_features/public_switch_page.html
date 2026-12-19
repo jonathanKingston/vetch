@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>Public byte switches</title>
+<body><p id="result">Checking byte switches</p>
+<script type="module">
+import {cases, checkRows, checkBoundary} from './llbc_u8_switch_assertions.mjs';
+const rows = cases();
+if (rows.length !== 2560) throw Error('missing byte cases');
+for (const profile of ['reference', 'candidate']) {
+  for (const id of ['switch-host', 'switch-wasm32']) {
+    const module = await import('./' + profile + '/' + id + '.mjs');
+    checkRows(module, rows);
+    checkBoundary(module);
+  }
+  const renamed = await import('./' + profile + '/keywords.mjs');
+  for (const key of ['class', 'default']) {
+    for (const count of [0, 1, 9, 10, 11, 0xffffffff]) {
+      if (renamed[key](count, true) !== (count < 10 ? count + 1 : count) ||
+          renamed[key](count, false) !== (count > 0 ? count - 1 : 0)) throw Error('renamed export');
+    }
+  }
+}
+document.querySelector('#result').textContent = 'PUBLIC BYTE SWITCHES PASS';
+</script>

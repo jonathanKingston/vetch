@@ -747,6 +747,26 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/combined-payload-input-enum-replay.json',import.meta.url))),{
   ...u64Capture,sourceBase:'075673d96a188720294d13b199742bd4a6595126',otherParent:'5fb0bf9fd59bb9c0a2b0a192b34b51158e4b2ce1',
   previousSha256:hash(combinedU64),mainSha256:hash(payloadInputs),
+  exporterSha256:'8d9bc5cd31595dc8b1d933ac94cb4ac589aed7aa1b5322dbc26b0e784b2bd8cc',
+ });
+ const decisionsPath=new URL('./fixtures/wasm32-decisions-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsPath),'b4d058654987fddb54c82a9e13aae8209d0546f6b26578ef674799761d8f6c66');
+ assert.deepEqual(JSON.parse(fs.readFileSync(decisionsPath)),{
+  ...u64Capture,sourceBase:'fb50cb4f9718f713b86af5fa464106e4bc1bcb8b',previousSha256:hash(combinedU64),
+  exporterSha256:'a75fb0bf60ce23590b5f5f2121c5efdadf847d88cca1aaf971eafca2ad32f77e',
+ });
+ const inputsPath=new URL('./fixtures/combined-payload-input-enum-replay.json',import.meta.url);
+ assert.equal(hash(inputsPath),'c9f3f6b6fbfcc20df6e1c757048ca28be8c352feee231e0f4c5cec096ab30dc6');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-payload-input-enum-replay.json',import.meta.url))),{
+  ...u64Capture,sourceBase:'76586456ac52c914546b8e5707c128640feb08b9',otherParent:'5cebbefb1ee6dc454360a139b1224e91bc5e89c5',
+  previousSha256:hash(decisionsPath),mainSha256:hash(inputsPath),
+  exporterSha256:'a17c127cdf01d02f60776422dfc550c6d8a6bdf38c268527edc60995dc0eb3d7',
+ });
+ const beforeBytes=new URL('./fixtures/decisions-payload-input-enum-replay.json',import.meta.url);
+ assert.equal(hash(beforeBytes),'4ec03c54960e7dac6e3b4080fcdc325e3e0aa0f9285d4f6847e2e53778d6b142');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/byte-controls-enum-replay.json',import.meta.url))),{
+  sourceBase:'7e6fa53865159ab77871d07356c592f0daca9faa',previousSha256:hash(beforeBytes),
+  cases:u64Capture.cases,generatedSourceSha256:u64Capture.generatedSourceSha256,
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

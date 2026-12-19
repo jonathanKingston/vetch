@@ -454,9 +454,20 @@ test('combined Option captures bind current model and positive source bytes',()=
  assert.deepEqual(joined64,{...joinedProduct,sourceBase:'74d93b337e776f0c165ac1f0ecc50608c838f167',otherParent:'84dc616ce89b8b9a089c5d693b736e510091b7ca',
   previousSha256:earlierProduct,u64ValuesSha256,models:joined64.models,positives,refusals});
  assert.deepEqual(Object.keys(joined64.models).sort(),Object.keys(joinedProduct.models).sort());
+ const decisions=JSON.parse(readCapture('wasm32-decisions-loop-replay'));
+ const beforeDecisions=hash(readCapture('combined-u64-loop-replay'));
+ assert.equal(beforeDecisions,'d39177553dc6c8f0a2661d58387a0951e93631547a56c93eb7c1a1b8cfaff74e');
+ assert.equal(hash(readCapture('wasm32-decisions-loop-replay')),'fda42f379cd8a16624a2c2b7e88d04092f61f8fece04f5853d9d973270884de8');
+ assert.deepEqual(decisions,{...joined64,sourceBase:'fb50cb4f9718f713b86af5fa464106e4bc1bcb8b',
+  previousSha256:beforeDecisions,models:decisions.models});
+ assert.deepEqual(Object.keys(decisions.models).sort(),Object.keys(joined64.models).sort());
  for(const [model,row] of Object.entries(replay.models)){
-  const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
-  assert.equal(joined64.models[model].sourceSha256,active,model);
+  const latestSource=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
+  assert.equal(decisions.models[model].sourceSha256,latestSource,model);
+  assert.match(decisions.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+  const active=joined64.models[model].sourceSha256;
+  if(model==='AeneasSourceTarget')assert.notEqual(latestSource,active,model);
+  else assert.equal(latestSource,active,model);
   assert.match(joined64.models[model].compiledSha256,/^[0-9a-f]{64}$/);
   const prior64=(u64Values.models[model]??byteProduct.models[model]).sourceSha256;
   if(['AeneasScalar','AeneasEncoding'].includes(model)){
