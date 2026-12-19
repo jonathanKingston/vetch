@@ -2766,6 +2766,7 @@ impl<'a> FunctionEmitter<'a> {
             && let Some(signed) = self.decimal_result(destination)
         {
             self.emission.helpers.insert(Helper::ParseDecimal);
+            self.emission.split_text = true;
             return Ok(format!("$parse_decimal({joined}, {signed})"));
         }
         if let Some((code, helper)) = scalar_method(meta, name, &call.args, &args, destination)? {
