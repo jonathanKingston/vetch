@@ -520,6 +520,12 @@ def verify_collections(bundle, rust_env, temp):
          "tools/collections_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/collections.mjs", native, output])
 
+    output = emit_fixture("mut_string", bundle, rust_env, temp)
+    native = temp / "mut-string-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/mut_string_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/mut_string.mjs", native, output])
+
 
 @timed("opaque string-keyed definition maps")
 def verify_text_maps(bundle, rust_env, temp):

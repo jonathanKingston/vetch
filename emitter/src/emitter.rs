@@ -1018,6 +1018,11 @@ impl Module {
                 }))))
     }
 
+    fn mut_string(&self, ty: &Type) -> bool {
+        self.bindings.owned_collections
+            && matches!(ty, Type::Ref(_, base, Mutability::Mut) if self.is_string(base.get()))
+    }
+
     fn names_collection(&self, ty: &Type, depth: usize) -> bool {
         if depth == 0 {
             return false;
@@ -1312,7 +1317,7 @@ struct FunctionEmitter<'a> {
     discarded: BTreeSet<Id>,
     unit_return: bool,
     expressions: BTreeMap<Id, String>,
-    /// `&mut String` temporaries: the borrowed place to read and to write.
+    /// Auto-borrowed String receivers: the place to read and to write.
     /// JS strings are immutable, so the only uses are receivers of
     /// `push_str`, `+=` and `clear`, which reassign the place.
     text_targets: BTreeMap<Id, (String, String)>,
@@ -1530,6 +1535,11 @@ impl<'a> FunctionEmitter<'a> {
                 } else {
                     Err("only literal string globals and scalar const items are supported".into())
                 }
+            }
+            PlaceKind::Projection(base, Projection::Deref)
+                if self.module.mut_string(base.ty.get()) =>
+            {
+                Ok(format!("{}.value", self.place(base, false)?))
             }
             PlaceKind::Projection(base, Projection::Deref)
                 if !writing && Module::scalar_cell(base.ty.get()) =>
@@ -2586,6 +2596,13 @@ impl<'a> FunctionEmitter<'a> {
         Ok(Some(code))
     }
 
+    // The accessor closes over the caller's place, not its current string.
+    fn text_cell(read: &str, write: &str) -> String {
+        format!(
+            "{{ get value() {{ return {read}; }}, set value($textValue) {{ {write} = $textValue; }} }}"
+        )
+    }
+
     /// `push_str`, `+= &str` and `clear` on a `&mut String` temporary.
     fn text_mut_call(
         &mut self,
@@ -2600,7 +2617,12 @@ impl<'a> FunctionEmitter<'a> {
         else {
             return Ok(None);
         };
-        let Some((current, target)) = self.text_targets.get(temp).cloned() else {
+        let (current, target) = if let Some(pair) = self.text_targets.get(temp) {
+            pair.clone()
+        } else if self.module.mut_string(call.args[0].ty()) {
+            let value = format!("{}.value", self.local(*temp));
+            (value.clone(), value)
+        } else {
             return Ok(None);
         };
         let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
@@ -2637,7 +2659,9 @@ impl<'a> FunctionEmitter<'a> {
         {
             return self.operand(input);
         }
-        if let Some(code) = self.text_mut_call(meta, name, call)? {
+        if !meta.is_local
+            && let Some(code) = self.text_mut_call(meta, name, call)?
+        {
             return Ok(code);
         }
         let args = self.operands(&call.args)?;
@@ -3359,9 +3383,25 @@ impl<'a> FunctionEmitter<'a> {
                     let PlaceKind::Local(temp) = dest.kind else {
                         unreachable!()
                     };
+                    if let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                        && self.module.mut_string(base.ty.get())
+                    {
+                        // Reborrow the cell itself, not a snapshot of its value.
+                        let cell = self.place(base, false)?;
+                        lines.push(format!("{indent}{} = {cell};", self.local(temp)));
+                        continue;
+                    }
                     let current = self.place(&borrow.place, false)?;
                     let target = self.place(&borrow.place, true)?;
-                    self.text_targets.insert(temp, (current, target));
+                    if matches!(borrow.kind, BorrowKind::TwoPhaseMut) {
+                        // Keep the existing direct String method fast path.
+                        self.text_targets.insert(temp, (current, target));
+                    } else {
+                        // Explicit borrows may be assigned in either branch.
+                        // Store the chosen cell at run time, not in a compile-time map.
+                        let cell = Self::text_cell(&current, &target);
+                        lines.push(format!("{indent}{} = {cell};", self.local(temp)));
+                    }
                 }
                 // `*r = v` through a `&mut` scalar cell.
                 StatementKind::Assign(dest, value)
@@ -3578,8 +3618,24 @@ impl<'a> FunctionEmitter<'a> {
         let typing = if export.is_some() || callback {
             let mut params = Vec::new();
             let mut has_map_parameter = false;
+            let mut text_cells = Vec::new();
             for (index, arg) in args.iter().enumerate() {
                 let local = lookup(&by_index, index + 1, "parameter")?;
+                if self.module.mut_string(local.ty.get()) {
+                    self.emission.helpers.insert(Helper::Text);
+                    self.emission.split_text = true;
+                    lines.push(format!(
+                        "  if ({arg} === null || typeof {arg} !== \"object\" || !$text({arg}.value)) throw new TypeError(\"Invalid string cell\");"
+                    ));
+                    for previous in &text_cells {
+                        lines.push(format!(
+                            "  if ({arg} === {previous}) throw new TypeError(\"Aliased string cells\");"
+                        ));
+                    }
+                    text_cells.push(arg);
+                    params.push(format!("{arg}: {{ value: string }}"));
+                    continue;
+                }
                 if self.module.bindings.owned_collections
                     && local.ty.get().public_type().is_none()
                     && !local.ty.get().borrowed_bytes()
