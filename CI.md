@@ -384,6 +384,15 @@ These shell durations remain in the log, not as separate JSON records. CI upload
 the JSON report beside the verification log even when verification fails.
 Timings describe validation overhead, not generated-program performance.
 
+The Pinned Linux verification job prints a heartbeat for in-flight timed commands
+(`VETCH_VERIFY_HEARTBEAT_SECONDS`), plus started/finished build phases and a completed
+group count during live-index checks. The heartbeat says a command is still
+running, not that it is advancing, and the group count applies only to live-index.
+For the scalar/word/tagged fixture drivers, an expected Lean rejection gets a one-line
+pass only after checking the intended theorem and rejection. Their full diagnostics
+are retained in `expected-lean-rejections.log` in the normal verification artifact.
+Unexpected output still appears in the main verification log.
+
 ## Dependency cache boundaries
 
 - setup-node caches npm's package-download store keyed by `package-lock.json`;
