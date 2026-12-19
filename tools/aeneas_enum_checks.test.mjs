@@ -762,6 +762,13 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.equal(hash(decimalLink),'8f4d7c8293489fe2aad373de2114a0024aa98a73da81d3763b2bc8c3f3b964a2');
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/format-text-enum-replay.json',import.meta.url))),{
   ...JSON.parse(fs.readFileSync(decimalLink)),sourceBase:'b35b960abf80ca99be204f0d0cc0a86b34f82118',previousSha256:hash(decimalLink),
+  exporterSha256:'ef5302abbbd2d246ed4e095f759953c3cea1f96a6c4688e210ae5bbecbd3d23d',
+ });
+ // Reading String edits (Tree.stringEdit, the `--mut-string` policy) leaves both refusals unchanged.
+ const formatLink=new URL('./fixtures/format-text-enum-replay.json',import.meta.url);
+ assert.equal(hash(formatLink),'c4b5f778346b0306ba047b61abb6d4d85917131a0db198081de9b8f430e53b83');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/mut-string-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(formatLink)),sourceBase:'532cfff3eae546ee086e64b9dca31634fbe55b71',previousSha256:hash(formatLink),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);
