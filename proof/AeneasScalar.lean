@@ -2,6 +2,7 @@ import Aeneas
 import AeneasBorrowedText
 import AeneasDecimal
 import AeneasFormat
+import AeneasMutString
 import AeneasSourceTarget
 import AeneasTextMap
 set_option Aeneas.customDoElab false
@@ -277,6 +278,16 @@ def TextOp.result : TextOp → Scalar
   | .toOwned | .replace .. | .decimal _ | .boolText | .strText => .string
   | .trim | .asStr => .str
 
+/-- An edit of a `String` a `&mut String` holds. -/
+inductive StringEdit where
+  /-- `s.clear()`. -/
+  | clear
+  /-- `s.push_str(t)` and `s += t`, for a `&str` `t`. -/
+  | pushStr
+  /-- `s.push(c)` of a literal `c`. -/
+  | pushChar (c : Char)
+  deriving Repr
+
 mutual
 inductive Tree where
   | ret (value : ScalarExpr)
@@ -325,6 +336,9 @@ inductive Tree where
   /-- `format!` with plain `{}` placeholders: the template (rustc's byte
   encoding) applied to the texts of the arguments (`AeneasFormat.interp`). -/
   | format (template : List Nat) (args : List ScalarExpr)
+  /-- An edit of the `String` `target`; `operand` is the `&str` `pushStr`
+  appends (the other edits ignore it). -/
+  | stringEdit (op : StringEdit) (target operand : ScalarExpr)
   deriving Repr
 inductive LoopStep where
   | cont (values : List ScalarExpr)
@@ -645,6 +659,12 @@ def evalFormat (template : List Nat) (args : List (Option Value)) : Result Value
   | some texts => do return .string (← AeneasFormat.run template texts)
   | none => .fail .undef
 
+def evalStringEdit : StringEdit → Option Value → Option Value → Result Value
+  | .clear, some (.string s), _ => do return .string (← AeneasMutString.clear s)
+  | .pushStr, some (.string s), some (.str t) => do return .string (← AeneasMutString.pushStr s t)
+  | .pushChar c, some (.string s), _ => do return .string (← AeneasMutString.push s c)
+  | _, _, _ => .fail .undef
+
 -- A malformed nominal value or unobserved tag is distinct from Rust Err ().
 def decodeEnumResult (id : Nat) (tags : List Nat) : Option Value → Option (Option Value)
   | some (.enumResult actual payload) =>
@@ -878,6 +898,8 @@ noncomputable def evalWith (params locals : List Value) : Tree → Result Value
     evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
   | .mapNew => .ok (.textMap [])
   | .format template args => evalFormat template (args.map (evalExpr params locals))
+  | .stringEdit op target operand =>
+    evalStringEdit op (evalExpr params locals target) (evalExpr params locals operand)
 noncomputable def evalStepWith (params locals : List Value) : LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with
       | some values => .ok (.cont values) | none => .fail .undef
@@ -1055,6 +1077,11 @@ def encodeCondition : Condition → String
   | .less a b => "[\"less\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]"
   | .greater a b => "[\"greater\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]"
 
+def StringEdit.tag : StringEdit → String
+  | .clear => "\"clear\""
+  | .pushStr => "\"push_str\""
+  | .pushChar c => "[\"push_char\"," ++ toString c.toNat ++ "]"
+
 def TextOp.prefix : TextOp → String
   | .isEmpty => "[\"str_is_empty\","
   | .toOwned => "[\"string_from_str\","
@@ -1119,6 +1146,8 @@ def encode : Tree → String
   | .mapNew => "[\"map_new\"]"
   | .format template args => "[\"format\",[" ++ String.intercalate "," (template.map toString) ++ "],[" ++
       String.intercalate "," (args.map encodeExpr) ++ "]]"
+  | .stringEdit op target operand => "[\"string_edit\"," ++ op.tag ++ "," ++ encodeExpr target ++ "," ++
+      encodeExpr operand ++ "]"
 def encodeStep : LoopStep → String
   | .cont values => "[\"continue\",[" ++ String.intercalate "," (values.map encodeExpr) ++ "]]"
   | .done value => "[\"done\"," ++ encodeExpr value ++ "]"

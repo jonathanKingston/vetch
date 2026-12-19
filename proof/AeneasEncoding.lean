@@ -274,6 +274,10 @@ theorem encode_replace_bytes (needle : String) (n : needle.toByteArray.size ≤ 
 theorem encode_text_bytes (op : TextOp) (operand : ScalarExpr) :
     encode (.text op operand) = op.prefix ++ encodeExpr operand ++ "]" := rfl
 
+theorem encode_stringEdit_bytes (op : StringEdit) (target operand : ScalarExpr) :
+    encode (.stringEdit op target operand) =
+      "[\"string_edit\"," ++ op.tag ++ "," ++ encodeExpr target ++ "," ++ encodeExpr operand ++ "]" := rfl
+
 theorem encodeCondition_atom_bytes (e : ScalarExpr) : encodeCondition (.atom e) = encodeExpr e := rfl
 theorem encodeCondition_less_bytes (a b : ScalarExpr) : encodeCondition (.less a b) = "[\"less\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
 theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.greater a b) = "[\"greater\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
@@ -305,6 +309,7 @@ theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.gre
 #print axioms encode_byteArith_bytes
 #print axioms encode_longArith_bytes
 #print axioms encode_format_bytes
+#print axioms encode_stringEdit_bytes
 #print axioms encodeExpr_longCmp_bytes
 #print axioms encodeExpr_field_bytes
 #print axioms encodeExpr_record_bytes

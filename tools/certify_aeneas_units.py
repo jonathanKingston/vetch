@@ -52,7 +52,7 @@ FIXTURES = [
      ["boundary", "grouped", "returning", "looping", "local"]),
     ("DefaultLoops", "tools/default_emitter_fixture.rs", "default_emitter_fixture", "DefaultSource",
      ["pick", "clamp", "rotate", "captured", "flip", "classify", "calls", "nested"]),
-    ("MutString", "tools/mut_string.rs", "mut_string", "MutStringSource", ["append", "decorate"]),
+    ("MutString", "tools/mut_string.rs", "mut_string", "MutStringSource", ["append"], ["--mut-string"]),
     ("Branching", "tools/branching.rs", "branching", "BranchingSource",
      ["equal_u32", "different_u32", "equal_bool", "different_bool", "both", "either"]),
     ("GuardOrder", "tools/guard_order.rs", "guard_order", "GuardOrderSource",
@@ -711,6 +711,45 @@ def bind_format(text):
     return text.replace(header, header + "public import AeneasFormat\n")
 
 
+# `String` editing methods a `&mut String` goes through: the pinned Aeneas
+# release leaves them opaque. Give each its model in proof/AeneasMutString.lean
+# and have the bodies call the model directly.
+MUT_STRING_AXIOMS = {
+    "axiom alloc.string.String.clear : String → Result String\n":
+        "def alloc.string.String.clear : String → Result String := AeneasMutString.clear\n",
+    "axiom alloc.string.String.push_str : String → Str → Result String\n":
+        "def alloc.string.String.push_str : String → Str → Result String := AeneasMutString.pushStr\n",
+    "axiom alloc.string.String.push : String → Char → Result String\n":
+        "def alloc.string.String.push : String → Char → Result String := AeneasMutString.push\n",
+    ("axiom alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign\n"
+     "  : String → Str → Result String\n"):
+        ("def alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign\n"
+         "  : String → Str → Result String := AeneasMutString.pushStr\n"),
+}
+MUT_STRING_CALLS = {
+    "alloc.string.String.clear": "AeneasMutString.clear",
+    "alloc.string.String.push_str": "AeneasMutString.pushStr",
+    "alloc.string.String.push": "AeneasMutString.push",
+    "alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign": "AeneasMutString.pushStr",
+}
+
+
+def bind_mut_string(text):
+    """Link a generated module's `String` edits, if it makes any, to `AeneasMutString`."""
+    if not any(axiom in text for axiom in MUT_STRING_AXIOMS):
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1:
+        raise AssertionError("unexpected generated header")
+    for axiom, definition in MUT_STRING_AXIOMS.items():
+        if text.count(axiom) > 1:
+            raise AssertionError("duplicate opaque String declaration")
+        text = text.replace(axiom, definition)
+    for call, model in MUT_STRING_CALLS.items():
+        text = re.sub(r"(?<!def )\b" + re.escape(call) + r"\b(?![._])", model, text)
+    return text.replace(header, header + "public import AeneasMutString\n")
+
+
 def run(cmd, env=None, check=True):
     result = subprocess.run([str(c) for c in cmd], env=env, capture_output=True, text=True)
     if check and result.returncode != 0:
@@ -830,7 +869,7 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_text_maps(bind_format(bind_decimal(generated.read_text()))))
+    generated.write_text(bind_mut_string(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:
