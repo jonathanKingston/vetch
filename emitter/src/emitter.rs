@@ -425,6 +425,7 @@ enum Helper {
     ParsedOr,
     Checked,
     FloatCast,
+    TextBundle,
     Text,
     TextList,
     Utf8,
@@ -739,6 +740,21 @@ function $splitOnce(text, pattern) {
   return at < 0 ? null : { value: [text.slice(0, at), text.slice(at + pattern.length)] };
 }"#
             }
+            Self::TextBundle => {
+                r#"const $utf8 = new TextEncoder();
+function $text(value) {
+  return typeof value === "string" && value.isWellFormed();
+}
+function $list(value, accepts) {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) if (!accepts(value[i])) return false;
+  return true;
+}
+function $remove(value, index) {
+  if (index >= value.length) throw new Error("Rust panic");
+  return value.splice(index, 1)[0];
+}"#
+            }
             Self::Text => {
                 r#"function $text(value) {
   return typeof value === "string" && value.isWellFormed();
@@ -779,6 +795,9 @@ struct Emission {
     imports: Vec<(Id, String)>,
     stable_imports: BTreeMap<String, String>,
     owned_guards: BTreeMap<Id, String>,
+    /// Set by string features under the Lean checker, which parses `$text`
+    /// alone but not the combined text block.
+    split_text: bool,
 }
 
 impl Emission {
@@ -1261,6 +1280,20 @@ impl Module {
         }
         if exports.is_empty() {
             return Err("module has no supported public functions".into());
+        }
+        // Text helpers print as one combined block, whose bytes the pinned
+        // legacy outputs fix, except in modules using a string feature the
+        // Lean checker certifies: those print only the parts they use.
+        let text_parts = [Helper::Text, Helper::TextList, Helper::Utf8, Helper::Remove];
+        if !emission.split_text
+            && text_parts
+                .iter()
+                .any(|part| emission.helpers.contains(part))
+        {
+            for part in &text_parts {
+                emission.helpers.remove(part);
+            }
+            emission.helpers.insert(Helper::TextBundle);
         }
         if emission.helpers.contains(&Helper::Scalar) {
             emission.helpers.remove(&Helper::ScalarAddShared);
@@ -3408,6 +3441,7 @@ impl<'a> FunctionEmitter<'a> {
                     && !fields.is_empty()
                     && let Some((out, used, rhs)) = self.format_macro(dest, fields, rest) =>
                 {
+                    self.emission.split_text = true;
                     resume = position
                         + 1
                         + used
