@@ -155,7 +155,7 @@ KERNEL_REJECTION = re.compile(
     r"^\s*\(kernel\) application type mismatch\s+id \(Eq\.refl true\)\s+"
     r"argument has type\s+true = true\s+but function has type\s+"
     r"decide\s*\((Option\.map Tree\.canon(?: |\r?\n[ \t]+)\(symExport|AeneasJsCoreCheck\.chkTopK?"
-    r"|AeneasJsCoreMaps\.(?:chk|newMapShape))\b")
+    r"|AeneasJsCoreMaps\.(?:chk|newMapShape)|AeneasJsCoreCells\.chk)\b")
 
 # label: (pattern, replacement); applied once, to the first match, where the pattern matches.
 MUTATIONS = {
@@ -294,7 +294,7 @@ EQUIVALENT = {
 DEFAULT_MUTATIONS = {
     "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
     "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
-    "string append dropped": (r"(\w+\.value = \w+\.value) \+ \w+, undefined", r"\1, undefined"),
+    "string append dropped": (r"(\w+\.value = \w+\.value) \+ \w+;", r"\1;"),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
     "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),
