@@ -46,6 +46,9 @@ inductive Ty where
   value is a `Map` (Rust's `&mut BTreeMap<String, u32>`). The module's
   `$maps` record, at address `rec`, holds the store as its `u32` field. -/
   | mapToken (rec store : Nat)
+  /-- A record whose `value` field holds a string, which the code may
+  overwrite (Rust's `&mut String`). -/
+  | cell
   deriving DecidableEq, Repr
 
 /-- The type a field of an object argument has. -/
@@ -191,6 +194,9 @@ inductive Tree where
   /-- `body`'s result, where the map of token argument `param` (in the
   `WeakMap` at `store`) has had the writes `writes`. -/
   | wrote (store param : Nat) (writes : List (Nat × Nat)) (body : Tree)
+  /-- `body`'s result, where the cell argument `param`'s `value` field now
+  holds the string `text`. -/
+  | cell (param : Nat) (text : SExpr) (body : Tree)
   deriving DecidableEq, Repr
 
 /-! ## Tree semantics -/
@@ -369,6 +375,8 @@ inductive Outcome where
   | obj (fields : RVals)
   /-- `result`, with the written map's entries now `entries`. -/
   | wrote (store param : Nat) (entries : List (Value × Value)) (result : Outcome)
+  /-- `result`, with cell argument `param`'s `value` field now `text`. -/
+  | cell (param : Nat) (text : String) (result : Outcome)
   deriving Repr
 
 /-- Iterate a loop body at most `fuel` times. -/
@@ -438,5 +446,8 @@ def evalT (params : Ctx) : List Value → Tree → Outcome
   | locals, .wrote s i w body => match mapAfter params locals s i w with
     | some en => .wrote s i en (evalT params locals body)
     | none => .stuck
+  | locals, .cell i e body => match evalE params locals e with
+    | some (.str t) => .cell i t (evalT params locals body)
+    | _ => .stuck
 
 end JsCore.Scalar

@@ -2610,6 +2610,36 @@ impl<'a> FunctionEmitter<'a> {
         name: &str,
         call: &Call,
     ) -> Result<Option<String>> {
+        Ok(self
+            .text_mut_parts(meta, name, call)?
+            .map(|(target, value, _)| format!("({target} = {value}, undefined)")))
+    }
+
+    /// A `push_str`, `+=`, `push` or `clear` through a `&mut String` cell
+    /// parameter, as the write statement `cell.value = text` (the call's
+    /// result is `undefined`).
+    fn cell_text_write(&mut self, call: &Call) -> Result<Option<String>> {
+        let llbc::Function::Regular(reference) = &call.func;
+        let FunctionKind::Fun(id) = reference.kind;
+        let decl = lookup(&self.module.functions, id, "callee")?;
+        let meta = &decl.item_meta;
+        if meta.is_local {
+            return Ok(None);
+        }
+        let name = short_name(meta)?;
+        Ok(match self.text_mut_parts(meta, name, call)? {
+            Some((target, value, true)) => Some(format!("{target} = {value}")),
+            _ => None,
+        })
+    }
+
+    /// The written place, the new text, and whether the place is a cell parameter.
+    fn text_mut_parts(
+        &mut self,
+        meta: &ItemMeta,
+        name: &str,
+        call: &Call,
+    ) -> Result<Option<(String, String, bool)>> {
         let Some(Operand::Move(Place {
             kind: PlaceKind::Local(temp),
             ..
@@ -2617,11 +2647,11 @@ impl<'a> FunctionEmitter<'a> {
         else {
             return Ok(None);
         };
-        let (current, target) = if let Some(pair) = self.text_targets.get(temp) {
-            pair.clone()
+        let (current, target, cell) = if let Some((current, target)) = self.text_targets.get(temp) {
+            (current.clone(), target.clone(), false)
         } else if self.module.mut_string(call.args[0].ty()) {
             let value = format!("{}.value", self.local(*temp));
-            (value.clone(), value)
+            (value.clone(), value, true)
         } else {
             return Ok(None);
         };
@@ -2637,11 +2667,18 @@ impl<'a> FunctionEmitter<'a> {
             }
             ("clear", []) => "\"\"".into(),
             ("push", [c]) if c.ty().char_() => {
-                format!("{current} + String.fromCodePoint({})", self.operand(c)?)
+                let code = self.operand(c)?;
+                // A cell write spells a literal character as a string literal.
+                match code.parse::<u32>().ok().and_then(char::from_u32) {
+                    Some(literal) if cell => {
+                        format!("{current} + {}", js_string(&literal.to_string()))
+                    }
+                    _ => format!("{current} + String.fromCodePoint({code})"),
+                }
             }
             _ => return Err("a `&mut String` can only receive push, push_str, += or clear".into()),
         };
-        Ok(Some(format!("({target} = {value}, undefined)")))
+        Ok(Some((target, value, cell)))
     }
 
     fn call(&mut self, call: &Call, destination: &Type) -> Result<String> {
@@ -3490,7 +3527,12 @@ impl<'a> FunctionEmitter<'a> {
                         continue;
                     }
                     let dest = &statement.dest;
-                    let call = self.call(&statement.call, dest.ty.get())?;
+                    let call = if let Some(write) = self.cell_text_write(&statement.call)? {
+                        lines.push(format!("{indent}{write};"));
+                        "undefined".into()
+                    } else {
+                        self.call(&statement.call, dest.ty.get())?
+                    };
                     resume = position + 1 + self.assignment(dest, &call, rest, &indent, lines)?;
                 }
                 StatementKind::Switch(switch) => {
