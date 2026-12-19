@@ -734,10 +734,48 @@ struct Module {
 struct Emission {
     helpers: BTreeSet<Helper>,
     imports: Vec<(Id, String)>,
+    stable_imports: BTreeMap<String, String>,
     owned_guards: BTreeMap<Id, String>,
 }
 
-pub fn emit(source: Source, bindings: Bindings) -> Result<(String, String)> {
+impl Emission {
+    fn import_host(
+        &mut self,
+        id: Id,
+        stable: bool,
+        symbol: &str,
+        module: &str,
+        imported: &str,
+    ) -> Result<String> {
+        let imported = identifier(imported)?;
+        let line = |alias: &str| {
+            format!(
+                "import {{ {imported} as {alias} }} from {};",
+                js_string(module)
+            )
+        };
+        if stable {
+            let alias = format!("$host_{}", identifier(symbol)?);
+            self.stable_imports
+                .entry(alias.clone())
+                .or_insert_with(|| line(&alias));
+            return Ok(alias);
+        }
+        let alias = format!("$host{id}");
+        if !self.imports.iter().any(|(old, _)| *old == id) {
+            self.imports.push((id, line(&alias)));
+        }
+        Ok(alias)
+    }
+}
+
+pub struct EmittedModule {
+    pub js: String,
+    pub declarations: String,
+    pub export_arities: BTreeMap<String, usize>,
+}
+
+pub fn emit(source: Source, bindings: Bindings) -> Result<EmittedModule> {
     if source.charon_version != "0.1.336" || source.translated.preset != "Aeneas" {
         return Err("expected Charon 0.1.336 with the Aeneas LLBC preset".into());
     }
@@ -1102,7 +1140,7 @@ impl Module {
             .collect()
     }
 
-    fn emit(&self) -> Result<(String, String)> {
+    fn emit(&self) -> Result<EmittedModule> {
         if let Some(root) = &self.bindings.scalar_core_root
             && self
                 .functions
@@ -1122,7 +1160,7 @@ impl Module {
         let mut outputs = Vec::new();
         let mut declarations = Vec::new();
         let mut exports = Vec::new();
-        let mut export_names = BTreeSet::new();
+        let mut export_arities = BTreeMap::new();
         for decl in self
             .functions
             .values()
@@ -1156,7 +1194,8 @@ impl Module {
             {
                 let export =
                     identifier(self.bindings.exports.get(name).map_or(name, String::as_str))?;
-                if !export_names.insert(export) {
+                let arity = decode::<Signature>(&decl.signature)?.inputs.len();
+                if export_arities.insert(export.to_owned(), arity).is_some() {
                     return Err(format!("duplicate JS export {export:?}"));
                 }
                 exports.push(format!("{} as {export}", self.function_name(decl)?));
@@ -1187,6 +1226,7 @@ impl Module {
             .imports
             .into_iter()
             .map(|(_, value)| value)
+            .chain(emission.stable_imports.into_values())
             .chain(
                 emission
                     .helpers
@@ -1198,10 +1238,11 @@ impl Module {
             .chain([format!("export {{ {} }};", exports.join(", "))])
             .collect::<Vec<_>>()
             .join("\n\n");
-        Ok((
-            format!("{BANNER}{code}\n"),
-            format!("{BANNER}{}\n", declarations.join("\n")),
-        ))
+        Ok(EmittedModule {
+            js: format!("{BANNER}{code}\n"),
+            declarations: format!("{BANNER}{}\n", declarations.join("\n")),
+            export_arities,
+        })
     }
 }
 
@@ -2581,22 +2622,13 @@ impl<'a> FunctionEmitter<'a> {
                     "checked host import must preserve its symbol for {name:?}"
                 ));
             }
-            let alias = format!("$host{}", decl.def_id);
-            if !self
-                .emission
-                .imports
-                .iter()
-                .any(|(id, _)| *id == decl.def_id)
-            {
-                self.emission.imports.push((
-                    decl.def_id,
-                    format!(
-                        "import {{ {} as {alias} }} from {};",
-                        identifier(imported)?,
-                        js_string(module)
-                    ),
-                ));
-            }
+            let alias = self.emission.import_host(
+                decl.def_id,
+                self.module.bindings.stable_host_imports,
+                &external.symbol,
+                module,
+                imported,
+            )?;
             return Ok(format!("{alias}({joined})"));
         }
         if meta.is_local {
@@ -3592,5 +3624,33 @@ impl<'a> FunctionEmitter<'a> {
         }
         lines.push("}".into());
         Ok((lines.join("\n"), typing))
+    }
+}
+
+#[cfg(test)]
+mod host_import_names {
+    use super::Emission;
+
+    #[test]
+    fn stable_imports_ignore_declaration_ids_and_discovery_order() {
+        let mut a = Emission::default();
+        let mut b = Emission::default();
+        let add = |e: &mut Emission, id, symbol| {
+            e.import_host(id, true, symbol, "./host.mjs", symbol)
+                .unwrap()
+        };
+        assert_eq!(add(&mut a, 19, "read"), "$host_read");
+        assert_eq!(add(&mut a, 92, "load"), "$host_load");
+        add(&mut b, 3, "load");
+        add(&mut b, 8, "read");
+        add(&mut b, 9, "read");
+        assert_eq!(a.stable_imports, b.stable_imports);
+        let names: Vec<_> = a.stable_imports.keys().map(String::as_str).collect();
+        assert_eq!(names, ["$host_load", "$host_read"]);
+        assert_eq!(
+            a.import_host(19, false, "read", "./host.mjs", "read")
+                .unwrap(),
+            "$host19"
+        );
     }
 }
