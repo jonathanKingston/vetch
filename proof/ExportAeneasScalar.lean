@@ -657,6 +657,10 @@ proof unfolds `evalStringEdit` and keeps these folded on both sides. -/
 private def mutStringNames : List Name :=
   [``AeneasMutString.clear, ``AeneasMutString.pushStr, ``AeneasMutString.push]
 
+/-- Linked `String` functions the source proof unfolds outright. -/
+private def mutStringRules : List Name :=
+  [``AeneasMutString.clone, ``AeneasMutString.deref]
+
 /-- Rules the source proof unfolds for a linked `to_string`. -/
 private def decimalRules : List Name :=
   [``AeneasDecimal.toString, ``AeneasDecimal.renderU32, ``AeneasDecimal.renderI32]
@@ -2343,6 +2347,17 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
       return .stringEdit .pushStr target operand
     let some c ← getCharValue? a[1]!.consumeMData | throwError "expected push of a literal char"
     return .stringEdit (.pushChar c) target target
+  -- `s.clone()` is `s`; `&*s` borrows its text.
+  if (← read).mutString && head e ``AeneasMutString.clone 1 then
+    let value ← expression ctx fuel a[0]! (some .string)
+    unless expected == some .string && (← operandType ctx value) == .string do
+      throwError "expected a String clone"
+    return .ret value
+  if (← read).mutString && head e ``AeneasMutString.deref 1 then
+    let value ← expression ctx fuel a[0]! (some .string)
+    unless expected == some .str && (← operandType ctx value) == .string do
+      throwError "expected a String borrowed as &str"
+    return .text .asStr value
   if (← read).formatText && (head e ``AeneasFormat.format 1 || head e ``AeneasFormat.mustUse 2) then
     let value ← expression ctx fuel a[a.size - 1]! (some .string)
     unless expected == some .string && (value matches .local _) && (← operandType ctx value) == .string do
@@ -5150,6 +5165,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
         if textMaps then textCalls := textCalls ++ (← mapRules used)
         if formatText && formatNames.contains used then textCalls := textCalls ++ [used]
         if mutString && mutStringNames.contains used then textCalls := textCalls ++ [``AeneasScalar.evalStringEdit]
+        if mutString && mutStringRules.contains used then textCalls := textCalls ++ [used]
       if formatText && body.getUsedConstants.any formatNames.contains then
         textCalls := textCalls ++ formatRules
       if choice.isSome && !matchers.isEmpty then

@@ -1,4 +1,5 @@
 import JsCoreParse
+import JsCoreSym
 import Lean.Data.Json
 
 /- This IO driver is not trusted. For a unit compiled from Aeneas trees it
@@ -767,12 +768,57 @@ structure CellParam where
 def cellParam? (I : Nat) (i : Nat) : Json → Option CellParam
   | .str "string" => if i = I then some ⟨".cell", s!"⟨.pfield {i} \"value\", .string⟩", "_root_.String", ".ref a",
       "(a : Nat) (fs : List (Name × Value))",
-      s!"(by simp [AeneasJsCoreCells.Rel, evalE, fieldOf, hrec, hval])"⟩ else none
+      s!"(by simp [AeneasJsCoreCells.Rel, evalE, fieldOf, hrec, hval])"⟩
+    -- An owned `String` argument: a JavaScript string.
+    else some ⟨".text", s!"⟨.param {i}, .string⟩", "_root_.String", s!".str p{i}", "", "rfl"⟩
   | .str "str" => some ⟨".text", s!"⟨.param {i}, .str⟩", "Aeneas.Std.Str", s!".str s{i}",
       s!"(s{i} : _root_.String) (dec_p{i} : AeneasBorrowedText.decode p{i} = some s{i})",
       s!"⟨s{i}, rfl, dec_p{i}⟩"⟩
   | .str "bool" => some ⟨".bool", s!"⟨.param {i}, .bool⟩", "Bool", s!".bool p{i}", "", "rfl"⟩
   | _ => none
+
+/-- The guard types `cellParam? I` gives the parameters. -/
+def cellTys (I : Nat) (ps : Array Json) : Option (List JsCore.Scalar.Ty) :=
+  ps.toList.zipIdx.mapM fun (p, i) => match p with
+    | .str "string" => some (if i = I then .cell else .text)
+    | .str "str" => some .text
+    | .str "bool" => some .bool
+    | _ => none
+
+/-- A function returning a `String` whose strings it may lend to functions
+editing them (`AeneasJsCoreCells.chkK`): its certificate. -/
+def retCertFor? (art entry exported callee : String) (index : Nat) (ps : Array Json) (result : Json)
+    (direct : Bool) (depth : Nat) : Option (String × List String) := do
+  unless result == .str "string" do none
+  let params ← ps.toList.zipIdx.mapM fun (p, i) => cellParam? ps.size i p
+  let decision := if direct then "decide_closed_kernel" else "decide +kernel"
+  let e := reprStr entry
+  let x := reprStr exported
+  let id := ident index exported
+  let n := params.length
+  let names := (List.range n).map (s!"p{·}")
+  let tys := ", ".intercalate (params.map (·.ty))
+  let penv := ", ".intercalate (params.map (·.ent))
+  let jsargs := ", ".intercalate (params.map (·.js))
+  let binders := " ".intercalate ((params.zip names).map fun (p, nm) => s!"({nm} : {p.lean})") ++
+    String.join (params.filterMap fun p => if p.extra.isEmpty then none else some s!"\n    {p.extra}")
+  let agree := String.join (params.map fun p => s!"(.cons {p.rel} ") ++ ".nil" ++ String.join (params.map fun _ => ")")
+  let model := s!"_root_.{callee} " ++ " ".intercalate names
+  return (s!"/-- The tree the symbolic executor reads from the export `{exported}`. -/\n" ++
+    s!"def {id}_tree : Tree := ((symExport 1000 program {e} {x} [{tys}]).map Tree.canon).getD Tree.panic\n\n" ++
+    s!"theorem {id}_computes :\n    (symExport 1000 program {e} {x} [{tys}]).map Tree.canon = some {id}_tree.canon := by\n" ++
+    s!"  {decision}\n\n" ++
+    s!"/-- The string checker, inlining calls, relates that tree to the tree Aeneas exported for `{callee}`. -/\n" ++
+    s!"theorem {id}_checks :\n    AeneasJsCoreCells.chkK tab.fns {depth} [{penv}] [] {art}.program{index} {id}_tree AeneasJsCoreCells.leafRet = true := by\n" ++
+    s!"  {decision}\n\n" ++
+    s!"/-- Where `{callee}` returns `s`, calling `{exported}` returns `s`; every object is kept. -/\n" ++
+    s!"theorem {id}_agrees {binders} (h0 : Heap)\n" ++
+    s!"    (guards : allOk h0 (pad {n} [{jsargs}]) [{tys}] = true) :\n" ++
+    s!"    ∀ s, {model} = .ok s → ∃ f h, callExportWith f program {e} {x} [{jsargs}] h0 = .ok (.str s, h) ∧\n" ++
+    s!"      ∀ b o, b < h0.length → h0[b]? = some o → h[b]? = some o :=\n" ++
+    s!"  AeneasJsCoreCells.ret_export_agrees {id}_computes tab.fns {depth} [{penv}] {id}_checks {art}.calls fns_ok _\n" ++
+    s!"    ({art}.source_eq{index} " ++ " ".intercalate names ++ s!") [{jsargs}] h0 guards\n    {agree}\n\n",
+    [s!"{id}_agrees"])
 
 /-- A function editing one `&mut String` (Aeneas returns the edited `String`):
 the cell checker's certificate. JavaScript takes the cell as a record whose
@@ -1012,7 +1058,15 @@ def main (args : List String) : IO UInt32 := do
       body := body ++ mapProof
       certified := certified ++ [exported]
       axioms := axioms ++ claims
-    else if let some (cellProof, claims) := (if multi then cellCertFor? art entry exported callee index ps result direct
+    else if let some (cellProof, claims) := (if multi then
+        -- A cell export when the JavaScript guards its `String` argument as a cell.
+        let cells := (ps.toList.zipIdx.filter fun (p, _) => p == .str "string").map (·.2)
+        let isCell := match cells with
+          | [I] => ((cellTys I ps).bind fun tys => JsCore.Sym.symExport 1000 parsed entry exported tys).isSome
+          | _ => false
+        if isCell then cellCertFor? art entry exported callee index ps result direct
+        else if ps.contains (.str "string") then retCertFor? art entry exported callee index ps result direct 4
+        else none
         else none) then
       needsCells := true
       body := body ++ cellProof

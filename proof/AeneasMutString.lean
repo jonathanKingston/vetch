@@ -28,4 +28,10 @@ def pushStr (s : String) (t : Str) : Result String :=
 /-- `s.push(c)`. -/
 def push (s : String) (c : Char) : Result String := .ok (s.push c)
 
+/-- `s.clone()`. -/
+def clone (s : String) : Result String := .ok s
+
+/-- `&*s`: the `String`'s UTF-8 bytes as a `&str`. -/
+def deref (s : String) : Result Str := AeneasBorrowedText.borrowOwned s
+
 end AeneasMutString

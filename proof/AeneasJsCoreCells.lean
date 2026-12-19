@@ -99,34 +99,47 @@ def jsBranch : Tree → Option (SExpr × Tree × Tree)
 /-- Functions a call may inline: the trees of their bodies. -/
 abbrev Fns := String → Option ATree
 
-/-- `chk` for code that calls functions editing a `String` (inlined from `fns`,
-at most `d` deep) and returns its `String`: the caller lends the callee a
-string as a fresh cell and copies the result back, so the callee's returned
-`String` is the JavaScript string the caller goes on with. Each step's
-meaning goes to `K` with what JavaScript has left to run. -/
-def chkK (fns : Fns) : Nat → List CEnt → List CEnt → ATree → Tree → (CEnt → Tree → Bool) → Bool
-  | d, penv, env, .bind _ v body, T, K =>
-    chkK fns d penv env v T fun c T' => chkK fns d penv (env ++ [c]) body T' K
-  | d + 1, penv, env, .call f args, T, K => match readCs penv env args, fns f with
-    | some penv', some t => chkK fns d penv' [] t T K
-    | _, _ => false
+/-- Checks a call of `f` on these entries against JavaScript, passing the call's value on. -/
+abbrev CallChk := String → List CEnt → Tree → (CEnt → Tree → Bool) → Bool
+
+/-- `chk` for code that calls functions editing a `String` (inlined by `sub`)
+and returns its `String`: the caller lends the callee a string as a fresh cell
+and copies the result back, so the callee's returned `String` is the
+JavaScript string the caller goes on with. Each step's meaning goes to `K`
+with what JavaScript has left to run. -/
+def chkI (sub : CallChk) : List CEnt → List CEnt → ATree → Tree → (CEnt → Tree → Bool) → Bool
+  | penv, env, .bind _ v body, T, K =>
+    chkI sub penv env v T fun c T' => chkI sub penv (env ++ [c]) body T' K
+  | penv, env, .call f args, T, K => match readCs penv env args with
+    | some penv' => sub f penv' T K
+    | none => false
   -- `&*s`: a `String`'s text as a `&str`.
-  | _, penv, env, .text .asStr a, T, K => match readC penv env a with
+  | penv, env, .text .asStr a, T, K => match readC penv env a with
     | some ⟨e, .string⟩ => K ⟨e, .str⟩ T
     | _ => false
-  | d, penv, env, .branch (.atom c) y n, T, K =>
+  | penv, env, .branch (.atom c) y n, T, K =>
     (match jsBranch T with
       | some (c', Y, N) =>
-        readC penv env c == some ⟨c', .bool⟩ && chkK fns d penv env y Y K && chkK fns d penv env n N K
+        readC penv env c == some ⟨c', .bool⟩ && chkI sub penv env y Y K && chkI sub penv env n N K
       | none => false) ||
     -- A condition the caller passed as a literal: JavaScript already took its arm.
     (match readC penv env c with
-      | some ⟨.boolean true, .bool⟩ => chkK fns d penv env y T K
-      | some ⟨.boolean false, .bool⟩ => chkK fns d penv env n T K
+      | some ⟨.boolean true, .bool⟩ => chkI sub penv env y T K
+      | some ⟨.boolean false, .bool⟩ => chkI sub penv env n T K
       | _ => false)
-  | _, penv, env, .ret a, T, K => step penv env (.ret a) T K
-  | _, penv, env, .stringEdit op t o, T, K => step penv env (.stringEdit op t o) T K
-  | _, _, _, _, _, _ => false
+  | penv, env, .ret a, T, K => step penv env (.ret a) T K
+  | penv, env, .stringEdit op t o, T, K => step penv env (.stringEdit op t o) T K
+  | _, _, _, _, _ => false
+
+/-- Calls inlined from `fns`, at most `d` deep. -/
+def chkAt (fns : Fns) : Nat → CallChk
+  | 0 => fun _ _ _ _ => false
+  | d + 1 => fun f penv' T K => match fns f with
+    | some t => chkI (chkAt fns d) penv' [] t T K
+    | none => false
+
+def chkK (fns : Fns) (d : Nat) : List CEnt → List CEnt → ATree → Tree → (CEnt → Tree → Bool) → Bool :=
+  chkI (chkAt fns d)
 
 /-- The returned `String` is what JavaScript returns. -/
 def leafRet : CEnt → Tree → Bool
@@ -387,7 +400,7 @@ theorem chkK_go (d : Nat) (hcall : ∀ f args, ChkClaim ctx lv calls fns d (.cal
     (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_4 := fun _ => True) with
   | bind ty v body ihv ihb =>
     intro Φ penv env P L T K hP hL hK h w hw
-    simp only [chkK] at h
+    simp only [chkK, chkI] at h
     obtain ⟨x, hv, hb⟩ := bind_ok_inv (by simpa only [AeneasScalar.evalCalls] using hw)
     exact ihv (fun x' O => AeneasScalar.evalCalls calls P (L ++ [x']) body = .ok w → Φ w O)
       penv env P L T _ hP hL
@@ -396,7 +409,7 @@ theorem chkK_go (d : Nat) (hcall : ∀ f args, ChkClaim ctx lv calls fns d (.cal
   | call f args => exact hcall f args
   | text op a =>
     intro Φ penv env P L T K hP hL hK h w hw
-    cases op <;> simp only [chkK] at h <;> try (cases h)
+    cases op <;> simp only [chkK, chkI] at h <;> try (cases h)
     cases hc : readC penv env a with
     | none => simp [hc] at h
     | some c =>
@@ -414,7 +427,7 @@ theorem chkK_go (d : Nat) (hcall : ∀ f args, ChkClaim ctx lv calls fns d (.cal
     intro Φ penv env P L T K hP hL hK h w hw
     cases c with
     | atom c =>
-      simp only [chkK, Bool.or_eq_true] at h
+      simp only [chkK, chkI, Bool.or_eq_true] at h
       rcases h with h | h
       · cases hj : jsBranch T with
         | none => simp [hj] at h
@@ -450,38 +463,38 @@ theorem chkK_go (d : Nat) (hcall : ∀ f args, ChkClaim ctx lv calls fns d (.cal
           cases b with
           | true =>
             simp only [AeneasScalar.evalCalls, AeneasScalar.evalCondition, hx, ite_true] at hw
-            exact ihy Φ penv env P L T K hP hL hK (by simpa using h) w hw
+            exact ihy Φ penv env P L T K hP hL hK (by simpa [chkK] using h) w hw
           | false =>
             simp only [AeneasScalar.evalCalls, AeneasScalar.evalCondition, hx] at hw
-            exact ihn Φ penv env P L T K hP hL hK (by simpa using h) w (by simpa using hw)
-    | _ => simp [chkK] at h
+            exact ihn Φ penv env P L T K hP hL hK (by simpa [chkK] using h) w (by simpa using hw)
+    | _ => simp [chkK, chkI] at h
   | ret a =>
     intro Φ penv env P L T K hP hL hK h w hw
-    simp only [chkK] at h
+    simp only [chkK, chkI] at h
     obtain ⟨v, hv, hΦ⟩ := step_sound ctx lv calls P penv hP Φ K hL hK _ T h
     rw [hv] at hw; cases Result.ok_injective hw; exact hΦ
   | stringEdit op t o =>
     intro Φ penv env P L T K hP hL hK h w hw
-    simp only [chkK] at h
+    simp only [chkK, chkI] at h
     obtain ⟨v, hv, hΦ⟩ := step_sound ctx lv calls P penv hP Φ K hL hK _ T h
     rw [hv] at hw; cases Result.ok_injective hw; exact hΦ
-  | _ => first | trivial | (intro Φ penv env P L T K hP hL hK h; simp [chkK] at h)
+  | _ => first | trivial | (intro Φ penv env P L T K hP hL hK h; simp [chkK, chkI] at h)
 
 theorem chkK_sound : ∀ d A, ChkClaim ctx lv calls fns d A := by
   intro d
   induction d with
-  | zero => exact chkK_go ctx lv calls fns 0 (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by simp [chkK] at h)
+  | zero => exact chkK_go ctx lv calls fns 0 (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by simp only [chkK, chkI] at h; split at h <;> simp [chkAt] at h)
   | succ d ihd =>
     refine chkK_go ctx lv calls fns (d + 1) ?_
     intro f args Φ penv env P L T K hP hL hK h w hw
-    simp only [chkK] at h
+    simp only [chkK, chkI] at h
     cases hr : readCs penv env args with
     | none => simp [hr] at h
     | some penv' =>
     cases ht : fns f with
-    | none => simp [hr, ht] at h
+    | none => simp [hr, chkAt, ht] at h
     | some t =>
-    simp only [hr, ht] at h
+    simp only [hr, chkAt, ht] at h
     obtain ⟨vs, hvs, hag⟩ := readCs_sound ctx lv hP hL hr
     simp only [AeneasScalar.evalCalls, hvs] at hw
     rcases hF f t ht vs with hf | hf

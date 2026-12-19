@@ -155,7 +155,7 @@ KERNEL_REJECTION = re.compile(
     r"^\s*\(kernel\) application type mismatch\s+id \(Eq\.refl true\)\s+"
     r"argument has type\s+true = true\s+but function has type\s+"
     r"decide\s*\((Option\.map Tree\.canon(?: |\r?\n[ \t]+)\(symExport|AeneasJsCoreCheck\.chkTopK?"
-    r"|AeneasJsCoreMaps\.(?:chk|newMapShape)|AeneasJsCoreCells\.chk)\b")
+    r"|AeneasJsCoreMaps\.(?:chk|newMapShape)|AeneasJsCoreCells\.chkK?)\b")
 
 # label: (pattern, replacement); applied once, to the first match, where the pattern matches.
 MUTATIONS = {
@@ -725,12 +725,20 @@ MUT_STRING_AXIOMS = {
      "  : String → Str → Result String\n"):
         ("def alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign\n"
          "  : String → Str → Result String := AeneasMutString.pushStr\n"),
+    "axiom alloc.string.String.Insts.CoreCloneClone.clone : String → Result String\n":
+        "def alloc.string.String.Insts.CoreCloneClone.clone : String → Result String := AeneasMutString.clone\n",
+    ("axiom alloc.string.String.Insts.CoreOpsDerefDerefStr.deref\n"
+     "  : String → Result Str\n"):
+        ("def alloc.string.String.Insts.CoreOpsDerefDerefStr.deref\n"
+         "  : String → Result Str := AeneasMutString.deref\n"),
 }
 MUT_STRING_CALLS = {
     "alloc.string.String.clear": "AeneasMutString.clear",
     "alloc.string.String.push_str": "AeneasMutString.pushStr",
     "alloc.string.String.push": "AeneasMutString.push",
     "alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign": "AeneasMutString.pushStr",
+    "alloc.string.String.Insts.CoreCloneClone.clone": "AeneasMutString.clone",
+    "alloc.string.String.Insts.CoreOpsDerefDerefStr.deref": "AeneasMutString.deref",
 }
 
 
