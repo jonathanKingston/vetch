@@ -1907,7 +1907,10 @@ impl<'a> FunctionEmitter<'a> {
             }
             Rvalue::UnaryOp(UnaryOp::Cast(Type::Unsize(info)), operand @ Operand::Move(_))
                 if module.bindings.owned_collections
-                    && info.pointer("/0/Untagged/Adt/builtin").and_then(Value::as_str) == Some("Box")
+                    && info
+                        .pointer("/0/Untagged/Adt/builtin")
+                        .and_then(Value::as_str)
+                        == Some("Box")
                     && info.pointer("/1/Length").is_some()
                     && module.boxed_word_array(operand.ty())
                     && module.boxed_word_slice(target) =>
