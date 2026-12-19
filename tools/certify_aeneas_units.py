@@ -52,7 +52,7 @@ FIXTURES = [
      ["boundary", "grouped", "returning", "looping", "local"]),
     ("DefaultLoops", "tools/default_emitter_fixture.rs", "default_emitter_fixture", "DefaultSource",
      ["pick", "clamp", "rotate", "captured", "flip", "classify", "calls", "nested"]),
-    ("MutString", "tools/mut_string.rs", "mut_string", "MutStringSource", ["append"], ["--mut-string"]),
+    ("MutString", "tools/mut_string.rs", "mut_string", "MutStringSource", ["append", "decorate"], ["--mut-string"]),
     ("Branching", "tools/branching.rs", "branching", "BranchingSource",
      ["equal_u32", "different_u32", "equal_bool", "different_bool", "both", "either"]),
     ("GuardOrder", "tools/guard_order.rs", "guard_order", "GuardOrderSource",

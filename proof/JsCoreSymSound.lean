@@ -3418,6 +3418,129 @@ theorem loop_brk {ls ls' : Locals} {h h' : Heap} {fc fb : Nat} {fl : Flow}
 
 end
 
+def textBody (v : Name) : Stmt :=
+  .ret (some (.and (.bin .strictEq (.typeOf (.var v)) (.lit (.str "string"))) (.isWellFormed (.var v))))
+
+theorem textGuard?_spec {fn : Function} (h : textGuard? fn = true) : ∃ v, fn.params = [v] ∧ fn.body = [textBody v] := by
+  unfold textGuard? at h
+  split at h
+  · rename_i v v1 v2 hp hb
+    simp only [decide_eq_true_eq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨_, hp, hb⟩
+  · cases h
+
+theorem text_call {p : Program} {path path' : String} {g : Name} {fn : Function}
+    (hr : resolve p (p.length + 1) path g = some (path', fn)) (hg : textGuard? fn = true) (w : Value) (h : Heap) :
+    callFunction 30 p path g [w] h = .ok (.bool (okTy h w .text), h) := by
+  obtain ⟨v, hp, hb⟩ := textGuard?_spec hg
+  simp only [callFunction.eq_2, hr, hp, bindParams, hb, textBody]
+  cases w <;> simp [okTy, execList.eq_3, execList.eq_2, execStmt, evalExpr, lookup, List.find?,
+    binary, typeName, Lit.value, bind, Except.bind, pure, Except.pure, finish]
+
+theorem text_guard_stmt {p : Program} {path path' : String} {ls : Locals} {h : Heap} {q g : Name} {fn : Function}
+    {yes : Stmt} {w : Value} (hr : resolve p (p.length + 1) path g = some (path', fn)) (hg : textGuard? fn = true)
+    (hy : isThrow yes = true) (hq : lookup ls q = .ok w) :
+    execStmt 40 p path ls h (.branch (.not (.call g [.var q])) yes none) =
+      if okTy h w .text then .ok (.next, ls, h) else .error .thrown := by
+  have hc := text_call hr hg w h
+  have hc' : callFunction 37 p path g [w] h = .ok (.bool (okTy h w .text), h) :=
+    callFunction_lift hc (by simp) (by omega)
+  have ht := execStmt_lift (p := p) (path := path) (throw_exec hy ls h) thrown_ne_fuel (show 10 ≤ 39 by omega)
+  cases hok : okTy h w .text <;> rw [hok] at hc' <;>
+    simp [execStmt.eq_7, evalExpr.eq_15, evalExpr.eq_10, evalExpr.eq_6, evalList.eq_3, evalList.eq_2, hq, hc', ht,
+      bind, Except.bind, pure, Except.pure]
+
+theorem cell_guard_stmt {p : Program} {path path' : String} {ls : Locals} {h : Heap} {q g : Name} {fn : Function}
+    {yes : Stmt} {w : Value} (hr : resolve p (p.length + 1) path g = some (path', fn)) (hg : textGuard? fn = true)
+    (hq : lookup ls q = .ok w) (hok : okTy h w .cell = true) :
+    execStmt 40 p path ls h
+      (.branch (.or (.or (.bin .strictEq (.var q) .null) (.bin .strictNe (.typeOf (.var q)) (.lit (.str "object"))))
+        (.not (.call g [.field (.var q) "value"]))) yes none) = .ok (.next, ls, h) := by
+  cases w with
+  | ref a =>
+    cases ha : h[a]? with
+    | none => simp [okTy, ha] at hok
+    | some o =>
+      cases o with
+      | record vs =>
+        cases hv : vs.lookup "value" with
+        | none => simp [okTy, ha, hv] at hok
+        | some v =>
+          cases v with
+          | str t =>
+            have hc := text_call hr hg (.str t) h
+            have hc' : callFunction 36 p path g [.str t] h = .ok (.bool true, h) := by
+              have := callFunction_lift hc (by simp) (show 30 ≤ 36 by omega); simpa [okTy] using this
+            simp [execStmt.eq_7, evalExpr, evalList.eq_3, evalList.eq_2, hq, hc', getField, ha, hv,
+              binary, typeName, Lit.value, bind, Except.bind, pure, Except.pure]
+          | _ => simp [okTy, ha, hv] at hok
+      | _ => simp [okTy, ha] at hok
+  | _ => simp [okTy] at hok
+
+/-- A text value the executor holds denotes a JavaScript string. -/
+theorem isText_str {lv : List Value} {v : SVal} {w : Value} (hv : isText (some v) = true)
+    (hd : SVal.Den ps base lv v w) : ∃ t, w = .str t := by
+  rcases v with ⟨s, t⟩ | _ | _ | _ | _ | _ | s | _ | _ | _ | _ | _ <;> simp [isText] at hv
+  · cases t <;> simp [isText] at hv
+    obtain ⟨_, hty⟩ := hd
+    cases w <;> simp [hasTy] at hty
+    exact ⟨_, rfl⟩
+  · exact ⟨s, hd⟩
+
+/-- A guard of an inlined callee that `guardPasses` reads goes on to the next statement. -/
+theorem guard_pass_sim {p : Program} {path : String} {st : St} {ls : Locals} {h : Heap} {lv : List Value}
+    {c : Expr} {yes : Stmt} {no : Option Stmt} (hc : Corr ps base lv st ls h)
+    (hg : (isThrow yes && no.isNone && guardPasses p path st c) = true) :
+    Sim ps lv (.leaf (Out.next st)) (GO ps base) (fun f => execStmt f p path ls h (.branch c yes no)) := by
+  obtain ⟨he, hh, hn⟩ := hc
+  simp only [Bool.and_eq_true] at hg
+  obtain ⟨⟨hy, hno⟩, hgp⟩ := hg
+  cases no with
+  | some _ => simp at hno
+  | none =>
+  show ∃ f b, _ = _ ∧ _
+  refine ⟨40, (.next, ls, h), ?_, rfl, he, hh, hn⟩
+  unfold guardPasses at hgp
+  split at hgp
+  · rename_i g q
+    split at hgp
+    · rename_i path' fn hr
+      simp only [Bool.and_eq_true] at hgp
+      obtain ⟨htg, hit⟩ := hgp
+      cases hl : lookupS st.env q with
+      | none => simp [isText, hl] at hit
+      | some sv =>
+        rw [hl] at hit
+        obtain ⟨w, hw, hd⟩ := lookupS_sound he hl
+        obtain ⟨t, rfl⟩ := isText_str ps base hit hd
+        show execStmt 40 p path ls h _ = _
+        rw [text_guard_stmt hr htg hy hw]
+        simp [okTy]
+    · cases hgp
+  · rename_i q1 q2 q3 g
+    split at hgp
+    · rename_i path' fn a hr hl
+      cases hr' : st.heap.objs[a]? with
+      | none => simp [hr'] at hgp
+      | some r =>
+        simp only [hr', Bool.and_eq_true, beq_iff_eq] at hgp
+        obtain ⟨⟨⟨⟨htg, rfl⟩, rfl⟩, hk⟩, hit⟩ := hgp
+        obtain ⟨w, hw, hd⟩ := lookupS_sound he hl
+        simp only [SVal.Den] at hd; subst hd
+        obtain ⟨fs, hfs, hfd⟩ := hh.2.1 a r hr'
+        cases hv : r.fields.lookup "value" with
+        | none => simp [isText, hv] at hit
+        | some v =>
+          rw [hv] at hit
+          obtain ⟨w', hw', hd'⟩ := fields_lookup hfd hv
+          obtain ⟨t, rfl⟩ := isText_str ps base hit hd'
+          rw [hk] at hfs
+          show execStmt 40 p path ls h _ = _
+          exact cell_guard_stmt hr htg hw (by simp [okTy, hfs, ObjectKind.make, hw'])
+    · cases hgp
+  · cases hgp
+
 section
 variable {ps base} {p : Program} {k : Nat} (ih : Good ps base p k)
 include ih
@@ -4064,6 +4187,10 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
           exact tag_sim ps base ⟨he, hh, hn⟩ hv hcl IH hy hn'
     | none =>
     simp only [htt, bind, Option.bind] at hs
+    split at hs
+    · rename_i hgp
+      simp only [Option.some.injEq] at hs; subst hs
+      exact guard_pass_sim ps base ⟨he, hh, hn⟩ hgp
     cases hcs : pureE st.env st.heap c with
     | none => simp [hcs] at hs
     | some v0 =>
@@ -4976,66 +5103,6 @@ theorem eval_guard {p : Program} {path path' : String} {ls : Locals} {h : Heap} 
     split <;> simp
   by_cases hok : okTy h w t = true <;> simp only [hok, ↓reduceIte, Bool.false_eq_true] at hc' ⊢ <;>
     simp [execStmt.eq_5, evalExpr.eq_10, evalList, evalExpr.eq_6, hq, hc', bind, Except.bind, pure, Except.pure]
-
-def textBody (v : Name) : Stmt :=
-  .ret (some (.and (.bin .strictEq (.typeOf (.var v)) (.lit (.str "string"))) (.isWellFormed (.var v))))
-
-theorem textGuard?_spec {fn : Function} (h : textGuard? fn = true) : ∃ v, fn.params = [v] ∧ fn.body = [textBody v] := by
-  unfold textGuard? at h
-  split at h
-  · rename_i v v1 v2 hp hb
-    simp only [decide_eq_true_eq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    exact ⟨_, hp, hb⟩
-  · cases h
-
-theorem text_call {p : Program} {path path' : String} {g : Name} {fn : Function}
-    (hr : resolve p (p.length + 1) path g = some (path', fn)) (hg : textGuard? fn = true) (w : Value) (h : Heap) :
-    callFunction 30 p path g [w] h = .ok (.bool (okTy h w .text), h) := by
-  obtain ⟨v, hp, hb⟩ := textGuard?_spec hg
-  simp only [callFunction.eq_2, hr, hp, bindParams, hb, textBody]
-  cases w <;> simp [okTy, execList.eq_3, execList.eq_2, execStmt, evalExpr, lookup, List.find?,
-    binary, typeName, Lit.value, bind, Except.bind, pure, Except.pure, finish]
-
-theorem text_guard_stmt {p : Program} {path path' : String} {ls : Locals} {h : Heap} {q g : Name} {fn : Function}
-    {yes : Stmt} {w : Value} (hr : resolve p (p.length + 1) path g = some (path', fn)) (hg : textGuard? fn = true)
-    (hy : isThrow yes = true) (hq : lookup ls q = .ok w) :
-    execStmt 40 p path ls h (.branch (.not (.call g [.var q])) yes none) =
-      if okTy h w .text then .ok (.next, ls, h) else .error .thrown := by
-  have hc := text_call hr hg w h
-  have hc' : callFunction 37 p path g [w] h = .ok (.bool (okTy h w .text), h) :=
-    callFunction_lift hc (by simp) (by omega)
-  have ht := execStmt_lift (p := p) (path := path) (throw_exec hy ls h) thrown_ne_fuel (show 10 ≤ 39 by omega)
-  cases hok : okTy h w .text <;> rw [hok] at hc' <;>
-    simp [execStmt.eq_7, evalExpr.eq_15, evalExpr.eq_10, evalExpr.eq_6, evalList.eq_3, evalList.eq_2, hq, hc', ht,
-      bind, Except.bind, pure, Except.pure]
-
-theorem cell_guard_stmt {p : Program} {path path' : String} {ls : Locals} {h : Heap} {q g : Name} {fn : Function}
-    {yes : Stmt} {w : Value} (hr : resolve p (p.length + 1) path g = some (path', fn)) (hg : textGuard? fn = true)
-    (hq : lookup ls q = .ok w) (hok : okTy h w .cell = true) :
-    execStmt 40 p path ls h
-      (.branch (.or (.or (.bin .strictEq (.var q) .null) (.bin .strictNe (.typeOf (.var q)) (.lit (.str "object"))))
-        (.not (.call g [.field (.var q) "value"]))) yes none) = .ok (.next, ls, h) := by
-  cases w with
-  | ref a =>
-    cases ha : h[a]? with
-    | none => simp [okTy, ha] at hok
-    | some o =>
-      cases o with
-      | record vs =>
-        cases hv : vs.lookup "value" with
-        | none => simp [okTy, ha, hv] at hok
-        | some v =>
-          cases v with
-          | str t =>
-            have hc := text_call hr hg (.str t) h
-            have hc' : callFunction 36 p path g [.str t] h = .ok (.bool true, h) := by
-              have := callFunction_lift hc (by simp) (show 30 ≤ 36 by omega); simpa [okTy] using this
-            simp [execStmt.eq_7, evalExpr, evalList.eq_3, evalList.eq_2, hq, hc', getField, ha, hv,
-              binary, typeName, Lit.value, bind, Except.bind, pure, Except.pure]
-          | _ => simp [okTy, ha, hv] at hok
-      | _ => simp [okTy, ha] at hok
-  | _ => simp [okTy] at hok
 
 theorem token_guard_stmt {p : Program} {path : String} {ls : Locals} {h : Heap} {q : Name} {r s : Nat}
     {yes : Stmt} {w : Value} (hm : mapsRec? p path = some r) (hq : lookup ls q = .ok w)

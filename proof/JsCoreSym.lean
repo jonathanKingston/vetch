@@ -668,6 +668,28 @@ def textOf : Option SVal → Option SExpr
   | some (.str s) => some (.str s)
   | _ => none
 
+/-- A string the code holds: symbolic text or a literal. -/
+def isText : Option SVal → Bool
+  | some (.scalar _ .text) => true
+  | some (.str _) => true
+  | _ => false
+
+/-- A guard in an inlined callee that passes on what the caller handed it:
+`if (!$text(q)) throw ...` on a string, and the string cell guard on a fresh
+record whose `value` is a string. -/
+def guardPasses (p : Program) (path : String) (st : St) : Expr → Bool
+  | .not (.call g [.var q]) => match resolve p (p.length + 1) path g with
+    | some (_, fn) => textGuard? fn && isText (lookupS st.env q)
+    | none => false
+  | .or (.or (.bin .strictEq (.var q1) .null) (.bin .strictNe (.typeOf (.var q2)) (.lit (.str "object"))))
+      (.not (.call g [.field (.var q3) "value"])) =>
+    match resolve p (p.length + 1) path g, lookupS st.env q1 with
+    | some (_, fn), some (.ref a) => match st.heap.objs[a]? with
+      | some r => textGuard? fn && q1 == q2 && q2 == q3 && r.kind == .record && isText (r.fields.lookup "value")
+      | none => false
+    | _, _ => false
+  | _ => false
+
 /-- `cell.value = e` for cell argument `i`. -/
 def cellWrite (st : St) (i : Nat) (key : Name) (e : Expr) : Option (STree Out) := do
   let t ← textOf (pureE st.env st.heap e)
@@ -851,7 +873,8 @@ def symStmt : Nat → Program → String → St → Stmt → Option (STree Out)
           | some no => symStmt k p path ⟨refineS st.env q (tagNo i vars name), st.heap, st.n⟩ no
           | none => some (.leaf (.next ⟨refineS st.env q (tagNo i vars name), st.heap, st.n⟩))
         return .branch (.tagIs i name) y n
-      | none => do
+      | none =>
+        if isThrow yes && no.isNone && guardPasses p path st c then some (.leaf (.next st)) else do
         let .scalar s .bool ← pureE st.env st.heap c | none
         match litBool s with
         | some true => symStmt k p path st yes

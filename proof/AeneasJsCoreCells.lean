@@ -1,6 +1,7 @@
 import JsCoreSymSound
 import AeneasCalls
 import AeneasJsCoreScalar
+import AeneasLiveCopy
 
 /-!
 # Exports that edit a `&mut String`
@@ -83,7 +84,54 @@ def chk (I : Nat) : List CEnt → ATree → Tree → Bool
   | env, .branch c y n, T => step penv env (.branch c y n) T (leaf I)
   | _, _, _ => false
 
+/-- The arguments of a call, as entries. -/
+def readCs (env : List CEnt) : List AExpr → Option (List CEnt)
+  | [] => some []
+  | a :: rest => do return (← readC penv env a) :: (← readCs env rest)
+
 end
+
+/-- A JavaScript branch on an atom: its condition and arms. -/
+def jsBranch : Tree → Option (SExpr × Tree × Tree)
+  | .branch (.atom c) Y N => some (c, Y, N)
+  | _ => none
+
+/-- Functions a call may inline: the trees of their bodies. -/
+abbrev Fns := String → Option ATree
+
+/-- `chk` for code that calls functions editing a `String` (inlined from `fns`,
+at most `d` deep) and returns its `String`: the caller lends the callee a
+string as a fresh cell and copies the result back, so the callee's returned
+`String` is the JavaScript string the caller goes on with. Each step's
+meaning goes to `K` with what JavaScript has left to run. -/
+def chkK (fns : Fns) : Nat → List CEnt → List CEnt → ATree → Tree → (CEnt → Tree → Bool) → Bool
+  | d, penv, env, .bind _ v body, T, K =>
+    chkK fns d penv env v T fun c T' => chkK fns d penv (env ++ [c]) body T' K
+  | d + 1, penv, env, .call f args, T, K => match readCs penv env args, fns f with
+    | some penv', some t => chkK fns d penv' [] t T K
+    | _, _ => false
+  -- `&*s`: a `String`'s text as a `&str`.
+  | _, penv, env, .text .asStr a, T, K => match readC penv env a with
+    | some ⟨e, .string⟩ => K ⟨e, .str⟩ T
+    | _ => false
+  | d, penv, env, .branch (.atom c) y n, T, K =>
+    (match jsBranch T with
+      | some (c', Y, N) =>
+        readC penv env c == some ⟨c', .bool⟩ && chkK fns d penv env y Y K && chkK fns d penv env n N K
+      | none => false) ||
+    -- A condition the caller passed as a literal: JavaScript already took its arm.
+    (match readC penv env c with
+      | some ⟨.boolean true, .bool⟩ => chkK fns d penv env y T K
+      | some ⟨.boolean false, .bool⟩ => chkK fns d penv env n T K
+      | _ => false)
+  | _, penv, env, .ret a, T, K => step penv env (.ret a) T K
+  | _, penv, env, .stringEdit op t o, T, K => step penv env (.stringEdit op t o) T K
+  | _, _, _, _, _, _ => false
+
+/-- The returned `String` is what JavaScript returns. -/
+def leafRet : CEnt → Tree → Bool
+  | ⟨e, .string⟩, .ret e' => e == e'
+  | _, _ => false
 
 /-! ## What the checker's entries mean -/
 
@@ -279,6 +327,169 @@ theorem chk_sound (I : Nat) : ∀ (A : ATree) {env : List CEnt} {L : List AValue
 
 end
 
+theorem bind_ok_inv {α β : Type} {x : Result α} {f : α → Result β} {w : β} (h : (x >>= f) = .ok w) :
+    ∃ a, x = .ok a ∧ f a = .ok w := by
+  cases x with
+  | ret a => exact ⟨a, rfl, by simpa using h⟩
+  | vis i k => simp at h
+  | div => simp at h
+
+theorem decode_borrowOwned {text : String} {view : Aeneas.Std.Str}
+    (ok : AeneasBorrowedText.borrowOwned text = .ok view) : AeneasBorrowedText.decode view = some text := by
+  have h := AeneasLiveCopy.copy_text ok
+  unfold AeneasBorrowedText.toOwned at h
+  split at h
+  · rename_i t ht
+    have := Result.ok_injective h; subst this; exact ht
+  · exact absurd h fail_not_ok
+
+theorem readCs_sound (ctx : Ctx) (lv : List Value) {penv env : List CEnt} {P L : List AValue}
+    (hP : Agree ctx lv penv P) (hL : Agree ctx lv env L) :
+    ∀ {xs : List AExpr} {cs : List CEnt}, readCs penv env xs = some cs →
+      ∃ vs, AeneasScalar.evalArguments P L xs = some vs ∧ Agree ctx lv cs vs
+  | [], cs, h => by simp only [readCs, Option.some.injEq] at h; subst h; exact ⟨[], rfl, .nil⟩
+  | a :: rest, cs, h => by
+    cases ha : readC penv env a with
+    | none => simp [readCs, ha] at h
+    | some c =>
+    cases hr : readCs penv env rest with
+    | none => simp [readCs, ha, hr] at h
+    | some cs' =>
+    simp [readCs, ha, hr] at h; subst h
+    obtain ⟨v, hv, hrv⟩ := readC_sound ctx lv hP hL ha
+    obtain ⟨vs, hvs, hag⟩ := readCs_sound ctx lv hP hL hr
+    exact ⟨v :: vs, by simp [AeneasScalar.evalArguments, hv, hvs], .cons hrv hag⟩
+
+/-- Each function `fns` may inline is what `calls` runs, where `calls` does not
+fail outright. -/
+def FnsOk (fns : Fns) (calls : AeneasScalar.CallResolver) : Prop :=
+  ∀ f t, fns f = some t → ∀ vs, calls f vs = .fail .undef ∨ calls f vs = AeneasScalar.evalCalls calls vs [] t
+
+section
+variable (ctx : Ctx) (lv : List Value) (calls : AeneasScalar.CallResolver) (fns : Fns) (hF : FnsOk fns calls)
+include hF
+
+/-- What `chkK` claims of a step: where Rust's step returns `v`, JavaScript goes
+on as `K` checked, and `Φ` holds of `v` and JavaScript's outcome. -/
+def ChkClaim (d : Nat) (A : ATree) : Prop :=
+  ∀ (Φ : AValue → Outcome → Prop) (penv env : List CEnt) (P L : List AValue) (T : Tree)
+    (K : CEnt → Tree → Bool), Agree ctx lv penv P → Agree ctx lv env L →
+    (∀ c v T', Rel ctx lv c v → K c T' = true → Φ v (evalT ctx lv T')) →
+    chkK fns d penv env A T K = true →
+    ∀ v, AeneasScalar.evalCalls calls P L A = .ok v → Φ v (evalT ctx lv T)
+
+omit hF in
+/-- `chkK_sound` at one depth, given its calls. -/
+theorem chkK_go (d : Nat) (hcall : ∀ f args, ChkClaim ctx lv calls fns d (.call f args)) :
+    ∀ A, ChkClaim ctx lv calls fns d A := by
+  intro A
+  induction A using AeneasScalar.Tree.rec
+    (motive_2 := fun _ => True) (motive_3 := fun _ => True) (motive_4 := fun _ => True) with
+  | bind ty v body ihv ihb =>
+    intro Φ penv env P L T K hP hL hK h w hw
+    simp only [chkK] at h
+    obtain ⟨x, hv, hb⟩ := bind_ok_inv (by simpa only [AeneasScalar.evalCalls] using hw)
+    exact ihv (fun x' O => AeneasScalar.evalCalls calls P (L ++ [x']) body = .ok w → Φ w O)
+      penv env P L T _ hP hL
+      (fun c x' T' hr hk hx => ihb Φ penv (env ++ [c]) P (L ++ [x']) T' K hP (agree_snoc ctx lv hL hr) hK hk w hx)
+      h x hv hb
+  | call f args => exact hcall f args
+  | text op a =>
+    intro Φ penv env P L T K hP hL hK h w hw
+    cases op <;> simp only [chkK] at h <;> try (cases h)
+    cases hc : readC penv env a with
+    | none => simp [hc] at h
+    | some c =>
+      obtain ⟨e, ty⟩ := c
+      cases ty <;> simp only [hc] at h <;> try (cases h)
+      obtain ⟨x, hx, hr⟩ := readC_sound ctx lv hP hL hc
+      cases x <;> simp only [Rel] at hr
+      rename_i s
+      simp only [AeneasScalar.evalCalls, hx, AeneasScalar.evalText] at hw
+      obtain ⟨view, hb, hw'⟩ := bind_ok_inv hw
+      have : w = .str view := (Result.ok_injective hw').symm
+      subst this
+      exact hK _ _ T (show Rel ctx lv ⟨e, .str⟩ (.str view) from ⟨s, hr, decode_borrowOwned hb⟩) h
+  | branch c y n ihy ihn =>
+    intro Φ penv env P L T K hP hL hK h w hw
+    cases c with
+    | atom c =>
+      simp only [chkK, Bool.or_eq_true] at h
+      rcases h with h | h
+      · cases hj : jsBranch T with
+        | none => simp [hj] at h
+        | some cYN =>
+          obtain ⟨c', Y, N⟩ := cYN
+          have hT : T = .branch (.atom c') Y N := by
+            unfold jsBranch at hj; split at hj
+            · cases hj; rfl
+            · cases hj
+          subst hT
+          simp only [hj, Bool.and_eq_true, beq_iff_eq] at h
+          obtain ⟨⟨hc, hy⟩, hn⟩ := h
+          obtain ⟨x, hx, hr⟩ := readC_sound ctx lv hP hL hc
+          cases x <;> simp only [Rel] at hr
+          rename_i b
+          cases b with
+          | true =>
+            simp only [AeneasScalar.evalCalls, AeneasScalar.evalCondition, hx, ite_true] at hw
+            simpa [evalT, Cond.expr, hr] using ihy Φ penv env P L Y K hP hL hK hy w hw
+          | false =>
+            simp only [AeneasScalar.evalCalls, AeneasScalar.evalCondition, hx] at hw
+            simpa [evalT, Cond.expr, hr] using ihn Φ penv env P L N K hP hL hK hn w (by simpa using hw)
+      · cases hc : readC penv env c with
+        | none => simp [hc] at h
+        | some ce =>
+          obtain ⟨e, ty⟩ := ce
+          obtain ⟨x, hx, hr⟩ := readC_sound ctx lv hP hL hc
+          cases ty <;> simp only [hc] at h <;> try (cases h)
+          cases e <;> try simp at h
+          rename_i b
+          cases x <;> simp only [Rel, evalE, Option.some.injEq, Value.bool.injEq] at hr
+          subst hr
+          cases b with
+          | true =>
+            simp only [AeneasScalar.evalCalls, AeneasScalar.evalCondition, hx, ite_true] at hw
+            exact ihy Φ penv env P L T K hP hL hK (by simpa using h) w hw
+          | false =>
+            simp only [AeneasScalar.evalCalls, AeneasScalar.evalCondition, hx] at hw
+            exact ihn Φ penv env P L T K hP hL hK (by simpa using h) w (by simpa using hw)
+    | _ => simp [chkK] at h
+  | ret a =>
+    intro Φ penv env P L T K hP hL hK h w hw
+    simp only [chkK] at h
+    obtain ⟨v, hv, hΦ⟩ := step_sound ctx lv calls P penv hP Φ K hL hK _ T h
+    rw [hv] at hw; cases Result.ok_injective hw; exact hΦ
+  | stringEdit op t o =>
+    intro Φ penv env P L T K hP hL hK h w hw
+    simp only [chkK] at h
+    obtain ⟨v, hv, hΦ⟩ := step_sound ctx lv calls P penv hP Φ K hL hK _ T h
+    rw [hv] at hw; cases Result.ok_injective hw; exact hΦ
+  | _ => first | trivial | (intro Φ penv env P L T K hP hL hK h; simp [chkK] at h)
+
+theorem chkK_sound : ∀ d A, ChkClaim ctx lv calls fns d A := by
+  intro d
+  induction d with
+  | zero => exact chkK_go ctx lv calls fns 0 (fun _ _ _ _ _ _ _ _ _ _ _ _ h => by simp [chkK] at h)
+  | succ d ihd =>
+    refine chkK_go ctx lv calls fns (d + 1) ?_
+    intro f args Φ penv env P L T K hP hL hK h w hw
+    simp only [chkK] at h
+    cases hr : readCs penv env args with
+    | none => simp [hr] at h
+    | some penv' =>
+    cases ht : fns f with
+    | none => simp [hr, ht] at h
+    | some t =>
+    simp only [hr, ht] at h
+    obtain ⟨vs, hvs, hag⟩ := readCs_sound ctx lv hP hL hr
+    simp only [AeneasScalar.evalCalls, hvs] at hw
+    rcases hF f t ht vs with hf | hf
+    · rw [hf] at hw; exact absurd hw fail_not_ok
+    · rw [hf] at hw
+      exact ihd t Φ penv' [] vs [] T K hag .nil hK h w hw
+end
+
 /-- An export taking a `&mut String` cell as argument `I` (the record at `a`):
 where the checker relates the Rust function's tree to the export's, calling
 it on arguments that pass its guards (and describe the Rust arguments, `hp`)
@@ -320,5 +531,44 @@ theorem cell_export_agrees {k : Nat} {prog : Program} {path : String} {exported 
     split at hkb
     · contradiction
     · exact hkb
+
+theorem leafRet_sound (ctx : Ctx) (lv : List Value) {c : CEnt} {v : AValue} {T : Tree}
+    (hr : Rel ctx lv c v) (h : leafRet c T = true) :
+    ∃ s, v = .string s ∧ evalT ctx lv T = .ok (.str s) := by
+  unfold leafRet at h
+  split at h
+  · simp only [beq_iff_eq] at h
+    subst h
+    cases v <;> simp only [Rel] at hr
+    exact ⟨_, rfl, by simp [evalT, hr]⟩
+  · cases h
+
+/-- An export returning a `String`, whose body may lend its strings to functions
+editing them (`chkK`, inlining `fns`): where the Rust function returns `s`,
+calling the export on arguments that pass its guards (and describe the Rust
+arguments, `hp`) returns `s` and keeps every object of the caller's heap. -/
+theorem ret_export_agrees {k : Nat} {prog : Program} {path : String} {exported : Name} {tys : List Ty}
+    {target : Tree} (hc : (symExport k prog path exported tys).map Tree.canon = some target.canon)
+    (fns : Fns) (d : Nat) (penv : List CEnt) {src : ATree} (hck : chkK fns d penv [] src target leafRet = true)
+    (calls : AeneasScalar.CallResolver) (hF : FnsOk fns calls) (P : List AValue) {model : Result String}
+    (source : AeneasScalar.evalCalls calls P [] src = (do return .string (← model)))
+    (vs : List Value) (h0 : Heap) (hok : allOk h0 (pad tys.length vs) tys = true)
+    (hp : Agree ⟨vs, h0, 0⟩ [] penv P) :
+    ∀ s, model = .ok s → ∃ f h, callExportWith f prog path exported vs h0 = .ok (.str s, h) ∧
+      ∀ b o, b < h0.length → h0[b]? = some o → h[b]? = some o := by
+  intro s hm
+  obtain ⟨t, ht, same⟩ := AeneasJsCoreScalar.computes hc
+  have hl := symExport_with_sound ht vs h0 hok 0
+  rw [same] at hl
+  have hs : AeneasScalar.evalCalls calls P [] src = .ok (.string s) := by rw [source, hm]; simp [pure_tc_eq]
+  obtain ⟨s', hs', he⟩ := chkK_sound ⟨vs, h0, 0⟩ [] calls fns hF d src
+    (fun v O => ∃ s, v = .string s ∧ O = .ok (.str s)) penv [] P [] target leafRet hp .nil
+    (fun c v T' hr hk => leafRet_sound _ _ hr hk) hck _ hs
+  cases hs'
+  rw [he] at hl
+  obtain ⟨f, h, hf, hk⟩ := hl
+  refine ⟨f, h, hf, fun b o hb hbo => ?_⟩
+  have hkb := hk.1 b o hb (fun _ _ h => by cases h) hbo
+  exact hkb
 
 end AeneasJsCoreCells

@@ -1321,6 +1321,11 @@ struct FunctionEmitter<'a> {
     /// JS strings are immutable, so the only uses are receivers of
     /// `push_str`, `+=` and `clear`, which reassign the place.
     text_targets: BTreeMap<Id, (String, String)>,
+    /// `&mut String` borrows of a local passed to one call: the borrow that
+    /// reaches the call, and the cell to copy back into the local after it.
+    cell_copies: BTreeMap<Id, (String, String)>,
+    /// Reads and writes of each local, borrow metadata aside (`cell_copy_call`).
+    place_uses: BTreeMap<Id, usize>,
 }
 
 fn count_places(node: &Value, counts: &mut BTreeMap<Id, usize>, compact: bool) {
@@ -1405,6 +1410,8 @@ impl<'a> FunctionEmitter<'a> {
             unit_return: false,
             expressions: BTreeMap::new(),
             text_targets: BTreeMap::new(),
+            cell_copies: BTreeMap::new(),
+            place_uses: BTreeMap::new(),
         })
     }
 
@@ -2596,6 +2603,80 @@ impl<'a> FunctionEmitter<'a> {
         Ok(Some(code))
     }
 
+    /// For a `&mut String` borrow `temp` of a local: the borrow a later call of
+    /// this block takes, when `temp` reaches it through reborrows and moves
+    /// alone, each used once, with no branch or loop between.
+    fn cell_copy_call(&self, temp: Id, rest: &[Statement]) -> Option<Id> {
+        if self.place_uses.get(&temp) != Some(&2) {
+            return None;
+        }
+        let mut chain = vec![temp];
+        for statement in rest {
+            match &statement.kind {
+                StatementKind::Assign(dest, Rvalue::Ref(borrow))
+                    if let PlaceKind::Local(next) = dest.kind
+                        && let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                        && let PlaceKind::Local(from) = base.kind
+                        && chain.contains(&from) =>
+                {
+                    if self.place_uses.get(&next) != Some(&2) {
+                        return None;
+                    }
+                    chain.push(next);
+                }
+                StatementKind::Assign(dest, Rvalue::Use(Operand::Move(from), _))
+                    if let PlaceKind::Local(next) = dest.kind
+                        && matches!(from.kind, PlaceKind::Local(id) if chain.contains(&id)) =>
+                {
+                    if self.place_uses.get(&next) != Some(&2) {
+                        return None;
+                    }
+                    chain.push(next);
+                }
+                // Calls that take no borrow of the chain cannot reach the lent
+                // local, which Rust forbids touching while it is borrowed.
+                StatementKind::Call(call) => {
+                    let last = *chain.last()?;
+                    let taken: Vec<Id> = call
+                        .call
+                        .args
+                        .iter()
+                        .filter_map(|arg| match arg {
+                            Operand::Move(place) | Operand::Copy(place, _) => match place.kind {
+                                PlaceKind::Local(id) if chain.contains(&id) => Some(id),
+                                _ => None,
+                            },
+                            _ => None,
+                        })
+                        .collect();
+                    match taken.as_slice() {
+                        [] => {}
+                        [id] if *id == last => return Some(last),
+                        _ => return None,
+                    }
+                }
+                StatementKind::Assign(..) => {}
+                kind if ignored(kind) => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The copies back into lent locals after a call (`cell_copy_call`).
+    fn call_copy_backs(&mut self, call: &Call) -> Vec<(String, String)> {
+        call.args
+            .iter()
+            .filter_map(|arg| match arg {
+                Operand::Move(place) => match place.kind {
+                    PlaceKind::Local(id) => self.cell_copies.remove(&id),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
     // The accessor closes over the caller's place, not its current string.
     fn text_cell(read: &str, write: &str) -> String {
         format!(
@@ -3433,6 +3514,14 @@ impl<'a> FunctionEmitter<'a> {
                     if matches!(borrow.kind, BorrowKind::TwoPhaseMut) {
                         // Keep the existing direct String method fast path.
                         self.text_targets.insert(temp, (current, target));
+                    } else if let PlaceKind::Local(_) = borrow.place.kind
+                        && let Some(passed) = self.cell_copy_call(temp, rest)
+                    {
+                        // A local lent to one call: copy it into a fresh cell, and
+                        // back out once the call returns (`call_copy_backs`).
+                        let cell = self.local(temp);
+                        lines.push(format!("{indent}{cell} = {{ value: {current} }};"));
+                        self.cell_copies.insert(passed, (cell, target));
                     } else {
                         // Explicit borrows may be assigned in either branch.
                         // Store the chosen cell at run time, not in a compile-time map.
@@ -3533,7 +3622,15 @@ impl<'a> FunctionEmitter<'a> {
                     } else {
                         self.call(&statement.call, dest.ty.get())?
                     };
-                    resume = position + 1 + self.assignment(dest, &call, rest, &indent, lines)?;
+                    let backs = self.call_copy_backs(&statement.call);
+                    if backs.is_empty() {
+                        resume = position + 1 + self.assignment(dest, &call, rest, &indent, lines)?;
+                    } else {
+                        self.assignment(dest, &call, &[], &indent, lines)?;
+                        for (cell, target) in backs {
+                            lines.push(format!("{indent}{target} = {cell}.value;"));
+                        }
+                    }
                 }
                 StatementKind::Switch(switch) => {
                     if self.module.bindings.compact_locals
@@ -3629,6 +3726,9 @@ impl<'a> FunctionEmitter<'a> {
         let by_index: BTreeMap<_, _> = locals.iter().map(|local| (local.index, local)).collect();
         self.unit_return = self.module.bindings.compact_locals
             && lookup(&by_index, 0, "return place")?.ty.get().unit();
+        if self.module.bindings.owned_collections {
+            count_places(&self.decl.body, &mut self.place_uses, true);
+        }
         if self.module.bindings.readable_locals {
             count_places(
                 &self.decl.body,
