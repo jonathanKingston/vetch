@@ -1901,7 +1901,7 @@ theorem concat_den {lv : List Value} {sa sb : SExpr} {ta tb : Ty} {wa wb : Value
     ∃ s, binary .add wa wb = .ok (.str s) ∧ evalE ps lv (.concat sa sb) = some (.str s) := by
   obtain ⟨ea, hta⟩ := ha
   obtain ⟨eb, htb⟩ := hb
-  rcases ht with ⟨rfl, rfl | hw⟩ | ⟨hw, rfl⟩
+  rcases ht with ⟨rfl, rfl | hw | rfl⟩ | ⟨hw | rfl, rfl⟩
   · cases wa <;> simp only [hasTy] at hta
     cases wb <;> simp only [hasTy] at htb
     rename_i x y
@@ -1910,10 +1910,18 @@ theorem concat_den {lv : List Value} {sa sb : SExpr} {ta tb : Ty} {wa wb : Value
     rename_i x
     obtain ⟨n, rfl, hn⟩ := word_dec hw htb
     exact ⟨x ++ intDecimal n, by simp [binary, hn], by simp [evalE, ea, eb, binary, hn]⟩
+  · cases wa <;> simp only [hasTy] at hta
+    cases wb <;> simp only [hasTy] at htb
+    rename_i x b
+    exact ⟨x ++ toString b, rfl, by simp [evalE, ea, eb, binary]⟩
   · cases wb <;> simp only [hasTy] at htb
     rename_i y
     obtain ⟨n, rfl, hn⟩ := word_dec hw hta
     exact ⟨intDecimal n ++ y, by simp [binary, hn], by simp [evalE, ea, eb, binary, hn]⟩
+  · cases wa <;> simp only [hasTy] at hta
+    cases wb <;> simp only [hasTy] at htb
+    rename_i b y
+    exact ⟨toString b ++ y, rfl, by simp [evalE, ea, eb, binary]⟩
 
 theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h : Heap}
     (he : EnvDen ps base lv env ls) (hh : HeapDen ps base lv sh h) (p : Program) (path : String) :

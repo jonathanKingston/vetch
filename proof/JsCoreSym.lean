@@ -327,9 +327,10 @@ def _root_.JsCore.Scalar.Ty.word (t : Ty) : Prop := t = .u32 ∨ t = .i32
 instance (t : Ty) : Decidable t.word := inferInstanceAs (Decidable (_ ∨ _))
 
 /-- JavaScript `+` of operands of these types concatenates: one is a string and
-the other a string or a 32-bit integer (whose decimal text is joined). -/
+the other a string, a 32-bit integer (whose decimal text is joined) or a Boolean
+("true" or "false"). -/
 def _root_.JsCore.Scalar.Ty.concat (a b : Ty) : Prop :=
-  (a = .text ∧ (b = .text ∨ b.word)) ∨ (a.word ∧ b = .text)
+  (a = .text ∧ (b = .text ∨ b.word ∨ b = .bool)) ∨ ((a.word ∨ a = .bool) ∧ b = .text)
 
 instance (a b : Ty) : Decidable (a.concat b) := by unfold JsCore.Scalar.Ty.concat; exact inferInstance
 

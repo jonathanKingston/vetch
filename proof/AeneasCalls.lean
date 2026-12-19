@@ -89,6 +89,7 @@ noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) 
   | .mapInsert product m k v =>
     evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
   | .mapNew => .ok (.textMap [])
+  | .format template args => evalFormat template (args.map (evalExpr params locals))
 noncomputable def evalStepCalls (calls : CallResolver) (params locals : List Value) :
     LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with

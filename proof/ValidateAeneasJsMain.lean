@@ -100,6 +100,11 @@ partial def boundOk : Json → Bool
   | .arr #[.str "loop", _, _, .arr init, body] => init.all exprOk && stepOk body
   | .arr #[.str "call", .str _, .arr args] => args.all exprOk
   | .arr #[.str "branch", c, y, n] => exprOk c && boundOk y && boundOk n
+  -- `format!`: displayed arguments, then the template applied to them.
+  | .arr #[.str "u32_to_string", a] | .arr #[.str "bool_to_string", a] => exprOk a
+  | .arr #[.str "i32_to_string", .arr #[.str "param", .num _]]
+  | .arr #[.str "str_to_string", .arr #[.str "param", .num _]] => true
+  | .arr #[.str "format", .arr _, .arr args] => args.all exprOk
   | _ => false
 end
 
@@ -141,14 +146,17 @@ structure Param where
   pay : Option Nat := none
   /-- An `i32` parameter (passed as a number; only `to_string` reads it). -/
   signed : Bool := false
+  /-- A `&str` parameter (passed as a string; only `format!` reads it). -/
+  text : Bool := false
 
 def param? : Json → Option Param
-  | .str "u32" => some ⟨".u32", "U32", "AeneasScalar.Value.uint", false, none, none, false⟩
-  | .str "bool" => some ⟨".bool", "Bool", "AeneasScalar.Value.boolean", false, none, none, false⟩
-  | .str "u8" => some ⟨".u8", "U8", "AeneasScalar.Value.byte", false, none, none, false⟩
-  | .str "u64" => some ⟨".u64", "U64", "AeneasScalar.Value.long", false, none, none, false⟩
+  | .str "u32" => some ⟨".u32", "U32", "AeneasScalar.Value.uint", false, none, none, false, false⟩
+  | .str "bool" => some ⟨".bool", "Bool", "AeneasScalar.Value.boolean", false, none, none, false, false⟩
+  | .str "u8" => some ⟨".u8", "U8", "AeneasScalar.Value.byte", false, none, none, false, false⟩
+  | .str "u64" => some ⟨".u64", "U64", "AeneasScalar.Value.long", false, none, none, false, false⟩
   | .str "i32" => some { ty := ".i32", lean := "I32", value := "AeneasScalar.Value.signed", signed := true }
-  | .str "byte_slice" => some ⟨".bytes", "Slice U8", "AeneasScalar.Value.bytes", true, none, none, false⟩
+  | .str "str" => some { ty := ".text", lean := "Str", value := "AeneasScalar.Value.str", text := true }
+  | .str "byte_slice" => some ⟨".bytes", "Slice U8", "AeneasScalar.Value.bytes", true, none, none, false, false⟩
   | _ => none
 
 /-- A record parameter of `u32`/`bool` fields with distinct names (`records` holds
@@ -163,7 +171,7 @@ def recordParam? (art : String) (records : List (String × List (String × Strin
           | _ => none
         match fields.mapM fun (f, t) => (fty t).map fun t => s!"({reprStr f}, {t})" with
         | some fs => if fields.isEmpty || (fields.map (·.1)).eraseDups.length != fields.length then none
-          else some ⟨s!".obj [{", ".intercalate fs}]", s!"_root_.{name}", s!"{art}.encodeRecord{id}", false, some id, none, false⟩
+          else some ⟨s!".obj [{", ".intercalate fs}]", s!"_root_.{name}", s!"{art}.encodeRecord{id}", false, some id, none, false, false⟩
         | none => none
       | none => none
     | .error _ => none
@@ -575,11 +583,11 @@ def certificateFor (art : String) (multi : Bool) (depth : Nat) (entry exported c
   -- Record and payload enum parameters: the claim passes each record as an object
   -- of its named fields and each payload enum as `{ $tag, key: field, … }`
   -- (`inputK`); the checker sees their fields as the object's properties.
-  let records := params.any fun p => p.record.isSome || p.pay.isSome || p.signed
+  let records := params.any fun p => p.record.isSome || p.pay.isSome || p.signed || p.text
   let ids := ", ".intercalate (params.map fun p => match p.record, p.pay with
     | some r, _ => s!".record {r}"
     | _, some r => s!".pay {r}"
-    | none, none => if p.signed then ".signed" else ".plain")
+    | none, none => if p.signed then ".signed" else if p.text then ".text" else ".plain")
   let args := if records then s!"(List.zipWith (AeneasJsCoreCheck.inputK tab) [{ids}] [{values}])" else args
   let checked := if records then s!"AeneasJsCoreCheck.chkTopK tab (AeneasJsCoreCheck.calleeAt tab {depth})\n    [{ids}]"
     else s!"AeneasJsCoreCheck.chkTop tab (AeneasJsCoreCheck.calleeAt tab {depth})\n    (AeneasJsCoreCheck.params {params.length})"
@@ -588,7 +596,7 @@ def certificateFor (art : String) (multi : Bool) (depth : Nat) (entry exported c
     | _, some _ => s!"(.cons (by cases {n} <;> exact ⟨_, rfl, _, _, _, _, _, rfl, rfl, rfl, rfl, by decide +kernel,\n" ++
         "      by decide, by decide, by decide +kernel, by simp [AeneasJsCoreCheck.SlotsOk, AeneasJsCoreCheck.GoodF,\n" ++
         "        AeneasJsCoreCheck.ftyOf, AeneasJsCoreCheck.dty, AeneasJsCoreCheck.defOk]⟩) "
-    | none, none => if p.signed then "(.cons ⟨_, rfl⟩ " else s!"(.cons (by simp [AeneasJsCoreCheck.GoodK, AeneasJsCoreRead.Good" ++
+    | none, none => if p.signed || p.text then "(.cons ⟨_, rfl⟩ " else s!"(.cons (by simp [AeneasJsCoreCheck.GoodK, AeneasJsCoreRead.Good" ++
         (if p.bytes then s!", small_{n}" else "") ++ "]) ") ++ ".nil" ++
     String.join (params.map fun _ => ")")
   let agrees := if records then
@@ -951,7 +959,7 @@ def main (args : List String) : IO UInt32 := do
         certified := certified ++ [exported]
         let id := ident index exported
         axioms := axioms ++ [s!"{id}_agrees"] ++
-          (if params.any (fun p => p.record.isSome || p.pay.isSome || p.signed) then [] else [s!"{id}_rejects"])
+          (if params.any (fun p => p.record.isSome || p.pay.isSome || p.signed || p.text) then [] else [s!"{id}_rejects"])
         if let some n := firstByteIndex? ps tree then
           body := body ++ byteBoundsFor art multi entry exported id index n
           axioms := axioms ++ [s!"{id}_short"]
