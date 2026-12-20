@@ -3,6 +3,7 @@ import {mkdtempSync, rmSync, symlinkSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import ts from 'typescript-legacy-parser';
 import {Contracts, matchPair, pair, refusal, save} from './checks.mjs';
 
 function scratch(t) {
@@ -10,6 +11,18 @@ function scratch(t) {
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   return name=>join(dir,name);
 }
+
+test('the compatibility parser retains legacy syntax diagnostics and import inspection',()=>{
+  const declaration = 'export function default(): void; export function class(): void;';
+  const tree = ts.createSourceFile('legacy.d.mts',declaration,ts.ScriptTarget.ES2024);
+  assert.deepEqual(tree.parseDiagnostics.filter(d=>d.code===1359)
+    .map(d=>declaration.slice(d.start,d.start+d.length)),['default','class']);
+  const js = "import {add} from './scalar-add.mjs'; export {add};";
+  const module = ts.createSourceFile('legacy.mjs',js,ts.ScriptTarget.ES2024);
+  assert.deepEqual(module.parseDiagnostics,[]);
+  assert.deepEqual(module.statements.filter(ts.isImportDeclaration)
+    .map(s=>s.moduleSpecifier.text),['./scalar-add.mjs']);
+});
 
 test('refusal needs the exact diagnostic, normal exit and both paths absent',t=>{
   const path = scratch(t);

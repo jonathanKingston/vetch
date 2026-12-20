@@ -13,8 +13,8 @@ and `const`, assignment (`=`, `+=`, `-=`) to locals and object fields, `if`,
 labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
 `return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
 `Uint8Array` length and indexing,
-`+`, `-`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
-`Number.isInteger`, `Number(x)` on numbers, `instanceof Uint8Array` and `new Error(...)`.
+`+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
+`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
 
@@ -27,6 +27,10 @@ particular:
   stuck rather than rounded. `-0`, `NaN`, fractions and infinities cannot arise.
 * Operators never coerce: `<` needs two numbers, `!` and conditions need a
   Boolean, a property read needs an own property. Anything else is stuck.
+* String values represent Unicode scalar sequences. On those receivers the
+  intrinsic `String.prototype.isWellFormed` returns true. A lone surrogate
+  is outside the domain. We assume the intrinsic is unmodified, and leave
+  a method call on a non-string receiver stuck.
 * Locals may not shadow one another, so block scoping is the prefix of the
   local list that existed when the block started.
 * The globals `undefined`, `Number`, `Uint8Array`, `Error`, `TypeError` and
@@ -53,10 +57,20 @@ inductive Ctor where
 inductive Lit where
   | num (n : Int)
   | str (s : String)
+  /-- A BigInt literal such as `255n`. -/
+  | big (n : Int)
   deriving DecidableEq, Repr
 
 inductive BinOp where
   | add | sub | lt | gt | le | ge | strictEq | strictNe
+  /-- `%`, modelled for a non-negative dividend and a positive divisor only. -/
+  | rem
+  /-- `&`, `|`, `^` and `>>>` on integers, through ToInt32 / ToUint32. -/
+  | band | bor | bxor | ushr
+  /-- `<<`: the left operand through ToInt32, shifted by the masked count. -/
+  | shl
+  /-- `*` of safe integers, rounded to a double. -/
+  | mul
   deriving DecidableEq, Repr
 
 /-- A dense literal has own data properties "0", "1", ... . We only model
@@ -87,6 +101,14 @@ inductive Expr where
   | or (left right : Expr)
   /-- `Number(arg)`: only a number argument is modeled (it is returned as is). -/
   | toNumber (arg : Expr)
+  | isWellFormed (receiver : Expr)
+  | isArray (arg : Expr)
+  | hasOwn (arg : Expr) (key : Name)
+  /-- `test ? yes : no`: only a Boolean test is modeled. -/
+  | cond (test yes no : Expr)
+  /-- `Math.floor(left / right)`, the only use of `/` modeled: for a
+  non-negative integer `left` and positive integer `right` it is integer division. -/
+  | floorDiv (left right : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -110,6 +132,8 @@ inductive Stmt where
   | cont (label : Option Name)
   | ret (value : Option Expr)
   | throw (value : Expr)
+  /-- `l: { ... }`: a labelled block, left early by `break l`. -/
+  | labeled (label : Name) (body : Stmt)
   deriving Repr
 
 structure Function where
@@ -143,6 +167,8 @@ inductive Value where
   | undef
   | null
   | ref (address : Nat)
+  /-- A BigInt. -/
+  | big (n : Int)
   deriving DecidableEq, Repr
 
 inductive Obj where
@@ -188,9 +214,23 @@ def exactLimit : Int := 9007199254740992
 def exact (n : Int) : Except Fault Value :=
   if -exactLimit ≤ n ∧ n ≤ exactLimit then .ok (.num n) else .error .stuck
 
+/-- The double nearest the integer `n` (ties to even), for `|n| < 2^1024`: past
+2^53 only 53 significant bits are kept. -/
+def roundDouble (n : Int) : Int :=
+  let a := n.natAbs
+  if a ≤ 2 ^ 53 then n else
+    let e := Nat.log2 a - 52
+    let q := a / 2 ^ e
+    let r := a % 2 ^ e
+    let half := 2 ^ (e - 1)
+    let q' := if r > half ∨ (r = half ∧ q % 2 = 1) then q + 1 else q
+    let m : Int := ((q' * 2 ^ e : Nat) : Int)
+    if n < 0 then -m else m
+
 def Lit.value : Lit → Value
   | .num n => .num n
   | .str s => .str s
+  | .big n => .big n
 
 def lookup (ls : Locals) (n : Name) : Except Fault Value :=
   match ls.find? (·.name == n) with
@@ -263,12 +303,53 @@ def typeName : Value → String
   | .undef => "undefined"
   | .null => "object"
   | .ref _ => "object"
+  | .big _ => "bigint"
 
 def isBytesValue (h : Heap) : Value → Bool
   | .ref a => match h[a]? with
     | some (.bytes _) => true
     | _ => false
   | _ => false
+
+/-- Only ordinary arrays are arrays. Typed arrays are distinct. -/
+def arrayValue (h : Heap) : Value → Bool
+  | .ref a => match h[a]? with
+    | some (.dense _) => true
+    | _ => false
+  | _ => false
+
+/-- Own data properties of modeled objects, without consulting the prototype.
+    Avoid claiming properties of a boxed string or an error object. -/
+def ownValue (h : Heap) (v : Value) (key : Name) : Except Fault Bool :=
+  match v with
+  | .ref a => match h[a]? with
+    | some (.record fields) => .ok (fields.lookup key).isSome
+    | some (.dense fields) => .ok (key == "length" || (fields.lookup key).isSome)
+    | some (.bytes contents) =>
+        let i := decimalValue key.toList
+        .ok (toString i == key && decide (i < contents.length))
+    | _ => .error .stuck
+  | .null | .undef => .error .thrown
+  | .num _ | .bool _ | .big _ => .ok false
+  | .str _ => .error .stuck
+
+/-- ToUint32 of an integer: its residue modulo `2^32`. -/
+def toUint32 (n : Int) : Nat := (n % 4294967296).toNat
+
+/-- The signed 32-bit integer with this bit pattern (`n < 2^32`). -/
+def ofInt32Bits (n : Nat) : Int := if n < 2147483648 then n else (n : Int) - 4294967296
+
+/-- `x op y` for `&`, `|` and `^`: both operands go through ToInt32, and
+the result is the signed 32-bit integer of the combined bit patterns.
+Working on the unsigned patterns gives the same bits. -/
+def bitwise (f : Nat → Nat → Nat) (x y : Int) : Value :=
+  .num (ofInt32Bits (f (toUint32 x) (toUint32 y) % 4294967296))
+
+/-- Number::toString of a safe integer (at most `2^53` in magnitude): its
+decimal digits, after `-` when negative. Past `2^53` JavaScript prints the
+shortest digits that read back as the double, which may differ. -/
+def intDecimal (n : Int) : String :=
+  if n < 0 then "-" ++ toString n.natAbs else toString n.natAbs
 
 def binary : BinOp → Value → Value → Except Fault Value
   | .add, .num x, .num y => exact (x + y)
@@ -279,6 +360,34 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .ge, .num x, .num y => .ok (.bool (decide (x ≥ y)))
   | .strictEq, x, y => .ok (.bool (decide (x = y)))
   | .strictNe, x, y => .ok (.bool (decide (x ≠ y)))
+  -- A negative dividend may give `-0`, a zero divisor `NaN`: both are unmodelled.
+  | .rem, .num x, .num y => if 0 ≤ x ∧ 0 < y then .ok (.num (x % y)) else .error .stuck
+  | .band, .num x, .num y => .ok (bitwise Nat.land x y)
+  | .bor, .num x, .num y => .ok (bitwise Nat.lor x y)
+  | .bxor, .num x, .num y => .ok (bitwise Nat.xor x y)
+  -- The shift count is ToUint32 of the right operand, masked to five bits.
+  | .ushr, .num x, .num y => .ok (.num ((toUint32 x) >>> (toUint32 y % 32)))
+  -- Shifting the unsigned pattern and keeping 32 bits gives the same bits as ToInt32.
+  | .shl, .num x, .num y => .ok (.num (ofInt32Bits ((toUint32 x <<< (toUint32 y % 32)) % 4294967296)))
+  -- A product of safe integers, rounded to a double as JavaScript does; `-0`
+  -- (zero times a negative) is unmodelled.
+  | .mul, .num x, .num y =>
+    if x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 ∧ ¬ (x * y = 0 ∧ (x < 0 ∨ y < 0)) then
+      .ok (.num (roundDouble (x * y)))
+    else .error .stuck
+  -- BigInt arithmetic is exact; comparisons of two BigInts compare their values.
+  | .add, .big x, .big y => .ok (.big (x + y))
+  | .sub, .big x, .big y => .ok (.big (x - y))
+  | .mul, .big x, .big y => .ok (.big (x * y))
+  | .lt, .big x, .big y => .ok (.bool (decide (x < y)))
+  | .gt, .big x, .big y => .ok (.bool (decide (x > y)))
+  | .le, .big x, .big y => .ok (.bool (decide (x ≤ y)))
+  | .ge, .big x, .big y => .ok (.bool (decide (x ≥ y)))
+  -- `+` with a string operand concatenates; an integral Number operand is
+  -- converted by Number::toString, modelled for safe integers only.
+  | .add, .str x, .str y => .ok (.str (x ++ y))
+  | .add, .str x, .num n => if n.natAbs ≤ 9007199254740992 then .ok (.str (x ++ intDecimal n)) else .error .stuck
+  | .add, .num n, .str y => if n.natAbs ≤ 9007199254740992 then .ok (.str (intDecimal n ++ y)) else .error .stuck
   | _, _, _ => .error .stuck
 
 def combine : AssignOp → Value → Value → Except Fault Value
@@ -387,6 +496,31 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         match v with
         | .num n => return (.num n, h)
         | _ => .error .stuck
+    | .isWellFormed a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .str _ => return (.bool true, h)
+        | _ => .error .stuck
+    | .isArray a => do
+        let (v, h) ← evalExpr f p path ls h a
+        return (.bool (arrayValue h v), h)
+    | .hasOwn a key => do
+        let (v, h) ← evalExpr f p path ls h a
+        return (.bool (← ownValue h v key), h)
+    | .cond c y n => do
+        let (v, h) ← evalExpr f p path ls h c
+        match v with
+        | .bool true => evalExpr f p path ls h y
+        | .bool false => evalExpr f p path ls h n
+        | _ => .error .stuck
+    | .floorDiv a b => do
+        let (x, h) ← evalExpr f p path ls h a
+        let (y, h) ← evalExpr f p path ls h b
+        match x, y with
+        -- Below 2^53 the rounded quotient never crosses an integer, so the
+        -- floor of JavaScript's `/` is the exact integer quotient.
+        | .num x, .num y => if 0 ≤ x ∧ x ≤ exactLimit ∧ 0 < y then return (.num (x / y), h) else .error .stuck
+        | _, _ => .error .stuck
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)
   | 0, _, _, _, _, _ => .error .fuel
@@ -490,6 +624,11 @@ def execStmt : Nat → Program → String → Locals → Heap → Stmt → Excep
     | .throw e => do
         let _ ← evalExpr f p path ls h e
         .error .thrown
+    | .labeled l body => do
+        let (flow, ls, h) ← execStmt f p path ls h body
+        match flow with
+        | .brk (some l') => if l' = l then return (.next, ls, h) else return (flow, ls, h)
+        | _ => return (flow, ls, h)
 
 def execList : Nat → Program → String → Locals → Heap → List Stmt → Except Fault (Flow × Locals × Heap)
   | 0, _, _, _, _, _ => .error .fuel
@@ -512,6 +651,8 @@ inductive Input where
   | null
   | bytes (contents : List Nat)
   | record (fields : List (Name × Input))
+  /-- A BigInt (a Rust `u64`). -/
+  | big (n : Int)
   deriving Repr
 
 mutual
@@ -522,6 +663,7 @@ def allocate : Heap → Input → Value × Heap
   | h, .undef => (.undef, h)
   | h, .null => (.null, h)
   | h, .bytes cs => (.ref h.length, h ++ [.bytes cs])
+  | h, .big n => (.big n, h)
   | h, .record fields =>
       let (vs, h) := allocateFields h fields
       (.ref h.length, h ++ [.record vs])
@@ -564,6 +706,8 @@ structure Context where
   labels : List Name := []
   inLoop : Bool := false
   inBreakable : Bool := false
+  /-- Labels of enclosing labelled blocks: `break` may name them, `continue` may not. -/
+  blockLabels : List Name := []
 
 mutual
 def stmtOk : Nat → Context → Stmt → Bool
@@ -575,15 +719,20 @@ def stmtOk : Nat → Context → Stmt → Bool
     | .branch _ yes no => stmtOk f cx yes && (match no with | some n => stmtOk f cx n | none => true)
     | .loop label _ body =>
         let labels := match label with | some l => l :: cx.labels | none => cx.labels
-        let fresh := match label with | some l => !cx.labels.contains l | none => true
-        fresh && stmtOk f { labels, inLoop := true, inBreakable := true } body
+        let fresh := match label with
+          | some l => !cx.labels.contains l && !cx.blockLabels.contains l
+          | none => true
+        fresh && stmtOk f { cx with labels, inLoop := true, inBreakable := true } body
     | .switch _ clauses =>
         (clauses.filter (·.1.isNone)).length ≤ 1 &&
         listOk f { cx with inBreakable := true } (clauses.flatMap (·.2))
     | .brk none => cx.inBreakable
-    | .brk (some l) => cx.labels.contains l
+    | .brk (some l) => cx.labels.contains l || cx.blockLabels.contains l
     | .cont none => cx.inLoop
     | .cont (some l) => cx.labels.contains l
+    | .labeled l body =>
+        !cx.labels.contains l && !cx.blockLabels.contains l &&
+        stmtOk f { cx with blockLabels := l :: cx.blockLabels } body
 
 /-- A statement list forming one scope: its declarations are distinct. -/
 def listOk : Nat → Context → List Stmt → Bool

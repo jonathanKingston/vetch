@@ -26,6 +26,9 @@ const CAPABILITIES: &[&str] = &[
     "putContext2d",
     "performance",
     "consoleCall",
+    "stringMap",
+    "eventHandleRead",
+    "stringMapCall",
     "invoke",
     "read",
     "write",
@@ -328,6 +331,9 @@ fn lower(
             let handle = match interface {
                 "KeyboardEvent" => Rust::MaybeKeyboardEvent,
                 "MouseEvent" => Rust::MaybeMouseEvent,
+                name if crate::bindings::EVENT_HANDLES.contains(&name) => {
+                    Rust::MaybeEvent(interface)
+                }
                 _ => return Err(format!("{interface} has no js-dom handle type")),
             };
             if binding.result != handle || binding.throws {
@@ -343,6 +349,36 @@ fn lower(
                 "keyboardRead",
                 vec![local(0), Expr::string(member)],
                 None,
+            )
+        }
+        Plan::EventHandleRead(interface, name) => {
+            let (member, lift) = if binding.result == Rust::MaybeElement {
+                // relatedTarget is an EventTarget, submitter an HTMLElement.
+                let member = read(
+                    idl,
+                    interface,
+                    name,
+                    &optional(Value::Object("EventTarget")),
+                )
+                .or_else(|_| {
+                    read(
+                        idl,
+                        interface,
+                        name,
+                        &optional(Value::Object("HTMLElement")),
+                    )
+                })?;
+                (member, Some("putElement"))
+            } else {
+                let member = read(idl, interface, name, &result_type(binding.result)?)?;
+                (member, lifter(binding.result))
+            };
+            emit(
+                caps,
+                binding,
+                "eventHandleRead",
+                vec![local(0), Expr::string(interface), Expr::string(member)],
+                lift,
             )
         }
         Plan::MouseRead(name, truncate) => {
@@ -480,6 +516,20 @@ fn lower(
                 None,
             )
         }
+        Plan::StringMap(special) => {
+            // The table checked the signature; check the IDL still has it.
+            idl.special_operation("DOMStringMap", special)?;
+            let mut args = vec![
+                Expr::string(special),
+                call(caps, "stringMap", vec![local(0)]),
+                local(1),
+            ];
+            if special == "setter" {
+                args.push(local(2));
+            }
+            let lift = (special == "getter").then_some("optional");
+            emit(caps, binding, "stringMapCall", args, lift)
+        }
         Plan::TextEq => Expr::binary(Binary::Equal, local(0), local(1)),
     };
     Ok(native)
@@ -526,6 +576,7 @@ fn result_type(ty: Rust) -> Result<Value<'static>, String> {
         Rust::DomRect => Ok(Value::Object("DOMRect")),
         // The standard attribute is non-null; `None` mirrors web-sys.
         Rust::MaybePerformance => Ok(Value::Object("Performance")),
+        Rust::DomStringMap => Ok(Value::Object("DOMStringMap")),
         // `style` is a CSSStyleProperties, which inherits CSSStyleDeclaration.
         Rust::CssStyleDeclaration => Ok(Value::Object("CSSStyleProperties")),
         Rust::MaybeElement => Ok(optional(Value::Object("Element"))),
@@ -545,7 +596,8 @@ fn lifter(result: Rust) -> Option<&'static str> {
         | Rust::HtmlCollection
         | Rust::DomRect
         | Rust::CssStyleDeclaration
-        | Rust::MaybePerformance => Some("put"),
+        | Rust::MaybePerformance
+        | Rust::DomStringMap => Some("put"),
         // Rust receives `Option<String>` as the emitter's `null` or `{ value }` form.
         Rust::MaybeString => Some("optional"),
         _ => None,

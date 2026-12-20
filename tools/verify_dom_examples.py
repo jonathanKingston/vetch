@@ -25,6 +25,12 @@ EXAMPLES = [
     ("console-dom", "console_dom", ["test.html"], "CONSOLE DOM PASS",
      "Chromium passed js-dom console and performance: five console levels logged "
      "from Rust and a click timed with performance.now()."),
+    ("dataset-dom", "dataset_dom", ["test.html"], "DATASET DOM PASS",
+     "Chromium passed js-dom dataset: data-* read, set and deleted from Rust, "
+     "no prototype names, and an invalid name refused with SyntaxError."),
+    ("events-dom", "events_dom", ["test.html"], "EVENTS DOM PASS",
+     "Chromium passed js-dom input, focus and submit events: narrowed from Event "
+     "in Rust, with data, inputType, relatedTarget and submitter read."),
 ]
 
 

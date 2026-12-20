@@ -4,6 +4,7 @@ use super::*;
 #[derive(PartialEq, Eq)]
 pub(super) enum OwnedType {
     Number,
+    Byte,
     I32,
     F64,
     Bool,
@@ -24,7 +25,7 @@ pub(super) const ERR_KEY: &str = "err";
 impl OwnedType {
     pub(super) fn typescript(&self) -> String {
         match self {
-            Self::Number | Self::I32 | Self::F64 => "number".into(),
+            Self::Byte | Self::Number | Self::I32 | Self::F64 => "number".into(),
             Self::Bool => "boolean".into(),
             Self::Text => "string".into(),
             Self::NumericEnum(tags) => tags
@@ -54,6 +55,7 @@ impl OwnedType {
     pub(super) fn contract(&self) -> Result<String> {
         Ok(match self {
             Self::Number => "u32".into(),
+            Self::Byte => return Err("byte elements cannot cross the checked host boundary".into()),
             Self::I32 => "i32".into(),
             Self::F64 => "f64".into(),
             Self::Bool => "bool".into(),
@@ -90,6 +92,9 @@ impl OwnedType {
 
     pub(super) fn predicate(&self, value: &str, depth: usize) -> String {
         match self {
+            Self::Byte => {
+                format!("Number.isInteger({value}) && {value} >= 0 && {value} <= 255")
+            }
             Self::Number => {
                 format!("Number.isInteger({value}) && {value} >= 0 && {value} <= 0xffffffff")
             }
@@ -234,6 +239,16 @@ impl Module {
         self.owned_type_at(ty, 8)
     }
 
+    // Collection elements may be bytes without exposing standalone u8
+    // parameters or changing the Uint8Array contract for borrowed slices.
+    fn collection_item(&self, ty: &Type, depth: usize) -> Result<OwnedType> {
+        if ty.unsigned("U8") {
+            Ok(OwnedType::Byte)
+        } else {
+            self.owned_type_at(ty, depth)
+        }
+    }
+
     fn owned_type_at(&self, ty: &Type, depth: usize) -> Result<OwnedType> {
         if depth == 0 {
             return Err("recursive or deeply nested owned values are unsupported".into());
@@ -263,7 +278,7 @@ impl Module {
                 return Err("expected one element type".into());
             };
             let element: Untagged<Type> = decode(element)?;
-            let item = Box::new(self.owned_type_at(element.get(), depth - 1)?);
+            let item = Box::new(self.collection_item(element.get(), depth - 1)?);
             return Ok(if self.is_option(adt) {
                 OwnedType::Option(item)
             } else {
@@ -394,7 +409,9 @@ impl FunctionEmitter<'_> {
                 if module
                     .vector_element(receiver.ty(), true)
                     .is_some_and(|item| {
-                        module.owned_type(value.ty()).is_ok_and(|ty| ty == item)
+                        module
+                            .collection_item(value.ty(), 8)
+                            .is_ok_and(|ty| ty == item)
                     })
                     && dest.unit() =>
             {
@@ -410,7 +427,7 @@ impl FunctionEmitter<'_> {
                     && matches!(dest, Type::Ref(_, item, kind)
                         if (*kind == Mutability::Mut) == (name == "index_mut")
                             && module.vector_element(receiver.ty(), name == "index_mut")
-                                .is_some_and(|element| module.owned_type(item.get()).is_ok_and(|ty| ty == element))) =>
+                                .is_some_and(|element| module.collection_item(item.get(), 8).is_ok_and(|ty| ty == element))) =>
             {
                 self.emission.helpers.insert(Helper::Index);
                 format!("$index({}, {})", args[0], args[1])
@@ -419,7 +436,9 @@ impl FunctionEmitter<'_> {
                 if offset.ty().unsigned("Usize")
                     && module
                         .vector_element(receiver.ty(), true)
-                        .is_some_and(|item| module.owned_type(dest).is_ok_and(|ty| ty == item)) =>
+                        .is_some_and(|item| {
+                            module.collection_item(dest, 8).is_ok_and(|ty| ty == item)
+                        }) =>
             {
                 self.emission.helpers.insert(Helper::Text);
                 format!("$remove({}, {})", args[0], args[1])
@@ -430,6 +449,15 @@ impl FunctionEmitter<'_> {
                 args[0].clone()
             }
             (Some("alloc"), Some("string"), "new", []) if module.is_string(dest) => "\"\"".into(),
+            // Both 32-bit ranges are exact JS numbers, below the threshold
+            // where decimal conversion can use exponential notation.
+            (Some("alloc"), Some("string"), "to_string", [value])
+                if matches!(value.ty(), Type::Ref(_, base, Mutability::Shared)
+                    if base.get().i32() || base.get().unsigned("U32"))
+                    && module.is_string(dest) =>
+            {
+                format!("(\"\" + {})", args[0])
+            }
             // JS strings are immutable values, so copying text is the identity.
             (Some("alloc"), Some("string"), "to_string", [text])
                 if borrowed_str(text.ty()) && module.is_string(dest) =>

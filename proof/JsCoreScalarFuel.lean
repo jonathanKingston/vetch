@@ -16,7 +16,7 @@ def Outcome.stuck? : Outcome → Bool
 
 theorem evalE_fuel (ps : Ctx) (g : Nat) (ls : List Value) (e : SExpr) :
     evalE { ps with fuel := g } ls e = evalE ps ls e := by
-  induction e <;> simp_all [evalE, bytesOf]
+  induction e <;> simp_all [evalE, bytesOf, fieldOf]
 
 theorem evalAll_fuel (ps : Ctx) (g : Nat) (ls : List Value) :
     ∀ es, evalAll { ps with fuel := g } ls es = evalAll ps ls es
@@ -27,6 +27,17 @@ theorem evalFieldsE_fuel (ps : Ctx) (g : Nat) (ls : List Value) :
     ∀ fs, evalFieldsE { ps with fuel := g } ls fs = evalFieldsE ps ls fs
   | [] => rfl
   | (k, e) :: fs => by simp [evalFieldsE, evalE_fuel, evalFieldsE_fuel ps g ls fs]
+
+mutual
+theorem evalRE_fuel (ps : Ctx) (g : Nat) (ls : List Value) :
+    ∀ e, evalRE { ps with fuel := g } ls e = evalRE ps ls e
+  | .val e => by simp only [evalRE, evalE_fuel]
+  | .obj fs => by simp only [evalRE, evalRF_fuel ps g ls fs]
+theorem evalRF_fuel (ps : Ctx) (g : Nat) (ls : List Value) :
+    ∀ fs, evalRF { ps with fuel := g } ls fs = evalRF ps ls fs
+  | .nil => rfl
+  | .cons k e rest => by simp only [evalRF, evalRE_fuel ps g ls e, evalRF_fuel ps g ls rest]
+end
 
 /-- `iterate` with more rounds and steps that agree wherever the old ones are not stuck. -/
 theorem iterate_mono {s s' a a' : List Value → Outcome}
@@ -41,6 +52,7 @@ theorem iterate_mono {s s' a a' : List Value → Outcome}
     | stuck => simp [hv, Outcome.stuck?] at h
     | ok _ => simp [hv, Outcome.stuck?] at h
     | record _ => simp [hv, Outcome.stuck?] at h
+    | obj _ => simp [hv, Outcome.stuck?] at h
     | panic => rw [hs vs (by simp [hv, Outcome.stuck?]), hv]
     | next vs' =>
       rw [hs vs (by simp [hv, Outcome.stuck?]), hv]
@@ -84,6 +96,7 @@ theorem evalT_fuel (ps : Ctx) (g : Nat) (le : ps.fuel ≤ g) :
   | next es => intro ls _; simp only [evalT, evalAll_fuel]
   | exit es => intro ls _; simp only [evalT, evalAll_fuel]
   | record fs => intro ls _; simp only [evalT, evalFieldsE_fuel]
+  | obj fs => intro ls _; simp only [evalT, evalRF_fuel]
   | let_ e body ih =>
     intro ls h
     simp only [evalT, evalE_fuel] at h ⊢

@@ -426,6 +426,36 @@ impl<'a> Idl<'a> {
         Ok(lineage)
     }
 
+    /// The one unnamed getter, setter or deleter of `interface`, such as
+    /// `DOMStringMap`'s, which JavaScript reaches as property access.
+    pub fn special_operation(
+        &self,
+        interface: &'a str,
+        special: &str,
+    ) -> Result<Signature<'a>, String> {
+        let qualified = format!("{interface} {special}");
+        let found = exactly_one(
+            self.interface_members(interface)
+                .filter_map(|member| match member {
+                    Candidate::Interface(InterfaceMember::Operation(op))
+                        if op.identifier.is_none()
+                            && op.modifier.is_none()
+                            && matches!(
+                                (op.special, special),
+                                (Some(Special::Getter(_)), "getter")
+                                    | (Some(Special::Setter(_)), "setter")
+                                    | (Some(Special::Deleter(_)), "deleter")
+                            ) =>
+                    {
+                        Some(op)
+                    }
+                    _ => None,
+                }),
+            &qualified,
+        )?;
+        Ok(method(&found.args.body, &found.return_type))
+    }
+
     fn interface_members(&self, owner: &'a str) -> impl Iterator<Item = Candidate<'_, 'a>> {
         self.0
             .iter()
