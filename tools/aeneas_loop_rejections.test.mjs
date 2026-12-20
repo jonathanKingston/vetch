@@ -492,7 +492,7 @@ test('combined Option captures bind current model and positive source bytes',()=
  for(const model of ['AeneasScalar','AeneasEncoding','AeneasUnsigned'])assert.match(parse.models[model].compiledSha256,/^[0-9a-f]{64}$/);
  const vec=JSON.parse(readCapture('vec-macro-loop-replay'));
  const parseLink=hash(readCapture('parse-text-loop-replay'));
- assert.equal(parseLink,'2f2c953c2eace3bc933fb0211a7c5ff819f1415c850e7c635e4fb717db9eb9c7');
+ assert.equal(parseLink,'e406512235152d6cb052903054683912255817d3dc795a15d2430873ae9cc524');
  // Adding Tree.vectorList/vectorRepeat leaves both adapter refusals
  // byte-identical to the u64-values receipt again (re-captured).
  assert.deepEqual(vec,{...parse,sourceBase:'1415fa7f2635fe3954b91bba186d419a67ae5487',
