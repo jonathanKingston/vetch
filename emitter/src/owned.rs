@@ -449,6 +449,15 @@ impl FunctionEmitter<'_> {
                 args[0].clone()
             }
             (Some("alloc"), Some("string"), "new", []) if module.is_string(dest) => "\"\"".into(),
+            // Both 32-bit ranges are exact JS numbers, below the threshold
+            // where decimal conversion can use exponential notation.
+            (Some("alloc"), Some("string"), "to_string", [value])
+                if matches!(value.ty(), Type::Ref(_, base, Mutability::Shared)
+                    if base.get().i32() || base.get().unsigned("U32"))
+                    && module.is_string(dest) =>
+            {
+                format!("(\"\" + {})", args[0])
+            }
             // JS strings are immutable values, so copying text is the identity.
             (Some("alloc"), Some("string"), "to_string", [text])
                 if borrowed_str(text.ty()) && module.is_string(dest) =>

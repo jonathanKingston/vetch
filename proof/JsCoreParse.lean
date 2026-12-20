@@ -414,6 +414,10 @@ def unary : Nat → Tokens → Option (Expr × Tokens)
   | 0, _ => none
   -- Do not run suffixes on this result: `void 0[i]` is not `(void 0)[i]`.
   | _ + 1, ⟨.ident "void", _⟩ :: ⟨.num 0, _⟩ :: rest => some (.undef, rest)
+  -- `-` before a non-zero number literal is that negative number (no
+  -- suffixes either: `-1[0]` is `-(1[0])`). `-0` is a double JsCore does not model.
+  | _ + 1, ⟨.punct "-", _⟩ :: ⟨.num n, _⟩ :: rest =>
+      if n = 0 then none else some (.lit (.num (-(n : Int))), rest)
   | f + 1, ts =>
       match punct "!" ts, word "typeof" ts with
       | some ts, _ => do let (e, ts) ← unary f ts; return (.not e, ts)
@@ -431,6 +435,9 @@ def suffixes : Nat → Expr → Tokens → Option (Expr × Tokens)
       | some ts, _ => do let (k, ts) ← name ts; suffixes f (.field e k) ts
       | _, some ts => do
           let (i, ts) ← expr f ts
+          -- A negative index names no slot we model: refuse it, as before
+          -- negative literals were read.
+          if i matches .lit (.num (.negSucc _)) then none else
           let ts ← punct "]" ts
           suffixes f (subscript e i) ts
       | none, none => some (e, ts)
@@ -464,6 +471,11 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
         let (e, rest) ← expr f rest
         let rest ← punct ")" rest
         return (.isArray e, rest)
+    -- `Object.is(x, -0)` on a variable: no value JsCore models is `-0`, and
+    -- `x !== x` reads `x` the same way and is false for every modelled value.
+    | ⟨.ident "Object", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "is", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.ident x, _⟩ ::
+        ⟨.punct ",", _⟩ :: ⟨.punct "-", _⟩ :: ⟨.num 0, _⟩ :: ⟨.punct ")", _⟩ :: rest =>
+        if reserved.contains x then none else some (.bin .strictNe (.var x) (.var x), rest)
     | ⟨.ident "Object", _⟩ :: rest => do
         let rest ← punct "." rest
         let rest ← word "hasOwn" rest

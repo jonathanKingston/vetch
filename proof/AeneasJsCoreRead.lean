@@ -52,6 +52,8 @@ def Enc (ctx : Ctx) : AValue → Value → Prop
   | .enumeration _ x, w => w = .num x.val
   -- A `u64` is a BigInt.
   | .long x, w => w = .big x.val
+  -- A `String` is a JavaScript string of the same characters.
+  | .string s, w => w = .str s
   | _, _ => False
 
 theorem enc_num {ctx : Ctx} {v : AValue} {w : Value} {n : Nat} (he : Enc ctx v w) (hn : numOf v = some n) :
@@ -409,7 +411,8 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> cases hb : evalE ctx JL b <;> rw [ha, hb] at h <;>
       first | (simp [equalValues] at h; done) | (rw [iha _ ha, ihb _ hb]; exact h)
-  | plus a b iha ihb | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb =>
+  | plus a b iha ihb | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb
+  | concat a b iha ihb =>
     intro w h
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> cases hb : evalE ctx JL b <;> rw [ha, hb] at h <;>

@@ -454,9 +454,26 @@ test('combined Option captures bind current model and positive source bytes',()=
  assert.deepEqual(joined64,{...joinedProduct,sourceBase:'74d93b337e776f0c165ac1f0ecc50608c838f167',otherParent:'84dc616ce89b8b9a089c5d693b736e510091b7ca',
   previousSha256:earlierProduct,u64ValuesSha256,models:joined64.models,positives,refusals});
  assert.deepEqual(Object.keys(joined64.models).sort(),Object.keys(joinedProduct.models).sort());
+ const decimal=JSON.parse(readCapture('decimal-text-loop-replay'));
+ const u64Link=hash(readCapture('combined-u64-loop-replay'));
+ assert.equal(u64Link,'d39177553dc6c8f0a2661d58387a0951e93631547a56c93eb7c1a1b8cfaff74e');
+ // Adding the decimal text op leaves both adapter refusals byte-identical to
+ // the u64-values receipt (re-captured with capture_loop_result_refusals.mjs).
+ const {otherParent:_u64Other,...u64Rest}=joined64;
+ assert.deepEqual(decimal,{...u64Rest,sourceBase:'897244af25099201fd53517ba762d45065ce8c66',
+  previousSha256:u64Link,models:decimal.models,decimalTextRefusalsMatch:'u64-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(decimal.models).sort(),Object.keys(joined64.models).sort());
+ for(const model of Object.keys(decimal.models))if(model!=='AeneasScalar')assert.deepEqual(decimal.models[model],joined64.models[model],model);
+ assert.match(decimal.models.AeneasScalar.compiledSha256,/^[0-9a-f]{64}$/);
  for(const [model,row] of Object.entries(replay.models)){
   const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
-  assert.equal(joined64.models[model].sourceSha256,active,model);
+  // The decimal-text link (u32 to_string) only rewrites AeneasScalar; the
+  // u64 link keeps its captured AeneasScalar bytes.
+  assert.equal(decimal.models[model].sourceSha256,active,model);
+  if(model==='AeneasScalar'){
+   assert.equal(joined64.models[model].sourceSha256,'1a5452585ae91a1a515a606b316e3b15b723d829faa4c5d938b69b75ba0d3774');
+   assert.notEqual(active,joined64.models[model].sourceSha256);
+  }else assert.equal(joined64.models[model].sourceSha256,active,model);
   assert.match(joined64.models[model].compiledSha256,/^[0-9a-f]{64}$/);
   const prior64=(u64Values.models[model]??byteProduct.models[model]).sourceSha256;
   if(['AeneasScalar','AeneasEncoding'].includes(model)){

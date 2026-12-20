@@ -1,5 +1,6 @@
 import Aeneas
 import AeneasBorrowedText
+import AeneasDecimal
 import AeneasSourceTarget
 set_option Aeneas.customDoElab false
 namespace AeneasScalar
@@ -251,15 +252,18 @@ inductive TextOp where
   | isEmpty | toOwned | trim | asStr
   | replace (needle : String) (needleBound : needle.toByteArray.size ≤ U32.max)
       (value : String) (valueBound : value.toByteArray.size ≤ U32.max)
+  /-- `x.to_string()` of an `i32` (`signed`) or a `u32`: its decimal text. -/
+  | decimal (signed : Bool)
   deriving Repr
 
 def TextOp.input : TextOp → Scalar
   | .asStr => .string
+  | .decimal signed => if signed then .i32 else .u32
   | _ => .str
 
 def TextOp.result : TextOp → Scalar
   | .isEmpty => .bool
-  | .toOwned | .replace .. => .string
+  | .toOwned | .replace .. | .decimal _ => .string
   | .trim | .asStr => .str
 
 mutual
@@ -600,6 +604,8 @@ def evalText : TextOp → Option Value → Result Value
   | .toOwned, some (.str view) => do return .string (← AeneasBorrowedText.toOwned view)
   | .trim, some (.str view) => do return .str (← AeneasBorrowedText.trim view)
   | .asStr, some (.string owned) => do return .str (← AeneasBorrowedText.borrowOwned owned)
+  | .decimal false, some (.uint x) => return .string (AeneasDecimal.text x.val)
+  | .decimal true, some (.signed x) => return .string (AeneasDecimal.text x.val)
   | _, _ => .fail .undef
 
 -- A malformed nominal value or unobserved tag is distinct from Rust Err ().
@@ -995,6 +1001,7 @@ def TextOp.prefix : TextOp → String
   | .trim => "[\"str_trim\","
   | .replace needle _ value _ =>
       "[\"str_replace\"," ++ encodeStrLiteral needle ++ "," ++ encodeStrLiteral value ++ ","
+  | .decimal signed => if signed then "[\"i32_to_string\"," else "[\"u32_to_string\","
 
 mutual
 def encode : Tree → String

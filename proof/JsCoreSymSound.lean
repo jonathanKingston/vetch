@@ -76,7 +76,8 @@ theorem evalE_append (params : Ctx) (locals more : List Value) :
     cases ha : evalE params locals a with
     | none => simp [ha] at h
     | some va => rw [iha va ha]; rw [ha] at h; exact h
-  | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb =>
+  | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb
+  | concat a b iha ihb =>
     intro v h
     simp only [evalE] at h ⊢
     cases ha : evalE params locals a with
@@ -119,6 +120,7 @@ def okFields (vs : List (Name × Value)) (fs : List (Name × FTy)) : Bool :=
 /-- An argument is of its parameter type (byte arrays and objects are checked in the heap). -/
 def okTy (h : Heap) : Value → Ty → Bool
   | .num n, .u32 => decide (0 ≤ n ∧ n ≤ u32Max)
+  | .str _, .text => true
   | .bool _, .bool => true
   | .num n, .u8 => decide (0 ≤ n ∧ n ≤ 255)
   | .num n, .i32 => decide (-2147483648 ≤ n ∧ n < 2147483648)
@@ -889,6 +891,10 @@ def u64Check (v : Name) (t : Stmt) : List Stmt :=
   [.branch (.or (.or (.bin .strictNe (.typeOf (.var v)) (.lit (.str "bigint")))
       (.bin .lt (.var v) (.lit (.big 0)))) (.bin .gt (.var v) (.lit (.big 18446744073709551615)))) t none]
 
+def i32Check (v : Name) (t : Stmt) : List Stmt :=
+  [.branch (.or (.or (.or (.not (.isInteger (.var v))) (.bin .lt (.var v) (.lit (.num (-2147483648)))))
+      (.bin .gt (.var v) (.lit (.num 2147483647)))) (.bin .strictNe (.var v) (.var v))) t none]
+
 theorem guardTy?_spec {fn : Function} {t : Ty} (h : guardTy? fn = some t) :
     ∃ v, fn.params = [v] ∧
       ((t = .u32 ∧ ∃ t1 t2 t3, isThrow t1 = true ∧ isThrow t2 = true ∧ isThrow t3 = true ∧
@@ -896,7 +902,8 @@ theorem guardTy?_spec {fn : Function} {t : Ty} (h : guardTy? fn = some t) :
        (t = .u32 ∧ ∃ t1, isThrow t1 = true ∧ fn.body = u32Or v t1) ∨
        (t = .bool ∧ ∃ t1, isThrow t1 = true ∧ fn.body = boolCheck v t1) ∨
        (t = .bytes ∧ ∃ t1, isThrow t1 = true ∧ fn.body = bytesCheck v t1) ∨
-       (t = .u64 ∧ ∃ t1, isThrow t1 = true ∧ fn.body = u64Check v t1)) := by
+       (t = .u64 ∧ ∃ t1, isThrow t1 = true ∧ fn.body = u64Check v t1) ∨
+       (t = .i32 ∧ ∃ t1, isThrow t1 = true ∧ fn.body = i32Check v t1)) := by
   unfold guardTy? at h
   split at h
   · rename_i hp hb
@@ -932,7 +939,14 @@ theorem guardTy?_spec {fn : Function} {t : Ty} (h : guardTy? fn = some t) :
     · rename_i hc
       obtain ⟨rfl, rfl, rfl, h1⟩ := hc
       cases h
-      exact ⟨_, hp, Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, _, h1, hb⟩)))⟩
+      exact ⟨_, hp, Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, _, h1, hb⟩))))⟩
+    · cases h
+  · rename_i hp hb
+    split at h
+    · rename_i hc
+      obtain ⟨rfl, rfl, rfl, rfl, rfl, h1⟩ := hc
+      cases h
+      exact ⟨_, hp, Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨rfl, _, h1, hb⟩))))⟩
     · cases h
   · cases h
 
@@ -945,8 +959,8 @@ theorem guard_call {p : Program} {path path' : String} {g : Name} {fn : Function
     fun t1 h1 ls f hf => execStmt_lift (throw_exec h1 ls h) thrown_ne_fuel hf
   simp only [callFunction.eq_2, hr, hp, bindParams]
   rcases hs with ⟨rfl, t1, t2, t3, h1, h2, h3, hb⟩ | ⟨rfl, t1, h1, hb⟩ | ⟨rfl, t1, h1, hb⟩ | ⟨rfl, t1, h1, hb⟩ |
-      ⟨rfl, t1, h1, hb⟩ <;>
-    simp only [hb, u32Nested, u32Or, boolCheck, bytesCheck, u64Check]
+      ⟨rfl, t1, h1, hb⟩ | ⟨rfl, t1, h1, hb⟩ <;>
+    simp only [hb, u32Nested, u32Or, boolCheck, bytesCheck, u64Check, i32Check]
   · cases w with
     | num n =>
       by_cases n1 : n < 0
@@ -1023,6 +1037,22 @@ theorem guard_call {p : Program} {path path' : String} {g : Name} {fn : Function
     | _ =>
       simp [okTy, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, lookup, List.find?,
         binary, typeName, Lit.value, ht t1 h1, bind, Except.bind, pure, Except.pure]
+  · cases w with
+    | num n =>
+      by_cases n1 : n < -2147483648
+      · have : okTy h (.num n) .i32 = false := by simp only [okTy]; exact decide_eq_false (by omega)
+        simp [this, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, lookup, List.find?,
+          binary, Lit.value, n1, ht t1 h1, bind, Except.bind, pure, Except.pure]
+      · by_cases n2 : n > 2147483647
+        · have : okTy h (.num n) .i32 = false := by simp only [okTy]; exact decide_eq_false (by omega)
+          simp [this, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, lookup, List.find?,
+            binary, Lit.value, n1, n2, ht t1 h1, bind, Except.bind, pure, Except.pure]
+        · have : okTy h (.num n) .i32 = true := by simp only [okTy]; exact decide_eq_true (by omega)
+          simp [this, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, lookup, List.find?,
+            binary, Lit.value, n1, n2, bind, Except.bind, pure, Except.pure, List.take]
+    | _ =>
+      simp [okTy, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, lookup, List.find?,
+        ht t1 h1, bind, Except.bind, pure, Except.pure]
 
 /-- The same guard printed inline, on a local. -/
 theorem guard_stmt {p : Program} {path : String} {q : Name} {st : Stmt} {t : Ty}
@@ -1036,8 +1066,8 @@ theorem guard_stmt {p : Program} {path : String} {q : Name} {st : Stmt} {t : Ty}
     fun t1 h1 ls f hf => execStmt_lift (throw_exec h1 ls h) thrown_ne_fuel hf
   simp only [List.cons.injEq, and_true] at hp; subst hp
   rcases hs with ⟨rfl, t1, t2, t3, h1, h2, h3, hb⟩ | ⟨rfl, t1, h1, hb⟩ | ⟨rfl, t1, h1, hb⟩ | ⟨rfl, t1, h1, hb⟩ |
-      ⟨rfl, t1, h1, hb⟩ <;>
-    simp only [u32Nested, u32Or, boolCheck, bytesCheck, u64Check, List.cons.injEq, and_true] at hb <;> subst hb
+      ⟨rfl, t1, h1, hb⟩ | ⟨rfl, t1, h1, hb⟩ <;>
+    simp only [u32Nested, u32Or, boolCheck, bytesCheck, u64Check, i32Check, List.cons.injEq, and_true] at hb <;> subst hb
   · cases w with
     | num n =>
       by_cases n1 : n < 0
@@ -1114,6 +1144,22 @@ theorem guard_stmt {p : Program} {path : String} {q : Name} {st : Stmt} {t : Ty}
     | _ =>
       simp [okTy, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, hlk, hbq, hw,
         binary, typeName, Lit.value, ht t1 h1, bind, Except.bind, pure, Except.pure]
+  · cases w with
+    | num n =>
+      by_cases n1 : n < -2147483648
+      · have : okTy h (.num n) .i32 = false := by simp only [okTy]; exact decide_eq_false (by omega)
+        simp [this, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, hlk, hbq, hw,
+          binary, Lit.value, n1, ht t1 h1, bind, Except.bind, pure, Except.pure]
+      · by_cases n2 : n > 2147483647
+        · have : okTy h (.num n) .i32 = false := by simp only [okTy]; exact decide_eq_false (by omega)
+          simp [this, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, hlk, hbq, hw,
+            binary, Lit.value, n1, n2, ht t1 h1, bind, Except.bind, pure, Except.pure]
+        · have : okTy h (.num n) .i32 = true := by simp only [okTy]; exact decide_eq_true (by omega)
+          simp [this, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, hlk, hbq, hw,
+            binary, Lit.value, n1, n2, bind, Except.bind, pure, Except.pure, List.take]
+    | _ =>
+      simp [okTy, execList.eq_3, execList.eq_2, execStmt.eq_6, execStmt.eq_7, evalExpr, hlk, hbq, hw,
+        ht t1 h1, bind, Except.bind, pure, Except.pure]
 
 
 theorem sim_congr {α β : Type} {ps : Ctx} {lv : List Value} {T T' : STree α} {G : α → List Value → β → Prop}
@@ -1211,7 +1257,7 @@ theorem evalE_below (L M : List Value) : ∀ s : SExpr, SExpr.below L.length s =
   | .boolean _, _ => rfl
   | .less a b, h | .greater a b, h | .lessEq a b, h | .greaterEq a b, h | .equal a b, h
   | .different a b, h | .plus a b, h | .rem a b, h | .bit _ a b, h | .sum _ a b, h
-  | .shl a b, h | .shr a b, h => by
+  | .shl a b, h | .shr a b, h | .concat a b, h => by
     simp only [SExpr.below, Bool.and_eq_true] at h
     simp only [evalE, evalE_below L M a h.1, evalE_below L M b h.2]
   | .not a, h | .toU32 a, h => by
@@ -1592,6 +1638,29 @@ theorem den_bool {lv : List Value} {s : SExpr} {w : Value} (h : SVal.Den ps base
   obtain ⟨b, rfl⟩ := hasTy_bool h2
   exact ⟨b, rfl, h1⟩
 
+theorem word_dec {w : Value} {t : Ty} (ht : t.word) (h : hasTy w t) :
+    ∃ n, w = .num n ∧ n.natAbs ≤ 9007199254740992 := by
+  rcases ht with rfl | rfl <;> cases w <;> simp only [hasTy, u32Max] at h <;> exact ⟨_, rfl, by omega⟩
+
+theorem concat_den {lv : List Value} {sa sb : SExpr} {ta tb : Ty} {wa wb : Value} (ht : ta.concat tb)
+    (ha : SVal.Den ps base lv (.scalar sa ta) wa) (hb : SVal.Den ps base lv (.scalar sb tb) wb) :
+    ∃ s, binary .add wa wb = .ok (.str s) ∧ evalE ps lv (.concat sa sb) = some (.str s) := by
+  obtain ⟨ea, hta⟩ := ha
+  obtain ⟨eb, htb⟩ := hb
+  rcases ht with ⟨rfl, rfl | hw⟩ | ⟨hw, rfl⟩
+  · cases wa <;> simp only [hasTy] at hta
+    cases wb <;> simp only [hasTy] at htb
+    rename_i x y
+    exact ⟨x ++ y, rfl, by simp [evalE, ea, eb, binary]⟩
+  · cases wa <;> simp only [hasTy] at hta
+    rename_i x
+    obtain ⟨n, rfl, hn⟩ := word_dec hw htb
+    exact ⟨x ++ intDecimal n, by simp [binary, hn], by simp [evalE, ea, eb, binary, hn]⟩
+  · cases wb <;> simp only [hasTy] at htb
+    rename_i y
+    obtain ⟨n, rfl, hn⟩ := word_dec hw hta
+    exact ⟨intDecimal n ++ y, by simp [binary, hn], by simp [evalE, ea, eb, binary, hn]⟩
+
 theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h : Heap}
     (he : EnvDen ps base lv env ls) (hh : HeapDen ps base lv sh h) (p : Program) (path : String) :
     ∀ (e : Expr) (v : SVal), pureE env sh e = some v →
@@ -1693,7 +1762,12 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
           obtain ⟨y, rfl, hy, hy0, hy1⟩ := den_word_range hty.2 hwb
           refine ⟨.num (x + y), ⟨by simp [evalE, hx, hy], by simp only [hasTy]; omega⟩, _, run _ ?_⟩
           simp only [binary]; unfold exact; rw [if_pos (by unfold exactLimit; omega)]
-        · cases hv
+        · split at hv
+          · rename_i _ hc
+            simp only [Option.some.injEq] at hv; subst hv
+            obtain ⟨s, hbin, hev⟩ := concat_den hc hwa hwb
+            exact ⟨.str s, ⟨hev, trivial⟩, _, run _ hbin⟩
+          · cases hv
       · -- sub
         dsimp only at hv
         split at hv
@@ -1783,6 +1857,9 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
           · obtain ⟨x, rfl, hx, -⟩ := den_u64 hwa
             obtain ⟨y, rfl, hy, -⟩ := den_u64 hwb
             refine ⟨_, ?_, _, run _ rfl⟩; exact ⟨by simp [evalE, hx, hy, equalValues], by simp [hasTy]⟩
+          · obtain ⟨x, rfl⟩ : ∃ x, wa = .str x := by cases wa <;> simp_all [SVal.Den, hasTy]
+            obtain ⟨y, rfl⟩ : ∃ y, wb = .str y := by cases wb <;> simp_all [SVal.Den, hasTy]
+            refine ⟨_, ?_, _, run _ rfl⟩; exact ⟨by simp [evalE, hwa.1, hwb.1, equalValues], by simp [hasTy]⟩
         · cases hv
       · -- ne
         dsimp only at hv
@@ -1811,6 +1888,9 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
           · obtain ⟨x, rfl, hx, -⟩ := den_u64 hwa
             obtain ⟨y, rfl, hy, -⟩ := den_u64 hwb
             refine ⟨_, ?_, _, run _ rfl⟩; exact ⟨by simp [evalE, hx, hy, equalValues], by simp [hasTy]⟩
+          · obtain ⟨x, rfl⟩ : ∃ x, wa = .str x := by cases wa <;> simp_all [SVal.Den, hasTy]
+            obtain ⟨y, rfl⟩ : ∃ y, wb = .str y := by cases wb <;> simp_all [SVal.Den, hasTy]
+            refine ⟨_, ?_, _, run _ rfl⟩; exact ⟨by simp [evalE, hwa.1, hwb.1, equalValues], by simp [hasTy]⟩
         · cases hv
       · -- rem, by a positive literal
         dsimp only at hv
@@ -1883,6 +1963,32 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
           · cases hv
         | -- mul: not read here
           simp at hv
+    · rename_i sa sb tb ha hb
+      obtain ⟨wa, hwa, fa, hfa⟩ := pureE_sound he hh p path a _ ha
+      obtain ⟨wb, hwb, fb, hfb⟩ := pureE_sound he hh p path b _ hb
+      split at hv
+      · rename_i hc
+        obtain ⟨rfl, hc⟩ := hc
+        simp only [Option.some.injEq] at hv; subst hv
+        simp only [SVal.Den] at hwa; subst hwa
+        obtain ⟨s, hbin, hev⟩ := concat_den hc
+          (show SVal.Den ps base lv (.scalar (.str sa) .text) (.str sa) from ⟨rfl, trivial⟩) hwb
+        exact ⟨.str s, ⟨hev, trivial⟩, max fa fb + 1,
+          by simp [evalExpr, eval_max hfa, eval_max' hfb, hbin, bind, Except.bind, pure, Except.pure]⟩
+      · cases hv
+    · rename_i sa ta sb ha hb
+      obtain ⟨wa, hwa, fa, hfa⟩ := pureE_sound he hh p path a _ ha
+      obtain ⟨wb, hwb, fb, hfb⟩ := pureE_sound he hh p path b _ hb
+      split at hv
+      · rename_i hc
+        obtain ⟨rfl, hc⟩ := hc
+        simp only [Option.some.injEq] at hv; subst hv
+        simp only [SVal.Den] at hwb; subst hwb
+        obtain ⟨s, hbin, hev⟩ := concat_den hc hwa
+          (show SVal.Den ps base lv (.scalar (.str sb) .text) (.str sb) from ⟨rfl, trivial⟩)
+        exact ⟨.str s, ⟨hev, trivial⟩, max fa fb + 1,
+          by simp [evalExpr, eval_max hfa, eval_max' hfb, hbin, bind, Except.bind, pure, Except.pure]⟩
+      · cases hv
     · rename_i x ha hb
       obtain ⟨wa, hwa, fa, hfa⟩ := pureE_sound he hh p path a _ ha
       obtain ⟨wb, hwb, fb, hfb⟩ := pureE_sound he hh p path b _ hb
@@ -2796,6 +2902,7 @@ theorem call_good : ∀ path sh n g vs T, symCall (k + 1) p path sh n g vs = som
             | obj _ => exact absurd ht' (by cases w <;> simp [hasTy])
             | pay _ => exact absurd ht' (by cases w <;> simp [hasTy])
             | u64 => exact (okTy_iff _ _ (by decide)).2 ht'
+            | text => exact (okTy_iff _ _ (by decide)).2 ht'
           have hok := hok' hw.2
           simp only [hok, ↓reduceIte] at hc
           exact ⟨30, _, hc, rfl, hh, hn⟩
@@ -3903,6 +4010,7 @@ theorem canon_eval (ps : Ctx) (lv : List Value) : ∀ s : SExpr, evalE ps lv s.c
   | sum op a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | shl a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | shr a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
+  | concat a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | byteAt i a iha => simp only [SExpr.canon, evalE, iha]
   | param _ | «local» _ | lit _ | boolean _ | byteLen _ | null | undef | str _ | pfield _ _ | tagIs _ _ | big _ => rfl
 
@@ -3983,7 +4091,7 @@ theorem unbind_eval (ps : Ctx) (L R : List Value) (x : Value) (n i : Nat) (hn : 
         rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
   | less a b iha ihb | greater a b iha ihb | lessEq a b iha ihb | greaterEq a b iha ihb
   | equal a b iha ihb | different a b iha ihb | plus a b iha ihb | rem a b iha ihb
-  | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb =>
+  | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb | concat a b iha ihb =>
     simp only [SExpr.unbind, evalE, iha, ihb]
   | «not» a iha => simp only [SExpr.unbind, evalE, iha]
   | toU32 a iha => simp only [SExpr.unbind, evalE, iha]
@@ -4566,6 +4674,7 @@ theorem init_den (vs : List Value) (h0 : Heap) (fuel : Nat) : ∀ (qs : List Nam
       | i32 => exact .cons ⟨rfl, id, by simpa [evalE] using hv, (okTy_iff v _ (by decide)).1 hok.1⟩ ih
       | wide => exact .cons ⟨rfl, id, by simpa [evalE] using hv, (okTy_iff v _ (by decide)).1 hok.1⟩ ih
       | u64 => exact .cons ⟨rfl, id, by simpa [evalE] using hv, (okTy_iff v _ (by decide)).1 hok.1⟩ ih
+      | text => exact .cons ⟨rfl, id, by simpa [evalE] using hv, (okTy_iff v _ (by decide)).1 hok.1⟩ ih
   | [], _ :: _, _, hl, _ => by simp at hl
   | _ :: _, [], _, hl, _ => by simp at hl
 

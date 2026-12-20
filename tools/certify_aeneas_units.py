@@ -129,11 +129,14 @@ FIXTURES = [
     # emitter guards each field and copies it into the internal record.
     ("RecordParams", "tools/record_params.rs", "record_params", "RecordParamsSource",
      ["difference", "wider", "admitted", "grown", "borrowed"]),
+    # `to_string` of a u32 or i32 through the standard Display, against JavaScript `"" + x`.
+    ("IntegerToString", "tools/integer_to_string.rs", "integer_to_string", "IntegerToStringSource",
+     ["unsigned_decimal", "signed_decimal"], ["--decimal-text"]),
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
 DEFAULT_EMITTER = {"DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
-                   "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops"}
+                   "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -274,6 +277,8 @@ EQUIVALENT = {
 # The default emitter's spellings: checked helpers from scalar.mjs and numbered locals.
 # Helper edits skip the module's own `function $u32_*` definitions and change call sites.
 DEFAULT_MUTATIONS = {
+    "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
+    "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
     "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),
@@ -321,6 +326,9 @@ def default_edits(name, fn, text):
         if fn != "add_u8":
             required.add("u8 subtraction made addition")
         if missing := required - edits.keys():
+            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+    if name == "IntegerToString":
+        if missing := {"decimal conversion dropped", "decimal text prefixed"} - edits.keys():
             raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
     if name == "Iterators":
         required = {"literal changed", "condition negated", "remainder made division", "divisor changed"}
@@ -506,6 +514,29 @@ def payload_views(llbc, unit):
     return views
 
 
+# The pinned Aeneas release leaves the blanket `ToString::to_string` opaque. Link
+# exactly that declaration to the decimal model in proof/AeneasDecimal.lean; the
+# exporter then reads only applications at the model's `u32`/`i32` instances.
+DECIMAL_AXIOM = ('@[rust_fun "alloc::string::{alloc::string::ToString<@T>}::to_string"]\n'
+                 "axiom alloc.string.ToString.Blanket.to_string\n"
+                 "  {T : Type _} (corefmtDisplayInst : core.fmt.Display T) : T → Result String\n")
+DECIMAL_DEF = ('@[rust_fun "alloc::string::{alloc::string::ToString<@T>}::to_string"]\n'
+               "def alloc.string.ToString.Blanket.to_string\n"
+               "  {T : Type} [AeneasDecimal.Render T] (corefmtDisplayInst : core.fmt.Display T) :\n"
+               "    T → Result String :=\n"
+               "  AeneasDecimal.toString corefmtDisplayInst\n")
+
+
+def bind_decimal(text):
+    """Link the generated blanket `to_string`, if it is used, to `AeneasDecimal`."""
+    if "alloc.string.ToString.Blanket.to_string" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(DECIMAL_AXIOM) != 1 or text.count(header) != 1 or text.count("axiom alloc.string.ToString") != 1:
+        raise AssertionError("unexpected opaque to_string declaration")
+    return text.replace(DECIMAL_AXIOM, DECIMAL_DEF).replace(header, header + "public import AeneasDecimal\n")
+
+
 def run(cmd, env=None, check=True):
     result = subprocess.run([str(c) for c in cmd], env=env, capture_output=True, text=True)
     if check and result.returncode != 0:
@@ -624,6 +655,8 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          f"--dest-file={llbc}", "--", f"--crate-name={crate}", "--crate-type=lib", "--edition=2024",
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
+    generated = out / f"{name}.lean"
+    generated.write_text(bind_decimal(generated.read_text()))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:

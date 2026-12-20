@@ -747,6 +747,14 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/combined-payload-input-enum-replay.json',import.meta.url))),{
   ...u64Capture,sourceBase:'075673d96a188720294d13b199742bd4a6595126',otherParent:'5fb0bf9fd59bb9c0a2b0a192b34b51158e4b2ce1',
   previousSha256:hash(combinedU64),mainSha256:hash(payloadInputs),
+  exporterSha256:'8d9bc5cd31595dc8b1d933ac94cb4ac589aed7aa1b5322dbc26b0e784b2bd8cc',
+ });
+ // Reading the linked u32/i32 to_string model leaves both refusals unchanged.
+ const payloadLink=new URL('./fixtures/combined-payload-input-enum-replay.json',import.meta.url);
+ assert.equal(hash(payloadLink),'c9f3f6b6fbfcc20df6e1c757048ca28be8c352feee231e0f4c5cec096ab30dc6');
+ const {otherParent:_payloadOther,mainSha256:_payloadMain,...payloadRest}=JSON.parse(fs.readFileSync(payloadLink));
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decimal-text-enum-replay.json',import.meta.url))),{
+  ...payloadRest,sourceBase:'897244af25099201fd53517ba762d45065ce8c66',previousSha256:hash(payloadLink),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

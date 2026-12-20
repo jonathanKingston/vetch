@@ -498,7 +498,12 @@ const REJECTED = [
   ['empty hex', wrap('  return 0x;')],
   ['string escape', wrap('  return "a\\n";')],
   ['single quotes', wrap("  return 'a';")],
-  ['unary minus', wrap('  return -1;')],
+  ['negative zero', wrap('  return -0;')],
+  ['unary minus on a name', wrap('  return -a;')],
+  ['unary minus on a parenthesis', wrap('  return -(1);')],
+  ['Object.is with positive zero', wrap('  return Object.is(a, 0);')],
+  ['Object.is of an expression', wrap('  return Object.is(a.length, -0);')],
+  ['string plus a fraction', wrap('  return "" + 1.5;')],
   ['increment', wrap('  let x = 1;\n  x++;\n  return x;')],
   ['optional chaining', wrap('  return a?.b;')],
   ['nullish coalescing', wrap('  return a ?? 1;')],
@@ -683,6 +688,12 @@ const dense = [
   'return [a[0] & 4, a[1] | 9, a[0] ^ a[1], 1 & 2 | 4 ^ 6, 7 ^ 2 & 3, (6 | 1) === 7, (5 & 1) === 1];',
   'return [(1 | 2) === 3, 1 + 2 >>> 1, 8 >>> 1 + 1, 3 < 8 >>> 1, 6 >>> 1 >>> 1, (a[0] & 255) === a[0]];',
   'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1]];',
+  // Negative number literals and the i32 guard's Object.is(v, -0).
+  'return [-1, 2 - -1, -2147483648, -5 * 3, (-5) * 3, -4294967295 + 1, -1 < 0, a[0] - -1, -0x80000000, -9007199254740991];',
+  'const x = a[0]; const y = 0 - 1; const z = -2147483648; return [Object.is(x, -0), Object.is(y, -0), Object.is(z, -0), Object.is(a, -0)];',
+  // String concatenation with strings and safe integers (Number::toString).
+  'return ["" + 5, "" + -3, "a" + "b", -7 + "", "x" + a[0], a[1] + "y", "" + 9007199254740992, "" + -9007199254740992, "" + 0, "" + (0 - 0)];',
+  'return ["" + 2147483647, "" + -2147483648, "" + 4294967295, ("" + a[0]) + a[1], "" + a[0] + a[1], a[0] + a[1] + ""];',
   ...bitwiseGrid(),
 ].map(body => ({
   modules: [['main.mjs', 'function put(b) { b[0] = 3; return void 0; }\n' + wrap(body)]],

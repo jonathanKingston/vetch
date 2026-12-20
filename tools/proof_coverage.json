@@ -1,5 +1,5 @@
 {
-  "certified_percent": 58.0,
+  "certified_percent": 58.3,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",

@@ -103,6 +103,11 @@ def guardTy? (fn : Function) : Option Ty :=
   | [v], [.branch (.or (.or (.bin .strictNe (.typeOf (.var v1)) (.lit (.str "bigint")))
       (.bin .lt (.var v2) (.lit (.big 0)))) (.bin .gt (.var v3) (.lit (.big 18446744073709551615)))) t none] =>
     if v1 = v ∧ v2 = v ∧ v3 = v ∧ isThrow t = true then some .u64 else none
+  -- `!Number.isInteger(v) || v < -0x80000000 || v > 0x7fffffff || Object.is(v, -0)`;
+  -- the parser reads `Object.is(v, -0)` as `v !== v`.
+  | [v], [.branch (.or (.or (.or (.not (.isInteger (.var v1))) (.bin .lt (.var v2) (.lit (.num (-2147483648)))))
+      (.bin .gt (.var v3) (.lit (.num 2147483647)))) (.bin .strictNe (.var v4) (.var v5))) t none] =>
+    if v1 = v ∧ v2 = v ∧ v3 = v ∧ v4 = v ∧ v5 = v ∧ isThrow t = true then some .i32 else none
   | _, _ => none
 
 /-- The `u8` guard the emitters print for a parameter, which returns its
@@ -269,6 +274,13 @@ def _root_.JsCore.Scalar.Ty.word (t : Ty) : Prop := t = .u32 ∨ t = .i32
 
 instance (t : Ty) : Decidable t.word := inferInstanceAs (Decidable (_ ∨ _))
 
+/-- JavaScript `+` of operands of these types concatenates: one is a string and
+the other a string or a 32-bit integer (whose decimal text is joined). -/
+def _root_.JsCore.Scalar.Ty.concat (a b : Ty) : Prop :=
+  (a = .text ∧ (b = .text ∨ b.word)) ∨ (a.word ∧ b = .text)
+
+instance (a b : Ty) : Decidable (a.concat b) := by unfold JsCore.Scalar.Ty.concat; exact inferInstance
+
 def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
   | .var x => lookupS env x
   | .lit (.num n) => if 0 ≤ n ∧ n ≤ u32Max then some (.scalar (.lit n.toNat) .u32) else none
@@ -310,9 +322,15 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
         | _ => if ta.word ∧ tb = .u32 then some (.scalar (.shr sa sb) .u32) else none
       | .shl => if ta.word ∧ tb = .u32 then some (.scalar (.shl sa sb) .i32) else none
       -- Exact sums and differences of 32-bit integers (wrapping arithmetic).
-      | .add => if ta.word ∧ tb.word then some (.scalar (.sum .add sa sb) .wide) else none
+      | .add => if ta.word ∧ tb.word then some (.scalar (.sum .add sa sb) .wide)
+        else if ta.concat tb then some (.scalar (.concat sa sb) .text) else none
       | .sub => if ta.word ∧ tb.word then some (.scalar (.sum .sub sa sb) .wide) else none
       | .mul => none
+    -- `"..." + x`: a string literal joined with a string or a 32-bit integer.
+    | some (.str sa), some (.scalar sb tb) =>
+      if op = .add ∧ Ty.concat .text tb then some (.scalar (.concat (.str sa) sb) .text) else none
+    | some (.scalar sa ta), some (.str sb) =>
+      if op = .add ∧ ta.concat .text then some (.scalar (.concat sa (.str sb)) .text) else none
     -- `x === null` where `x` is known to be `null` or an object.
     | some x, some .null => match op, nullTest x with
       | .strictEq, some b => some (.scalar (.boolean b) .bool)
@@ -477,7 +495,7 @@ def SExpr.below (b : Nat) : SExpr → Bool
   | .lit _ => true
   | .boolean _ => true
   | .less x y | .greater x y | .lessEq x y | .greaterEq x y | .equal x y | .different x y | .plus x y
-  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y =>
+  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y | .concat x y =>
     SExpr.below b x && SExpr.below b y
   | .not x | .toU32 x => SExpr.below b x
   | .byteLen _ => true
@@ -861,6 +879,7 @@ def _root_.JsCore.Scalar.SExpr.canon : SExpr → SExpr
   | .sum op a b => .sum op a.canon b.canon
   | .shl a b => .shl a.canon b.canon
   | .shr a b => .shr a.canon b.canon
+  | .concat a b => .concat a.canon b.canon
   | .byteAt i a => .byteAt i a.canon
   | e => e
 
@@ -898,6 +917,7 @@ def _root_.JsCore.Scalar.SExpr.unbind (n i : Nat) : SExpr → SExpr
   | .sum op a b => .sum op (a.unbind n i) (b.unbind n i)
   | .shl a b => .shl (a.unbind n i) (b.unbind n i)
   | .shr a b => .shr (a.unbind n i) (b.unbind n i)
+  | .concat a b => .concat (a.unbind n i) (b.unbind n i)
   | e => e
 
 /-- A tree with local `n` unbound (`SExpr.unbind`); none for loops and records. -/

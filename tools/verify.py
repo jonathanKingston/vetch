@@ -521,6 +521,27 @@ def verify_collections(bundle, rust_env, temp):
     run(["node", "tools/collections.mjs", native, output])
 
 
+@timed("integer to_string")
+def verify_integer_to_string(bundle, rust_env, temp):
+    output = emit_fixture("integer_to_string", bundle, rust_env, temp)
+    native = temp / "integer-to-string-native"
+    subprocess.run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+                    "tools/integer_to_string_native.rs", "-o", native], cwd=ROOT, check=True, env=rust_env)
+    cases = subprocess.check_output([native], text=True)
+    subprocess.run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const api = await import(pathToFileURL(process.argv[1]));
+        for (const line of readFileSync(0, "utf8").trim().split("\\n")) {
+            const [fn, input, expected] = line.split(" ");
+            assert.equal(api[fn](Number(input)), expected, line);
+        }
+        assert.throws(() => api.signed_decimal(2147483648), RangeError);
+        assert.throws(() => api.unsigned_decimal(-1), RangeError);
+    """, output], input=cases, text=True, check=True)
+
+
 @timed("closures and Option combinators")
 def verify_closures(bundle, rust_env, temp):
     output = emit_fixture("closures", bundle, rust_env, temp)
@@ -1074,6 +1095,7 @@ def verify_all(args):
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
+        verify_integer_to_string(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)

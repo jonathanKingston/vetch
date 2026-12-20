@@ -345,6 +345,12 @@ Working on the unsigned patterns gives the same bits. -/
 def bitwise (f : Nat → Nat → Nat) (x y : Int) : Value :=
   .num (ofInt32Bits (f (toUint32 x) (toUint32 y) % 4294967296))
 
+/-- Number::toString of a safe integer (at most `2^53` in magnitude): its
+decimal digits, after `-` when negative. Past `2^53` JavaScript prints the
+shortest digits that read back as the double, which may differ. -/
+def intDecimal (n : Int) : String :=
+  if n < 0 then "-" ++ toString n.natAbs else toString n.natAbs
+
 def binary : BinOp → Value → Value → Except Fault Value
   | .add, .num x, .num y => exact (x + y)
   | .sub, .num x, .num y => exact (x - y)
@@ -377,6 +383,11 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .gt, .big x, .big y => .ok (.bool (decide (x > y)))
   | .le, .big x, .big y => .ok (.bool (decide (x ≤ y)))
   | .ge, .big x, .big y => .ok (.bool (decide (x ≥ y)))
+  -- `+` with a string operand concatenates; an integral Number operand is
+  -- converted by Number::toString, modelled for safe integers only.
+  | .add, .str x, .str y => .ok (.str (x ++ y))
+  | .add, .str x, .num n => if n.natAbs ≤ 9007199254740992 then .ok (.str (x ++ intDecimal n)) else .error .stuck
+  | .add, .num n, .str y => if n.natAbs ≤ 9007199254740992 then .ok (.str (intDecimal n ++ y)) else .error .stuck
   | _, _, _ => .error .stuck
 
 def combine : AssignOp → Value → Value → Except Fault Value

@@ -125,6 +125,8 @@ private structure ExportContext where
   closedInstances : Bool := false
   genericModule : Bool := false
   literalReplace : Bool := false
+  /-- `to_string` of a single `u32` or `i32` parameter: the only use of `i32` it reads. -/
+  decimalText : Bool := false
 private abbrev ExportM := ReaderT ExportContext (StateT ExportState MetaM)
 private def getRecords : ExportM (Array RecordInfo) := return (← get).records
 private def modifyRecords (f : Array RecordInfo → Array RecordInfo) : ExportM Unit :=
@@ -318,7 +320,7 @@ private partial def scalar (e : Expr) (fuel := 257) : ExportM Scalar := do
         (← getConstInfo aliasName).value? == some (mkConst ``Unit) then return .unit
   let policy ← read
   if policy.realReads && e == mkConst ``UInt64 then return .f64
-  if (policy.signedFields || policy.liveIndex || policy.liveUpdate || policy.signedRem || policy.signedCasts || policy.wordBits || policy.checkedWords || policy.optionValues || policy.signedStores || policy.resultInputs || policy.genericModule) && e == mkConst ``Aeneas.Std.I32 then
+  if (policy.signedFields || policy.liveIndex || policy.liveUpdate || policy.signedRem || policy.signedCasts || policy.wordBits || policy.checkedWords || policy.optionValues || policy.signedStores || policy.resultInputs || policy.genericModule || policy.decimalText) && e == mkConst ``Aeneas.Std.I32 then
     return .i32
   -- Checked i32 operations bind the concrete IScalar instance result.
   if policy.wordBits && e == mkApp (mkConst ``Aeneas.Std.IScalar) (mkConst ``Aeneas.Std.IScalarTy.I32) then
@@ -589,6 +591,17 @@ private def replacesText (callee : Name) : MetaM Bool := do
   let builtin := ``AeneasBorrowedText.replace
   if callee == builtin then return true
   return (← getConstInfo callee).value?.map Expr.consumeMData == some (mkConst builtin)
+
+/-- The blanket `ToString::to_string`, linked to `AeneasDecimal.toString` in the
+generated source. Its applications are read only after the exact link is checked. -/
+private def decimalLink (callee : Name) : MetaM Bool := do
+  unless callee.toString.endsWith "alloc.string.ToString.Blanket.to_string" do return false
+  let .defnInfo _ ← getConstInfo callee | return false
+  return true
+
+/-- Rules the source proof unfolds for a linked `to_string`. -/
+private def decimalRules : List Name :=
+  [``AeneasDecimal.toString, ``AeneasDecimal.renderU32, ``AeneasDecimal.renderI32]
 
 private def borrowedTextCall (callee : Name) : MetaM (Option TextOp) := do
   let value := (← getConstInfo callee).value?.map Expr.consumeMData
@@ -2161,6 +2174,19 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
         let .strLiteral needle n ← textLiteral a[1]! (some .str) | throwError "expected a literal pattern"
         let .strLiteral value v ← textLiteral a[2]! (some .str) | throwError "expected a literal replacement"
         return .text (.replace needle n value v) operand
+  -- `x.to_string()` of a `u32` or `i32`, once the linked blanket definition is
+  -- unfolded: the decimal model at its pinned `Render` instance.
+  if head e ``AeneasDecimal.toString 4 then
+    let (signed, inst) ←
+      if a[0]! == mkConst ``Aeneas.Std.U32 then pure (false, ``AeneasDecimal.renderU32)
+      else if a[0]! == mkConst ``Aeneas.Std.I32 then pure (true, ``AeneasDecimal.renderI32)
+      else throwError "to_string is modelled for u32 and i32 only"
+    unless a[1]!.consumeMData == mkConst inst do throwError "unexpected to_string Render instance"
+    let op := TextOp.decimal signed
+    let operand ← expression ctx fuel a[3]! (some op.input)
+    unless (← operandType ctx operand) == op.input && expected == some .string do
+      throwError "to_string operand or result type mismatch"
+    return .text op operand
   if (← read).borrowedText && a.size == 1 then
     if let .const callee [] := e.getAppFn then
       if let some op ← borrowedTextCall callee then
@@ -2286,6 +2312,7 @@ private def textOpTerm : TextOp → String
   | .toOwned => ".toOwned"
   | .asStr => ".asStr"
   | .trim => ".trim"
+  | .decimal signed => s!"(.decimal {signed})"
 
 private def termCondition : Condition → String
   | .atom a => s!"(.atom {termExpr a})"
@@ -2829,6 +2856,7 @@ private def reifyLoopHeader (moduleName : Name) (parameters : List Scalar)
       textCalls := textCalls ++ [used]
     if (← literalConst? used).isSome && validName used.toString then textCalls := textCalls ++ [used]
     if ordNames.contains used then textCalls := textCalls ++ [used]
+    if ← decimalLink used then textCalls := textCalls ++ [used] ++ decimalRules
   let step ← reifyLoopStep shape result ctx count 64 (mkAppN body normalized).headBeta
   let initial ← flattenLoopValue shape outer 64 args[3]!
   return (.loop result shape.types initial step,
@@ -4786,7 +4814,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
     (inlineRecordCalls := false) (wordPayloads := false) (payloadReads := false) (payloadMaps := false)
     (payloadPairs := false) (payloadRecords := false) (nestedPayloads := false) (copyProjections := false) (signedCopyRecords := false)
     (enumHelpers := false) (taggedResults := false) (boundScalarResults := false)
-    (closedInstances := false) (genericModule := false) (literalReplace := false) : IO UInt32 := do
+    (closedInstances := false) (genericModule := false) (literalReplace := false) (decimalText := false) : IO UInt32 := do
   let methodGroup := wordBits && checkedWords && signedRem
   if hostWireRecords && requestedHosts.isEmpty then
     throw (IO.userError "host wire record lowering requires authorized host declarations")
@@ -4935,6 +4963,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
         -- Unfolded by the source proof like a text alias.
         if (← literalConst? used).isSome && validName used.toString then textCalls := textCalls ++ [used]
         if ordNames.contains used then textCalls := textCalls ++ [used]
+        if ← decimalLink used then textCalls := textCalls ++ [used] ++ decimalRules
       if choice.isSome && !matchers.isEmpty then
         throwError "expected a direct scalar Copy choice"
       let key := if instanceSlot.isSome then slotKey else callee.toString
@@ -4957,7 +4986,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
           pending := pending ++ [dependency]
       index := index+1
     unless hosted.length == requestedHosts.length do throwError "unused functional host declaration"
-    return (entries, hosted) : ExportM (List ClosedDeclaration × List HostedSignature)).run ⟨nominals,sourceTarget,borrowedText,vectorAppend,privateOptionalU32,privateVectorLength,privateEnumResult,privateEnumMatch,(privateStrLiterals || staticText),privateOptionalRecord,privateOptionalU32Match,privateVectorIndex,privateNestedOptionalRecord,signedFields,liveIndex,liveUpdate,signedCasts,optionValues,(optionalTextHost || hostedValues),signedStores,optionResults,resultInputs,textResults,realReads,removeName,signedRem,wordBits || wrappingStores,checkedWords,enumResults,scalarResults,scalarEnumMatch,moduleText.toName,inlineRecordCalls,wordPayloads,payloadReads,payloadPairs,payloadRecords,nestedPayloads,taggedResults,closedInstances,genericModule,literalReplace⟩ |>.run {}).toIO
+    return (entries, hosted) : ExportM (List ClosedDeclaration × List HostedSignature)).run ⟨nominals,sourceTarget,borrowedText,vectorAppend,privateOptionalU32,privateVectorLength,privateEnumResult,privateEnumMatch,(privateStrLiterals || staticText),privateOptionalRecord,privateOptionalU32Match,privateVectorIndex,privateNestedOptionalRecord,signedFields,liveIndex,liveUpdate,signedCasts,optionValues,(optionalTextHost || hostedValues),signedStores,optionResults,resultInputs,textResults,realReads,removeName,signedRem,wordBits || wrappingStores,checkedWords,enumResults,scalarResults,scalarEnumMatch,moduleText.toName,inlineRecordCalls,wordPayloads,payloadReads,payloadPairs,payloadRecords,nestedPayloads,taggedResults,closedInstances,genericModule,literalReplace,decimalText⟩ |>.run {}).toIO
       {fileName := "closed functional scalar export",fileMap := default} {env := env}
   let records := state.records
   let enums := state.enums
@@ -5334,6 +5363,15 @@ private def exportClosed (moduleText rootsText output certificate reference : St
       | .ret (.complement (.param 0)) =>
         unless entry.parameters == [ty] do throw refuse
       | _ => throw refuse
+  if decimalText then
+    let refuse := IO.userError "expected to_string of a single u32 or i32 parameter"
+    unless entries.length == roots.length && hosted.isEmpty && records.isEmpty && enums.isEmpty do throw refuse
+    for entry in entries do
+      unless entry.loopInfo.isNone do throw refuse
+      match entry.parameters, entry.result, entry.tree with
+      | [.i32], .string, .text (.decimal true) (.param 0)
+      | [.u32], .string, .text (.decimal false) (.param 0) => pure ()
+      | _, _, _ => throw refuse
   if signedCasts then
     let refuse := IO.userError "expected a direct cast between i32 and u32"
     unless entries.length == roots.length && hosted.isEmpty &&
@@ -6090,6 +6128,8 @@ private def exportOne (args : List String) (sourceEnv : Option Environment := no
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (wordBits := true)
   if let [moduleText, roots, output, certificate, reference, "--closed-calls", "--signed-casts"] := args then
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (signedCasts := true)
+  if let [moduleText, roots, output, certificate, reference, "--closed-calls", "--decimal-text"] := args then
+    return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (decimalText := true)
   if let [moduleText, roots, output, certificate, reference, "--closed-calls", "--signed-fields"] := args then
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (signedFields := true)
   let hostFile := match args.reverse with
