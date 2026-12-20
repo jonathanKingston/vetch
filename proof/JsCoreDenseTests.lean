@@ -89,4 +89,23 @@ example : [
     chars! "const a = [1]; const i = 0; a[i] = 2; return a[0];"
   ].all (fun body => (parse body).isNone) = true := by decide +kernel
 
+-- Stable record guards, own properties, inherited names and shadowing.
+example : (parse (chars! "const p = { x: 2 }; return !Array.isArray(p) && Object.hasOwn(p, \"x\");")).bind result =
+    some (.bool true) := by decide +kernel
+example : (parse (chars! "return Object.hasOwn({}, \"toString\");")).bind result =
+    some (.bool false) := by decide +kernel
+example : (parse (chars! "const a = [0]; return Array.isArray(a) && Object.hasOwn(a, \"length\");")).bind result =
+    some (.bool true) := by decide +kernel
+example : (parse (chars! "return Object.hasOwn([], \"0\");")).bind result =
+    some (.bool false) := by decide +kernel
+example : arrayValue [.bytes [1]] (.ref 0) = false := by decide +kernel
+example : ownValue [.bytes [1]] (.ref 0) "length" = .ok false := by rfl
+example : ownValue [.bytes [1]] (.ref 0) "0" = .ok true := by rfl
+example (n : Int) (key : Name) : ownValue [] (.big n) key = .ok false := by rfl
+example : ownValue [] .null "x" = .error .thrown := by rfl
+example : (parse (chars! "const Array = {}; return Array.isArray([]);")).isNone := by decide +kernel
+example : (parse (chars! "const Object = {}; return Object.hasOwn({}, \"x\");")).isNone := by decide +kernel
+example : (parse (chars! "return Object.hasOwn({}, 0);")).isNone := by decide +kernel
+example : (parse (chars! "return Array.isArray([], []);")).isNone := by decide +kernel
+
 end JsCore.DenseTests

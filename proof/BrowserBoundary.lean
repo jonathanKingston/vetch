@@ -1,6 +1,7 @@
 import Lean
 import BrowserPlatform
 import TodoSnapshot
+import BrowserJson
 
 namespace BrowserBoundary
 
@@ -13,6 +14,9 @@ inductive Shape where
   | eventCallback
   /-- A Rust `fn(&mut State)` that the host calls when a timer fires. -/
   | timerCallback
+  /-- A Rust `fn(&mut State, Result<String, DomError>)` that the host calls
+      when a fetch settles. -/
+  | fetchCallback
   /-- A `Function` handle `{ raw }` naming a registered callback. -/
   | functionHandle
 
@@ -37,6 +41,7 @@ def Shape.RustValue : Shape → Type
   | .result ok => Except DomError ok.RustValue
   | .eventCallback => Unit
   | .timerCallback => Unit
+  | .fetchCallback => Unit
   | .functionHandle => U32
 
 /-- Decode a value that is not itself a `result`. -/
@@ -59,6 +64,8 @@ def decodeBase : (shape : Shape) → Wire → Option shape.RustValue
   | .eventCallback, _ => none
   | .timerCallback, .callable => some ()
   | .timerCallback, _ => none
+  | .fetchCallback, .callable => some ()
+  | .fetchCallback, _ => none
   | .functionHandle, .object [(key, value)] => if key = "raw" then decodeU32 value else none
   | .functionHandle, _ => none
   | .result _, _ => none
@@ -96,14 +103,17 @@ theorem call_rejects_bad_args (call : Call) (args : List Wire) (value : Wire)
   simp [checkResult, bad]
 
 theorem checked_u32_preserves_exact_value (raw : Wire) (n : U32)
-    (h : decodeU32 raw = some n) : raw = .nat n.val := by
+    (h : decodeU32 raw = some n) :
+    raw = .nat n.val ∨ (raw = .negZero ∧ n = 0) := by
   cases raw <;> simp only [decodeU32] at h
   all_goals try contradiction
-  rename_i value
-  split at h
+  · rename_i value
+    split at h
+    · injection h with eq
+      exact .inl (congrArg Wire.nat (congrArg Fin.val eq))
+    · contradiction
   · injection h with eq
-    exact congrArg Wire.nat (congrArg Fin.val eq)
-  · contradiction
+    exact .inr ⟨rfl, eq.symm⟩
 
 /-- An admitted `i32` is the exact integer the host sent, never a rounded or
     wrapped one. -/
@@ -256,11 +266,64 @@ def calls : List Call := [
   ⟨"dom_target", [.u32], .u32, .generated⟩,
   ⟨"dom_current_target", [.u32], .u32, .generated⟩,
   ⟨"dom_hash", [], .result .text, .generated⟩,
+  ⟨"dom_performance", [], .u32, .generated⟩,
+  ⟨"dom_performance_now", [.u32], .f64, .generated⟩,
+  ⟨"dom_console_log", [.text], .unit, .generated⟩,
+  ⟨"dom_console_info", [.text], .unit, .generated⟩,
+  ⟨"dom_console_warn", [.text], .unit, .generated⟩,
+  ⟨"dom_console_error", [.text], .unit, .generated⟩,
+  ⟨"dom_console_debug", [.text], .unit, .generated⟩,
+  ⟨"dom_dataset", [.u32], .u32, .generated⟩,
+  ⟨"dom_dataset_get", [.u32, .text], .optionalText, .generated⟩,
+  ⟨"dom_dataset_set", [.u32, .text, .text], .result .unit, .generated⟩,
+  ⟨"dom_dataset_delete", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_style", [.u32], .u32, .generated⟩,
+  ⟨"dom_style_get_property_value", [.u32, .text], .result .text, .generated⟩,
+  ⟨"dom_style_set_property", [.u32, .text, .text], .result .unit, .generated⟩,
+  ⟨"dom_style_remove_property", [.u32, .text], .result .text, .generated⟩,
+  ⟨"dom_canvas_get_context", [.u32, .text], .result .u32, .generated⟩,
+  ⟨"dom_canvas_height", [.u32], .u32, .generated⟩,
+  ⟨"dom_canvas_set_height", [.u32, .u32], .unit, .generated⟩,
+  ⟨"dom_canvas_set_width", [.u32, .u32], .unit, .generated⟩,
+  ⟨"dom_canvas_width", [.u32], .u32, .generated⟩,
+  ⟨"dom_context_arc", [.u32, .f64, .f64, .f64, .f64, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_begin_path", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_clear_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_close_path", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_fill", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_fill_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_fill_text", [.u32, .text, .f64, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_font", [.u32], .text, .generated⟩,
+  ⟨"dom_context_global_alpha", [.u32], .f64, .generated⟩,
+  ⟨"dom_context_line_to", [.u32, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_line_width", [.u32], .f64, .generated⟩,
+  ⟨"dom_context_move_to", [.u32, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_restore", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_rotate", [.u32, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_save", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_scale", [.u32, .f64, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_set_fill_style_str", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_context_set_font", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_context_set_global_alpha", [.u32, .f64], .unit, .generated⟩,
+  ⟨"dom_context_set_line_width", [.u32, .f64], .unit, .generated⟩,
+  ⟨"dom_context_set_stroke_style_str", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_context_stroke", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_stroke_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_translate", [.u32, .f64, .f64], .result .unit, .generated⟩,
   ⟨"dom_local_storage", [], .result .u32, .generated⟩,
   ⟨"dom_storage_get_item", [.u32, .text], .result .optionalText, .generated⟩,
   ⟨"dom_storage_set_item", [.u32, .text, .text], .result .unit, .generated⟩,
   ⟨"dom_storage_remove_item", [.u32, .text], .result .unit, .generated⟩,
   ⟨"dom_keyboard_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_input_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_focus_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_submit_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_input_data", [.u32], .optionalText, .generated⟩,
+  ⟨"dom_input_input_type", [.u32], .text, .generated⟩,
+  ⟨"dom_input_is_composing", [.u32], .bool, .generated⟩,
+  ⟨"dom_focus_related_target", [.u32], .u32, .generated⟩,
+  ⟨"dom_submit_submitter", [.u32], .u32, .generated⟩,
   ⟨"dom_mouse_event", [.u32], .u32, .generated⟩,
   ⟨"dom_mouse_screen_x", [.u32], .i32, .generated⟩,
   ⟨"dom_mouse_screen_y", [.u32], .i32, .generated⟩,
@@ -286,14 +349,17 @@ def calls : List Call := [
   ⟨"dom_scroll_into_view", [.u32], .unit, .generated⟩,
   ⟨"dom_scroll_into_view_with_bool", [.u32, .bool], .unit, .generated⟩,
   ⟨"dom_scroll_into_view_with_options", [.u32, .u32, .u32, .u32, .u32], .unit, .generated⟩,
-  ⟨"dom_set_timeout", [.u32, .u32], .result .u32, .generated⟩,
-  ⟨"dom_clear_timeout", [.u32], .unit, .generated⟩,
-  ⟨"dom_request_animation_frame", [.u32], .result .u32, .generated⟩,
-  ⟨"dom_cancel_animation_frame", [.u32], .result .unit, .generated⟩,
+  ⟨"dom_set_timeout", [.u32, .i32], .result .i32, .generated⟩,
+  ⟨"dom_clear_timeout", [.i32], .unit, .generated⟩,
+  ⟨"dom_request_animation_frame", [.u32], .result .i32, .generated⟩,
+  ⟨"dom_cancel_animation_frame", [.i32], .result .unit, .generated⟩,
+  ⟨"dom_fetch_text", [.text, .u32], .unit, .generated⟩,
   ⟨"dom_event_function", [.eventCallback], .functionHandle,
     .statements ["handler"] "  return eventFunction(handler);"⟩,
   ⟨"dom_timer_function", [.timerCallback], .functionHandle,
     .statements ["handler"] "  return timerFunction(handler);"⟩,
+  ⟨"dom_fetch_function", [.fetchCallback], .functionHandle,
+    .statements ["handler"] "  return fetchFunction(handler);"⟩,
   ⟨"dom_read_json", [.text], .optionalSnapshot,
     .statements ["key"] r#"  try {
     const json = localStorage.getItem(key);
@@ -322,6 +388,7 @@ def Shape.contract : Shape → String
   | .result ok => "result(" ++ ok.contract ++ ",{name:text})"
   | .eventCallback => "fn(&mut state,{raw:u32})"
   | .timerCallback => "fn(&mut state)"
+  | .fetchCallback => "fn(&mut state,result(text,{name:text}))"
   | .functionHandle => "{raw:u32}"
 
 def Shape.guardName : Shape → String
@@ -337,91 +404,94 @@ def Shape.guardName : Shape → String
   | .result ok => "result(" ++ ok.guardName ++ ")"
   | .eventCallback => "eventCallback"
   | .timerCallback => "timerCallback"
+  | .fetchCallback => "fetchCallback"
   | .functionHandle => "functionHandle"
 
 def Call.wrapper (call : Call) : String :=
   let guards := String.intercalate ", " (call.args.map Shape.guardName)
   s!"export const {call.name} = boundary({call.native}, [{guards}], {call.result.guardName});\n"
 
+/-- `null`, or `{ value }` holding a snapshot. Storage that is missing,
+    unreadable or malformed reads as `null`. -/
+def optionalSnapshotGuard : GuardFn :=
+  ⟨"optionalSnapshot", false, .recover "value" (.named "snapshot")⟩
+
+/-- Every guard `dom-checked.mjs` defines. -/
+def guards : Table := baseGuards ++ recordGuards ++ entries [optionalSnapshotGuard]
+
+/-- Deep enough for every guard: `optionalSnapshot` → `snapshot` →
+    `savedTask` → `u32`. -/
+def guardFuel : Nat := 8
+
+def Shape.guardRun (s : Shape) (v : JsVal) : Option Outcome :=
+  match s with
+  | .result ok => do
+    let g ← guards.lookup "result"
+    runFn guards (guards.lookup ok.guardName) guardFuel g v
+  | s => do
+    let g ← guards.lookup s.guardName
+    runFn guards none guardFuel g v
+
+/-- Shapes whose guard returns the value unchanged. -/
+def Shape.plain : Shape → Bool
+  | .result _ | .optionalSnapshot => false
+  | _ => true
+
+/-- Every shape `guardRun` can be asked about by name. -/
+def guardShapes : List Shape :=
+  let plain : List Shape := [.unit, .u32, .i32, .f64, .bool, .text, .optionalText, .snapshot,
+    .optionalSnapshot, .eventCallback, .timerCallback, .fetchCallback, .functionHandle]
+  plain ++ (plain.filter (·.plain)).map .result
+
+/-- One case for `tools/browser_guards_diff.mjs`: `{"shape": guardName, "value": v}` gives
+    `{"reject": true}`, `{"accept": v}` or `{"stuck": true}`. -/
+def runGuardCase (line : String) : Except String Lean.Json := do
+  let j ← Lean.Json.parse line
+  let name ← j.getObjValAs? String "shape"
+  let some shape := guardShapes.find? (·.guardName == name) | throw s!"unknown shape {name}"
+  let v ← JsVal.fromJson (← j.getObjVal? "value")
+  return match shape.guardRun v with
+    | some .reject => Lean.Json.mkObj [("reject", Lean.Json.bool true)]
+    | some (.accept out) => Lean.Json.mkObj [("accept", out.toJson)]
+    | none => Lean.Json.mkObj [("stuck", Lean.Json.bool true)]
+
+/-- One case for `tools/browser_storage_diff.mjs`: `{"print": v}` gives
+    `{"text": t}` or `{"none": true}`; `{"parse": t}` gives `{"value": v}`,
+    `{"syntax": true}` or `{"unmodelled": true}`. -/
+def runJsonCase (j : Lean.Json) : Except String Lean.Json := do
+  match j.getObjVal? "print" with
+  | .ok v =>
+    return match Storage.print (← JsVal.fromJson v) with
+      | some text => Lean.Json.mkObj [("text", Lean.Json.str (String.ofList text))]
+      | none => Lean.Json.mkObj [("none", Lean.Json.bool true)]
+  | .error _ =>
+    let text ← j.getObjValAs? String "parse"
+    return match Storage.parse text.toList with
+      | .ok v => Lean.Json.mkObj [("value", v.toJson)]
+      | .error .syntax => Lean.Json.mkObj [("syntax", Lean.Json.bool true)]
+      | .error .unmodelled => Lean.Json.mkObj [("unmodelled", Lean.Json.bool true)]
+
+partial def guardLoop (stdin stdout : IO.FS.Stream) : IO UInt32 := do
+  let line ← stdin.getLine
+  if line.isEmpty then return 0
+  let out := match (if line.startsWith "{\"shape\"" then runGuardCase line
+      else Lean.Json.parse line >>= runJsonCase) with
+    | .ok out => out
+    | .error err => Lean.Json.mkObj [("error", Lean.Json.str err)]
+  stdout.putStrLn out.compress
+  stdout.flush
+  guardLoop stdin stdout
+
 def js := "// Generated from BrowserBoundary.lean and BrowserPlatform.lean.\n" ++
   "import { bindDom } from './dom-idl.mjs';\n\n" ++
   BrowserPlatform.runtime ++
-r#"function checked(value, valid, type) {
-  if (!valid) throw new TypeError(`Invalid DOM boundary value: expected ${type}`);
-  return value;
-}
-function boundary(call, params, result) {
+r#"function boundary(call, params, result) {
   return (...args) => {
     checked(args.length, args.length === params.length, "arity");
     return result(call(...params.map((guard, i) => guard(args[i]))));
   };
 }
-function u32(value) {
-  return checked(value, Number.isInteger(value) && value >= 0 && value <= 0xffffffff, "u32");
-}
-function i32(value) {
-  return checked(value, Number.isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff
-    && !Object.is(value, -0), "i32");
-}
-function f64(value) {
-  return checked(value, typeof value === "number", "f64");
-}
-function bool(value) {
-  return checked(value, typeof value === "boolean", "bool");
-}
-function text(value) {
-  return checked(value, typeof value === "string" && value.isWellFormed(), "text");
-}
-function optionalText(value) {
-  if (value === null) return null;
-  record(value, ["value"]);
-  checked(value, Object.keys(value).length === 1, "optional text");
-  text(value.value);
-  return value;
-}
-function result(ok) {
-  return value => {
-    record(value, []);
-    const [key, ...rest] = Object.keys(value);
-    checked(value, rest.length === 0 && (key === "ok" || key === "err"), "result");
-    if (key === "ok") {
-      ok(value.ok);
-    } else {
-      const error = record(value.err, ["name"]);
-      checked(error, Object.keys(error).length === 1, "DOM error");
-      text(error.name);
-    }
-    return value;
-  };
-}
-function unit(value) {
-  return checked(value, value === undefined, "unit");
-}
-function eventCallback(value) {
-  return checked(value, typeof value === "function", "callback");
-}
-const timerCallback = eventCallback;
-function functionHandle(value) {
-  record(value, ["raw"]);
-  checked(value, Object.keys(value).length === 1, "function handle");
-  u32(value.raw);
-  return value;
-}
-function record(value, keys) {
-  return checked(value, value !== null && typeof value === "object" && !Array.isArray(value)
-    && keys.every(key => Object.hasOwn(value, key)), "record");
-}
-"# ++ snapshotGuard ++ r#"function optionalSnapshot(value) {
-  if (value === null) return null;
-  try {
-    return { value: snapshot(record(value, ["value"]).value) };
-  } catch (error) {
-    if (error instanceof TypeError) return null;
-    throw error;
-  }
-}
-
-"# ++ String.intercalate "\n" (calls.map Call.wrapper)
+"# ++ tableJs guards ++ "\n" ++ String.intercalate "\n" (calls.map Call.wrapper)
 
 def bindings : Lean.Json := Lean.Json.mkObj [
   ("owned_collections", Lean.toJson true),
@@ -446,5 +516,11 @@ end BrowserBoundary
 def main : List String → IO UInt32
   | ["js"] => do IO.print BrowserBoundary.js; return 0
   | ["entry"] => do IO.print BrowserBoundary.entry; return 0
+  | ["guards"] => do
+    IO.print (BrowserBoundary.tableJs BrowserBoundary.guards)
+    IO.println s!"export \{ {", ".intercalate (BrowserBoundary.guards.map (·.1))} };"
+    IO.println s!"export const shapes = {Lean.toJson (BrowserBoundary.guardShapes.map (·.guardName)) |>.compress};"
+    return 0
+  | ["check-guards"] => do BrowserBoundary.guardLoop (← IO.getStdin) (← IO.getStdout)
   | ["bindings"] => do IO.println BrowserBoundary.bindings.compress; return 0
   | _ => return 2

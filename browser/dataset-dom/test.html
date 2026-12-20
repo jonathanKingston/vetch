@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>js-dom dataset verification</title>
+<p id="result">WAITING</p>
+<p id="status"></p>
+<div id="box" data-color="teal" data-stale="old"></div>
+<script type="module">
+// Runs examples/dataset-dom, compiled from Rust, against the checked DOM host.
+import { mount, unmount } from "./dist/dataset-dom.mjs";
+import { start, dom_dataset_get } from "./dist/dom-checked.mjs";
+
+const result = document.querySelector("#result");
+const box = document.querySelector("#box");
+
+function equal(actual, expected, label) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+try {
+  const stop = start(mount, unmount);
+  equal(document.querySelector("#status").textContent, "updated, invalid name refused", "status");
+  equal(box.getAttribute("data-shown"), "teal", "data-shown");
+  equal(box.hasAttribute("data-stale"), false, "data-stale deleted");
+  equal(box.hasAttribute("data-a-b"), false, "invalid name");
+  stop();
+  // Outside a callback there is no handle scope, so the host refuses.
+  let refused = false;
+  try { dom_dataset_get(1, "color"); } catch (error) { refused = error instanceof TypeError; }
+  equal(refused, true, "stale handle");
+  result.textContent = "DATASET DOM PASS";
+} catch (error) {
+  result.textContent = `DATASET DOM FAIL: ${error.message}`;
+}
+</script>

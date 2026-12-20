@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compile a Rust library crate to a JavaScript ES module with the default emitter.
 #
-#   bash tools/compile_crate.sh AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs
+#   bash tools/compile_crate.sh [--certify[=require]] AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs
 #
 # Writes OUTPUT.mjs, OUTPUT.d.mts, the LLBC it was compiled from (OUTPUT.llbc)
 # and the Lean-generated scalar runtime (scalar.mjs) next to OUTPUT.mjs.
@@ -9,11 +9,25 @@
 # and the entry IR is OUTPUT.ll.
 # Needs Node 20+, rustup, `lean` 4.36.0 on PATH (elan picks it up from lean-toolchain)
 # and the pinned Aeneas release bundle, which contains Charon.
+#
+# --certify also runs the Lean translation-validation checker on every export
+# (tools/certify_crate.py). Certified exports are served from checked modules in
+# OUTPUT.certified/, the rest stay the default emitter's code and are reported
+# as unverified. Unverified exports are warnings; --certify=require makes them
+# errors. Needs the bundle's Lean library built (`lake build` or
+# `lake exe cache get` in AENEAS_BUNDLE/backends/lean).
 # See "Compile your own crate" in README.md.
 set -euo pipefail
 
+certify=
+case ${1:-} in
+    --certify) certify=warn; shift ;;
+    --certify=warn) certify=warn; shift ;;
+    --certify=require) certify=require; shift ;;
+    --certify=*) echo "--certify takes warn or require" >&2; exit 2 ;;
+esac
 if [[ $# != 4 ]]; then
-    echo "usage: $0 AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs" >&2
+    echo "usage: $0 [--certify[=require]] AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs" >&2
     exit 2
 fi
 app=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -101,3 +115,16 @@ if [[ $selection == wrapper:* ]]; then
     echo "Linked ${output%.mjs}.blocks.mjs"
 fi
 echo "Wrote $output, ${output%.mjs}.d.mts and $output_dir/scalar.mjs"
+
+# 5. Optional: certify each export with the Lean checker.
+if [[ -n $certify ]]; then
+    RUSTUP_TOOLCHAIN="$toolchain" cargo build --quiet --locked --manifest-path "$app/emitter/Cargo.toml" \
+        --features backend-js/compact-control --target-dir "$app/target/compact-scanner" --bin scalar-unit-emit
+    require=()
+    if [[ $certify == require ]]; then require=(--require); fi
+    (
+        cd "$aeneas/backends/lean"
+        RUSTUP_TOOLCHAIN="$toolchain" lake env python3 "$app/tools/certify_crate.py" ${require[@]+"${require[@]}"} \
+            "$app" "$aeneas" "$llbc" "$bindings" "$output"
+    )
+fi

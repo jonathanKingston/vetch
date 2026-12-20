@@ -145,18 +145,19 @@ KERNEL_REJECTION = re.compile(
 
 
 def run_mutations(build, mutations, check):
-    # The Core counter batch repeatedly stopped with exit 143 while three
-    # independent Lean processes could evaluate certificates at once. Avoid
-    # overlapping those checks. Keep all driver, kernel and timeout settings.
-    workers = 1 if build in ("core", "shared-llbc", "scanner") else 3
+    # Both the LLBC and Core counter batches have lost Linux runners
+    # (exit 143) with three concurrent kernel evaluations. Bound their
+    # overlap without changing any proof budget or rejection criterion.
+    serial_counter = build in ("llbc", "core")
+    workers = 1 if serial_counter or build in ("shared-llbc", "scanner") else 3
 
     def run(item):
         label, files = item
-        if build == "core":
-            print(f"core mutation {label}: start", flush=True)
+        if serial_counter:
+            print(f"{build} mutation {label}: start", flush=True)
         outcome = check(label, files)
-        if build == "core":
-            print(f"core mutation {label}: rejected by {outcome}", flush=True)
+        if serial_counter:
+            print(f"{build} mutation {label}: rejected by {outcome}", flush=True)
         return outcome
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -200,8 +201,8 @@ def main():
         if label == "stale-bytes":
             # A trailing newline leaves parsing and both computed trees unchanged.
             (root / "dist" / entry).write_text(files[entry] + "\n")
-        if build == "core":
-            print(f"core mutation {label}: checking certificate", flush=True)
+        if build in ("llbc", "core"):
+            print(f"{build} mutation {label}: checking certificate", flush=True)
         result = subprocess.run(["lean", *flags, "-DwarningAsError=true", f"--root={certificate.parent}", certificate],
                                 capture_output=True, text=True, timeout=600)
         if label == "stale-bytes":

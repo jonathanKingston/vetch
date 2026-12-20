@@ -71,7 +71,7 @@ function $disjoint(a, b) {
 
 pub(super) const SLOT: &str = r#"function $slot(array, i) {
   if (i >= array.length) throw new Error("Rust panic");
-  return { get value() { return array[i]; }, set value(x) { array[i] = x; } };
+  return { get() { return array[i]; }, set(x) { array[i] = x; } };
 }"#;
 
 pub(super) const WRITE: &str = r#"function $overwrite(target, source) {

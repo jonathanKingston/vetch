@@ -1,5 +1,5 @@
 //! Generate the checked js-dom surface from pinned DOM, HTML, UI Events,
-//! CSSOM View and Geometry IDL.
+//! CSSOM View, Geometry, Fetch, CSSOM, HR Time and Console IDL.
 mod bindings;
 mod dictionary;
 mod idl;
@@ -24,6 +24,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         "cssom-view.idl",
         "geometry.idl",
         "pointerevents.idl",
+        "fetch.idl",
+        "cssom.idl",
+        "hr-time.idl",
+        "console.idl",
     ]
     .map(|name| {
         fs::read_to_string(input.join(name)).map(|source| (name, idl::normalize(name, &source)))

@@ -9,9 +9,7 @@
     "emit": ["$module", "scan"]
   },
   "todo": {
-    "storage plan refuses public or returned references": ["$module", "set_all", "clear_completed", "view", "snapshot", "restore"],
-    "emit": ["new_model"],
-    "unsupported storage-plan builtin": ["dispatch", "edit"]
+    "emit": ["$module", "new_model", "dispatch", "edit", "set_all", "clear_completed", "view", "snapshot", "restore"]
   },
   "checked_add": {
     "emit": ["$module", "checked_add"]
@@ -26,13 +24,10 @@
     "emit": ["$module", "wrapping_add_u32", "wrapping_sub_u32", "wrapping_mul_u32", "wrapping_neg_u32", "wrapping_shl_u32", "wrapping_shr_u32", "checked_add_u32", "checked_sub_u32", "checked_mul_u32", "checked_div_u32", "checked_rem_u32", "wrapping_add_i32", "wrapping_sub_i32", "wrapping_mul_i32", "wrapping_neg_i32", "wrapping_shl_i32", "wrapping_shr_i32", "checked_add_i32", "checked_sub_i32", "checked_mul_i32", "checked_div_i32", "checked_rem_i32", "checked_neg_i32"]
   },
   "payload_enum": {
-    "scalar Core refuses statement/effect": ["$module", "shape", "event", "perimeter", "score", "tag", "tagged_size", "reshape"],
-    "unsupported generic or builtin record": ["pair"]
+    "emit": ["$module", "shape", "event", "perimeter", "score", "tag", "tagged_size", "reshape", "pair"]
   },
   "result_try": {
-    "scalar Core refuses generic calls": ["$module", "span", "chain", "guarded", "describe", "nested", "widen"],
-    "ResultExport(FunctionId(0))": ["checked_sub"],
-    "record frontend refuses references or unsupported projections": ["recover"]
+    "emit": ["$module", "span", "chain", "guarded", "describe", "nested", "widen", "checked_sub", "recover"]
   },
   "generics": {
     "emit": ["$module", "pick_u32", "pick_bool", "pick_i32", "square_total", "rect_total", "mixed", "scores", "sides_total", "repeated", "chosen_total", "swapped_left", "swapped_flag", "make_pair", "tiles"]
@@ -50,13 +45,10 @@
     "emit": ["$module", "register", "respond", "respond_remapped", "respond_checked"]
   },
   "try_from_enum": {
-    "scalar Core requires local normal callees": ["$module", "classify", "remapped"]
+    "emit": ["$module", "classify", "remapped"]
   },
   "todo_json_fixture": {
-    "unsupported storage-plan builtin": ["$module", "dispatch", "edit"],
-    "emit": ["new_model"],
-    "storage plan refuses public or returned references": ["set_all", "clear_completed", "view", "snapshot", "restore", "encode"],
-    "borrowed strip requires one scoped content use before owner release": ["decode"]
+    "emit": ["$module", "new_model", "dispatch", "edit", "set_all", "clear_completed", "view", "snapshot", "restore", "encode", "decode"]
   },
   "record_value_fixture": {
     "emit": ["$module", "snapshot", "empty", "rewrite"]
