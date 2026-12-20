@@ -56,7 +56,7 @@ try{
  writeChanged(cert,changedCert,mutateProgramCertificate(originalCert,0,armsFrom,armsTo,jsonFrom,jsonTo),'option arms certificate');
  rejectedLean('option arm swap');
 }finally{writeFileSync(doc,originalJSON);writeFileSync(cert,originalCert)}
-// Option parameters, record fields and loop states stay outside admission.
+// Ordinary export still excludes Option parameters, record fields and loop states.
 writeFileSync(join(out,'OptionParameter.lean'),'import Options\nopen Aeneas Aeneas.Std\ndef OptionParameter.take (o : Option U32) : Result U32 := match o with | none => .ok 0#u32 | some v => .ok v\n');
 run('lean',['-DwarningAsError=true',`--root=${out}`,'-o',join(out,'OptionParameter.olean'),join(out,'OptionParameter.lean')],leanEnv);
 const refused=join(out,'refused.json'),refusedCert=join(out,'Refused.lean');

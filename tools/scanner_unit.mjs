@@ -1,4 +1,5 @@
 // Correctness acceptance only; no benchmark timing or Rust-to-JS proof claim.
+import {typescriptInputs} from './typescript_inputs.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -14,13 +15,13 @@ const output = beginAttempt(outputRoot, requestId);
 const declarations = modulePath.replace(/\.mjs$/, '.d.mts');
 const tsc = tscOverride ?? new URL('../node_modules/typescript/bin/tsc', import.meta.url).pathname;
 const runtime = legacyRuntime(legacyPath);
-const sourceInputs = ['../src/scanner.rs', './scanner_native.rs', './scanner_unit.mjs', './scanner_unit_cases.mjs', './scanner_unit_freshness.mjs', './lean_rejection.mjs'].map(relative => new URL(relative, import.meta.url).pathname);
+const sourceInputs = ['../src/scanner.rs', './scanner_native.rs', './scanner_unit.mjs', './scanner_unit_cases.mjs', './scanner_unit_freshness.mjs', './lean_rejection.mjs', './typescript_inputs.mjs', '../package-lock.json'].map(relative => new URL(relative, import.meta.url).pathname);
 for (const name of ['scalar.mjs', 'scalar-add.mjs']) {
   const distRuntime = path.resolve(runtimeDir, name);
   if (distRuntime !== runtime) sourceInputs.push(distRuntime);
 }
 const emitter = new URL('../target/emitter/debug/scalar-unit-emit', import.meta.url).pathname;
-const bindings = bindInputs([native, modulePath, declarations, legacyPath, runtime, checker, llbc, manifest, process.execPath, tsc, emitter, ...sourceInputs]);
+const bindings = bindInputs([native, modulePath, declarations, legacyPath, runtime, checker, llbc, manifest, process.execPath, ...typescriptInputs(tsc), emitter, ...sourceInputs]);
 assert.equal(hashFile(runtime), hashFile(path.resolve(runtimeDir, path.basename(runtime))), 'consumed legacy runtime differs from fresh dist runtime');
 fs.copyFileSync(runtime, path.join(output, 'legacy-scalar.mjs'));
 const module = await import(pathToFileURL(path.resolve(modulePath)));
