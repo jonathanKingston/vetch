@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
-const [modulePath, countArg = "400", seedArg = "1"] = process.argv.slice(2);
+const [modulePath, countArg = "400", seedArg = "1", mode] = process.argv.slice(2);
 if (!modulePath) {
   console.error("usage: node tools/browser_guards_diff.mjs <guards.mjs> [count] [seed]");
   process.exit(2);
@@ -120,7 +120,7 @@ function runJs(shape, v) {
     return JSON.stringify({ accept: describe(guardFor(shape)(v)) });
   } catch (error) {
     if (error instanceof TypeError) return JSON.stringify({ reject: true });
-    return JSON.stringify({ threw: String(error) });
+    throw error;
   }
 }
 
@@ -133,9 +133,9 @@ for (const shape of guards.shapes) {
 const lean = spawnSync("lean", ["--run", "proof/BrowserBoundary.lean", "check-guards"], {
   input: cases.map(c => c.input).join("\n") + "\n", encoding: "utf8", maxBuffer: 1 << 28,
 });
-if (lean.status !== 0) {
-  console.error(lean.stderr);
-  throw new Error(`lean check-guards exited with ${lean.status}`);
+if (lean.error || lean.signal || lean.status !== 0 || lean.stderr) {
+  console.error(lean.stdout, lean.stderr);
+  throw lean.error ?? new Error(`lean check-guards exited with ${lean.signal ?? lean.status}`);
 }
 const answers = lean.stdout.trim().split("\n");
 if (answers.length !== cases.length) {
@@ -146,9 +146,13 @@ const tally = new Map(guards.shapes.map(shape => [shape, { accept: 0, reject: 0 
 const failures = [];
 cases.forEach((c, i) => {
   const model = answers[i];
+  const outcome = JSON.parse(model);
+  if (Object.keys(outcome).length !== 1 || !(outcome.reject === true || Object.hasOwn(outcome, "accept"))) {
+    throw new Error(`invalid Lean guard outcome for ${c.input}: ${model}`);
+  }
   const js = runJs(c.shape, c.v);
   // Compare as parsed JSON: Lean and Node print object keys in different orders.
-  const same = JSON.stringify(normalize(JSON.parse(model))) === JSON.stringify(normalize(JSON.parse(js)));
+  const same = JSON.stringify(normalize(outcome)) === JSON.stringify(normalize(JSON.parse(js)));
   if (!same) failures.push(`${c.shape} on ${c.input}\n  model: ${model}\n  js:    ${js}`);
   else tally.get(c.shape)[JSON.parse(js).reject ? "reject" : "accept"]++;
 });
@@ -161,16 +165,22 @@ function normalize(json) {
   return json;
 }
 
-if (failures.length) {
+if (failures.length && mode === "--mutant") {
+  // Reserved for completed comparisons. A broken runner or a stuck model
+  // must never satisfy the negative test in test_browser_guards_mutants.py.
+  console.log("GUARD_MODEL_MISMATCH");
+  process.exitCode = 3;
+} else if (failures.length) {
   console.error(`${failures.length} of ${cases.length} guard cases disagree with the Lean model:`);
   console.error(failures.slice(0, 20).join("\n"));
   process.exit(1);
-}
-for (const [shape, { accept, reject }] of tally) {
-  if (accept === 0 || (reject === 0 && shape !== "optionalSnapshot")) {
-    console.error(`${shape}: the generator never produced an ${accept === 0 ? "accepted" : "rejected"} value`);
-    process.exit(1);
+} else {
+  for (const [shape, { accept, reject }] of tally) {
+    if (accept === 0 || (reject === 0 && shape !== "optionalSnapshot")) {
+      console.error(`${shape}: the generator never produced an ${accept === 0 ? "accepted" : "rejected"} value`);
+      process.exit(1);
+    }
   }
+  console.log(`Printed guards agree with the Lean model on ${cases.length} cases ` +
+    `(${values.length} values x ${guards.shapes.length} shapes).`);
 }
-console.log(`Printed guards agree with the Lean model on ${cases.length} cases ` +
-  `(${values.length} values x ${guards.shapes.length} shapes).`);

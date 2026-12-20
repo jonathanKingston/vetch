@@ -52,8 +52,8 @@ pub fn generic(x: u32, k: u32) -> u32 {
 
 pub fn tally(n: u32, k: u32) -> u32 {
     let mut state = Tally { count: 0, sum: 0 };
-    // `move` captures the `&mut Tally` itself. Without it, Rust captures
-    // `&mut state.count`, a `&mut` scalar, which the subset refuses.
+    // `move` captures the `&mut Tally` itself; `tally_fields` below captures
+    // `&mut state.count` and `&mut state.sum` instead.
     let tally = &mut state;
     each(
         move |i| {
@@ -115,4 +115,46 @@ pub fn flag(x: u32) -> bool {
         Some(big) => big,
         None => false,
     }
+}
+
+// `&mut` borrows of scalars, from a closure that mutates captured locals or
+// fields, or from a `&mut u32` parameter, are JS `{ get, set }` cells.
+fn bump(target: &mut u32, by: u32) {
+    *target += by;
+}
+
+pub fn bumped(x: u32, by: u32) -> u32 {
+    let mut value = x;
+    bump(&mut value, by);
+    let alias = &mut value;
+    bump(alias, 1);
+    *alias += by;
+    value
+}
+
+pub fn running(n: u32, k: u32) -> u32 {
+    let mut total = 0;
+    let mut odd = false;
+    each(
+        |i| {
+            total += i * k;
+            odd = !odd;
+        },
+        n,
+    );
+    if odd { total } else { total + 1 }
+}
+
+pub fn tally_fields(n: u32, k: u32) -> u32 {
+    let mut state = Tally { count: 0, sum: 0 };
+    each(
+        |i| {
+            if i % k == 0 {
+                state.count += 1;
+                state.sum += i;
+            }
+        },
+        n,
+    );
+    state.count * 1000 + state.sum
 }
