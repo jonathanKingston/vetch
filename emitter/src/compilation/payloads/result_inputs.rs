@@ -13,6 +13,119 @@ pub fn compile(input: &[u8], spec: &[u8]) -> Result<Option<Inputs>> {
         return Ok(None);
     }
     let (source, profile) = checked_llbc(input, &manifest)?;
+    checked(source, profile, manifest, None)
+}
+
+pub struct AeneasInputs {
+    receivers: Inputs,
+    offsets: Option<super::super::offsets::Offsets>,
+}
+
+impl AeneasInputs {
+    pub fn emit(&self) -> Result<(String, String)> {
+        let Some(offsets) = &self.offsets else {
+            return self.receivers.emit();
+        };
+        let module = backend_js::ClosedModule::new(c::PointerWidth::Bits64)
+            .with_results(&self.receivers.0)
+            .map_err(|e| e.to_string())?;
+        offsets.finish(module, self.receivers.declarations()?)
+    }
+}
+
+pub fn compile_aeneas(input: &[u8], spec: &[u8]) -> Result<AeneasInputs> {
+    const INVALID: &str = "expected ordered scalar Rust Result roots";
+    let mut manifest = checked_manifest(spec)?;
+    if !matches!(manifest.boundary, super::super::BoundarySpec::Scalars)
+        || manifest.roots.len() != manifest.exports.len()
+        || manifest
+            .exports
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.function != i)
+    {
+        return Err(INVALID.into());
+    }
+    let crate::aeneas_core::result_inputs::Selected {
+        source,
+        layouts,
+        receivers: plans,
+        offsets,
+    } = crate::aeneas_core::result_inputs::lower(
+        input,
+        &manifest.roots,
+        manifest.source_artifacts.as_ref(),
+    )?;
+    let offsets = super::super::offsets::Offsets::split(&source, &mut manifest, offsets)?;
+    let receivers = checked_matches(source, manifest, &layouts, plans)?;
+    Ok(AeneasInputs { receivers, offsets })
+}
+
+fn checked_matches(
+    source: l::Source,
+    mut manifest: super::super::Manifest,
+    layouts: &crate::aeneas_core::result_inputs::Layouts,
+    plans: Vec<crate::aeneas_core::result_inputs::Plan>,
+) -> Result<Inputs> {
+    const INVALID: &str = "expected ordered scalar Rust Result roots";
+    manifest.roots = super::result_roots(&manifest.roots)?;
+    let profile = c::PointerWidth::Bits64;
+    let Inputs(witnesses) = checked(source, profile, manifest, Some(layouts))?.ok_or(INVALID)?;
+    if plans.len() != witnesses.len() {
+        return Err(INVALID.into());
+    }
+    let mut entries = Vec::with_capacity(plans.len());
+    for (plan, witness) in plans.into_iter().zip(witnesses) {
+        let name = witness.core().exports()[0].name.clone();
+        entries.push(Entry::with_records(
+            name,
+            plan.build(&witness)?,
+            profile,
+            &layouts.records,
+        )?);
+    }
+    Ok(Inputs(entries))
+}
+
+/// The certificate order binds all original positions. Each family receives
+/// only its own roots, renumbered together with their public aliases.
+pub fn emit_mixed_reads(input: &[u8], spec: &[u8]) -> Result<(String, String)> {
+    use crate::aeneas_core::result_inputs::mixed;
+    use crate::compilation::{BoundarySpec, word_vectors};
+    const ORDER: &str = "expected ordered independent Result and vector exports";
+    let mut manifest = checked_manifest(spec)?;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars)
+        || manifest.roots.len() != manifest.exports.len()
+    {
+        return Err(ORDER.into());
+    }
+    super::result_roots(&manifest.roots)?;
+    let mixed::Selection {
+        source,
+        layouts,
+        receivers,
+        vectors,
+        indices,
+    } = mixed::lower(input, &manifest.roots, manifest.source_artifacts.as_ref())?;
+    let (order, indexed) =
+        word_vectors::split_reads(&source, &mut manifest, &indices, vectors, ORDER)?;
+    let matches = checked_matches(source, manifest, &layouts, receivers)?;
+    let output = backend_js::ClosedModule::new(c::PointerWidth::Bits64)
+        .with_results(&matches.0)
+        .and_then(|module| module.with_vectors(&indexed.0))
+        .and_then(|module| module.finish(&order))
+        .map_err(|e| e.to_string())?;
+    let mut declarations = matches.declarations()?;
+    declarations.push_str(&indexed.declarations()?);
+    Ok((output.source().to_owned(), declarations))
+}
+
+fn checked(
+    source: l::Source,
+    profile: c::PointerWidth,
+    manifest: super::super::Manifest,
+    layouts: Option<&crate::aeneas_core::result_inputs::Layouts>,
+) -> Result<Option<Inputs>> {
     let Some(standard) = l::result_schema::identify(&source)? else {
         return Ok(None);
     };
@@ -58,12 +171,34 @@ pub fn compile(input: &[u8], spec: &[u8]) -> Result<Option<Inputs>> {
     if ctx.nominal.len() != ctx.records.len() {
         return Err("Result inputs require closed scalar bodies".into());
     }
+    if let Some(typed) = layouts
+        && ctx.records != typed.records
+    {
+        return Err("Aeneas Result record layouts disagree with Rust".into());
+    }
     for (&id, layout) in &ctx.nominal {
         let d = t
             .type_decls
             .get(id)
             .and_then(Option::as_ref)
             .ok_or("missing Result record")?;
+        if let Some(typed) = layouts {
+            let local = local_name(ctx.source, &d.item_meta)?;
+            if d.item_meta.name.len() != 2
+                || typed.names.get(layout.0) != Some(&format!("{}.{local}", typed.namespace))
+                || t.type_decls
+                    .iter()
+                    .flatten()
+                    .filter(|ty| {
+                        ty.item_meta.name.len() == 2
+                            && local_name(ctx.source, &ty.item_meta).ok() == Some(local)
+                    })
+                    .count()
+                    != 1
+            {
+                return Err("Aeneas Result record identity disagrees with Rust".into());
+            }
+        }
         if !d.item_meta.attr_info.public
             || d.def_id != id
             || d.kind["Struct"].as_array().is_none_or(|fields| {

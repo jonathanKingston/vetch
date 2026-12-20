@@ -19,7 +19,9 @@ mod choice;
 pub(crate) use choice::project as project_choice;
 mod fresh_vector;
 pub(super) use fresh_vector::producer as produce_text_vector;
+mod moves;
 mod optional;
+pub(super) use moves::verify;
 pub(super) mod results;
 mod returns;
 
@@ -91,21 +93,7 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         bindings: Vec::new(),
     };
     for name in &manifest.roots {
-        let mut matches = t.fun_decls.iter().flatten().filter(|d| {
-            selected(d)
-                && d.item_meta.name.last().and_then(l::PathPart::ident) == Some(name.as_str())
-        });
-        let d = matches.next().ok_or(BAD)?;
-        if matches.next().is_some()
-            || !std::ptr::eq(nominals::function(&source, d.def_id)?, d)
-            || !nominals::closed_local(d)
-            || !d.item_meta.attr_info.public
-            || !matches!(d.item_meta.name.as_slice(),
-                [l::PathPart::Ident {ident:(krate,a)}, l::PathPart::Ident {ident:(_,b)}]
-                if krate == &t.crate_name && a == 0 && b == 0)
-        {
-            return Err(BAD.into());
-        }
+        let d = selected_root(&source, name)?;
         functions.push(lower(&source, d, &mut text, Some(&mut leaves))?);
     }
     functions.extend(leaves.bindings.into_iter().map(|(_, body)| body));
@@ -122,6 +110,27 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         Boundary::CheckedRustStrings,
     )
     .map(Some)
+}
+
+fn selected_root<'a>(source: &'a l::Source, name: &str) -> Result<&'a l::Declaration> {
+    let t = &source.translated;
+    let mut matches = t.fun_decls.iter().flatten().filter(|d| {
+        d.item_meta.is_local
+            && d.src == "Normal"
+            && d.item_meta.name.last().and_then(l::PathPart::ident) == Some(name)
+    });
+    let d = matches.next().ok_or(BAD)?;
+    if matches.next().is_some()
+        || !std::ptr::eq(nominals::function(source, d.def_id)?, d)
+        || !nominals::closed_local(d)
+        || !d.item_meta.attr_info.public
+        || !matches!(d.item_meta.name.as_slice(),
+                [l::PathPart::Ident {ident:(krate,a)}, l::PathPart::Ident {ident:(_,b)}]
+                if krate == &t.crate_name && a == 0 && b == 0)
+    {
+        return Err(BAD.into());
+    }
+    Ok(d)
 }
 
 fn slot(id: usize, decl: &Value) -> Value {
