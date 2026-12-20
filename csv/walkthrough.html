@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Repair the coffee sample · Vetch</title>
+<link rel="stylesheet" href="../vetch.css">
+<link rel="stylesheet" href="./walkthrough.css">
+<main class="walk">
+<nav><a href="./">Back to CSV inspector</a></nav>
+<h1>Repair the coffee sample</h1>
+<p>The inspector finds four flagged records. Start with <a href="./">the built-in sample</a>, select a diagnostic, then check the original text below. Try to explain why each repair works before opening it.</p>
+<p><a href="coffee-original.csv" download>Download original CSV</a> · <a href="coffee-repaired.csv" download>Download repaired CSV</a></p>
+<section aria-label="Repairs">
+<details open><summary>Record 4 · Missing field</summary><p>Physical line 4</p><pre><code>A03,Rwanda,32</code></pre><p>The header has four fields but the record has three. To leave the note intentionally empty, add the last separator.</p><pre><code>A03,Rwanda,32<span>,</span></code></pre></details>
+<details><summary>Record 5 · No repair needed</summary><p>Physical lines 5–6</p><pre><code>A04,Colombia,20,"Orange
+blossom"</code></pre><p>The newline is inside quotes. This is one record, not two. It explains why the record and physical line numbers disagree below.</p></details>
+<details><summary>Record 6 · Extra field</summary><p>Physical line 7</p><pre><code>A05,Guatemala,16,Honey,plum</code></pre><p>Surround the whole note in quotes. The comma stays in the note instead of splitting a field.</p><pre><code>A05,Guatemala,16,<span>"Honey,plum"</span></code></pre></details>
+<details><summary>Record 7 · Stray quote</summary><p>Physical line 8</p><pre><code>A06,Ethiopia,15,Jas"mine</code></pre><p>Here the quote is a typo. If the quote were intentional, it would need to be doubled inside a quoted field.</p><pre><code>A06,Ethiopia,15,<span>Jasmine</span></code></pre></details>
+<details><summary>Record 10 · Text after closing quote</summary><p>Physical line 11</p><pre><code>A09,Burundi,25,"Tea"leaf</code></pre><p>The field ends at the second quote, so <code>leaf</code> is unexpected. Move the closing quote to the end of the note.</p><pre><code>A09,Burundi,25,<span>"Tea leaf"</span></code></pre></details>
+</section>
+<p>Open the repaired file in the inspector. It should have the same 11 records and no flagged rows. Change backends with the file still open to check the same input again.</p>
+</main>
+</html>

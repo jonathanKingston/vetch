@@ -1,0 +1,7 @@
+.walk{max-width:48rem;margin:1rem auto;padding:0 1rem 2rem}
+.walk nav{margin-bottom:1.25rem}
+.walk details{border-top:1px solid #b7aa94;padding:.9rem 0}
+.walk summary{font-weight:700;cursor:pointer;min-height:2rem}
+.walk summary:focus-visible{outline:2px solid #744365;outline-offset:4px}
+.walk pre{padding:.65rem .8rem;background:#fff9eb;border:1px solid #ded6c0;overflow-wrap:anywhere;white-space:pre-wrap}
+.walk pre span{background:#e4ecdd;font-weight:700}
