@@ -30,6 +30,15 @@ function switches(route) {
   return keys.filter(key => key !== (demo.initial ?? keys[0]));
 }
 
+// A page may allow its own origin, or no connections at all. Without
+// connect-src, the browser falls back to default-src.
+function sameOriginOnly(value) {
+  const directive = name => value.split(";").map(part => part.trim().split(/\s+/))
+    .find(([key]) => key?.toLowerCase() === name)?.slice(1).join(" ");
+  const sources = directive("connect-src") ?? directive("default-src");
+  return sources === "'self'" || sources === "'none'";
+}
+
 async function check(browser, base, requests, route, mode, outputs) {
   await guardedPage(browser, base, async (page, workers) => {
     const errors = [];
@@ -42,7 +51,7 @@ async function check(browser, base, requests, route, mode, outputs) {
     await page.goto(base + route, {waitUntil: "networkidle"});
     const policy = await page.locator('meta[http-equiv="Content-Security-Policy" i]')
       .evaluateAll(nodes => nodes.map(node => node.content));
-    assert.ok(policy.some(value => /(?:^|;)\s*connect-src\s+'self'\s*(?:;|$)/.test(value)),
+    assert.ok(policy.some(sameOriginOnly),
       "Missing self-only connection policy on " + page.url());
     const demo = demos[route];
     if (mode) {

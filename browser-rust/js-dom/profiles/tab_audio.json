@@ -1,0 +1,58 @@
+{
+  "core": "./tab-audio-core.mjs",
+  "entry": "mount",
+  "modules": {
+    "stage": {
+      "path": "./live-stage.mjs",
+      "export": "createLiveStage"
+    }
+  },
+  "exports": [
+    "mount",
+    "toggle",
+    "cancel",
+    "picked",
+    "resumed",
+    "frame",
+    "ended",
+    "failed"
+  ],
+  "bindings": {
+    "load": {"args": ["u32"], "result": "word", "op": {"read": {"slot_arg": 0}}},
+    "store": {"args": ["u32", "u32"], "result": "void", "op": {"store_arg": {"key": 0, "value": {"arg": 1}}}},
+    "release": {"args": ["u32"], "result": "void", "op": {"release": 0}},
+    "find": {"args": ["&str"], "result": "handle", "op": {"read": {"call": {"on": {"global": "document"}, "method": "querySelector", "args": [{"arg": 0}]}}}},
+    "text": {"args": ["u32", "&str"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "textContent", "value": {"arg": 1}}}},
+    "disabled": {"args": ["u32", "bool"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "disabled", "value": {"arg": 1}}}},
+    "hidden": {"args": ["u32", "bool"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "hidden", "value": {"arg": 1}}}},
+    "analyser_fft": {"args": ["u32", "u32"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "fftSize", "value": {"arg": 1}}}},
+    "analyser_smoothing": {"args": ["u32", "f64"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "smoothingTimeConstant", "value": {"arg": 1}}}},
+    "click": {"args": ["u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "click", "callback": "toggle", "args": [], "once": false}}},
+    "pagehide": {"args": [], "result": "handle", "op": {"listen": {"on": {"global": "window"}, "event": "pagehide", "callback": "cancel", "args": [], "once": false}}},
+    "create_stage": {"args": ["u32"], "result": "handle", "op": {"read": {"apply": {"target": {"module": "stage"}, "args": [{"handle": 0}]}}}},
+    "stage_update": {"args": ["u32", "u32", "bool"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "update", "args": [{"handle": 1}, {"arg": 2}]}}}, "guarded": true},
+    "request_frame": {"args": ["u32"], "result": "void", "op": {"frame": {"callback": "frame", "args": [{"arg": 0}]}}},
+    "supports_picker": {"args": [], "result": "bool", "op": {"read": {"is_function": {"member": [{"member": [{"global": "navigator"}, "mediaDevices"]}, "getDisplayMedia"]}}}},
+    "supports_audio": {"args": [], "result": "bool", "op": {"read": {"is_function": {"global": "AudioContext"}}}},
+    "choose": {"args": ["u32"], "result": "void", "op": {"promise": {"value": {"call": {"on": {"member": [{"global": "navigator"}, "mediaDevices"]}, "method": "getDisplayMedia", "args": [{"literal": {"video": {"displaySurface": "browser"}, "audio": {"suppressLocalAudioPlayback": false}, "selfBrowserSurface": "exclude", "systemAudio": "exclude", "windowAudio": "exclude", "monitorTypeSurfaces": "exclude"}}]}}, "ok": "picked", "err": "failed", "args": [{"arg": 0}], "retain_result": true}}},
+    "video_tracks": {"args": ["u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "getVideoTracks", "args": []}}}, "guarded": true},
+    "audio_tracks": {"args": ["u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "getAudioTracks", "args": []}}}, "guarded": true},
+    "all_tracks": {"args": ["u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "getTracks", "args": []}}}, "guarded": true},
+    "settings": {"args": ["u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "getSettings", "args": []}}}, "guarded": true},
+    "new_analyser": {"args": ["u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "createAnalyser", "args": []}}}, "guarded": true},
+    "length": {"args": ["u32"], "result": "word", "op": {"read": {"member": [{"handle": 0}, "length"]}}},
+    "item": {"args": ["u32", "u32"], "result": "handle", "op": {"read": {"index": [{"handle": 0}, 1]}}},
+    "is_tab": {"args": ["u32"], "result": "bool", "op": {"read": {"equal": [{"member": [{"handle": 0}, "displaySurface"]}, {"literal": "browser"}]}}},
+    "is_live": {"args": ["u32"], "result": "bool", "op": {"read": {"equal": [{"member": [{"handle": 0}, "readyState"]}, {"literal": "live"}]}}},
+    "stop_track": {"args": ["u32"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "stop", "args": []}}}, "guarded": true},
+    "new_context": {"args": [], "result": "handle", "op": {"read": {"construct": {"target": {"global": "AudioContext"}, "args": []}}}, "guarded": true},
+    "new_source": {"args": ["u32", "u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "createMediaStreamSource", "args": [{"handle": 1}]}}}, "guarded": true},
+    "connect": {"args": ["u32", "u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "connect", "args": [{"handle": 1}]}}}, "guarded": true},
+    "disconnected": {"args": ["u32"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "disconnect", "args": []}}}, "guarded": true},
+    "close_context": {"args": ["u32"], "result": "void", "op": {"ignore_promise": {"call": {"on": {"handle": 0}, "method": "close", "args": []}}}, "guarded": true},
+    "listen_ended": {"args": ["u32", "u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "ended", "callback": "ended", "args": [{"arg": 1}], "once": true}}},
+    "remove_listener": {"args": ["u32"], "result": "void", "op": {"unlisten": 0}},
+    "resume": {"args": ["u32", "u32"], "result": "void", "op": {"promise": {"value": {"call": {"on": {"handle": 0}, "method": "resume", "args": []}}, "ok": "resumed", "err": "failed", "args": [{"arg": 1}], "retain_result": false}}},
+    "error_named": {"args": ["u32", "&str"], "result": "bool", "op": {"read": {"equal": [{"member": [{"handle": 0}, "name"]}, {"arg": 1}]}}}
+  }
+}

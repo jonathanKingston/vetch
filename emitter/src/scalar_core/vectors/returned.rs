@@ -414,3 +414,60 @@ pub(in crate::scalar_core) fn bind<'a>(
     }
     Ok(Some(plan))
 }
+
+// The regular fresh-return validator checks reservations, exact Copy
+// dictionaries, transfers, retirement and unwind paths. Recover the order
+// of scalar arguments reaching the pushes for the functional cross-check.
+impl RecordContext<'_> {
+    pub(crate) fn returned_word_parameters(
+        &self,
+        declaration: &l::Declaration,
+        arity: usize,
+    ) -> Result<Vec<usize>> {
+        use crate::scalar_core::dispatch_prefix::nominals;
+        use l::StatementKind as S;
+        let raw = &declaration.body;
+        let l::Body::Structured(body) = serde_json::from_value(raw.clone()).map_err(|_| BAD)?
+        else {
+            return Err(BAD.into());
+        };
+        let locals = &raw["Structured"]["locals"]["locals"];
+        let inputs = (1..=arity).map(|i| &locals[i]["ty"]).collect::<Vec<_>>();
+        if arity == 0
+            || body.locals.arg_count != arity
+            || body.locals.locals.len() <= arity
+            || !body.locals.locals[1..=arity]
+                .iter()
+                .all(|a| a.ty.get().unsigned("U32"))
+            || self.returned_ty(body.locals.locals[0].ty.get())?
+                != c::Type::Vector(c::VectorElement::UInt(c::UInt::U32))
+            || declaration.signature != nominals::signature(&inputs, &locals[0]["ty"])
+            || serde_json::to_value(&declaration.generics).ok() != Some(nominals::binders(false))
+        {
+            return Err(BAD.into());
+        }
+        let plan = bind(&body, raw, self)?.ok_or(BAD)?;
+        let mut copies = BTreeMap::new();
+        for step in &body.body.statements {
+            if let S::Assign(dest, l::Rvalue::Use(l::Operand::Copy(arg, _), _)) = &step.kind
+                && copies
+                    .insert(local(dest)?, local(arg)?.checked_sub(1).ok_or(BAD)?)
+                    .is_some()
+            {
+                return Err(BAD.into());
+            }
+        }
+        if plan.appends.len() != plan.calls.len() || plan.appends.len() != copies.len() {
+            return Err(BAD.into());
+        }
+        plan.appends
+            .into_iter()
+            .map(|append| {
+                let [_, l::Operand::Move(item)] = append.call.call.args.as_slice() else {
+                    return Err(BAD.into());
+                };
+                copies.remove(&local(item)?).ok_or_else(|| BAD.into())
+            })
+            .collect()
+    }
+}

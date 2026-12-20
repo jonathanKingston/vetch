@@ -1,0 +1,139 @@
+<!doctype html><meta charset="utf-8"><title>Fixed-width bitwise operators</title>
+<p id="result">Checking signed and unsigned bit patterns…</p>
+<script type="module">
+import * as optionInputs from '../tools/aeneas_option_input_cases.mjs';
+import * as nestedOptions from '../tools/aeneas_nested_option_cases.mjs';
+import * as optionArithmetic from '../tools/aeneas_option_arithmetic_cases.mjs';
+import * as enumResults from '../tools/aeneas_enum_results_cases.mjs';
+import * as wordOutputs from '../tools/aeneas_word_outputs_cases.mjs';
+import * as copyProjections from '../tools/aeneas_copy_projections_cases.mjs';
+import * as instances from '../tools/aeneas_instances_cases.mjs';
+import * as genericModule from '../tools/aeneas_generic_module_cases.mjs';
+import * as selectedLoops from '../tools/aeneas_selected_loops_cases.mjs';
+import * as enumHelpers from '../tools/aeneas_enum_helpers_cases.mjs';
+import * as paired from '../tools/aeneas_payload_pairs_cases.mjs';
+import * as tagged from '../tools/aeneas_tagged_reads_cases.mjs';
+import * as optionSums from '../tools/aeneas_option_field_sums_cases.mjs';
+import * as scalarResults from '../tools/aeneas_scalar_results_cases.mjs';
+import * as taggedResults from '../tools/aeneas_tagged_results_cases.mjs';
+import * as sections from '../tools/aeneas_sections_cases.mjs';
+import * as mixed from '../tools/aeneas_mixed_reads_cases.mjs';
+import * as receiversMixed from '../tools/aeneas_mixed_result_reads_cases.mjs';
+import * as textReadsMixed from '../tools/aeneas_mixed_text_reads_cases.mjs';
+import * as writesMixed from '../tools/aeneas_mixed_borrowed_writes_cases.mjs';
+import * as payloadRecords from '../tools/aeneas_payload_records_cases.mjs';
+import * as nestedOutputs from '../tools/aeneas_nested_outputs_cases.mjs';
+import * as nestedReads from '../tools/aeneas_nested_reads_cases.mjs';
+import * as payloadModule from '../tools/aeneas_payload_module_cases.mjs';
+import * as scalarDispatch from '../tools/aeneas_scalar_dispatch_cases.mjs';
+import * as booleanMap from '../tools/aeneas_boolean_map_cases.mjs';
+import * as indexedEdits from '../tools/aeneas_indexed_edits_cases.mjs';
+import * as liveCopy from '../tools/aeneas_live_copy_cases.mjs';
+import * as liveSelection from '../tools/aeneas_live_selection_cases.mjs';
+import * as payloadObservers from '../tools/aeneas_payload_observers_cases.mjs';
+import * as signedCopyRecords from '../tools/aeneas_signed_copy_records_cases.mjs';
+import {receivers} from '../tools/aeneas_effect_companion_cases.mjs';
+import {companions} from '../tools/aeneas_companion_cases.mjs';
+import * as optionResults from '../tools/aeneas_checked_returns_cases.mjs';
+import * as copyChoices from '../tools/aeneas_copy_choices_cases.mjs';
+import {checkRemainder} from '../tools/aeneas_guarded_rem_checks.mjs';
+import * as signedOperations from '../tools/aeneas_signed_operations_cases.mjs';
+import * as signedMatches from '../tools/aeneas_signed_matches_cases.mjs';
+import * as words from '../tools/aeneas_word_bits_cases.mjs';
+async function replay(dir, {check,lateInvalid}, counts) {
+  const base = new URL('../target/browser-fixtures/' + dir + '/', import.meta.url);
+  const native = await (await fetch(new URL('rows.stdout', base))).text();
+  for (const name of ['reference', 'llbc', 'aeneas']) {
+    const module = await import(new URL(name + '.mjs', base));
+    const result = check(module, native);
+    if (lateInvalid) lateInvalid(module, name === 'reference');
+    if ((check === liveCopy.check || check === liveSelection.check) && name !== 'aeneas') {
+      const selection=await import(new URL('selected-'+name+'.mjs',base));
+      const single=check(selection,native);
+      lateInvalid(selection,name==='reference');
+      for (const [key,n] of Object.entries(counts)) {
+        if (single[key]!==n) throw Error('incomplete selected projection '+name+' '+key);
+      }
+    }
+    if (check === taggedResults.checkAll) {
+      for(const [stem,expected] of Object.entries(taggedResults.individual)) {
+        const path=stem+'-'+name+'.mjs';
+        const api=await import(new URL(path,base));
+        const result=stem==='tagged'?taggedResults.check(api,native):taggedResults.checkOne(api,native,stem);
+        for(const [key,n] of Object.entries(expected)) {
+          if(result[key]!==n)throw Error(path+' incomplete '+key);
+        }
+      }
+    }
+    if (check === indexedEdits.check) {
+      for (const [op,expected] of Object.entries(indexedEdits.individual)) {
+        const path=op+(name==='aeneas'?'':'-'+name)+'.mjs';
+        const single=check(await import(new URL(path,base)),native,[op]);
+        for (const [key,n] of Object.entries(expected)) {
+          if (single[key]!==n) throw Error(path+' incomplete '+key);
+        }
+      }
+    }
+    for (const [key, n] of Object.entries(counts)) {
+      if (result[key] !== n) throw Error(dir + ': incomplete ' + key + ' replay for ' + name);
+    }
+  }
+}
+await replay('aeneas-word-bits', words, {valid: 2029, panics: 500, invalid: 374, signedZero: 103, negativeResults: 38});
+await replay('aeneas-wrapping-words', words.wrapping, {valid: 1342, panics: 0, invalid: 220, signedZero: 91, negativeResults: 0});
+await replay('aeneas-checked-words', words.checked, {valid: 1093, panics: 0, invalid: 198, signedZero: 84, negativeResults: 18});
+await replay('aeneas-checked-chain', words.chain, {valid: 125, panics: 0, invalid: 22, signedZero: 21, negativeResults: 0});
+await replay('aeneas-checked-returns', optionResults, {valid: 146, none: 19, some: 120, panics: 1, invalid: 58});
+await replay('aeneas-negation', words.negation, {valid: 176, panics: 86, invalid: 44, signedZero: 16, negativeResults: 0});
+await replay('aeneas-copy-choices', copyChoices, {valid: 108, malformed: 137, signedZero: 8});
+await replay('aeneas-signed-matches', signedMatches, {valid: 9, invalid: 13, signedZero: 1});
+await replay('aeneas-signed-classification', signedMatches.unsigned, {valid: 9, invalid: 13, signedZero: 1});
+await replay('aeneas-signed-operations', signedOperations, {valid: 2304, panics: 337, invalid: 192, signedZero: 16});
+await replay('aeneas-signed-casts', signedOperations.casts, {valid: 19, invalid: 25, unsignedZero: 1});
+for (const name of ['legacy', 'owned', 'llbc', 'ordinary', 'compact']) {
+  const mod = await import('../target/browser-fixtures/aeneas-selected-remainder/' + name + '.mjs');
+  const {cases, panics, invalid} = checkRemainder(mod.rem_i32);
+  if (cases !== 196 || panics !== 15 || invalid !== 26) throw Error('incomplete signed remainder ' + name);
+}
+await replay('aeneas-wrapping-neg', words.wrappingNeg, {valid: 22, panics: 0, invalid: 22, signedZero: 1, negativeResults: 0});
+await replay('aeneas-checked-neg', words.checkedNeg, {valid: 11, panics: 0, invalid: 11, signedZero: 1, negativeResults: 0});
+await replay('aeneas-option-inputs', optionInputs, {valid: 15, malformed: 28, histories: 16});
+await replay('aeneas-nested-options', nestedOptions, {valid: 9, malformed: 20, histories: 4, cuts: 13});
+await replay('aeneas-option-arithmetic', optionArithmetic, {valid: 5, panics: 2, malformed: 14, histories: 6});
+await replay('aeneas-enum-results', enumResults, {valid: 22, panics: 1, invalid: 22});
+await replay('aeneas-direct-results', scalarResults.direct, {valid: 10, signedZero: 1, invalid: 12});
+await replay('aeneas-scalar-results', scalarResults, {valid: 1400, panics: 125, first: 450, second: 309, signedZero: 21, invalid: 121});
+await replay('aeneas-tagged-results', taggedResults.whole, taggedResults.expected);
+await replay('aeneas-word-outputs', wordOutputs, wordOutputs.expected);
+await replay('aeneas-pick-outputs', wordOutputs.either, wordOutputs.either.expected);
+await replay('aeneas-tagged-reads', tagged.borrowed, tagged.borrowed.expected);
+await replay('aeneas-direct-reads', tagged.direct, tagged.direct.expected);
+await replay('aeneas-mapped-reads', tagged.mapped, tagged.mapped.expected);
+await replay('aeneas-paired-reads', paired, paired.expected);
+await replay('aeneas-copy-projections', copyProjections, {valid: 29, malformed: 36, signedZero: 2});
+await replay('aeneas-instances', instances, instances.expected);
+await replay('aeneas-generic-module', genericModule, genericModule.expected);
+await replay('aeneas-selected-loops', selectedLoops, selectedLoops.expected);
+await replay('aeneas-enum-helpers', enumHelpers, {valid: 56, panics: 3, invalid: 63});
+await replay('aeneas-option-field-sums', optionSums, optionSums.expected);
+await replay('aeneas-word-methods', words.wordMethods, {valid: 2589, panics: 0, invalid: 473, signedZero: 198, negativeResults: 18});
+await replay('aeneas-sections', sections, {valid: 64, invalid: 30, histories: 6, cuts: 99});
+await replay('aeneas-mixed-reads', mixed, {valid: 42, invalid: 36, histories: 32});
+await replay('aeneas-mixed-result-reads', receiversMixed, receiversMixed.expected);
+await replay('aeneas-mixed-text-reads', textReadsMixed, textReadsMixed.expected);
+await replay('aeneas-mixed-borrowed-writes', writesMixed, writesMixed.expected);
+await replay('aeneas-payload-records', payloadRecords, payloadRecords.expected);
+await replay('aeneas-nested-outputs', nestedOutputs, nestedOutputs.expected);
+await replay('aeneas-nested-reads', nestedReads, nestedReads.expected);
+await replay('aeneas-payload-module', payloadModule, payloadModule.expected);
+await replay('aeneas-scalar-dispatch', scalarDispatch, scalarDispatch.expected);
+await replay('aeneas-boolean-map', booleanMap, booleanMap.expected);
+await replay('aeneas-indexed-edits', indexedEdits, indexedEdits.expected);
+await replay('aeneas-live-copy', liveCopy, liveCopy.expected);
+await replay('aeneas-live-selection', liveSelection, liveSelection.expected);
+await replay('aeneas-live-selection-second', liveSelection, liveSelection.expected);
+await replay('aeneas-payload-observers', payloadObservers, payloadObservers.expected);
+await replay('aeneas-signed-copy-records', signedCopyRecords, signedCopyRecords.expected);
+for (const cases of [...companions,...receivers]) await replay(cases.directory, cases, cases.expected);
+document.querySelector('#result').textContent = 'WORD BITS PASS AND LIVE COMPANIONS PASS AND MIXED READS PASS AND OPTION INPUTS PASS AND ENUM RESULTS PASS AND SCALAR RESULTS PASS AND PRODUCT SECTIONS PASS AND ENUM CONSTRUCTORS PASS AND TAGGED READS PASS AND OPTION SUMS PASS AND WORD METHODS PASS AND PAYLOAD MAPS PASS AND PAYLOAD PAIRS PASS AND COPY PROJECTIONS PASS AND ENUM HELPERS PASS AND MIXED RESULT READS PASS AND MIXED TEXT READS PASS AND BORROWED WRITES PASS AND PAYLOAD RECORDS PASS AND PAYLOAD OBSERVERS PASS AND SIGNED COPY RECORDS PASS AND SIGNED CLASSIFICATION PASS AND SIGNED OPERATIONS PASS AND WORD CASTS AND GUARDED REMAINDER PASS';
+</script>

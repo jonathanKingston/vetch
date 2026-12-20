@@ -84,9 +84,10 @@ theorem implements_of_spec {k : Nat} {prog : Program} {path : String} {exported 
 theorem rejects_of {k : Nat} {prog : Program} {path : String} {exported : Name} {tys : List Ty}
     {target : Tree} (hc : (symExport k prog path exported tys).map Tree.canon = some target.canon)
     (inputs : List Input)
-    (bad : allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = false) :
+    (bad : allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = false)
+    (plain : plainTys tys = true := by decide) :
     ∃ fuel, callExport fuel prog path exported inputs = .error .thrown := by
   obtain ⟨t, ht, -⟩ := computes hc
-  exact (symExport_sound ht inputs).2 bad
+  exact (symExport_sound ht inputs).2 bad plain
 
 end AeneasJsCoreScalar

@@ -56,7 +56,10 @@ for (const root of roots.slice(1)) {
   assert.deepEqual(Object.keys(module), [root]);
   singles[root] = module[root];
   const refusal = "storage plan refuses public or returned references";
-  emit(root + "-plain", [root], { flags: [], refusal });
+  // The flagless command selects the same standalone external route.
+  emit(root + "-plain", [root], { flags: [] });
+  for (const ext of [".mjs", ".d.mts"])
+    assert.deepEqual(readFileSync(path(root + "-plain" + ext)), readFileSync(path(root + ext)));
   emit(root + "-wire", [root], { flags: ["--host-bindings", empty, "--wire-views"], refusal });
 }
 
