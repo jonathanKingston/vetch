@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Explore a silent tidal station and tune its three relays. A short first-person game.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+<title>Silt Relay</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main>
+<header><span>SILT RELAY</span><span class="serial">TIDAL RESEARCH STATION 04</span><button id="sound" type="button" aria-pressed="false">Sound off</button></header>
+<div class="frame">
+<canvas id="view" width="960" height="540" tabindex="0" aria-label="First-person view of the tidal station"></canvas>
+<div id="hud" hidden>
+  <div class="hud-top"><div><span class="minor">STATION SIGNAL</span><div id="relay-lights" aria-label="No relays restored"><i></i><i></i><i></i></div></div><div class="pressure"><span class="minor" id="water-readout">Tide stable</span><span class="minor" id="air-readout">Air 100%</span><progress id="air-meter" max="100" value="100" aria-label="Remaining air"></progress></div><span id="clock">00:00</span><button id="map-toggle" type="button" aria-pressed="true">Map</button></div>
+  <canvas id="map" width="170" height="150" aria-label="Map showing your position, relays, the lift and raised platforms"></canvas><p id="map-key">Gold: raised floor<br>Lift: upper right</p>
+  <div id="reticle" aria-hidden="true"></div><p id="hint" role="status">Find the three amber relays.</p>
+  <div id="tune" hidden><span class="minor">SIGNAL ALIGNMENT</span><div class="track"><div class="band"></div><div id="needle"></div></div><p>Confirm when the needle enters the amber band.</p></div>
+</div>
+<section id="start" class="overlay" aria-labelledby="title">
+  <div><p class="minor">04 / BELOW THE TIDE LINE</p><h1 id="title">Silt<br>Relay</h1><p>The station went quiet. Restore its three relays and take the lift to the surface. The lower passages will flood.</p>
+  <button id="enter" class="primary" type="button" disabled>Enter the station</button><p id="load" role="status">Loading the station…</p></div>
+</section>
+<section id="finish" class="overlay" hidden aria-labelledby="finish-title">
+  <div><p id="finish-code" class="minor">STATION 04 / SIGNAL RESTORED</p><h2 id="finish-title">Above water.</h2><p id="result"></p><button id="again" type="button" class="primary">Run again</button></div>
+</section>
+</div>
+<div class="dock">
+  <p class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move <span>·</span> <kbd>←</kbd><kbd>→</kbd> Look <span>·</span> <kbd>E</kbd> Use <span>·</span> <kbd>M</kbd> Map</p>
+  <label><input type="checkbox" id="steady"> Easier timing</label>
+</div>
+<div id="touch" hidden aria-label="On-screen controls"><div class="touch-group"><button type="button" data-hold="a" aria-label="Step left">◀</button><button type="button" data-hold="w" aria-label="Walk forward">▲</button><button type="button" data-hold="s" aria-label="Walk back">▼</button><button type="button" data-hold="d" aria-label="Step right">▶</button></div><div class="touch-group"><button type="button" data-hold="arrowleft" aria-label="Look left">↶</button><button type="button" data-hold="arrowright" aria-label="Look right">↷</button><button type="button" id="use">Use</button></div></div>
+<footer><span>Original level, art and sound · No external assets</span><span>Rust → WebAssembly game state</span></footer>
+</main>
+<script type="module" src="./game.mjs"></script>
+</body>
+</html>
