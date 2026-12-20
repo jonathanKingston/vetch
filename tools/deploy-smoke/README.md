@@ -163,8 +163,9 @@ Pass `--installer` after the arguments to `build-counter.sh` to use the real
 counter-only installer for the warm-cache replay at both `/` and `/vetch/`.
 It verifies the installed legacy fallback, unchanged host and scalar runtime,
 and fallback removal on rollback. The focused replay stages the tracked proof
-files to check publication; it does not regenerate or certify them. The
-installer mode needs the counter selector from #338.
+files to check publication; it does not regenerate or certify them.
+`tools/test_install_backend.py` covers the installer's own interrupt and
+rollback cases without a browser.
 
 Before a default change, qualify the full package and proofs on the exact
 integration tree, and repeat against the deployed cache policy with the final
