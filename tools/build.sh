@@ -1104,6 +1104,8 @@ time (
         check lean -j1 -DwarningAsError=true --root="$2/tools/fixtures" "$2/tools/fixtures/JsCoreScopeProbe.lean"
         # The symbolic executor for emitted exports and its soundness proof.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreMono.olean" "$2/proof/JsCoreMono.lean"
+        # `Array.prototype.sort.call` exports over a numeric array argument, proved by shape.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSort.olean" "$2/proof/JsCoreSort.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/TextParse.olean" "$2/proof/TextParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalar.olean" "$2/proof/JsCoreScalar.lean"
         # `$parse_decimal` and `$parsed_or`, proved once against JsCore.
@@ -1126,6 +1128,8 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFormat.olean" "$2/proof/AeneasFormat.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasParse.olean" "$2/proof/AeneasParse.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSort.olean" "$2/proof/AeneasSort.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSortJs.olean" "$2/proof/AeneasSortJs.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalar.olean" "$2/proof/AeneasScalar.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreScalar.olean" "$2/proof/AeneasJsCoreScalar.lean"
         # Proved once: the Lean reading of any Aeneas scalar tree evaluates like the tree.

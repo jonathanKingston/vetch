@@ -669,6 +669,37 @@ def textMoveFor (art entry exported callee : String) (index : Nat) : String :=
   s!"    callExport 24 program {e} {x} inputs = .error .thrown :=\n" ++
   s!"  JsCore.TextMove.rejects {proof} inputs bad\n\n"
 
+/-- A Rust `values.sort(); values` over `Vec<u32>` or `Vec<i32>`. The exact
+export shape is checked by `JsCore.SortExport.check`; the Rust function is
+proved equal to the sort model `AeneasSort.sortVec` (its `<[T]>::sort` axiom is
+linked to `AeneasSort.sort`), and `AeneasSortJs` proves the two sorts agree. -/
+def sortFor (entry exported callee : String) (index : Nat) (signed : Bool) : String :=
+  let e := reprStr entry
+  let x := reprStr exported
+  let id := ident index exported
+  let (elem, inst, key, thm) := if signed then ("I32", "OrdI32", "(fun x => x.val)", "export_i32")
+    else ("U32", "OrdU32", "(fun x => (x.val : Int))", "export_u32")
+  let short := callee.splitOn "." |>.getLast!
+  let ns := (callee.splitOn ".").head!
+  s!"theorem {id}_sort : (JsCore.SortExport.check\n" ++
+  s!"    program {e} {x}).map (·.signed) = some {signed} := by\n" ++
+  "  decide +kernel\n\n" ++
+  "set_option maxHeartbeats 400000 in\n" ++
+  s!"theorem {id}_model (v : alloc.vec.Vec {elem}) :\n" ++
+  s!"    _root_.{callee} v = AeneasSort.sortVec core.cmp.{inst} v := by\n" ++
+  s!"  simp [_root_.{callee}, AeneasSort.sortVec, lift, alloc.vec.Vec.deref_mut,\n" ++
+  s!"    _root_.{ns}.alloc.slice.Slice.sort]\n\n" ++
+  s!"/-- `{short}` succeeds, and the export, called on an array holding the same\n" ++
+  "numbers, sorts that array in place to the numbers of the Rust result. -/\n" ++
+  s!"theorem {id}_agrees (v : alloc.vec.Vec {elem}) \{h : Heap} \{r : Nat}\n" ++
+  s!"    (hr : h[r]? = some (.dense (numSlots (v.val.map {key}))))\n" ++
+  "    (hL : v.val.length < 9007199254740992) :\n" ++
+  s!"    ∃ v', _root_.{callee} v = .ok v' ∧\n" ++
+  s!"      ∃ f, JsCore.SortExport.callExportOn f program {e} {x} [.ref r] h =\n" ++
+  s!"        .ok (.ref r, h.set r (.dense (numSlots (v'.val.map {key})))) := by\n" ++
+  s!"  rw [{id}_model]\n" ++
+  s!"  exact AeneasSortJs.{thm} {id}_sort v hr hL\n\n"
+
 /-- The table of record field names, inlined callees and whether unchecked `+` is accepted. -/
 def tableFor (art : String) (multi : Bool) (records : List (List String)) (functions : List (String × Nat))
     (lax : Bool) (views : List (Nat × List (String × List (String × Nat))) := [])
@@ -801,6 +832,7 @@ def main (args : List String) : IO UInt32 := do
   let mut needsStore := false
   let mut needsRecord := false
   let mut needsPaths := false
+  let mut needsSort := false
   for ex in exports do
     let exported ← IO.ofExcept (ex.getObjValAs? String "name")
     let index ← IO.ofExcept (ex.getObjValAs? Nat "function")
@@ -811,7 +843,14 @@ def main (args : List String) : IO UInt32 := do
     let tree ← IO.ofExcept (fn.getObjVal? "body")
     let params := ps.toList.filterMap fun p => (param? p).or (if multi then (payParam? art typed views p).or (recordParam? art typed p) else none)
     -- Only the ordinary record ABI may use field, store or path certificates.
-    if multi && ps == #[.str "string"] && result == .str "string" &&
+    if let .ok spec := manifest.getObjVal? "sort" then
+      let element ← IO.ofExcept (spec.getObjValAs? String "element")
+      unless element == "u32" || element == "i32" do throw (IO.userError "sort element is not u32 or i32")
+      needsSort := true
+      body := body ++ sortFor entry exported callee index (element == "i32")
+      certified := certified ++ [exported]
+      axioms := axioms ++ [s!"{ident index exported}_agrees"]
+    else if multi && ps == #[.str "string"] && result == .str "string" &&
         tree == Json.arr #[.str "ret", .arr #[.str "param", toJson (0 : Nat)]] then
       needsText := true
       body := body ++ textMoveFor art entry exported callee index
@@ -874,6 +913,7 @@ def main (args : List String) : IO UInt32 := do
     (if needsPaths then "import AeneasJsCorePaths\n" else "") ++
     (if needsRecord then "import AeneasJsCoreFields\nimport JsCoreFlagged\n" else "") ++
     (if needsText then "import JsCoreText\n" else "") ++
+    (if needsSort then "import AeneasSortJs\n" else "") ++
     s!"import JsCoreParse\nimport AeneasJsCoreCheck\nimport {artModule}\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
     "set_option maxRecDepth 100000\n" ++

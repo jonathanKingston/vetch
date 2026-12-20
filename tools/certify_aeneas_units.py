@@ -659,6 +659,29 @@ def bind_parse(text):
     return text.replace(header, header + "public import AeneasParse\n")
 
 
+SORT_AXIOM = ("axiom alloc.slice.Slice.sort\n"
+              "  {T : Type _} (corecmpOrdInst : core.cmp.Ord T) : Slice T → Result (Slice T)\n")
+SORT_DEFINITION = ("def alloc.slice.Slice.sort\n"
+                   "  {T : Type} (corecmpOrdInst : core.cmp.Ord T) : Slice T → Result (Slice T) :=\n"
+                   "  AeneasSort.sort corecmpOrdInst\n")
+# Rust sort exports and whether their elements are i32. The default emitter
+# sorts the argument array in place; proof/AeneasSortJs.lean ties the two.
+SORTS = {("tools/vec_sort.rs", "sorted"): False, ("tools/vec_sort.rs", "sorted_signed"): True}
+
+
+def bind_sort(text):
+    """Link a generated `<[T]>::sort`, if there is one, to `AeneasSort.sort`."""
+    if "alloc.slice.Slice.sort" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1 or text.count(SORT_AXIOM) != 1:
+        raise AssertionError("unexpected generated sort declaration")
+    text = text.replace(SORT_AXIOM, SORT_DEFINITION)
+    if "axiom alloc.slice" in text:
+        raise AssertionError("unexpected slice axiom")
+    return text.replace(header, header + "public import AeneasSort\n")
+
+
 def run(cmd, env=None, check=True):
     result = subprocess.run([str(c) for c in cmd], env=env, capture_output=True, text=True)
     if check and result.returncode != 0:
@@ -716,7 +739,8 @@ def kernel(env, out, certificate):
                 certificate], env, check=False)
 
 
-def require_kernel_refusal(checked, certificate, label, *, guard=None, require_guard=False, move=None, field=None):
+def require_kernel_refusal(checked, certificate, label, *, guard=None, require_guard=False, move=None, field=None,
+                           sort=None):
     diagnostic = require_rejection(checked, label)
     # Require the exact symbolic execution, translation or byte guard proof.
     # A parser, import or exact-byte error is not a refuted translation.
@@ -742,6 +766,13 @@ def require_kernel_refusal(checked, certificate, label, *, guard=None, require_g
                     or lines[number - 2] != f"    {prop} := by"
                     or not " ".join(message.split()).startswith(expected)):
                 raise AssertionError(f"{label}: expected a refuted record boundary check\n{diagnostic}")
+            continue
+        if sort is not None:
+            if (tactic != "decide +kernel" or theorem != f"theorem e0_{sort}_sort : (JsCore.SortExport.check"
+                    or not re.fullmatch(rf'    program "{sort}\.mjs" "{sort}"\)\.map \(·\.signed\) = some (true|false) := by',
+                                        lines[number - 2])
+                    or not " ".join(message.split()).startswith("Tactic `decide` proved that the proposition")):
+                raise AssertionError(f"{label}: expected a refuted sort shape claim\n{diagnostic}")
             continue
         if move is not None:
             prop = f'(TextMove.check program "{move}.mjs" "{move}").isSome = true'
@@ -778,13 +809,25 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_parse(bind_format(bind_decimal(generated.read_text()))))
+    generated.write_text(bind_sort(bind_parse(bind_format(bind_decimal(generated.read_text())))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:
         move = (source, fn) in TEXT_MOVES
         bound = source in BYTE_SOURCES or move or (source, fn) in RECORDS
         unit, artifact = out / f"{fn}.json", out / f"{fn}Artifact.lean"
+        if (source, fn) in SORTS:
+            # A sort has no scalar tree: the certificate names the Rust function and
+            # proves it equal to the sort model, and the JavaScript by shape.
+            signed = SORTS[(source, fn)]
+            unit.write_text(json.dumps({"functions": [{"name": f"{namespace}.{fn}", "parameters": [],
+                                                       "result": "vector", "body": None}]}))
+            artifact.write_text(f"import {name}\n")
+            run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{fn}Artifact.olean", artifact], env)
+            (out / f"{fn}.manifest.json").write_text(json.dumps({
+                "roots": [f"{namespace}.{fn}"], "exports": [{"name": fn, "function": 0}],
+                "boundary": "checked_rust_vector", "sort": {"element": "i32" if signed else "u32"}}))
+            continue
         run(["lean", "-DwarningAsError=true", "--run", root / "proof/RunAeneasScalar.lean", name,
              f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *flags,
              *(target_flags if bound else [])], env)
@@ -800,7 +843,8 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
     return llbc, env
 
 
-def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False):
+def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False,
+            sort=False):
     certificate = driver(root, env, out, fn, js, extra)
     checked = kernel(env, out, certificate)
     if checked.returncode != 0:
@@ -810,6 +854,9 @@ def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=Fals
             f"'G{fn}.e0_{fn}_{claim}' depends on axioms:" not in checked.stdout
             for claim in (("agrees", "rejects", "shared") if shared else ("agrees", "rejects")))):
         raise AssertionError(f"{label}: incomplete source-bound boundary proof")
+    if sort and (checked.stderr or "sorryAx" in checked.stdout
+                 or f"'G{fn}.e0_{fn}_agrees' depends on axioms:" not in checked.stdout):
+        raise AssertionError(f"{label}: incomplete sort proof")
     if literal and f"'G{fn}.e0_{fn}_short' depends on axioms:" not in checked.stdout:
         raise AssertionError(f"{label}: short-slice proof missing")
     print(f"{label}: certified", flush=True)
@@ -824,7 +871,8 @@ def copy_imports(edited, extra):
     return imports
 
 
-def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False):
+def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False,
+            sort=False):
     """The kernel must refute the certificate of the edited module."""
     if mutated == text:
         raise AssertionError(f"{fn} mutation {label} left the bytes unchanged")
@@ -837,7 +885,7 @@ def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=F
         checked = kernel(env, edited.parent, certificate)
         require_kernel_refusal(checked, certificate, f"{fn} mutation {label}",
                                guard=fn if literal else None, require_guard=label in BYTE_MUTATIONS,
-                               move=fn if move else None, field=fn if field else None)
+                               move=fn if move else None, field=fn if field else None, sort=fn if sort else None)
     print(f"  {fn}: {label}: refused", flush=True)
 
 
@@ -935,7 +983,7 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
             bindings.write_text(json.dumps({"exports": {fn: fn}, "imports": {}}))
             js = out / f"{fn}.mjs"
             run([default_emitter, llbc, js, bindings])
-            certify(root, env, out, f"{name}.{fn} (default emitter)", fn, js, extra)
+            certify(root, env, out, f"{name}.{fn} (default emitter)", fn, js, extra, sort=(source, fn) in SORTS)
             certified.append(fn)
             text = js.read_text()
             if name == "Iterators":
@@ -945,8 +993,11 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
                     raise AssertionError(f"{fn}: expected both unsigned helpers")
                 bad = text.replace(declaration, "function $u32_rem(")
                 reject_malformed(root, env, out, fn, js, bad, "duplicate helper", extra)
-            for label, mutated in default_edits(name, fn, text):
-                refuted(root, env, out, label, fn, js, text, mutated, extra)
+            edits = default_edits(name, fn, text)
+            if (source, fn) in SORTS and "sort reversed" not in dict(edits):
+                raise AssertionError(f"{name}.{fn}: missing mutation target for sort reversed")
+            for label, mutated in edits:
+                refuted(root, env, out, label, fn, js, text, mutated, extra, sort=(source, fn) in SORTS)
                 refused.append([fn, label])
     return {"fixture": name, "exports": certified, "mutations": refused}
 
