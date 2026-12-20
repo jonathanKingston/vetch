@@ -466,15 +466,36 @@ test('combined Option captures bind current model and positive source bytes',()=
  assert.deepEqual(Object.keys(decimal.models).sort(),Object.keys(joined64.models).sort());
  for(const model of Object.keys(decimal.models))if(model!=='AeneasScalar')assert.deepEqual(decimal.models[model],joined64.models[model],model);
  assert.match(decimal.models.AeneasScalar.compiledSha256,/^[0-9a-f]{64}$/);
+ const format=JSON.parse(readCapture('format-text-loop-replay'));
+ const decimalLink=hash(readCapture('decimal-text-loop-replay'));
+ assert.equal(decimalLink,'fb8dfeb3ca3a1ca064fb43a4e997987cb75f4f81c62e82466bec027b9bc78d24');
+ // Adding Tree.format and the displayed-text ops leaves both adapter refusals
+ // byte-identical to the u64-values receipt again (re-captured).
+ assert.deepEqual(format,{...decimal,sourceBase:'b35b960abf80ca99be204f0d0cc0a86b34f82118',
+  previousSha256:decimalLink,models:format.models,formatTextRefusalsMatch:'u64-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(format.models).sort(),Object.keys(decimal.models).sort());
+ for(const model of Object.keys(format.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
+  assert.deepEqual(format.models[model],decimal.models[model],model);
+ for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(format.models[model].compiledSha256,/^[0-9a-f]{64}$/);
  for(const [model,row] of Object.entries(replay.models)){
   const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
-  // The decimal-text link (u32 to_string) only rewrites AeneasScalar; the
-  // u64 link keeps its captured AeneasScalar bytes.
-  assert.equal(decimal.models[model].sourceSha256,active,model);
+  // The format-text link (format!) rewrites AeneasScalar and AeneasEncoding;
+  // the decimal-text link (to_string) only AeneasScalar. Earlier links keep
+  // their captured bytes.
+  assert.equal(format.models[model].sourceSha256,active,model);
   if(model==='AeneasScalar'){
+   assert.equal(decimal.models[model].sourceSha256,'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1');
    assert.equal(joined64.models[model].sourceSha256,'1a5452585ae91a1a515a606b316e3b15b723d829faa4c5d938b69b75ba0d3774');
+   assert.notEqual(active,decimal.models[model].sourceSha256);
    assert.notEqual(active,joined64.models[model].sourceSha256);
-  }else assert.equal(joined64.models[model].sourceSha256,active,model);
+  }else if(model==='AeneasEncoding'){
+   assert.equal(decimal.models[model].sourceSha256,'07c0268fb25ce511bb3bf36a0c2d57cb7ca03337ad2c51e0ac5d41433a8a7f19');
+   assert.equal(joined64.models[model].sourceSha256,decimal.models[model].sourceSha256);
+   assert.notEqual(active,decimal.models[model].sourceSha256);
+  }else{
+   assert.equal(decimal.models[model].sourceSha256,active,model);
+   assert.equal(joined64.models[model].sourceSha256,active,model);
+  }
   assert.match(joined64.models[model].compiledSha256,/^[0-9a-f]{64}$/);
   const prior64=(u64Values.models[model]??byteProduct.models[model]).sourceSha256;
   if(['AeneasScalar','AeneasEncoding'].includes(model)){
@@ -582,8 +603,11 @@ test('combined Option captures bind current model and positive source bytes',()=
  const mapArm='  | textMap _ => cases decoded\n';
  assert.equal(hash(live),textMapValues.positiveSourceSha256);
  assert.deepEqual(textMapValues.kernelFlags,u64Values.kernelFlags);
+ // The format-text link has since rewritten AeneasScalar and AeneasEncoding.
+ const textMapModels={AeneasScalar:'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1',
+  AeneasEncoding:'07c0268fb25ce511bb3bf36a0c2d57cb7ca03337ad2c51e0ac5d41433a8a7f19'};
  for(const [model,row] of Object.entries(textMapValues.models))
-  assert.equal(row.sourceSha256,hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8')),model);
+  assert.equal(row.sourceSha256,textMapModels[model]??hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8')),model);
  for(const [kind,row] of Object.entries(textMapValues.cases)){
   const prior=u64Values.cases[kind];
   assert.equal(row.mutatedSource.replace(mapArm,''),prior.mutatedSource);
