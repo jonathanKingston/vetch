@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>js-dom fetch verification</title>
+<p id="result">WAITING</p>
+<p id="output"></p>
+<script type="module">
+// Runs examples/fetch-dom, compiled from Rust, against the checked DOM host.
+// The app fetches the URL in #output's data-src and shows the body, or the
+// name of the error, through Window::fetch_text_with_str.
+import { mount, unmount } from "./dist/fetch-dom.mjs";
+import { start, dom_fetch_function } from "./dist/dom-checked.mjs";
+
+const result = document.querySelector("#result");
+const output = document.querySelector("#output");
+
+function equal(actual, expected, label) {
+  if (actual !== expected) throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+
+// Start the app on `source` and wait until #output leaves "loading".
+async function run(source) {
+  output.dataset.src = source;
+  const stop = start(mount, unmount);
+  equal(output.textContent, "loading", `${source} before it settles`);
+  for (let i = 0; i < 200 && output.textContent === "loading"; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  stop();
+  return output.textContent;
+}
+
+try {
+  const expected = await (await fetch("./message.txt")).text();
+  // A response body reaches Rust as Ok(String), here with non-ASCII text.
+  equal(await run("./message.txt"), expected, "body");
+  // The app sets its inline style through Element::style().set_property.
+  equal(output.style.color, "green", "body colour");
+  // query_selector returns the same Element type for SVG as it does for HTML.
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "text");
+  output.replaceWith(svg);
+  svg.id = "output";
+  svg.setAttribute("data-src", "./message.txt");
+  const stopSvg = start(mount, unmount);
+  try {
+    for (let i = 0; i < 200 && svg.textContent !== expected; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    equal(svg.textContent, expected, "SVG body");
+    equal(svg.style.color, "green", "SVG body colour");
+  } finally {
+    stopSvg();
+    svg.replaceWith(output);
+  }
+  // An HTTP error status still has a body, as with fetch().
+  const missing = await run("./missing.txt");
+  if (!missing.includes("404")) throw new Error(`missing: expected a 404 body, got ${missing}`);
+  // An invalid URL rejects with a TypeError, which reaches Rust as Err.
+  equal(await run("http://["), "TypeError", "invalid URL");
+  equal(output.style.color, "red", "error colour");
+  // Stopping before the response arrives aborts the request, and the
+  // callback never runs.
+  output.dataset.src = "./message.txt";
+  const stop = start(mount, unmount);
+  stop();
+  equal(output.textContent, "stopped", "stopped");
+  await new Promise(resolve => setTimeout(resolve, 300));
+  equal(output.textContent, "stopped", "after stop");
+  // The host only accepts a function for a fetch callback.
+  let refused = false;
+  try { dom_fetch_function(1); } catch (error) { refused = error instanceof TypeError; }
+  equal(refused, true, "non-function callback");
+  result.textContent = "FETCH DOM PASS";
+} catch (error) {
+  result.textContent = `FETCH DOM FAIL: ${error.message}`;
+}
+</script>
