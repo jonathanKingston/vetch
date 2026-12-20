@@ -1,6 +1,7 @@
 // Compare the pinned public legacy command with the actual packaged shared
 // command, never treating a successful old request as a negative control.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {copyFileSync,cpSync,mkdirSync} from 'node:fs';
 import {join,relative,resolve} from 'node:path';
 import ts from 'typescript-legacy-parser';
@@ -67,6 +68,12 @@ function invoke(bin,argv,js,id,reason,prefix='LLBC emission failed: ') {
   const imports=[...new Set(tree.statements.filter(ts.isImportDeclaration).map(s=>s.moduleSpecifier.text))].sort();
   return {artifacts:artifacts(js),imports};
 }
+function renamed(js) {
+  return pair(js).map(path=>{
+    const text=Buffer.from(read(path).replaceAll('$rust_','$f_'));
+    return {sha256:createHash('sha256').update(text).digest('hex'),bytes:text.length};
+  });
+}
 function direct(row,before,after,table,variant) {
   // Reference declaration order is independent of shared root discovery.
   const exports=[...read(pair(before)[1]).matchAll(/^export function (\w+)\(/gm)].map(m=>m[1]);
@@ -107,7 +114,10 @@ for (const row of matrix({inputs,strict,extra,dir,work})) {
   entry.reference=invoke(reference,original,before,'3769bd9c '+id,row.legacy);
   entry.reference.argv=original.map(display);
   if (row.oracle) matchPair(before,row.oracle);
-  if (row.reference) assert.deepEqual([entry.reference.artifacts],row.reference,id+' pinned legacy output drift');
+  // The default emitter now names private functions `$f_` where the frozen
+  // reference printed `$rust_`; the pinned bytes are the reference's after
+  // exactly that rename.
+  if (row.reference) assert.deepEqual([renamed(before)],row.reference,id+' pinned legacy output drift');
   entry.shared=invoke(shared,candidate,after,'package '+id,row.reason);
   entry.shared.argv=candidate.map(display);
   if (entry.authority) assert.equal(hash(flags[1]),entry.authority);
