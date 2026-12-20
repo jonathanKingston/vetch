@@ -1,7 +1,28 @@
 // Exact syntax challenges for the two frozen structured loop layouts.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {requireKernelFalseClaim, requireLeanRejection, requireLeanSuccess} from './lean_rejection.mjs';
+import {requireKernelFalseClaim, requireLeanRejection, requireLeanSuccess, requireProcessSuccess} from './lean_rejection.mjs';
+
+// Compiled in this order in an empty project search path. Include every
+// dependency in the scanner's input hashes as well as its command ledger.
+export const scannerExporter = ['AeneasNominal', 'AeneasSourceTarget', 'AeneasBorrowedText', 'AeneasDecimal', 'AeneasScalar',
+  'AeneasScalarMatcher', 'AeneasCalls', 'AeneasScalarTactics', 'AeneasVectorRemove', 'ExportAeneasScalar',
+  // The emitted certificate also imports the encoding and loop proof libraries.
+  'AeneasEncoding', 'AeneasLoopState', 'AeneasLoopResult', 'AeneasFunctionalLoops'];
+
+// Lean reports type errors and missing imports on stdout. Print both streams
+// on a failed positive check, preserving the original process classification.
+export function requireScannerSuccess(result, label, log = console.error) {
+  try {
+    requireProcessSuccess(result, label);
+  } catch (error) {
+    log(label + ' status=' + result?.status + ' signal=' + result?.signal);
+    for (const channel of ['stdout', 'stderr']) {
+      if (result?.[channel]) log(label + ' ' + channel + '\n' + result[channel]);
+    }
+    throw error;
+  }
+}
 
 function mutations(route) {
   const llbc = route === 'llbc';

@@ -1,0 +1,33 @@
+import @Original@
+import AeneasLiveIndexedRemovalWitness
+
+namespace IndexedSites
+open Lean Meta Elab Command
+
+-- This stage examines the pristine opaque call. Its layout is replayed
+-- separately from the semantic equations in the linked module.
+run_cmd do
+  let sites ← liftTermElabM do
+    let sites ← AeneasLiveIndexedRemovalWitness.check
+      `@Original@ ``@Model@ ``@Row@ `@Items@ `@Key@ `@Flag@
+      ``@Namespace@.alloc.vec.Vec.remove ``@Change@
+      ⟨``@Remove@, ``@Change@_loop, ``@Change@_loop.body⟩
+      ⟨``@Clear@, ``@Clear@_loop, ``@Clear@_loop.body⟩
+    let env ← getEnv
+    let some owner := env.getModuleIdxFor? ``@Toggle@ | throwError "missing toggle owner"
+    unless env.header.moduleNames[owner.toNat]? == some `@Original@ do
+      throwError "the toggle wrapper belongs to another module"
+    let .defnInfo info ← getConstInfo ``@Toggle@ | throwError "expected transparent toggle wrapper"
+    lambdaTelescope info.value fun params body => do
+      let #[receiver, wanted] := params | throwError "toggle requires the original record and ID"
+      let call := body.consumeMData
+      unless call.isAppOfArity ``@Change@ 3 &&
+          call.getAppArgs == #[receiver, wanted, mkConst ``Bool.false] do
+        throwError "toggle must select the exact false specialization of change"
+    pure sites
+  let value := Json.mkObj [("sites",sites), ("change", toJson (``@Change@).toString),
+    ("toggle",toJson (``@Toggle@).toString)]
+  elabCommand (← `(def $(mkIdent `roles) : String := $(quote value.compress)))
+  logInfo "Checked original indexed update sites and both wrappers"
+
+end IndexedSites

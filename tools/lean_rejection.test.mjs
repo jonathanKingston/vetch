@@ -238,3 +238,15 @@ test('panic/source names and ordinary bounds errors are not broad internal-fault
   const namespaced = 'uncaught exception: Unknown constant `Source._inhabitedExprDummy`\n';
   assert.equal(requireAeneasExporterRejection({status: 1, signal: null, stdout: '', stderr: namespaced}, 'namespaced source refusal', {kind: 'unknown-constant', declaration: 'Source._inhabitedExprDummy'}), namespaced);
 });
+
+test('signed store refusals require the exact diagnostic and normal exit',()=>{
+ const reason={kind:'signed-store'};
+ const stderr='uncaught exception: expected a direct replacement of one signed i32 field\n';
+ const ok={status:1,signal:null,error:undefined,stdout:'',stderr};
+ const check=patch=>requireAeneasExporterRejection({...ok,...patch},'signed store',reason);
+ assert.equal(check({}),stderr);
+ for(const patch of [{status:0},{status:2},{status:137},{signal:'SIGKILL'},{error:new Error('spawn')},
+   {stdout:'unexpected'},{stderr:stderr+'out of memory'},{stderr:'uncaught exception: unknown declaration'}]){
+   assert.throws(()=>check(patch));
+ }
+});
