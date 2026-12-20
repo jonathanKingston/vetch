@@ -755,11 +755,11 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  const {otherParent:_payloadOther,mainSha256:_payloadMain,...payloadRest}=JSON.parse(fs.readFileSync(payloadLink));
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decimal-text-enum-replay.json',import.meta.url))),{
   ...payloadRest,sourceBase:'897244af25099201fd53517ba762d45065ce8c66',previousSha256:hash(payloadLink),
-  exporterSha256:'fda8318da2ff98d13e8a6d9dc22dce9f427792b030f08389b85a7936cfa38b0a',
+  exporterSha256:'f7d476e1e0b92fa63800c0e4e8d269ea409743fec9edb1853c5b1f6a55f7ed6f',
  });
  // Reading format! (Tree.format and the displayed-text ops) leaves both refusals unchanged.
  const decimalLink=new URL('./fixtures/decimal-text-enum-replay.json',import.meta.url);
- assert.equal(hash(decimalLink),'8f4d7c8293489fe2aad373de2114a0024aa98a73da81d3763b2bc8c3f3b964a2');
+ assert.equal(hash(decimalLink),'27e3f95ace5a3dfc8b34dd7420c83ec58e84d049925a01a58e37bc3bc9d71874');
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/format-text-enum-replay.json',import.meta.url))),{
   ...JSON.parse(fs.readFileSync(decimalLink)),sourceBase:'b35b960abf80ca99be204f0d0cc0a86b34f82118',previousSha256:hash(decimalLink),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
