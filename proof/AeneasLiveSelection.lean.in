@@ -1,0 +1,115 @@
+import @Module@
+import AeneasDrainLayout
+import AeneasSourceTarget
+import AeneasLiveCopy
+
+namespace SelectionArtifact
+open Aeneas Aeneas.Std Result ControlFlow
+
+private abbrev Rows := alloc.vec.Vec @Row@
+private abbrev State := @Model@ × Rows × U32 × U32
+private abbrev Exit := @Filter@ × Rows × U32 × U32
+
+def copy (row : @Row@) : Result @Row@ := do
+  let bytes ← AeneasBorrowedText.borrowOwned row.@Text@
+  let text ← AeneasBorrowedText.toOwned bytes
+  ok (@Row@.mk row.@Key@ row.@Done@ text)
+
+theorem source_copy (row : @Row@) : @Copy@ row = copy row := by
+  rw [@Copy@.eq_def]
+  rfl
+
+def step (owner : @Model@) (rows : Rows) (i active : U32) : Result (ControlFlow State Exit) := do
+  let guard ← lift (UScalar.cast .Usize i)
+  if guard < alloc.vec.Vec.len owner.@Items@ then
+    let cursor ← lift (UScalar.cast .Usize i)
+    let row ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice @Row@) owner.@Items@ cursor
+    let count ← if row.@Done@ then ok active else active + 1#u32
+    let (selector, keep) ←
+      match owner.@Selector@ with
+      | @Filter@.@All@ => ok (@Filter@.@All@, true)
+      | @Filter@.@Active@ => ok (@Filter@.@Active@, ¬ row.@Done@)
+      | @Filter@.@Completed@ => ok (@Filter@.@Completed@, row.@Done@)
+    let output ←
+      if keep then do
+        let fresh ← copy row
+        alloc.vec.Vec.push rows fresh
+      else ok rows
+    let next ← i + 1#u32
+    ok (cont ({ owner with @Selector@ := selector }, output, next, count))
+  else ok (done (owner.@Selector@, rows, i, active))
+
+theorem source_step (owner : @Model@) (rows : Rows) (i active : U32) :
+    @Root@_loop.body owner rows i active = step owner rows i active := by
+  rw [@Root@_loop.body.eq_def]
+  simp only [step, source_copy]
+  rfl
+
+theorem source_loop (owner : @Model@) (rows : Rows) (i active : U32) :
+    @Root@_loop owner rows i active =
+      loop (fun (s : State) => step s.1 s.2.1 s.2.2.1 s.2.2.2) (owner, rows, i, active) := by
+  rw [@Root@_loop.eq_def]
+  have bodies :
+      (fun (s : State) => @Root@_loop.body s.1 s.2.1 s.2.2.1 s.2.2.2) =
+      (fun s => step s.1 s.2.1 s.2.2.1 s.2.2.2) :=
+    funext fun s => source_step s.1 s.2.1 s.2.2.1 s.2.2.2
+  change loop (fun (s : State) => @Root@_loop.body s.1 s.2.1 s.2.2.1 s.2.2.2) (owner, rows, i, active) = _
+  rw [bodies]
+
+def project (owner : @Model@) : Result @Output@ := do
+  let (last, rows, total, active) ←
+    loop (fun (s : State) => step s.1 s.2.1 s.2.2.1 s.2.2.2) (owner, alloc.vec.Vec.new @Row@, 0#u32, 0#u32)
+  ok (@Output@.mk rows active total last)
+
+theorem source_eq (owner : @Model@) : @Root@ owner = project owner := by
+  rw [@Root@.eq_def, source_loop]
+  rfl
+
+theorem full_width (i : U32) : (UScalar.cast .Usize i).val = i.val := by
+  scalar_tac
+
+theorem before_index (owner : @Model@) (rows : Rows) (i active : U32)
+    (outside : owner.@Items@.val.length ≤ i.val) :
+    @Root@_loop.body owner rows i active = .ok (.done (owner.@Selector@, rows, i, active)) := by
+  have guard : ¬ UScalar.cast .Usize i < alloc.vec.Vec.len owner.@Items@ := by
+    change ¬ (UScalar.cast .Usize i).val < (alloc.vec.Vec.len owner.@Items@).val
+    rw [full_width, alloc.vec.Vec.len_val]
+    exact Nat.not_lt.mpr outside
+  rw [source_step]
+  simp only [step, lift, bind_ok, ite_eq_right guard]
+
+set_option Aeneas.customDoElab false
+open Lean Elab Command in
+run_cmd do
+  let roles ← liftTermElabM <| do
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@ ``@Root@_loop
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@_loop ``@Root@_loop.body
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@_loop.body ``@Copy@
+    AeneasLiveCopy.checkCall `@Module@ ``@Copy@ ``@Namespace@.alloc.string.String.as_str
+    AeneasLiveCopy.checkCall `@Module@ ``@Copy@
+      ``@Namespace@.alloc.string.String.Insts.CoreConvertFromShared0Str.from
+    let info ← getConstInfoInduct ``@Filter@
+    unless info.ctors == [``@Filter@.@All@, ``@Filter@.@Active@, ``@Filter@.@Completed@] do
+      throwError "live selection requires the original constructor order"
+    let model ← AeneasDrainLayout.encodeRecord ``@Model@
+    let result ← AeneasDrainLayout.encodeRecord ``@Output@
+    let fields := #[← AeneasLiveCopy.field ``@Row@ `@Key@, ← AeneasLiveCopy.field ``@Row@ `@Done@,
+      ← AeneasLiveCopy.field ``@Row@ `@Text@]
+    return Json.mkObj [("format", toJson "aeneas-live-selection-v1"), ("declaration", toJson "@Root@"),
+      ("body", toJson "@Root@_loop.body"), ("copy", toJson "@Copy@"),
+      ("model", model), ("result", result),
+      ("items", toJson (← AeneasLiveCopy.field ``@Model@ `@Items@)),
+      ("selector", toJson (← AeneasLiveCopy.field ``@Model@ `@Selector@)), ("fields", toJson fields)]
+  let header ← liftIO <| AeneasSourceTarget.load "@Module@" "header.json" "@Module@.llbc" "@Module@.lean"
+  let document := "{\"live_copy\":" ++ roles.compress ++
+    ",\"source_target\":" ++ AeneasSourceTarget.encode header ++ "}\n"
+  elabCommand (← `(def $(mkIdent `document) : String := $(quote document)))
+
+#print axioms source_copy
+#print axioms source_step
+#print axioms source_loop
+#print axioms source_eq
+#print axioms full_width
+#print axioms before_index
+
+end SelectionArtifact

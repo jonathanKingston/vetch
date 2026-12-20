@@ -455,4 +455,150 @@ end
 #print axioms missing_argument
 #print axioms carried_argument
 
+-- The Aeneas source certifies a read of a pure vector. Interpreting that
+-- vector as a JS receiver requires an additional observation contract.
+-- The guard checks the array, then its scalar selector. A successful
+-- guard may already have changed the receiver through a getter.
+section FunctionalRead
+variable (length : Step σ ε Nat) (read : Nat → Step σ ε α)
+  (guard : Step σ ε Unit) (overflow bounds : ε)
+
+def liveIndex (i k : Nat) (sub : Bool) : Step σ ε α :=
+  bindStep guard fun _ => offsetRead length read overflow bounds true i k sub
+
+theorem guard_stops (i k : Nat) (sub : Bool) (s t : σ) (e : ε)
+    (failed : guard s = (.error e, t)) :
+    liveIndex length read guard overflow bounds i k sub s = (.error e, t) := by
+  simp [liveIndex, bindStep, failed]
+
+theorem no_length_on_overflow (i k : Nat) (s t : σ) (ok : guard s = (.ok (), t))
+    (large : 4294967296 ≤ i + k) :
+    liveIndex length read guard overflow bounds i k false s = (.error overflow, t) := by
+  simp [liveIndex, bindStep, ok, before_length length read overflow bounds true t i k large]
+
+theorem live_selector (i k : Nat) (s t : σ) (ok : guard s = (.ok (), t))
+    (fits : i + k < 4294967296) :
+    liveIndex length read guard overflow bounds i k false s =
+      readAt length read bounds (i + k) t := by
+  rw [liveIndex, after_add length read overflow bounds true i k fits]
+  simp [bindStep, ok]
+
+theorem stable_read (xs : List α) (s t u v : σ) (i k : Nat)
+    (ok : guard s = (.ok (), t)) (fits : i + k < 4294967296)
+    (size : length t = (.ok xs.length, u)) (inside : i + k < xs.length)
+    (element : read (i + k) u = (.ok xs[i + k], v)) :
+    liveIndex length read guard overflow bounds i k false s = (.ok xs[i + k], v) := by
+  rw [live_selector length read guard overflow bounds i k s t ok fits,
+    checked_read length read bounds (i + k) xs.length t u size inside, element]
+
+theorem changed_length (s t u : σ) (i k n : Nat)
+    (ok : guard s = (.ok (), t)) (fits : i < 4294967296) (enough : k ≤ i)
+    (size : length t = (.ok n, u)) (short : n ≤ i - k) :
+    liveIndex length read guard overflow bounds i k true s = (.error bounds, u) := by
+  rw [liveIndex, after_sub length read overflow bounds true i k fits enough]
+  exact shortened guard length read bounds (i - k) n s t u ok size short
+
+#print axioms guard_stops
+#print axioms no_length_on_overflow
+#print axioms live_selector
+#print axioms stable_read
+#print axioms changed_length
+end FunctionalRead
+
+-- A record guard can itself call a getter. Project the field again after
+-- validation, then retain that particular array through its length and read.
+section FieldRead
+variable (guard : Step σ ε Unit) (project : Step σ ε ρ)
+    (size : ρ → Step σ ε Nat) (get : ρ → Nat → Step σ ε α) (bounds : ε)
+
+def fieldIndex (i : Nat) : Step σ ε α :=
+  bindStep guard fun _ => bindStep project fun receiver =>
+    readAt (size receiver) (get receiver) bounds i
+
+theorem field_throw (i : Nat) (s t u : σ) (e : ε)
+    (ok : guard s = (.ok (), t)) (failed : project t = (.error e, u)) :
+    fieldIndex guard project size get bounds i s = (.error e, u) := by
+  simp [fieldIndex, bindStep, ok, failed]
+
+theorem field_receiver (i n : Nat) (s t u v : σ) (receiver : ρ)
+    (ok : guard s = (.ok (), t)) (borrow : project t = (.ok receiver, u))
+    (len : size receiver u = (.ok n, v)) (inside : i < n) :
+    fieldIndex guard project size get bounds i s = get receiver i v := by
+  simp [fieldIndex, readAt, bindStep, ok, borrow, len, inside]
+
+theorem field_short (i n : Nat) (s t u v : σ) (receiver : ρ)
+    (ok : guard s = (.ok (), t)) (borrow : project t = (.ok receiver, u))
+    (len : size receiver u = (.ok n, v)) (short : n ≤ i) :
+    fieldIndex guard project size get bounds i s = (.error bounds, v) := by
+  simp [fieldIndex, readAt, bindStep, ok, borrow, len, Nat.not_lt.mpr short]
+
+#print axioms field_throw
+#print axioms field_receiver
+#print axioms field_short
+end FieldRead
+
+-- The outer tag is the null test on the argument itself. A present
+-- wrapper reuses fieldIndex, so a getter during validation cannot stand
+-- in for the later borrow. Its fallback never handles an indexing error.
+section OptionalRead
+variable (guard : Step σ ε Unit) (project : Step σ ε ρ)
+    (size : ρ → Step σ ε Nat) (get : ρ → Nat → Step σ ε α)
+    (bounds : ε) (fallback : α)
+
+def optionalIndex (present : Bool) (i : Nat) : Step σ ε α :=
+  bindStep guard fun _ =>
+    if present then bindStep project fun receiver =>
+      readAt (size receiver) (get receiver) bounds i
+    else fun t => (.ok fallback, t)
+
+theorem optional_guard_error (present : Bool) (i : Nat) (s t : σ) (e : ε)
+    (failed : guard s = (.error e, t)) :
+    optionalIndex guard project size get bounds fallback present i s = (.error e, t) := by
+  simp [optionalIndex, bindStep, failed]
+
+theorem optional_absent (i : Nat) (s t : σ) (ok : guard s = (.ok (), t)) :
+    optionalIndex guard project size get bounds fallback false i s = (.ok fallback, t) := by
+  simp [optionalIndex, bindStep, ok]
+
+theorem optional_present (i : Nat) :
+    optionalIndex guard project size get bounds fallback true i =
+      fieldIndex guard project size get bounds i := by
+  simp [optionalIndex, fieldIndex]
+
+theorem optional_stable (xs : List α) (i : Nat) (s t u v w : σ) (receiver : ρ)
+    (ok : guard s = (.ok (), t)) (borrow : project t = (.ok receiver, u))
+    (len : size receiver u = (.ok xs.length, v)) (inside : i < xs.length)
+    (item : get receiver i v = (.ok xs[i], w)) :
+    optionalIndex guard project size get bounds fallback true i s = (.ok xs[i], w) := by
+  rw [optional_present, field_receiver guard project size get bounds i xs.length s t u v
+    receiver ok borrow len inside, item]
+
+theorem optional_short (i n : Nat) (s t u v : σ) (receiver : ρ)
+    (ok : guard s = (.ok (), t)) (borrow : project t = (.ok receiver, u))
+    (len : size receiver u = (.ok n, v)) (short : n ≤ i) :
+    optionalIndex guard project size get bounds fallback true i s = (.error bounds, v) := by
+  rw [optional_present]
+  exact field_short guard project size get bounds i n s t u v receiver ok borrow len short
+
+#print axioms optional_guard_error
+#print axioms optional_absent
+#print axioms optional_present
+#print axioms optional_stable
+#print axioms optional_short
+end OptionalRead
+
+-- Stable observations give the pure pair. Each length and element still
+-- has its own state transition in the live interpretation.
+theorem stable_pair (length : Step σ ε Nat) (read : Nat → Step σ ε α)
+    (bounds : ε) (op : α → α → Except ε α) (xs : List α)
+    (i j : Nat) (s t u v w : σ) (left : i < xs.length) (right : j < xs.length)
+    (size₁ : length s = (.ok xs.length, t)) (first : read i t = (.ok xs[i], u))
+    (size₂ : length u = (.ok xs.length, v)) (second : read j v = (.ok xs[j], w)) :
+    pairRead length read bounds op i j s = (op xs[i] xs[j], w) := by
+  apply checked_after_reads length read bounds op i j s u w xs[i] xs[j]
+  · rw [checked_read length read bounds i xs.length s t size₁ left, first]
+  · rw [checked_read length read bounds j xs.length u v size₂ right, second]
+
+#print axioms stable_pair
+
 end LiveWordVectors

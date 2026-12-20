@@ -1,0 +1,14 @@
+[package]
+name = "certify_crate_fixture"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[profile.dev]
+overflow-checks = true
+
+[workspace]
