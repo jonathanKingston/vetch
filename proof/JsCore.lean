@@ -79,6 +79,11 @@ inductive ObjectKind where
   | record | dense
   deriving DecidableEq, Repr
 
+/-- The `Map` and `WeakMap` methods modeled. -/
+inductive MapOp where
+  | get | has | set
+  deriving DecidableEq, Repr
+
 inductive Expr where
   | lit (value : Lit)
   | bool (b : Bool)
@@ -109,6 +114,12 @@ inductive Expr where
   /-- `Math.floor(left / right)`, the only use of `/` modeled: for a
   non-negative integer `left` and positive integer `right` it is integer division. -/
   | floorDiv (left right : Expr)
+  /-- A module-level `const`, read from the module's instance. -/
+  | global (name : Name)
+  /-- `new Map()`, or `new WeakMap()` when `weak`. -/
+  | newMap (weak : Bool)
+  /-- `receiver.get(..)`, `.has(..)` or `.set(..)` on a `Map` or `WeakMap`. -/
+  | mapCall (op : MapOp) (receiver : Expr) (args : List Expr)
   /-- `receiver.charCodeAt(index)`: the UTF-16 code unit of a string at an
   index inside it (outside, JavaScript gives `NaN`, which is not modeled). -/
   | charCodeAt (receiver index : Expr)
@@ -139,6 +150,28 @@ inductive Stmt where
   | labeled (label : Name) (body : Stmt)
   deriving Repr
 
+inductive Value where
+  | num (n : Int)
+  | bool (b : Bool)
+  | str (s : String)
+  | undef
+  | null
+  | ref (address : Nat)
+  /-- A BigInt. -/
+  | big (n : Int)
+  deriving DecidableEq, Repr
+
+inductive Obj where
+  | record (fields : List (Name × Value))
+  | dense (fields : List (Name × Value))
+  | bytes (contents : List Nat)
+  | error (ctor : Ctor)
+  /-- A `Map`: its entries in insertion order, with distinct keys. -/
+  | map (entries : List (Value × Value))
+  /-- A `WeakMap`: object keys (heap addresses), in insertion order. -/
+  | weakMap (entries : List (Nat × Value))
+  deriving Repr
+
 structure Function where
   name : Name
   params : List Name
@@ -156,30 +189,16 @@ structure Module where
   functions : List Function
   /-- Pairs of local name and exported name. -/
   exports : List (Name × Name)
+  /-- Module-level `const` declarations, in order. -/
+  consts : List (Name × Expr) := []
+  /-- Their values once the module is instantiated (`instantiate`). -/
+  globals : List (Name × Value) := []
   deriving Repr
 
 /-- Modules keyed by the exact import specifier that names them. -/
 abbrev Program := List (String × Module)
 
 /-! ## Values and state -/
-
-inductive Value where
-  | num (n : Int)
-  | bool (b : Bool)
-  | str (s : String)
-  | undef
-  | null
-  | ref (address : Nat)
-  /-- A BigInt. -/
-  | big (n : Int)
-  deriving DecidableEq, Repr
-
-inductive Obj where
-  | record (fields : List (Name × Value))
-  | dense (fields : List (Name × Value))
-  | bytes (contents : List Nat)
-  | error (ctor : Ctor)
-  deriving Repr
 
 def ObjectKind.make : ObjectKind → List (Name × Value) → Obj
   | .record => Obj.record
@@ -274,6 +293,7 @@ def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
         let i := decimalValue key.toList
         if toString i == key then .ok ((contents[i]?.map (fun n => Value.num n)).getD .undef)
         else .error .stuck
+    | some (.map entries) => if key == "size" then .ok (.num entries.length) else .error .stuck
     | _ => .error .stuck
   -- Reading a property of `undefined` or `null` throws a `TypeError`.
   | .undef | .null => .error .thrown
@@ -425,6 +445,35 @@ def switchFrom (clauses : List (Option Lit × List Stmt)) (subject : Value) : Li
     | some i => (clauses.drop i).flatMap (·.2)
     | none => []
 
+/-- A fresh `WeakMap` when `weak`, otherwise a fresh `Map`. -/
+def Obj.newMap (weak : Bool) : Obj := if weak then .weakMap [] else .map []
+
+/-- `set` on a `Map` or `WeakMap`: an existing key keeps its place. -/
+def setEntry {α : Type} [BEq α] : List (α × Value) → α → Value → List (α × Value)
+  | [], k, v => [(k, v)]
+  | (k', v') :: rest, k, v => if k' == k then (k', v) :: rest else (k', v') :: setEntry rest k v
+
+/-- A `Map` or `WeakMap` method. Keys compare by SameValueZero, which is
+structural equality on the modeled values (there is no `NaN` or `-0`). A
+`WeakMap` key must be an object: reading with another key misses, and
+setting one throws a `TypeError`. -/
+def mapCall (h : Heap) (op : MapOp) (receiver : Value) (args : List Value) : Except Fault (Value × Heap) :=
+  match receiver with
+  | .ref a => match h[a]?, op, args with
+    | some (.map es), .get, [k] => .ok ((es.lookup k).getD .undef, h)
+    | some (.map es), .has, [k] => .ok (.bool (es.lookup k).isSome, h)
+    | some (.map es), .set, [k, v] => .ok (.ref a, h.set a (.map (setEntry es k v)))
+    | some (.weakMap es), .get, [.ref k] => .ok ((es.lookup k).getD .undef, h)
+    | some (.weakMap _), .get, [_] => .ok (.undef, h)
+    | some (.weakMap es), .has, [.ref k] => .ok (.bool (es.lookup k).isSome, h)
+    | some (.weakMap _), .has, [_] => .ok (.bool false, h)
+    | some (.weakMap es), .set, [.ref k, v] => .ok (.ref a, h.set a (.weakMap (setEntry es k v)))
+    | some (.weakMap _), .set, [_, _] => .error .thrown
+    | _, _, _ => .error .stuck
+  -- Calling a method of `undefined` or `null` throws a `TypeError`.
+  | .undef | .null => .error .thrown
+  | _ => .error .stuck
+
 /-! ## Linking -/
 
 def Module.function? (m : Module) (n : Name) : Option Function :=
@@ -536,6 +585,16 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         -- floor of JavaScript's `/` is the exact integer quotient.
         | .num x, .num y => if 0 ≤ x ∧ x ≤ exactLimit ∧ 0 < y then return (.num (x / y), h) else .error .stuck
         | _, _ => .error .stuck
+    | .global n => match p.lookup path with
+      | some m => match m.globals.lookup n with
+        | some v => .ok (v, h)
+        | none => .error .stuck
+      | none => .error .stuck
+    | .newMap weak => .ok (.ref h.length, h ++ [Obj.newMap weak])
+    | .mapCall op r args => do
+        let (rv, h) ← evalExpr f p path ls h r
+        let (vs, h) ← evalList f p path ls h args
+        mapCall h op rv vs
     | .charCodeAt a i => do
         let (x, h) ← evalExpr f p path ls h a
         let (y, h) ← evalExpr f p path ls h i
@@ -713,6 +772,29 @@ def callExport (fuel : Nat) (p : Program) (path : String) (exported : Name)
   let (vs, h) := allocateAll [] args
   callFunction fuel p path localName vs h
 
+/-- Evaluate a module's `const` declarations in order, recording each value
+in the module's `globals`. -/
+def instConsts (fuel : Nat) (path : String) : Program → Heap → List (Name × Expr) →
+    Except Fault (Program × Heap)
+  | p, h, [] => .ok (p, h)
+  | p, h, (n, e) :: rest => do
+      let (v, h) ← evalExpr fuel p path [] h e
+      let p := p.map fun (q, m) => if q == path then (q, { m with globals := m.globals ++ [(n, v)] }) else (q, m)
+      instConsts fuel path p h rest
+
+/-- Instantiate every module, in program order, from an empty heap. -/
+def instantiate (fuel : Nat) (p : Program) : Except Fault (Program × Heap) :=
+  p.foldlM (fun (acc : Program × Heap) (path, m) => instConsts fuel path acc.1 acc.2 m.consts) (p, [])
+
+/-- Call an export of an instantiated program whose state is the heap `h`:
+the arguments are allocated after it. -/
+def callExportIn (fuel : Nat) (p : Program) (h : Heap) (path : String) (exported : Name)
+    (args : List Input) : Except Fault (Value × Heap) := do
+  let some m := p.lookup path | .error .stuck
+  let some (localName, _) := m.exports.find? (·.2 == exported) | .error .stuck
+  let (vs, h) := allocateAll h args
+  callFunction fuel p path localName vs h
+
 /-! ## Load-time (early) errors -/
 
 def distinct : List Name → Bool
@@ -768,6 +850,28 @@ def stmtsOk : Nat → Context → List Stmt → Bool
   | f + 1, cx, s :: rest => stmtOk f cx s && stmtsOk f cx rest
 end
 
+/- No statement declares any of `names`, at any depth. The parser reads
+these names as module constants, so a local of the same name may not
+shadow one. -/
+mutual
+/-- `s` declares none of `names`. -/
+def stmtAvoids (names : List Name) : Nat → Stmt → Bool
+  | 0, _ => false
+  | f + 1, s =>
+    match s with
+    | .decl _ bindings => bindings.all fun (n, _) => !names.contains n
+    | .assign _ _ _ | .eval _ | .ret _ | .throw _ | .brk _ | .cont _ => true
+    | .block body => stmtsAvoid names f body
+    | .branch _ yes no => stmtAvoids names f yes && (match no with | some n => stmtAvoids names f n | none => true)
+    | .loop _ _ body => stmtAvoids names f body
+    | .switch _ clauses => stmtsAvoid names f (clauses.flatMap (·.2))
+    | .labeled _ body => stmtAvoids names f body
+def stmtsAvoid (names : List Name) : Nat → List Stmt → Bool
+  | 0, _ => false
+  | _ + 1, [] => true
+  | f + 1, s :: rest => stmtAvoids names f s && stmtsAvoid names f rest
+end
+
 def Function.wellFormed (fn : Function) : Bool :=
   distinct fn.params &&
   fn.params.all (fun n => !(declaredIn fn.body).contains n) &&
@@ -777,7 +881,9 @@ def Module.localNames (m : Module) : List Name :=
   m.functions.map (·.name) ++ m.imports.flatMap (·.names.map (·.2))
 
 def Module.wellFormed (m : Module) : Bool :=
-  distinct m.localNames &&
+  let consts := m.consts.map (·.1)
+  distinct (m.localNames ++ consts) &&
+  m.functions.all (fun fn => fn.params.all (!consts.contains ·) && stmtsAvoid consts 100000 fn.body) &&
   m.exports.all (fun (l, _) => m.localNames.contains l) &&
   distinct (m.exports.map (·.2)) &&
   m.functions.all Function.wellFormed
