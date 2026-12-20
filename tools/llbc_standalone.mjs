@@ -51,8 +51,6 @@ const hasJson = JSON.parse(source).translated.fun_decls.some(fn =>
   fn?.item_meta.is_local && fn.item_meta.attr_info.public && fn.item_meta.name.at(-1)?.Ident?.[0] === "encode");
 const roots = hasJson ? [...model, "encode", "decode"] : model;
 assert.deepEqual(Object.keys(legacy).sort(), [...roots].sort());
-emit("ordinary", model, { flags: [], refusal: "storage plan refuses public or returned references" });
-if (hasJson) emit("ordinary-json", roots, { flags: [], refusal: "unsupported storage-plan builtin" });
 
 function checkBytes(label, names, expected) {
   const output = emit(label, names), repeat = emit(label + "-repeat", names);
@@ -85,6 +83,15 @@ const candidate = hasJson ? checkBytes("live", roots, [
   "c14bd5558ad829be9ce4e092e79d121edbecc36ee23ebfdae099fe6b273587d2",
   "0c1bc4daeb3d6a3cfea568f181108f709b83e36cfacbaa94237b300c25179446",
 ]) : eight;
+// The flagless command selects this same standalone external route once the
+// scalar admission refuses the public mutable roots.
+function samePlain(label, names, expected) {
+  const plain = emit(label, names, { flags: [] });
+  assert.deepEqual(readFileSync(plain.js), readFileSync(expected.js), label);
+  assert.deepEqual(readFileSync(plain.types), readFileSync(expected.types), label);
+}
+samePlain("ordinary", model, eight);
+if (hasJson) samePlain("ordinary-json", roots, candidate);
 if (compared) {
   assert(compared.endsWith(".mjs"));
   assert.deepEqual(readFileSync(candidate.js), readFileSync(compared));
@@ -393,8 +400,8 @@ for (const replace of edit) {
   assert.equal(row.title, "old");
 }
 
-for (const flags of [[], external.slice(0, -1)])
-  emit("unprivileged" + flags.length, ["edit"], { flags, refusal: "unsupported storage-plan builtin" });
+emit("unprivileged", ["edit"], { flags: external.slice(0, -1), refusal: "unsupported storage-plan builtin" });
+samePlain("plain-edit", ["edit"], emit("external-edit", ["edit"]));
 const imported = json("imported.json", {
   imports: { other: ["./other.mjs", "other"] }, host_signatures: { other: [[], "unit"] },
 });

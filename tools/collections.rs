@@ -140,3 +140,18 @@ pub fn low_bytes(text: &str) -> Vec<u32> {
     }
     out
 }
+
+fn nonempty(text: &str) -> Option<String> {
+    if text.is_empty() { None } else { Some(text.to_string()) }
+}
+
+// Option combinators with closures over owned text.
+pub fn shout(text: &str) -> String {
+    nonempty(text)
+        .map(|t| t + "!")
+        .unwrap_or_else(|| "empty".to_string())
+}
+
+pub fn opens_with(text: &str, prefix: &str) -> bool {
+    nonempty(text).is_some_and(|t| t.starts_with(prefix))
+}

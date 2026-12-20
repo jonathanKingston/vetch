@@ -19,9 +19,17 @@ fn run() -> Result<(), String> {
     {
         return shared_cli::run(rest);
     }
-    let [input, output, bindings]: [_; 3] = args
-        .try_into()
-        .map_err(|_| "usage: llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json".to_owned())?;
+    let (input, output, bindings, arities) = match args.as_slice() {
+        [input, output, bindings] => (input, output, bindings, None),
+        [input, output, bindings, flag, arities] if flag == "--export-arities" => {
+            (input, output, bindings, Some(Path::new(arities)))
+        }
+        [_, _, _, flag] if flag == "--export-arities" => {
+            return Err("usage: llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json --export-arities OUTPUT.json".into());
+        }
+        // Default-mode refusals retain the historical diagnostic byte-for-byte.
+        _ => return Err("usage: llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json".into()),
+    };
     let input = Path::new(&input);
     let output = Path::new(&output);
     let bindings = Path::new(&bindings);
@@ -30,8 +38,16 @@ fn run() -> Result<(), String> {
         serde_json::from_slice(&read(input)?).map_err(|err| format!("LLBC JSON: {err}"))?;
     let config: serde_json::Value =
         serde_json::from_slice(&read(bindings)?).map_err(|err| format!("bindings JSON: {err}"))?;
-    let (js, declarations) = if config.get("monomorphic").is_some() {
-        mono_llbc::emit(&source, &config)?
+    let module = if config.get("monomorphic").is_some() {
+        if arities.is_some() {
+            return Err("--export-arities is not supported for monomorphic bindings".into());
+        }
+        let (js, declarations) = mono_llbc::emit(&source, &config)?;
+        emitter::EmittedModule {
+            js,
+            declarations,
+            export_arities: Default::default(),
+        }
     } else {
         monomorphise::run(&mut source["translated"])?;
         let source = serde_json::from_value(source).map_err(|err| format!("LLBC JSON: {err}"))?;
@@ -39,9 +55,16 @@ fn run() -> Result<(), String> {
             serde_json::from_value(config).map_err(|err| format!("bindings JSON: {err}"))?;
         emitter::emit(source, bindings)?
     };
-    fs::write(output, js).map_err(|err| format!("{}: {err}", output.display()))?;
+    fs::write(output, module.js).map_err(|err| format!("{}: {err}", output.display()))?;
     let typings = output.with_extension("d.mts");
-    fs::write(&typings, declarations).map_err(|err| format!("{}: {err}", typings.display()))
+    fs::write(&typings, module.declarations)
+        .map_err(|err| format!("{}: {err}", typings.display()))?;
+    if let Some(path) = arities {
+        let data =
+            serde_json::to_vec_pretty(&module.export_arities).map_err(|err| err.to_string())?;
+        fs::write(path, data).map_err(|err| format!("{}: {err}", path.display()))?;
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

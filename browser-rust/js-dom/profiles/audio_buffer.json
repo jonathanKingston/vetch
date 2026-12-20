@@ -1,0 +1,33 @@
+{
+  "core": "./audio-buffer-core.mjs",
+  "entry": "mount",
+  "exports": [
+    "mount",
+    "toggle",
+    "resumed",
+    "ended",
+    "failed"
+  ],
+  "bindings": {
+    "load": {"args": ["u32"], "result": "word", "op": {"read": {"slot_arg": 0}}},
+    "store": {"args": ["u32", "u32"], "result": "void", "op": {"store_arg": {"key": 0, "value": {"arg": 1}}}},
+    "release": {"args": ["u32"], "result": "void", "op": {"release": 0}},
+    "find": {"args": ["&str"], "result": "handle", "op": {"read": {"call": {"on": {"global": "document"}, "method": "querySelector", "args": [{"arg": 0}]}}}},
+    "text": {"args": ["u32", "&str"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "textContent", "value": {"arg": 1}}}},
+    "click": {"args": ["u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "click", "callback": "toggle", "args": [], "once": false}}},
+    "disabled": {"args": ["u32", "bool"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "disabled", "value": {"arg": 1}}}},
+    "new_context": {"args": [], "result": "handle", "op": {"read": {"construct": {"target": {"global": "AudioContext"}, "args": []}}}, "guarded": true},
+    "resume": {"args": ["u32", "u32"], "result": "void", "op": {"promise": {"value": {"call": {"on": {"handle": 0}, "method": "resume", "args": []}}, "ok": "resumed", "err": "failed", "args": [{"arg": 1}], "retain_result": false}}},
+    "connect": {"args": ["u32", "u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "connect", "args": [{"handle": 1}]}}}, "guarded": true},
+    "disconnected": {"args": ["u32"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "disconnect", "args": []}}}, "guarded": true},
+    "close_context": {"args": ["u32"], "result": "void", "op": {"ignore_promise": {"call": {"on": {"handle": 0}, "method": "close", "args": []}}}, "guarded": true},
+    "remove_listener": {"args": ["u32"], "result": "void", "op": {"unlisten": 0}},
+    "listen_ended": {"args": ["u32", "u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "ended", "callback": "ended", "args": [{"arg": 1}], "once": true}}},
+    "create_buffer": {"args": ["u32", "u32", "u32", "f64"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "createBuffer", "args": [{"arg": 1}, {"arg": 2}, {"arg": 3}]}}}, "guarded": true},
+    "create_buffer_source": {"args": ["u32"], "result": "handle", "op": {"read": {"call": {"on": {"handle": 0}, "method": "createBufferSource", "args": []}}}, "guarded": true},
+    "destination": {"args": ["u32"], "result": "handle", "op": {"read": {"member": [{"handle": 0}, "destination"]}}, "guarded": true},
+    "set_buffer": {"args": ["u32", "u32"], "op": {"set": {"on": {"handle": 0}, "key": "buffer", "value": {"handle": 1}}}, "guarded": true},
+    "start_buffer": {"args": ["u32", "f64", "f64", "f64"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "start", "args": [{"arg": 1}, {"arg": 2}, {"arg": 3}]}}}, "guarded": true},
+    "stop_buffer": {"args": ["u32", "f64"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "stop", "args": [{"arg": 1}]}}}, "guarded": true}
+  }
+}
