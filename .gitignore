@@ -6,3 +6,4 @@ __pycache__/
 /browser-rust/target/
 /crates/*/target/
 /examples/*/target/
+/tools/fixtures/certify-crate/target/

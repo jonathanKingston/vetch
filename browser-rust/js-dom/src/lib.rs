@@ -22,6 +22,22 @@ pub struct KeyboardEvent {
     raw: u32,
 }
 
+/// An input event, from `Event::dyn_ref_input_event`. It shares the event's
+/// handle, so it is scoped to the same listener callback.
+pub struct InputEvent {
+    raw: u32,
+}
+
+/// A focus event, from `Event::dyn_ref_focus_event`.
+pub struct FocusEvent {
+    raw: u32,
+}
+
+/// A form submission event, from `Event::dyn_ref_submit_event`.
+pub struct SubmitEvent {
+    raw: u32,
+}
+
 /// The DOMException a throwing member reported, such as `SyntaxError` for an
 /// invalid selector. Other JavaScript errors are not caught.
 pub struct DomError {
@@ -66,6 +82,29 @@ pub struct Function {
     raw: u32,
 }
 
+/// An element's inline `CSSStyleDeclaration`, from `Element::style`, valid
+/// within the current browser callback.
+pub struct CssStyleDeclaration {
+    raw: u32,
+}
+
+/// A canvas's 2D drawing context, from `Element::get_context("2d")`, valid
+/// within the current browser callback.
+pub struct CanvasRenderingContext2d {
+    raw: u32,
+}
+
+/// An element's `dataset`, valid within the current browser callback.
+pub struct DomStringMap {
+    raw: u32,
+}
+
+/// The window's `Performance`, from `Window::performance`, valid within the
+/// current browser callback.
+pub struct Performance {
+    raw: u32,
+}
+
 /// The browser window, as web-sys's `Window`.
 pub struct Window {
     raw: u32,
@@ -101,6 +140,9 @@ macro_rules! callbacks {
             safe fn dom_event_function(handler: fn(&mut $state, $crate::Event))
             -> $crate::Function;
             safe fn dom_timer_function(handler: fn(&mut $state)) -> $crate::Function;
+            safe fn dom_fetch_function(
+                handler: fn(&mut $state, Result<String, $crate::DomError>),
+            ) -> $crate::Function;
         }
 
         /// A function for event listeners that calls `handler` with the event.
@@ -114,6 +156,15 @@ macro_rules! callbacks {
         #[allow(dead_code)]
         fn timer_function(handler: fn(&mut $state)) -> $crate::Function {
             dom_timer_function(handler)
+        }
+
+        /// A function for `Window::fetch_text_with_str` that calls `handler`
+        /// with the response body, or the error that stopped the request.
+        #[allow(dead_code)]
+        fn fetch_function(
+            handler: fn(&mut $state, Result<String, $crate::DomError>),
+        ) -> $crate::Function {
+            dom_fetch_function(handler)
         }
     };
 }
@@ -139,6 +190,46 @@ fn optional_storage(raw: u32) -> Option<Storage> {
         None
     } else {
         Some(Storage { raw })
+    }
+}
+
+fn optional_context_2d(raw: u32) -> Option<CanvasRenderingContext2d> {
+    if raw == 0 {
+        None
+    } else {
+        Some(CanvasRenderingContext2d { raw })
+    }
+}
+
+fn optional_performance(raw: u32) -> Option<Performance> {
+    if raw == 0 {
+        None
+    } else {
+        Some(Performance { raw })
+    }
+}
+
+fn optional_input_event(raw: u32) -> Option<InputEvent> {
+    if raw == 0 {
+        None
+    } else {
+        Some(InputEvent { raw })
+    }
+}
+
+fn optional_focus_event(raw: u32) -> Option<FocusEvent> {
+    if raw == 0 {
+        None
+    } else {
+        Some(FocusEvent { raw })
+    }
+}
+
+fn optional_submit_event(raw: u32) -> Option<SubmitEvent> {
+    if raw == 0 {
+        None
+    } else {
+        Some(SubmitEvent { raw })
     }
 }
 

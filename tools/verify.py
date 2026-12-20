@@ -18,6 +18,7 @@ import uuid
 from test_validation import require_rejection
 from verify_shared_counter import verify_shared_counter_browser
 from verify_compact_scanner import verify_compact_scanner
+from verify_dom_examples import verify as verify_dom_examples
 from validation_timing import TIMINGS, timed
 from test_typed_host import verify_typed_host
 from test_host_callbacks import verify_host_callbacks
@@ -372,6 +373,33 @@ def verify_quickstart(bundle, rust_env, temp):
     run(["node", example / "check-digest.mjs", digest])
 
 
+def verify_certify_crate(bundle, rust_env, temp):
+    """`compile_crate.sh --certify`: certified exports come from checked modules, the rest are reported."""
+    fixture = ROOT / "tools/fixtures/certify-crate"
+    output = temp / "certify-crate" / "fixture.mjs"
+    compile_crate = ["bash", "tools/compile_crate.sh", "--certify", bundle, fixture, fixture / "bindings.json", output]
+    subprocess.run(compile_crate, cwd=ROOT, env=rust_env, check=True)
+    report = json.loads(output.with_suffix(".certified").joinpath("report.json").read_text())
+    certified = sorted(entry["export"] for entry in report["certified"])
+    unverified = [entry["export"] for entry in report["unverified"]]
+    if certified != ["flip", "rotate"] or unverified != ["area"]:
+        raise SystemExit(f"Unexpected certify report: {report}")
+    facade = output.read_text()
+    for line in ['export { rotate } from "./fixture.certified/rotate.mjs";',
+                 'export { area } from "./fixture.unverified.mjs";']:
+        if line not in facade:
+            raise SystemExit(f"Certified facade lacks {line!r}:\n{facade}")
+    check = ("const m = await import(process.argv[1]);"
+             "if (m.rotate(3, 1, 2) !== 2 || m.flip(3, false) !== true || m.area(6, 7) !== 42) process.exit(1);"
+             "try { m.rotate(-1, 1, 2); process.exit(1); } catch (e) { if (!(e instanceof RangeError)) process.exit(1); }")
+    subprocess.run(["node", "--input-type=module", "-e", check, output.as_uri()], check=True)
+    required = subprocess.run(["bash", "tools/compile_crate.sh", "--certify=require", bundle, fixture,
+                               fixture / "bindings.json", output], cwd=ROOT, env=rust_env, text=True,
+                              capture_output=True)
+    if required.returncode == 0 or "some exports are unverified" not in required.stderr:
+        raise SystemExit(f"--certify=require accepted an unverified export:\n{required.stdout}\n{required.stderr}")
+
+
 def verify_shared_numeric(output, native, temp):
     run = partial(subprocess.run, cwd=ROOT, check=True)
     run(["node", "tools/verify_shared_signed_float.mjs", ROOT / "target/emitter/debug",
@@ -467,6 +495,16 @@ def verify_collections(bundle, rust_env, temp):
     run(["node", "tools/collections.mjs", native, output])
 
 
+@timed("closures and Option combinators")
+def verify_closures(bundle, rust_env, temp):
+    output = emit_fixture("closures", bundle, rust_env, temp)
+    native = temp / "closures-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/closures_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/closures.mjs", native, output])
+
+
 @timed("unwrap, expect and unwrap_or")
 def verify_unwrap(bundle, rust_env, temp):
     output = emit_fixture("unwrap", bundle, rust_env, temp)
@@ -536,12 +574,20 @@ def scanner_unit_inputs(native, unit, baseline, checker, llbc, manifest):
     if len(matches) != 1:
         raise SystemExit("Scanner baseline must import one known scalar runtime")
     runtime = baseline.parent / matches[0][1]
+    tsc = ROOT / "node_modules/typescript/bin/tsc"
+    ts_inputs = json.loads(subprocess.check_output([
+        "node", "--input-type=module", "-e",
+        "import {typescriptInputs} from './tools/typescript_inputs.mjs';"
+        "process.stdout.write(JSON.stringify(typescriptInputs(process.argv[1])))",
+        tsc,
+    ], cwd=ROOT))
     return [native, unit, unit.with_suffix(".d.mts"), baseline, runtime,
             checker, llbc, manifest, Path(shutil.which("node")).resolve(),
-            ROOT / "node_modules/typescript/bin/tsc", ROOT / "target/emitter/debug/scalar-unit-emit",
+            *map(Path, ts_inputs), ROOT / "target/emitter/debug/scalar-unit-emit",
             *[ROOT / name for name in ("src/scanner.rs", "tools/scanner_native.rs",
               "tools/scanner_unit.mjs", "tools/scanner_unit_cases.mjs", "tools/scanner_unit_freshness.mjs",
-              "tools/lean_rejection.mjs")], ROOT / "dist/scalar.mjs", ROOT / "dist/scalar-add.mjs"]
+              "tools/lean_rejection.mjs", "tools/typescript_inputs.mjs", "package-lock.json")],
+            ROOT / "dist/scalar.mjs", ROOT / "dist/scalar-add.mjs"]
 
 
 def run_scanner_unit_stage(native, unit, baseline, checker, llbc, manifest, output, run):
@@ -757,7 +803,7 @@ def verify_todo(bundle, rust_env, temp):
     json_llbc = extract_fixture("todo_json_fixture", bundle, rust_env, temp)
     for source in (llbc, json_llbc):
         run(["node", "tools/llbc_public_collections.mjs", ROOT / "target/emitter/debug/scalar-unit-emit",
-             source, ROOT / "dist/todo.mjs", native, ROOT / "node_modules/.bin/tsc"])
+             source, ROOT / "dist/todo.mjs", native, ROOT / "node_modules/typescript/bin/tsc"])
     # All currently supported local-output modes, plus the actual shipped module.
     # New output modes should extend this matrix when they land.
     modules = [("shipped", ROOT / "dist/todo.mjs")]
@@ -998,6 +1044,7 @@ def verify_all(args):
         verify_const_items(bundle, native_env, temp)
         verify_ranges(bundle, native_env, temp)
         verify_iterators(bundle, native_env, temp)
+        verify_closures(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
@@ -1036,6 +1083,7 @@ def verify_all(args):
                 run(["cargo", "run", "--quiet", "--locked", "--manifest-path", "crates/backend-js/Cargo.toml", "--target-dir", ROOT / "target/lint", "--example", "call-fixtures", "--", case], stdout=output)
         verify_records(bundle, native_env, temp)
         verify_quickstart(bundle, native_env, temp)
+        verify_certify_crate(bundle, native_env, temp)
         # Reuse the same LLBC files, native references and runtime already checked above.
         run(["node", "tools/verify_retirement.mjs", temp, retirement,
              ROOT / "target/emitter/debug", ROOT / "node_modules/typescript/bin/tsc"])
@@ -1056,6 +1104,8 @@ def verify_all(args):
         verify_browser(args.chrome, args.chrome_no_sandbox, temp / "profile", retirement)
         with TIMINGS.stage("shared LLBC counter demo"):
             verify_shared_counter_browser(args.chrome, args.chrome_no_sandbox, retirement)
+        with TIMINGS.stage("js-dom example apps"):
+            verify_dom_examples(bundle, native_env, temp, args.chrome, args.chrome_no_sandbox)
         verify_shared_todo_browser(args.chrome, args.chrome_no_sandbox, shared_todo)
         verify_revised_todo_browser(args.chrome, args.chrome_no_sandbox, revised_todo)
         benchmark_backends(args.chrome, args.chrome_no_sandbox, revised_todo, retirement)

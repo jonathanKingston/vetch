@@ -15,8 +15,16 @@ group with its semantic checks. A successful import alone establishes no
 behavioral equivalence. The full gate saves hashes and diagnostics in
 `target/retirement-*/report.json`.
 
-The ordinary `llbc-emit-js --shared` selection yields 114 of 148 individual
-interfaces and 13 of 18 whole modules. Across separately authorized profiles
+The ordinary flagless `scalar-unit-emit llbc` selection yields 148 of 148
+individual interfaces and 18 of 18 whole modules. When the scalar admission
+refuses an unhosted module, the command tries two existing routes in order and
+emits the first that admits it: the [checked live payload route](../LLBC-LIVE-PAYLOADS.md)
+for modules whose selected roots use local payload enums, tuples or `Result`
+(it keeps the existing emitter's repeated observations), then the standalone
+external-view route for exported mutable record roots such as TodoMVC's
+(identical bytes to `--host-bindings` with an empty table plus `--wire-views
+--external-views`). Everything the scalar admission accepts keeps its bytes,
+and a module every route refuses reports the scalar refusal. Across separately authorized profiles
 the same fixtures reach 148 of 148 and 18 of 18. The [reviewed three-argument
 package and fixed language cohorts](../tools/cli_equivalence/inventory/README.md)
 use separate invocations and authority. These counts measure emission and declaration compatibility.
@@ -181,3 +189,35 @@ for valid decoded strings. These claims do not certify the JS printer.
 The linked tests cover the three string programs in their own fixture.
 Extraction of the larger `returned_views.rs` with replacement operations
 still stops at the upstream Rust Pattern interface.
+
+
+## Mutable storage and failure-state findings
+
+These come from a bounded storage probe run on 2026-12-09 against the legacy
+emitter and a pinned Aeneas extraction (closed PR #57, branch
+`feature/shared-backend-conformance-inventory`, `tools/storage-order-probe/`
+and `tools/conformance/`). They describe current behavior that any shared
+mutable-storage lowering must preserve or explicitly replace.
+
+- **Writes before a panic stay visible.** Legacy JavaScript writes through
+  `&mut` record arguments at their source positions, with no rollback. On
+  overflow, native Rust (overflow checks, unwind) and legacy JS agreed across 20
+  observations: `pair.right = 7` before a failing `increment(pair)` remains 7
+  in caller storage, and in `distinct_arguments(first, second)` the write to
+  `first.left` remains when incrementing `second.left` panics.
+- **Aeneas loses that write order.** Aeneas extracts `write_then_check` as
+  `increment { pair with right := 7#u32 } : Result Pair` and
+  `distinct_arguments` as returning `(U32 × Pair × Pair)` only on success.
+  Its `Result.fail` carries no heap write or updated value. A wrapper that
+  copies returned records back at function exit would therefore drop writes
+  that native Rust has already made visible when the call fails. Aeneas
+  mutable lowering needs original LLBC order and borrow provenance, or an
+  explicitly justified restriction, not functional source equality alone.
+- **No alias check on public `&mut` inputs.** `owned_public_arg` in
+  `emitter/src/owned.rs` validates record and list shapes and passes the
+  caller's object through without cloning or cross-argument alias checks.
+  Passing the same object as both `&mut` arguments to `distinct_arguments`
+  succeeds in legacy JS (`{"left":8,"right":19}`), which Rust itself cannot
+  express. This documents existing raw-JS behavior, not a policy; the shared
+  boundary must choose one. Getter, proxy, reentrant host and nested-alias
+  inputs were not tested.

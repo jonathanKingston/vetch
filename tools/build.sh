@@ -193,8 +193,12 @@ time (
     python3 tools/test_result_mapping.py proof/LlbcResult.lean
     lean -DwarningAsError=true --root=proof -o "$staged/BrowserPlatform.olean" proof/BrowserPlatform.lean
     lean -DwarningAsError=true --root=proof -o "$staged/BrowserWire.olean" proof/BrowserWire.lean
+    lean -DwarningAsError=true --root=proof -o "$staged/BrowserGuards.olean" proof/BrowserGuards.lean
     lean -DwarningAsError=true --root=proof -o "$staged/TodoSnapshot.olean" proof/TodoSnapshot.lean
+    lean -DwarningAsError=true --root=proof -o "$staged/BrowserJson.olean" proof/BrowserJson.lean
     lean -DwarningAsError=true --root=proof -o "$staged/BrowserBoundary.olean" proof/BrowserBoundary.lean
+    lean -DwarningAsError=true --root=proof -o "$staged/BrowserGuardsSound.olean" proof/BrowserGuardsSound.lean
+    lean -DwarningAsError=true --root=proof proof/BrowserStorage.lean
     lean -DwarningAsError=true --root=proof -o "$staged/CoreHostResult.olean" proof/CoreHostResult.lean
     lean -DwarningAsError=true --root=proof proof/CoreRenderer.lean
     lean -DwarningAsError=true --root=proof proof/CoreOrderedRemoval.lean
@@ -216,6 +220,19 @@ time (
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean bindings > "$staged/dom-bindings.json"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean js > "$staged/dom-checked.mjs"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean entry > "$staged/todo-entry.mjs"
+    # The guards in dom-checked.mjs are printed from the model BrowserGuardsSound.lean proves
+    # against decode; check the printed JavaScript against that model in Node.
+    lean -DwarningAsError=true --run proof/BrowserBoundary.lean guards > "$staged/browser-guards.mjs"
+    node tools/browser_guards_diff.mjs "$staged/browser-guards.mjs"
+    python3 tools/test_browser_guards_mutants.py "$staged/browser-guards.mjs"
+    # BrowserStorage.lean proves stored snapshots read back; check its JSON model against V8.
+    node tools/browser_storage_diff.mjs
+    # The scope runtime in dom-checked.mjs (start, stop, dispatch, handles, listeners, timers)
+    # against the Lean model in BrowserRuntime.lean, with the generated dom-idl.mjs beside it.
+    lean -DwarningAsError=true --root=proof -o "$staged/BrowserRuntime.olean" proof/BrowserRuntime.lean
+    lean -DwarningAsError=true --root=proof proof/BrowserRuntimeSound.lean
+    node tools/browser_runtime_diff.mjs "$staged"
+    python3 tools/test_browser_runtime_mutants.py "$staged"
 )
 TIMEFORMAT="[validation] build extraction and JavaScript: %3R s"
 time (
@@ -1247,6 +1264,12 @@ time (
         check python3 "$2/tools/test_compact_scanner_certificate.py" "$1/scanner-generic/scanner-compact.mjs" \
             "$2/proof/ValidateAeneasJsMain.lean" ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" \
             "$1/scanner-generic/unit.json" "$1/scanner-generic/compact-manifest.json"
+        # Aeneas fixture units through the compact-control emitter, and fixture crates
+        # through the default emitter (as compile_crate.sh compiles them): each listed
+        # export must get a kernel-checked certificate, and edited modules must be refused.
+        check python3 "$2/tools/certify_aeneas_units.py" "$2" "$3" "$1/aeneas-units" \
+            "$2/target/compact-scanner/debug/scalar-unit-emit" \
+            "$2/target/emitter/debug/llbc-emit-js" "$1/dist/scalar.mjs"
         check python3 "$2/tools/verify_compilation_unit.py" "$1" "$2" "$3"
         check node "$2/tools/aeneas_unsigned.mjs" "$1" "$2" "$3"
         check node "$2/tools/aeneas_vector_empty.mjs" "$1" "$2" "$3" "$2/target/emitter/debug/scalar-unit-emit" "$2/target/emitter/debug/scalar-unit-check"

@@ -55,6 +55,10 @@ noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) 
       | some .optNone => evalCalls calls params locals no
       | some (.optSome value) => evalCalls calls params (locals ++ [value]) yes
       | _ => .fail .undef
+  | .matchResult subject ok err => match evalExpr params locals subject with
+      | some (.resOk value) => evalCalls calls params (locals ++ [value]) ok
+      | some (.resErr value) => evalCalls calls params (locals ++ [value]) err
+      | _ => .fail .undef
 noncomputable def evalStepCalls (calls : CallResolver) (params locals : List Value) :
     LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with
@@ -177,9 +181,19 @@ theorem calls_match_encoded_option {α : Type} (calls : CallResolver) (params lo
       | Option.none => evalCalls calls params locals no
       | Option.some payload => evalCalls calls params (locals ++ [codec payload]) yes := by
   cases value <;> simp [evalCalls, evaluated, encodeOption]
+-- Matching a source result value selects the same arm as the source match.
+theorem calls_match_encoded_result {α β : Type} (calls : CallResolver) (params locals : List Value)
+    (subject : ScalarExpr) (okCodec : α → Value) (errCodec : β → Value)
+    (value : core.result.Result α β) (ok err : Tree)
+    (evaluated : evalExpr params locals subject = some (encodeResult okCodec errCodec value)) :
+    evalCalls calls params locals (.matchResult subject ok err) = match value with
+      | .Ok payload => evalCalls calls params (locals ++ [okCodec payload]) ok
+      | .Err payload => evalCalls calls params (locals ++ [errCodec payload]) err := by
+  cases value <;> simp [evalCalls, evaluated, encodeResult]
 end AeneasScalar
 #print axioms AeneasScalar.call_reads_saved_arguments
 #print axioms AeneasScalar.calls_match_encoded_option
+#print axioms AeneasScalar.calls_match_encoded_result
 #print axioms AeneasScalar.call_failure_skips_continuation
 
 namespace AeneasScalar

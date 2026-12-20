@@ -889,6 +889,47 @@ impl Module {
             })
     }
 
+    /// A closure state whose captures need no cleanup: dropping it is a no-op.
+    fn dropless_closure(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Adt(adt) if self.closure_state(adt) && self.fields(adt).is_ok())
+    }
+
+    /// The state struct Charon generates for a closure.
+    pub(super) fn closure_state(&self, adt: &Adt) -> bool {
+        adt.builtin.is_none()
+            && self.records.get(&adt.id).is_some_and(|decl| {
+                decl.item_meta.is_local && decl.item_meta.name.last().is_some_and(PathPart::closure)
+            })
+    }
+
+    /// A value a closure can hold as JS: a scalar or a shared borrow of one
+    /// (the borrow freezes it), a record or a borrow of one (the JS object,
+    /// as for `&mut` record arguments), arrays and slices of scalars, and
+    /// text. A `&mut` scalar would need a cell, so it is refused.
+    fn closure_capture(&self, ty: &Type) -> bool {
+        let record = |ty: &Type| matches!(ty, Type::Adt(adt) if self.fields(adt).is_ok());
+        let scalars = |ty: &Type| {
+            matches!(ty, Type::Array(item, ..) | Type::Slice(item, _)
+                if !matches!(item.get(), Type::Ref(..)) && Self::copy_scalar(item.get()))
+        };
+        Self::copy_scalar(ty)
+            || record(ty)
+            || ty.borrowed_str()
+            || match ty {
+                Type::Ref(_, base, Mutability::Shared) => {
+                    record(base.get()) || scalars(base.get()) || self.owned_type(base.get()).is_ok()
+                }
+                Type::Ref(_, base, Mutability::Mut) => record(base.get()) || Self::scalar_cell(ty),
+                _ => false,
+            }
+    }
+
+    /// `&mut T` for a scalar `T`: a JS `{ get, set }` cell over the place.
+    fn scalar_cell(ty: &Type) -> bool {
+        matches!(ty, Type::Ref(_, base, Mutability::Mut)
+            if !matches!(base.get(), Type::Ref(..)) && Self::copy_scalar(base.get()))
+    }
+
     /// `&[T]` for a scalar `T`.
     fn scalar_slice_ref(ty: &Type) -> bool {
         matches!(ty, Type::Ref(_, base, Mutability::Shared)
@@ -1017,14 +1058,23 @@ impl Module {
     }
 
     fn fields(&self, adt: &Adt) -> Result<Vec<String>> {
-        if adt.builtin.is_some() || adt.generics.values().any(|args| !args.is_empty()) {
+        // A closure's state is a local struct of its captures. Borrowed
+        // captures give it lifetime parameters and outlives bounds, which
+        // have no JS meaning.
+        let closure = self.closure_state(adt);
+        let generic = |generics: &Generics| {
+            generics.iter().any(|(key, args)| {
+                !args.is_empty() && !(closure && matches!(key.as_str(), "regions" | "outlives"))
+            })
+        };
+        if adt.builtin.is_some() || generic(&adt.generics) {
             return Err("only non-generic named records are supported".into());
         }
         let decl = lookup(&self.records, adt.id, "record")?;
         if !decl.item_meta.is_local {
             return Err("only local structs are supported".into());
         }
-        if decl.generics.values().any(|args| !args.is_empty()) {
+        if generic(&decl.generics) {
             return Err("only non-generic named records are supported".into());
         }
         let RecordKind::Struct(fields) = decode(&decl.kind)?;
@@ -1040,9 +1090,15 @@ impl Module {
                     || ty.f64()
                     || ty.boolean()
                     || matches!(ty, Type::Adt(adt) if self.is_payload_enum(adt))
-                    || (self.bindings.owned_collections && self.owned_type(ty).is_ok()))
+                    || (self.bindings.owned_collections && self.owned_type(ty).is_ok())
+                    || (closure && self.closure_capture(ty)))
                 {
-                    return Err("record fields must be u32, i32, f64, bool or enums".into());
+                    return Err(if closure {
+                        "closures may capture scalars, records, arrays, slices and text, or borrow them"
+                    } else {
+                        "record fields must be u32, i32, f64, bool or enums"
+                    }
+                    .into());
                 }
                 Ok(identifier(&field.name)?.to_owned())
             })
@@ -1079,7 +1135,10 @@ impl Module {
                 if decl.item_meta.name.last().is_some_and(PathPart::drop_glue) {
                     continue;
                 }
-                if !self.is_enum_try_from(decl) && !self.is_enum_clone(decl) {
+                if !self.is_enum_try_from(decl)
+                    && !self.is_enum_clone(decl)
+                    && !self.is_closure_method(decl)
+                {
                     return Err(
                         "trait implementations are outside the owned collection subset".into(),
                     );
@@ -1388,11 +1447,9 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
             PlaceKind::Projection(base, Projection::Deref)
-                if self.module.bindings.fixed_arrays
-                    && matches!(base.ty.get(), Type::Ref(_, inner, Mutability::Mut)
-                        if inner.get().unsigned("U32") || inner.get().unsigned("U8")) =>
+                if !writing && Module::scalar_cell(base.ty.get()) =>
             {
-                Ok(format!("{}.value", self.place(base, false)?))
+                Ok(format!("{}.get()", self.place(base, false)?))
             }
             PlaceKind::Projection(base, Projection::Deref)
                 if !writing && matches!(base.ty.get(), Type::Ref(..)) =>
@@ -1460,6 +1517,7 @@ impl<'a> FunctionEmitter<'a> {
                         .tuple_arity(adt)
                         .is_ok_and(|arity| *index < arity)
                         || (Module::scalar_tuple(base.ty.get())
+                            || self.owned_tuple(adt)
                             || self.module.bindings.fixed_arrays && fixed_arrays::zip_item(adt))
                             && adt
                                 .generics
@@ -1859,6 +1917,23 @@ impl<'a> FunctionEmitter<'a> {
                         module.fields(adt)?;
                         return self.place(&borrow.place, false);
                     }
+                    // `&mut x` of a scalar is a cell over the place. Rust keeps
+                    // the borrow exclusive, so reads and writes through the
+                    // cell are the only accesses to `x` while it lives.
+                    if matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
+                        && Module::scalar_cell(target)
+                    {
+                        if let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                            && Module::scalar_cell(base.ty.get())
+                        {
+                            return self.place(base, false);
+                        }
+                        let read = self.place(&borrow.place, false)?;
+                        let write = self.place(&borrow.place, true)?;
+                        return Ok(format!(
+                            "{{ get: () => {read}, set: ($value) => {{ {write} = $value; }} }}"
+                        ));
+                    }
                 }
                 Err("unsupported rvalue: Ref".into())
             }
@@ -2251,6 +2326,150 @@ impl<'a> FunctionEmitter<'a> {
         Some(format!("{function}({})", arguments.join(", ")))
     }
 
+    /// A tuple of owned values, such as the packed arguments of a closure
+    /// taking a `String`. Private tuples are JS arrays.
+    fn owned_tuple(&self, adt: &Adt) -> bool {
+        self.module.bindings.owned_collections
+            && adt.builtin.as_deref() == Some("Tuple")
+            && adt.generics.get("types").is_some_and(|items| {
+                !items.is_empty()
+                    && items.iter().all(|item| {
+                        decode::<Untagged<Type>>(item)
+                            .is_ok_and(|item| self.module.owned_type(item.get()).is_ok())
+                    })
+            })
+    }
+
+    /// The function a closure argument runs: the `call_once` of the
+    /// `FnOnce` impl Charon generates for the closure. It takes the closure
+    /// state and its arguments packed as a tuple (a JS array).
+    fn closure_body(&self, trait_ref: &Value) -> Result<String> {
+        let refused = || "closure arguments must be local closures".to_owned();
+        let target = &trait_ref["skip_binder"]["Untagged"]["kind"]["TraitImpl"];
+        let id = target["id"].as_u64().ok_or_else(refused)?;
+        if ["types", "const_generics", "trait_refs"].iter().any(|key| {
+            target["generics"][*key]
+                .as_array()
+                .is_some_and(|args| !args.is_empty())
+        }) {
+            return Err(refused());
+        }
+        let implementation = self
+            .module
+            .trait_impls
+            .iter()
+            .find(|item| item["def_id"].as_u64() == Some(id))
+            .ok_or_else(refused)?;
+        let [method] = implementation["methods"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            return Err(refused());
+        };
+        let function = method["skip_binder"]["id"]
+            .as_u64()
+            .and_then(|id| Id::try_from(id).ok())
+            .ok_or_else(refused)?;
+        let decl = lookup(&self.module.functions, function, "closure body")?;
+        if !decl.item_meta.is_local || short_name(&decl.item_meta)? != "call_once" {
+            return Err(refused());
+        }
+        self.module.function_name(decl)
+    }
+
+    /// `map`, `and_then`, `filter`, `is_some_and`, `is_none_or`, `map_or`,
+    /// `unwrap_or_else` and `or_else` on an `Option` whose closure argument
+    /// is a local closure. Options are `null | { value }`; operands are
+    /// places, so reading one twice is safe.
+    fn option_closure_call(
+        &self,
+        meta: &ItemMeta,
+        name: &str,
+        reference: &FunctionRef,
+        call: &Call,
+        args: &[String],
+        destination: &Type,
+    ) -> Result<Option<String>> {
+        let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
+            return Ok(None);
+        };
+        if root.ident() != Some("core") || owner.ident() != Some("option") {
+            return Ok(None);
+        }
+        let Some(receiver) = call.args.first() else {
+            return Ok(None);
+        };
+        let module = &self.module;
+        let option = |ty: &Type| {
+            module.scalar_option(ty)
+                || module.bindings.owned_collections
+                    && matches!(module.owned_type(ty), Ok(owned::OwnedType::Option(_)))
+        };
+        if !option(receiver.ty()) {
+            return Ok(None);
+        }
+        let closure_ty = match (name, call.args.as_slice()) {
+            (
+                "map" | "and_then" | "filter" | "is_some_and" | "is_none_or" | "unwrap_or_else"
+                | "or_else",
+                [_, closure],
+            )
+            | ("map_or", [_, _, closure]) => closure.ty(),
+            _ => return Ok(None),
+        };
+        if !matches!(closure_ty, Type::Adt(adt) if self.module.closure_state(adt)) {
+            return Err(format!("{name:?} needs a closure literal argument"));
+        }
+        // The other bound is a builtin `Destruct`.
+        let trait_refs: Vec<_> = reference
+            .generics
+            .get("trait_refs")
+            .into_iter()
+            .flatten()
+            .filter(|bound| {
+                bound["skip_binder"]["Untagged"]["kind"]
+                    .get("BuiltinOrAuto")
+                    .is_none()
+            })
+            .collect();
+        let [trait_ref] = trait_refs.as_slice() else {
+            return Err(format!("{name:?}: expected one closure bound"));
+        };
+        let body = self.closure_body(trait_ref)?;
+        let o = &args[0];
+        let state = args.last().expect("closure argument");
+        let some = |value: &str| format!("{body}({state}, [{value}])");
+        let code = match name {
+            "map" if option(destination) => {
+                format!(
+                    "({o} === null ? null : {{ value: {} }})",
+                    some(&format!("{o}.value"))
+                )
+            }
+            "and_then" if option(destination) => {
+                format!("({o} === null ? null : {})", some(&format!("{o}.value")))
+            }
+            "filter" => format!(
+                "({o} !== null && {} ? {o} : null)",
+                some(&format!("{o}.value"))
+            ),
+            "is_some_and" => format!("({o} !== null && {})", some(&format!("{o}.value"))),
+            "is_none_or" => format!("({o} === null || {})", some(&format!("{o}.value"))),
+            "map_or" => format!(
+                "({o} === null ? {} : {})",
+                args[1],
+                some(&format!("{o}.value"))
+            ),
+            "unwrap_or_else" => format!("({o} === null ? {body}({state}, []) : {o}.value)"),
+            "or_else" if option(destination) => {
+                format!("({o} === null ? {body}({state}, []) : {o})")
+            }
+            _ => return Err(format!("unsupported Option closure result for {name:?}")),
+        };
+        Ok(Some(code))
+    }
+
     /// `push_str`, `+= &str` and `clear` on a `&mut String` temporary.
     fn text_mut_call(
         &mut self,
@@ -2413,6 +2632,11 @@ impl<'a> FunctionEmitter<'a> {
         {
             let operator = if name == "eq" { STRICT_EQ } else { STRICT_NE };
             return Ok(format!("({} {operator} {})", args[0], args[1]));
+        }
+        if let Some(code) =
+            self.option_closure_call(meta, name, reference, call, &args, destination)?
+        {
+            return Ok(code);
         }
         if let Some(code) = self.unwrap_call(meta, name, &call.args, &args) {
             return Ok(code);
@@ -3030,6 +3254,9 @@ impl<'a> FunctionEmitter<'a> {
                 StatementKind::Drop { place, .. }
                     if self.module.bindings.owned_collections
                         && self.module.owned_type(place.ty.get()).is_ok() => {}
+                // A closure's state has no destructor in JS.
+                StatementKind::Drop { place, .. }
+                    if self.module.dropless_closure(place.ty.get()) => {}
                 // `&mut text` names the place that `text_mut_call` reassigns.
                 StatementKind::Assign(dest, Rvalue::Ref(borrow))
                     if self.module.bindings.owned_collections
@@ -3044,6 +3271,14 @@ impl<'a> FunctionEmitter<'a> {
                     let current = self.place(&borrow.place, false)?;
                     let target = self.place(&borrow.place, true)?;
                     self.text_targets.insert(temp, (current, target));
+                }
+                // `*r = v` through a `&mut` scalar cell.
+                StatementKind::Assign(dest, value)
+                    if let PlaceKind::Projection(base, Projection::Deref) = &dest.kind
+                        && Module::scalar_cell(base.ty.get()) =>
+                {
+                    let rhs = self.value(value, dest.ty.get())?;
+                    lines.push(format!("{indent}{}.set({rhs});", self.place(base, false)?));
                 }
                 StatementKind::Assign(dest, value) => {
                     let rhs = self
@@ -3089,8 +3324,9 @@ impl<'a> FunctionEmitter<'a> {
                             | StatementKind::UnwindResume
                             | StatementKind::UndefinedBehavior => false,
                             StatementKind::Drop { place, .. } => {
-                                !self.module.bindings.owned_collections
-                                    || self.module.owned_type(place.ty.get()).is_err()
+                                !self.module.dropless_closure(place.ty.get())
+                                    && (!self.module.bindings.owned_collections
+                                        || self.module.owned_type(place.ty.get()).is_err())
                             }
                             StatementKind::UnwindTerminate(_) => {
                                 !self.module.bindings.owned_collections

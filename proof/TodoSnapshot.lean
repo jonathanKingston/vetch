@@ -1,5 +1,5 @@
 -- Generated from schemas/todo_snapshot.json by tools/gen_todo_snapshot.py.
-import BrowserWire
+import BrowserGuards
 
 namespace BrowserBoundary
 
@@ -31,20 +31,20 @@ def decodeSnapshot : Wire → Option Snapshot
 
 def snapshotContract := "{version:u32,next_id:u32,tasks:[{id:u32,completed:bool,title:text}]}"
 
-def snapshotGuard := r#"function snapshot(value) {
-  record(value, ["version", "next_id", "tasks"]);
-  u32(value.version);
-  u32(value.next_id);
-  checked(value.tasks, Array.isArray(value.tasks), "array");
-  for (let i = 0; i < value.tasks.length; i++) {
-    const item = value.tasks[i];
-    record(item, ["id", "completed", "title"]);
-    u32(item.id);
-    bool(item.completed);
-    text(item.title);
-  }
-  return value;
-}
-"#
+def savedTaskGuard := guardFn "savedTask" [
+  check [.isRecord ["id", "completed", "title"]] "record",
+  .call (.named "u32") ["id"],
+  .call (.named "bool") ["completed"],
+  .call (.named "text") ["title"]]
+
+def snapshotGuard := guardFn "snapshot" [
+  check [.isRecord ["version", "next_id", "tasks"]] "record",
+  .call (.named "u32") ["version"],
+  .call (.named "u32") ["next_id"],
+  .check ["tasks"] [.isArray] "array",
+  .each ["tasks"] (.named "savedTask")]
+
+/-- One guard per record, printed by `BrowserBoundary.GuardFn.js`. -/
+def recordGuards : Table := entries [savedTaskGuard, snapshotGuard]
 
 end BrowserBoundary

@@ -19,7 +19,12 @@ fn generated(source: &l::Source) -> (String, String) {
             .fun_decls
             .iter()
             .flatten()
-            .find(|d| d.item_meta.name.last().and_then(l::PathPart::ident) == Some(name))
+            // Free functions only: js-dom merges into the same crate and has
+            // methods such as `CanvasRenderingContext2d::save`.
+            .find(|d| {
+                d.item_meta.name.last().and_then(l::PathPart::ident) == Some(name)
+                    && d.item_meta.name.iter().all(|part| part.ident().is_some())
+            })
             .unwrap()
     };
     let snapshot = certify(source, named("snapshot")).unwrap();

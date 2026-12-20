@@ -107,9 +107,11 @@ JavaScript semantics, checked against Node.
 It covers the syntax the emitter, the Lean scalar runtime and the input guards
 print: imports and exports, function declarations, block-scoped `let` and
 `const`, assignment and `+=`/`-=` to locals and object fields, `if`, labelled
-`while`, `switch` with fall-through, `break`, `continue`, `return`, `throw`,
+`while`, labelled blocks (`l: { ... break l; }`), `switch` with fall-through, `break`, `continue`, `return`, `throw`,
 calls, object literals, fixed dense literals, `void 0`,
-`Uint8Array` length and indexing, `+`, `-`,
+`Uint8Array` length and indexing, `+`, `-`, `%` (only a non-negative
+dividend and a positive divisor; anything else is stuck, since it may be
+`-0` or `NaN`),
 comparisons, strict equality, `!`, `&&`, `||`, `typeof`, `Number.isInteger`,
 `instanceof Uint8Array` and `new Error(...)`. Unlike the existing validators,
 the guards (`$u32`, `$bool`, `$bytes`) and `scalar.mjs` are ordinary code here,
@@ -187,7 +189,13 @@ scalars (`proof/JsCoreScalar.lean`). It follows what the emitters print:
 - labelled and unlabelled `while` loops. At the loop head every mutable scalar
   local becomes a fresh loop variable, and the body must end each iteration
   (by falling through, `continue` or `break`) with the same heap and every
-  other local unchanged, so the loop tree only carries the scalar state;
+  other local unchanged, so the loop tree only carries the scalar state.
+  Locals that the body only ever sets to copies of each other (`pinned`, often
+  copies through a join block) are first tried as unchanged locals instead of
+  loop variables; if that run fails, the loop is read again with none pinned.
+  Either way each iteration's end is checked, so the choice needs no proof;
+- labelled blocks: `break l` leaves the block labelled `l` (`endLabel`), any
+  other `break`, `continue` or `return` passes through;
 - `switch` on a `u32` with literal cases, a default and fall-through, and
   `break`/`continue` out of blocks, switches and loops;
 - `Uint8Array` arguments (with the `$bytes` entry guard): `length`, and reads at
@@ -340,7 +348,7 @@ their value (`canon_eval`), so `a > b` matches `b < a`. It covers the reading
 above plus the following:
 
 - records, record fields and record results (returned as a fresh object with
-  the record's field names, given by the unit);
+  the record's field names, given by the unit), including records of records;
 - Aeneas loops (`continue` and `done`) against JsCore loops (`next` and
   `exit`), including a loop in a called function, which the emitter inlines;
 - JavaScript `+` for a checked Rust addition `a + 1`, where the code has just
@@ -412,6 +420,174 @@ and offset overflow are claimed to throw.
 checked add made plain, changed byte literals and phase updates, the index
 guard one short, a wrong loop bound, swapped results or record fields, and a
 dropped entry guard) and requires the kernel to refute each certificate.
+
+`tools/certify_aeneas_units.py` does the same for Aeneas fixture units:
+it compiles `tools/aeneas_loop_fixture.rs` with Charon and Aeneas, emits
+`rotate`, `flip`, `classify`, `record` and `calls` with the compact-control
+emitter, and requires each certificate to pass the kernel. Then it applies
+edits to each module and requires the kernel to refute each certificate. The
+edits are a negation flipped, a loop bound, constant or assigned state
+changed, two state updates swapped, and swapped record fields. These exports
+need four more checker rules, each proved:
+
+- a function whose body is a call checks as `let x = call; return x`;
+- a value chosen by a branch (`let x = if c { a } else { b }; rest`) checks
+  against JavaScript that runs the rest in each arm;
+- `x === false` reads as `!x`; both are stuck unless `x` is a Boolean.
+- a call to a helper whose tree is one return or one checked `+` or `-`,
+  which the emitter inlines, checks as that step with the call's arguments
+  in place of the helper's parameters (`chkLeafB`). The certificate's
+  `fns_ok` ties the helper's name to its tree.
+
+It also compiles `tools/llbc_optional_scalar_fixture.rs` and certifies
+`read`, `wrap` and `either`, which pass Rust `Option<u32>` and `Option<bool>`
+values. The emitters print `None` as `null` and `Some(x)` as a fresh
+`{ ["value"]: x }`, and the export returns that object or `null`. The checks
+for these exports are:
+
+- the JsCore parser reads `o["key"]` as `o.key` when `key` is a plain name,
+  as JavaScript does;
+- the executor tracks `null`, and decides `x === null` and `x !== null`
+  where `x` is known to be `null` or an object on the current path. It then
+  runs only the arm that is taken, so a read of `x["value"]` on the dead arm
+  is never looked at;
+- an inlined helper may branch (`if present { Some(v) } else { None }`): the
+  caller's rest is checked in each arm;
+- the checker knows on each path whether an Aeneas local is `None` or
+  `Some(s)`, and checks `match` on it as the arm that is taken;
+- an export returns JavaScript `null` for `None` and a fresh object whose
+  only field `value` holds `x` for `Some(x)` (`Returns`).
+
+The edits for these modules flip a `null` test, rename the `value` field, and
+return an object where the code returned `null`.
+
+`tools/aeneas_byte_matches_fixture.rs` gives `boundary`, `grouped`,
+`returning` and `looping`, whose parameters or results are Rust `u8`. Their
+entry guard returns its argument (`const x = checkU8(v)`), so `checkGuards`
+reads that statement as the guard followed by `const x = v`
+(`guards_run`). The name `x` must not be bound already. A `u8` is a number in
+`u32` range, so the executor needs nothing else, and `Ty.u8` admits exactly
+the integers 0 to 255. The edit for these modules widens the guard to 256.
+`local` casts with `raw as u8`, which the emitter prints as a helper
+returning `value % 256`. JsCore parses `%` (binding tighter than `+` and `-`;
+`%=` is rejected), the executor reads `x % m` for a positive literal `m` as
+`SExpr.rem`, and the checker reads Aeneas `cast u8` as `% 256`
+(`cast_u8_u32_val`, `cast_u8_u8_val`). The edit for these modules casts with
+`% 255` instead.
+
+`tools/llbc_fieldless_enum_fixture.rs` gives `empty_filter`, `owned_zero` and
+`refuse_drop`, which return a field-less enum (and `zero`, which returns its
+discriminant as a `u32`). The emitters print a field-less enum as its
+discriminant, so `Enc` relates `enumeration id x` to the number `x`, the
+checker reads `enum_literal` as that literal, and `Returns` says the call
+returns it. The other functions there take enum parameters or match on enums,
+which `RunAeneasScalar` does not export yet (`accepts_filter`, `borrowed_owned`,
+`code`, `owned_free`, `owned_method`; they stay in `tools/proof_coverage.json`).
+
+`tools/aeneas_nested_record_fixture.rs` gives `pair` and `choose`, which
+return a record whose fields are records. The emitter builds nested arrays and
+converts them with one `recordObject` helper per record type. The executor
+follows a call in an object field (`symRhs`), and when a returned object has
+object fields it returns `Tree.obj`, a tree of `RExpr` fields
+(`objFields`); `symExport_sound` says the call returns objects in the final
+heap matching it (`RValAt`). The checker reads nested record literals
+(`readN`, `Ent.nested`) and `nOk` compares them field by field against the
+table's names. `Returns` now says a record result is an object whose record
+fields are objects in turn (`RecAt`). The edits for these modules rename an
+outer field and convert the wrong inner record.
+
+`dispatch` in the same enum fixture matches on a field-less enum. The exporter
+writes `match_enum` into a plain scalar unit only when asked
+(`--scalar-enum-match`; the private TodoMVC route still needs its product
+envelope), and only the compact-control build of the emitter admits it there
+(`backend_js::COMPACT_CONTROL`). The emitter prints the match as a chain of
+`===` tests on the discriminant whose last arm has no test. `chkArms` checks
+the arms in order against that chain (`chkArms_sound`): Aeneas takes the first
+arm whose tag is the discriminant, and an unmatched tag is `undef`, which is not
+claimed, so the untested last arm needs no exhaustiveness argument. The edit
+for this module changes an arm's result.
+
+`tools/aeneas_unsigned_fixture.rs` needs nothing new: its `u8` identity,
+constants, widening and narrowing casts, comparisons, a call and a record
+with a `u8` field certify with the `u8` and `%` support above. Its
+`unsupported_*` functions (a `u8` addition, `usize` and `i32`) are refused by
+`RunAeneasScalar`.
+
+`captured` and `nested` return Rust's `()`, which the emitters print as
+`undefined` (`void 0`). `SExpr.undef` lets a tree return it, `Enc` relates
+`()` to `undefined`, and `Returns` says the call returns `undefined`. The edit
+for these modules returns `0` in its place.
+
+`guarded` panics in the loop body through `assert!`-style checks, which the
+emitter joins in a labelled block (`$join: { ... break $join; }`). JsCore has
+the labelled block as `Stmt.labeled` (JavaScript's rules: `break` may name it,
+`continue` may not, its label must be fresh; the fuzzer compares it with Node
+and rejects the invalid forms). The join's slot copies are pinned, so the
+JavaScript loop carries the same state as the Aeneas one. The checker relates
+a failed `assert!` (`assertFail`) to a JavaScript throw, in `chkT`, `chkS` and
+`chkB`, and a bound `panic` to a throw in `chkB`. The edit for these modules
+drops the first `break` out of a join, so the code falls into the next check.
+
+`tools/aeneas_result_fixture.rs` gives `or_zero`, `code` and `either`, which
+match on a Rust `Result<u32, u8>` or `Result<bool, bool>` built by a helper.
+The Aeneas model has `Scalar.result`, `Value.resOk`/`resErr`, `resultOk` and
+`resultErr` expressions and a `matchResult` tree whose arms bind the payload
+as the next local; the exporter reads `Ok`, `Err` and two-armed `match`es on
+them, and the source certificate splits each `Result` the source binds
+(`scalar_result_finish`). Result parameters, record fields and loop states are
+refused. The emitter prints a private result as `[true, x]` or `[false, e]`,
+tests `r[0]` and reads the payload as `r[1]`. On each path the executor knows
+which array an inlined helper returned, so it reads `r[0]` as a literal and
+`!true`/`!false` as literals too (`litBool`), and runs only the taken arm. The
+checker knows whether a local is `Ok(s)` or `Err(s)` and checks `match` as the
+arm taken. The edits for these modules make an `Ok` an `Err`, invert the
+`r[0]` test, and read the tag where the payload is. Results do not cross the
+export boundary yet.
+
+`certify_aeneas_units.py --only Results` checks one fixture on its own.
+
+#### The default emitter
+
+The same script certifies the output of the default emitter, `llbc-emit-js`,
+which is what `tools/compile_crate.sh` gives a user. For each fixture named in
+`DEFAULT_EMITTER` it compiles one module per listed export: Charon starts from
+that function (`--start-from`), so the module holds it and what it calls, and
+imports the Lean-generated `scalar.mjs`. (The default emitter refuses a crate
+when any of its functions is outside its subset, and a small module keeps the
+certificate's parse proof cheap.) Every listed export must get a
+kernel-checked certificate against the tree Aeneas exports for the same Rust
+function. The fixtures are `tools/default_emitter_fixture.rs` (branches and
+checked arithmetic, and the loop shapes of `aeneas_loop_fixture.rs`: rotated
+state, a negated flag, a `switch`, calls in a loop, a dead checked add and
+nested loops) and the existing compiler fixtures `branching.rs`,
+`guard_order.rs` (`comparison_order`, `false_only`), `checked_add.rs` and
+`compare_not.rs` (its `u32` and `bool` exports), as far as the checker reads
+them.
+
+The default emitter writes a loop as `$loopN: while (true)` whose body ends in
+`continue $loopN` or `break $loopN`, with the locals the loop body never
+assigns left as mutable `let` slots. The executor used to mark those slots
+constant for the loop; after an inner loop, the outer loop could then no
+longer assign them. It now pins them instead (every iteration must leave them
+unchanged), which is the same claim, so nested loops read. `symLoop` takes the
+names to generalise as an argument, and its soundness proof was already
+stated for any choice.
+
+Before `throw new Error("Rust panic")` the default emitter stores the panic
+message in locals (`v5 = "right operand"; v4 = v5;`). The executor reads a
+string literal as an unknown value (`havoc`, which stands for any value), and
+a local holding one may be copied; neither may be used as a scalar. Its
+soundness case is immediate, since a string literal and a read of a bound
+local always evaluate. With it the executor reads `branching`'s `both`,
+`either` and `classify`, whose panics carry messages; they are not certified
+yet, because the checker does not yet relate a call to a callee that is
+neither a loop nor a single step (`rhs` binds a checked unit, then returns).
+
+Its edits are a loop bound or step changed, a checked add dropped, a negation
+dropped, a literal changed, a condition negated, and a constant returned in
+place of the result. They are not run on `nested`: refuting a false claim about two
+nested loops makes the kernel exhaust memory, and the loop edits are covered
+by the single-loop exports.
 
 Every certificate sets `maxHeartbeats`: when the kernel refutes a
 `decide +kernel` claim, Lean's elaborator reduces the claim again only to word

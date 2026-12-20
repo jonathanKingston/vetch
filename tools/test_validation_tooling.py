@@ -232,7 +232,7 @@ class FocusedTests(unittest.TestCase):
             self.assertEqual(events, ["build", "stage", "suite"])
 
     def test_focused_syntax_suites_can_import_fresh_scalar_runtime(self):
-        for suite in ("const_items", "ranges", "iterators", "collections", "unwrap"):
+        for suite in ("const_items", "ranges", "iterators", "closures", "collections", "unwrap"):
             with self.subTest(suite=suite), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 (root / "rust-toolchain.toml").write_text('channel = "test-nightly"\n')
@@ -269,10 +269,10 @@ class FocusedTests(unittest.TestCase):
 
     def test_full_gate_keeps_all_integration_checks(self):
         events = []
-        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_const_items", "verify_ranges", "verify_iterators", "verify_collections", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_generics", "verify_scanner", "verify_compact_scanner",
+        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_collections", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_generics", "verify_scanner", "verify_compact_scanner",
                    "verify_typed_host", "verify_host_callbacks", "verify_numeric_enum", "verify_try_from_enum",
-                   "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart", "verify_explicit_units", "verify_browser", "verify_shared_counter_browser",
-                   "verify_shared_todo_browser",
+                   "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart", "verify_certify_crate", "verify_explicit_units", "verify_browser", "verify_shared_counter_browser",
+                   "verify_dom_examples", "verify_shared_todo_browser",
                    "verify_revised_todo_browser", "benchmark_backends"]
         with ExitStack() as stack:
             root = Path(stack.enter_context(tempfile.TemporaryDirectory()))

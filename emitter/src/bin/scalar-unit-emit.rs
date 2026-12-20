@@ -96,11 +96,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let (unit, mappings, wire) = match options {
-        [] => (
-            compilation::compile(frontend, &input, &manifest)?,
-            HostTargets::default(),
-            false,
-        ),
+        [] => match compilation::compile(frontend, &input, &manifest) {
+            Ok(unit) => (unit, HostTargets::default(), false),
+            // The scalar admission refuses local payload enums, tuples, Result
+            // and TryFrom, and exported mutable record roots. An unhosted LLBC
+            // module then tries, in order, the checked live payload route
+            // (which keeps the existing emitter's repeated observations) and
+            // the standalone external-view route. Everything the scalar
+            // admission accepts is unchanged, and if every route refuses, the
+            // original refusal is reported.
+            Err(refusal) => {
+                if frontend == "llbc"
+                    && compilation::payloads::selects_plain_live(&input, &manifest).unwrap_or(false)
+                    && let Ok(live) = compilation::payloads::compile_live(&input, &manifest)
+                {
+                    let (js, declarations) = (live.emit()?, live.declarations()?);
+                    fs::write(output, js)?;
+                    fs::write(Path::new(&output).with_extension("d.mts"), declarations)?;
+                    return Ok(());
+                }
+                if frontend == "llbc"
+                    && let Ok((unit, targets)) =
+                        compilation::compile_standalone_external(&input, &manifest)
+                {
+                    (unit, targets, true)
+                } else {
+                    return Err(refusal.into());
+                }
+            }
+        },
         [flag, bindings] if frontend == "aeneas" && flag == "--host-bindings" => {
             let (unit, targets) =
                 compilation::compile_hosted_aeneas(&input, &manifest, &fs::read(bindings)?)?;

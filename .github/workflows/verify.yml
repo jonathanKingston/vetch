@@ -34,8 +34,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Test change classification
-        run: bash tools/test_ci_classify.sh
+      - name: Test classification and merge verdict
+        run: |
+          bash tools/test_ci_classify.sh
+          bash tools/test_ci_merge_gate.sh
 
       - name: Decide which tiers run
         id: classify
@@ -63,7 +65,17 @@ jobs:
       - name: Check out a clean source tree
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Full history so the proof-coverage ratchet can read the base
+          # commit's ledger and the pull request's commit messages.
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Enforce Lean proof coverage
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -m unittest discover -s tools -p 'test_proof_coverage.py'
+          python3 tools/proof_coverage.py ${BASE_SHA:+--base "$BASE_SHA"}
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -74,6 +86,11 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: 3.12.12
+
+      - name: Check TypeScript tooling before proof setup
+        run: |
+          npm ci --include=dev
+          node --test tools/cli_parity/checks.test.mjs tools/typescript_inputs.test.mjs
 
       - name: Restore pinned toolchain archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -113,10 +130,8 @@ jobs:
   verify:
     name: Pinned Linux verification
     needs: [changes, quick]
-    # Keep this job's name: it is the merge gate. It is skipped (which counts as
-    # passing) only for docs-only changes. If the
-    # classification or quick checks fail it still starts, then fails at once, so
-    # a broken earlier job can never show this check as passed.
+    # Docs-only changes skip this expensive job. The separate merge verdict
+    # checks the classification and both job conclusions explicitly.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.full == 'true') }}
     runs-on: ubuntu-24.04
     # Allow for fresh proof generation plus the new retirement checks.
@@ -131,7 +146,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: Require change classification and quick checks to pass first
-        if: needs.changes.result != 'success' || (needs.quick.result != 'success' && needs.quick.result != 'skipped')
+        if: needs.changes.result != 'success' || needs.quick.result != 'success'
         env:
           CHANGES: ${{ needs.changes.result }}
           QUICK: ${{ needs.quick.result }}
@@ -325,3 +340,24 @@ jobs:
             target/browser-fixtures/todo-shared-aeneas/run-*/browser/chromium/*/result.json
           if-no-files-found: ignore
           retention-days: 7
+
+  merge-gate:
+    name: Vetch merge gate
+    needs: [changes, quick, verify]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the verified tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Evaluate the required merge verdict
+        shell: bash
+        env:
+          CLASSIFIED: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          FULL: ${{ needs.changes.outputs.full }}
+          QUICK: ${{ needs.quick.result }}
+          PINNED: ${{ needs.verify.result }}
+        run: bash tools/ci_merge_gate.sh "$CLASSIFIED" "$CODE" "$FULL" "$QUICK" "$PINNED"

@@ -57,7 +57,7 @@ def maxLiteral : Nat := 9007199254740992
 
 def puncts3 : List String := ["===", "!=="]
 def puncts2 : List String := ["<=", ">=", "&&", "||", "+=", "-="]
-def puncts1 : List Char := ['(', ')', '{', '}', '[', ']', ',', ';', '.', ':', '=', '<', '>', '+', '-', '!']
+def puncts1 : List Char := ['(', ')', '{', '}', '[', ']', ',', ';', '.', ':', '=', '<', '>', '+', '-', '!', '%']
 
 def takeWhile' (p : Char → Bool) : List Char → List Char × List Char
   | [] => ([], [])
@@ -187,6 +187,11 @@ def fieldName : Tokens → Option (Name × Tokens)
 Dynamic subscripts still use the typed-array read semantics. -/
 def subscript (o : Expr) : Expr → Expr
   | .lit (.num n) => .field o (toString n)
+  -- `o["key"]` is `o.key` for a key we accept as a plain name.
+  | .lit (.str k) => match k.toList with
+    | c :: cs => if identStart c && cs.all identRest && !reserved.contains k then .field o k
+      else .index o (.lit (.str k))
+    | [] => .index o (.lit (.str k))
   | i => .index o i
 
 def distinctKeys (fields : List (Name × Expr)) : Bool := distinct (fields.map (·.1))
@@ -260,16 +265,30 @@ def relTail : Nat → Expr → Tokens → Option (Expr × Tokens)
 def addExpr : Nat → Tokens → Option (Expr × Tokens)
   | 0, _ => none
   | f + 1, ts => do
-      let (l, ts) ← unary f ts
+      let (l, ts) ← mulExpr f ts
       addTail f l ts
 
 def addTail : Nat → Expr → Tokens → Option (Expr × Tokens)
   | 0, _, _ => none
   | f + 1, l, ts =>
       match punct "+" ts, punct "-" ts with
-      | some ts, _ => do let (r, ts) ← unary f ts; addTail f (.bin .add l r) ts
-      | _, some ts => do let (r, ts) ← unary f ts; addTail f (.bin .sub l r) ts
+      | some ts, _ => do let (r, ts) ← mulExpr f ts; addTail f (.bin .add l r) ts
+      | _, some ts => do let (r, ts) ← mulExpr f ts; addTail f (.bin .sub l r) ts
       | none, none => some (l, ts)
+
+/-- `%` binds tighter than `+` and `-`. -/
+def mulExpr : Nat → Tokens → Option (Expr × Tokens)
+  | 0, _ => none
+  | f + 1, ts => do
+      let (l, ts) ← unary f ts
+      mulTail f l ts
+
+def mulTail : Nat → Expr → Tokens → Option (Expr × Tokens)
+  | 0, _, _ => none
+  | f + 1, l, ts =>
+      match punct "%" ts with
+      | some ts => do let (r, ts) ← unary f ts; mulTail f (.bin .rem l r) ts
+      | none => some (l, ts)
 
 def unary : Nat → Tokens → Option (Expr × Tokens)
   | 0, _ => none
@@ -454,9 +473,12 @@ def stmt : Nat → Bool → Tokens → Option (Stmt × Tokens)
         let rest ← punct ";" rest
         return (.throw e, rest)
     | _ =>
-      -- A label applies only to a `while` loop.
+      -- A label applies only to a `while` loop or a block.
       match name ts with
       | some (l, ⟨.punct ":", _⟩ :: ⟨.ident "while", _⟩ :: rest) => loop f (some l) rest
+      | some (l, ⟨.punct ":", _⟩ :: rest@(⟨.punct "{", _⟩ :: _)) => do
+          let (body, rest) ← stmt f false rest
+          return (.labeled l body, rest)
       | _ => do
           let (e, rest) ← expr f ts
           let assignment : Option AssignOp :=

@@ -53,6 +53,9 @@ pub fn is_binding_name(name: &str) -> bool {
 
 /// Private generated-core overflow token; not the production public panic ABI.
 pub const OVERFLOW_TRAP: &str = "CoreIR.Overflow";
+/// Whether this build has the opt-in compact-control printer, whose output the
+/// generic Lean checker reads (so its front ends may admit what that checker covers).
+pub const COMPACT_CONTROL: bool = cfg!(feature = "compact-control");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoweringError {

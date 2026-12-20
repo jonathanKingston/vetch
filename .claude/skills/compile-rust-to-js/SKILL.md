@@ -68,7 +68,9 @@ or call `.unwrap()`, `.expect()` or `.unwrap_or()` on it), private
 `Option` of scalars or scalar tuples and functions returning them (matched
 with `if let`, `_` arms and guards),
 `.unwrap()`/`.expect()`/`.unwrap_or()` on `Result`, `f64`, `Result` with
-`?` and a local error type, and generic functions and traits (static dispatch).
+`?` and a local error type, generic functions and traits (static dispatch), and closures called directly,
+passed to `F: Fn*` parameters or to `Option::map`/`and_then`/`filter`/
+`is_some_and`/`is_none_or`/`map_or`/`unwrap_or_else`/`or_else`.
 
 Rewrite these before compiling. They are rejected today:
 
@@ -77,14 +79,15 @@ Rewrite these before compiling. They are rejected today:
 | `for` over a `Vec`, or `.map()`/`.filter()`/`.zip()` and other adapters | `let mut i = 0; while i < n { …; i += 1; }` |
 | `total += x` where `x: &u32` | `total += *x` |
 | `Option<T>` for a record, `String` or `Vec` `T` | A local enum such as `enum Found { Yes(Item), No }` |
-| Other std methods (`map`, `unwrap_err`, …) | An explicit `match` |
+| Other std methods (`unwrap_err`, …) | An explicit `match` |
+| `opt.map(named_fn)` | `opt.map(\|v\| named_fn(v))` |
 | A non-scalar `const` (array, struct, `&str`) | The literal |
 | Tuples | A named struct |
 | `u8`/`u64`/`usize` parameters on exports | `u32` parameters |
 | `chars()`, `char`, `format!`, `split` | The `&str` methods README.md lists under "Strings and vectors" |
 | A `&mut String` parameter | Return the new `String` |
 | A trait impl or `Result::unwrap` in a crate that uses `String`/`Vec` | Plain functions and an explicit `match` |
-| Closures, `dyn Trait`, `async` | Not general features yet. Say so, and don't fake them |
+| Stored or returned closures, `dyn Trait`, `async` | Not general features yet. Say so, and don't fake them |
 
 A crate that uses `String` or `Vec`, or exports `&str`/`&[T]` parameters, is
 compiled with the owned collection subset automatically: see "Strings and
@@ -117,8 +120,10 @@ Don't derive `Debug` or other formatting traits. Charon extracts the derived
 - When you report results, be exact about verification. Lean proves properties of
   the scalar expression language described in `EMISSION-PROOF.md`. The repository's
   counter builds and scanner carry kernel-checked certificates. **A user's own crate gets no proof
-  or certificate.** The emitter isn't verified in general. Don't call the output
-  "verified" or "proved". Say it was compiled by the default emitter and tested.
+  or certificate** unless it was compiled with `compile_crate.sh --certify`, and then only
+  the exports that run prints as `certified` (also in `OUTPUT.certified/report.json`).
+  The emitter isn't verified in general. Don't call the output "verified" or "proved"
+  beyond those certified exports. Say the rest was compiled by the default emitter and tested.
 - The shared backend (`llbc-emit-js --shared`, `scalar-unit-emit`) is opt-in and
   admits a different subset (it rejects the quickstart crate, for example). Use
   the default emitter unless asked.

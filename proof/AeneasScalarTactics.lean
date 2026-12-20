@@ -48,6 +48,26 @@ elab "scalar_option_finish" "[" decls:ident,* "]" : tactic => do
         unless remaining.isEmpty do throwError "unresolved scalar option equivalence"
   setGoals []
 
+/- Source matches on a result returned by a call, split the same way: each
+shared source bind whose value is a `Result` is split into `Ok` and `Err`;
+other binds are passed through. Proof construction only; the kernel checks
+every resulting term. -/
+elab "scalar_result_finish" "[" decls:ident,* "]" : tactic => do
+  evalTactic (← `(tactic| simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch]))
+  evalTactic (← `(tactic| all_goals repeat (
+    refine congrArg (Aeneas.Std.bind _) (funext fun resultValue => ?_)
+    first
+      | (cases resultValue using Aeneas.Std.core.result.Result.casesOn <;>
+          try simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch])
+      | try simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch])))
+  for goal in ← getGoals do
+    goal.withContext do
+      try goal.refl
+      catch _ =>
+        let remaining ← goal.apply (mkConst ``Iff.rfl)
+        unless remaining.isEmpty do throwError "unresolved scalar result equivalence"
+  setGoals []
+
 /- Discover auxiliary names from the elaborated declaration rather than baking
 compiler-generated spellings into certificates. Delta expansion changes only
 by definitional equality; the kernel checks the resulting proof term. -/

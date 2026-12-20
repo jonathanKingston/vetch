@@ -72,6 +72,23 @@ fn local_name<'a>(source: &l::Source, meta: &'a l::ItemMeta) -> Result<&'a str> 
         .ok_or_else(|| "missing payload name".into())
 }
 
+/// Plain (flagless) LLBC selection hint: an unhosted module whose selected
+/// roots use local payload enums, tuples or `Result` takes the checked live
+/// payload route, which keeps the existing emitter's repeated observations.
+/// Decided before lowering; a module that misses the hint keeps its ordinary
+/// admission and refusal, and a live refusal is never retried elsewhere.
+pub fn selects_plain_live(input: &[u8], manifest: &[u8]) -> Result<bool> {
+    let source: l::Source =
+        serde_json::from_slice(input).map_err(|err| format!("LLBC JSON: {err}"))?;
+    let hosted = source
+        .translated
+        .fun_decls
+        .iter()
+        .flatten()
+        .any(|d| d.item_meta.is_extern);
+    Ok(!hosted && uses_value_layout(&source, manifest)?)
+}
+
 /// Dispatch hint only. The same source and selection must subsequently
 /// pass the complete payload admission, including callee and layout checks.
 /// An unrelated type declaration or unselected body cannot select this path.

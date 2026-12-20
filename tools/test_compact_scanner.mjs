@@ -1,5 +1,6 @@
 // Opt-in, standalone replay. Built compiler binaries and candidate pairs are
 // explicit inputs. Everything from scanner extraction through parity is fresh.
+import {typescriptInputs} from './typescript_inputs.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
@@ -31,8 +32,8 @@ const packages = fs.readdirSync(path.join(lake, 'packages')).sort()
   .map(name => path.join(lake, 'packages', name, '.lake/build/lib/lean')).filter(dir => fs.existsSync(dir));
 const legacy = path.join(dist, 'scanner.mjs'), runtime = path.join(dist, 'scalar-add.mjs');
 const routes = ['llbc', 'aeneas'];
-const harness = ['src/scanner.rs', 'tools/scanner_native.rs', 'tools/scanner_unit.mjs',
-  'tools/scanner_unit_cases.mjs', 'tools/scanner_unit_freshness.mjs', 'tools/lean_rejection.mjs'];
+const harness = ['package-lock.json', 'src/scanner.rs', 'tools/scanner_native.rs', 'tools/scanner_unit.mjs',
+  'tools/scanner_unit_cases.mjs', 'tools/scanner_unit_freshness.mjs', 'tools/lean_rejection.mjs', 'tools/typescript_inputs.mjs'];
 const exporter = ['AeneasNominal', 'AeneasSourceTarget', 'AeneasBorrowedText', 'AeneasScalar',
   'AeneasScalarMatcher', 'AeneasCalls', 'AeneasScalarTactics', 'ExportAeneasScalar',
   // The emitted certificate also imports the encoding and loop proof libraries.
@@ -48,7 +49,7 @@ const inputs = bindInputs([
   ...modules.map(proof), ...harness.map(source), ...['rust-toolchain.toml', 'lean-toolchain', 'package.json', 'scanner-scalar-unit.json',
     'tools/test_compact_scanner.mjs', 'tools/compact_scanner_controls.mjs', 'tools/aeneas_completion.mjs'].map(source),
   charon, path.join(bundle, 'charon-driver'), aeneas, path.join(lib, 'Aeneas.olean'), emitter, checker,
-  tsc, path.resolve(path.dirname(tsc), '../lib/_tsc.js'), process.execPath, legacy, runtime, path.join(dist, 'scalar.mjs'),
+  ...typescriptInputs(tsc), process.execPath, legacy, runtime, path.join(dist, 'scalar.mjs'),
   ...routes.flatMap(r => ['.mjs', '.d.mts'].map(ext => candidate('scanner-' + r + ext))),
 ]);
 const report = {complete: false, compilerRevision, inputs, commands: [], artifacts: {}, routes: {}};
