@@ -4,14 +4,16 @@
 <head><meta charset="utf-8"/><meta content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'" data-vetch-network="same-origin" http-equiv="Content-Security-Policy"/><meta content="width=device-width,initial-scale=1" name="viewport"/><title>Island routes · Vetch</title><link href="./route.css" rel="stylesheet"/><link href="../vetch.css" rel="stylesheet"/><link href="../vetch-pod.svg" rel="icon" type="image/svg+xml"/><link rel="stylesheet" href="../site-header.css"></head>
 <body class="vetch-page">
 <nav class="vetch-site-header" aria-label="Site"><a class="vetch-site-logo" href="../" aria-label="Vetch home"><img src="../vetch-wordmark.svg" width="108" height="26" alt="Vetch"></a><div class="vetch-site-links"><a href="../#register">Demos</a><a href="../architecture/">Architecture</a><a href="https://github.com/jonathanKingston/vetch">GitHub</a></div></nav><nav class="vetch-section-links" aria-label="On this demo"><a href="#build-sizes">Build sizes</a></nav><main>
-<h1>Island routes</h1><p class="intro">Plot a route across an island. Switch from shortest to easiest and see where the path changes.</p>
+<h1>Island routes</h1><p class="intro">Plot a route across an island. Compare a shorter walk with an easier one, on the same map.</p>
 <div class="layout"><div class="atlas"><svg aria-label="Terrain map. Arrow keys move the cursor; Enter places the selected marker." id="map" role="group" tabindex="0" viewbox="0 0 640 400"></svg></div>
 <aside aria-label="Route controls"><label>Route <select id="strategy"><option value="1">Easiest terrain</option><option value="0">Fewest steps</option></select></label>
 <label>Move <select id="marker"><option value="end">Finish marker</option><option value="start">Start marker</option></select></label>
 <button id="next" type="button">New island</button>
+<label class="check"><input id="compare" type="checkbox" checked/> Compare both routes</label>
 <label class="check"><input id="show" type="checkbox"/> Show explored cells</label>
 <p id="status" role="status">Loading route engine…</p>
-<ul class="legend"><li>Water</li><li>Lowland</li><li>Hills</li><li>Ridge</li></ul></aside></div>
-<p class="hint">Click the map to move a marker. On the keyboard use the arrow keys and Enter.</p>
+<dl id="routes" class="routes" hidden><div><dt class="route-primary" id="primary-name"></dt><dd id="primary-result"></dd></div><div><dt class="route-alternate" id="alternate-name"></dt><dd id="alternate-result"></dd></div></dl>
+<ul class="legend"><li>Water</li><li>Lowland · 1</li><li>Hills · 3</li><li>Ridge · 7</li></ul></aside></div>
+<p class="hint">Click the map to move a marker. On the keyboard use the arrow keys and Enter. Effort adds up the terrain costs of cells you enter.</p>
 <section id="build-sizes"><h2>Build sizes</h2><p>Rust finds the route with Dijkstra’s algorithm. JavaScript draws the terrain and controls.</p><p><strong>Direct Wasm:</strong> <span id="bytes">measuring</span> bytes, excluding the page. Emitted JavaScript and bytecode are not built.</p><a href="./route.rs">Rust source</a></section>
 </main><script src="./route.mjs" type="module"></script></body></html>

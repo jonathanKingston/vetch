@@ -38,17 +38,30 @@ function island(){
 }
 function draw(){
     layers[1].replaceChildren(); layers[2].replaceChildren();
-    const len=engine.solve(start,end,Number(get('strategy').value));
+    const strategy=Number(get('strategy').value), compare=get('compare').checked;
+    // Snapshot only the alternate drawing before the selected solve reuses its buffer.
+    function solve(mode) {
+        const len=engine.solve(start,end,mode);
+        return {len,effort:engine.route_effort(),points:Array.from(path.subarray(0,len), n=>center(n).join(',')).join(' ')};
+    }
+    const alternate=compare?solve(1-strategy):null;
+    const primary=solve(strategy);
     if(get('show').checked) for(let i=0;i<cells;i++) if(explored[i]){
         const [cx,cy]=center(i);shape(layers[1],'circle',{cx,cy,r:2.4,fill:'#393735',opacity:.4});
     }
-    if(len){
-        const nodes=Array.from(path.subarray(0,len));
-        const points=nodes.map(n=>center(n).join(',')).join(' ');
-        for(const [stroke,s] of [['#f9f0dc',9],['#7e3c55',5]])shape(layers[2],'polyline',{points,fill:'none',stroke,'stroke-width':s,'stroke-linejoin':'round','stroke-linecap':'round'});
-        const effort=nodes.slice(0,-1).reduce((a,n)=>a+terrain[n],0);
-        get('status').textContent=`${len-1} steps · ${effort} effort`;
-    }else get('status').textContent='No route between these points.';
+    if(primary.len) for(const [stroke,s] of [['#f9f0dc',9],['#7e3c55',5]])
+        shape(layers[2],'polyline',{points:primary.points,fill:'none',stroke,'stroke-width':s,'stroke-linejoin':'round','stroke-linecap':'round'});
+    if(alternate?.len) shape(layers[2],'polyline',{points:alternate.points,fill:'none',stroke:'#173f37','stroke-width':3,
+        'stroke-dasharray':'7 5','stroke-linecap':'round','data-route':'alternate'});
+    const label=mode=>mode?'Easiest terrain':'Fewest steps';
+    const stats=route=>route.len?`${route.len-1} steps · ${route.effort} effort`:'No route';
+    get('routes').hidden=!compare||!primary.len;
+    get('primary-name').textContent=label(strategy);
+    get('primary-result').textContent=stats(primary);
+    get('alternate-name').textContent=label(1-strategy);
+    get('alternate-result').textContent=alternate?stats(alternate):'';
+    get('status').textContent=primary.len?(compare?`${label(strategy)}: ${stats(primary)}. ${label(1-strategy)}: ${stats(alternate)}.`:stats(primary)):'No route between these points.';
+    get('status').classList.toggle('compared',compare&&Boolean(primary.len));
     for(const [point,label] of [[start,'A'],[end,'B']]){
         const [cx,cy]=center(point);
         shape(layers[2],'circle',{cx,cy,r:10,fill:'#242a28',stroke:'#fbf5e8','stroke-width':2});
@@ -56,7 +69,7 @@ function draw(){
     }
     if(cursor!==null){const [x,y]=center(cursor);shape(layers[2],'rect',{x:x-11,y:y-11,width:22,height:22,fill:'none',stroke:'#242a28','stroke-width':2,'stroke-dasharray':'3 2'});}
 }
-function place(i){if(!terrain[i]){get('status').textContent='Choose a point on land.';return;}
+function place(i){if(!terrain[i]){get('status').classList.remove('compared');get('status').textContent='Choose a point on land.';return;}
     if(get('marker').value==='start')start=i;else end=i;draw();
 }
 map.addEventListener('click',e=>{
@@ -72,7 +85,7 @@ map.addEventListener('keydown',e=>{
     cursor=Math.min(height-1,Math.max(0,y+(e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0)))*width+
         Math.min(width-1,Math.max(0,x+(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0)));draw();
 });
-get('strategy').addEventListener('change',draw); get('show').addEventListener('change',draw);
+get('strategy').addEventListener('change',draw); get('show').addEventListener('change',draw); get('compare').addEventListener('change',draw);
 get('next').addEventListener('click',()=>{ seed=(seed+1)%16;island(); });
 island();
 } catch { get('status').textContent='Could not load the route engine.'; }
