@@ -1,4 +1,5 @@
 //! Bind exact functional indexed-removal roles to checked live Core removal.
+use crate::sha256_hex;
 use crate::{
     aeneas_core::qualified_rust_path,
     aeneas_drain::{
@@ -16,7 +17,6 @@ use crate::{
 };
 use core_ir as c;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 const SOURCE: &str = "Aeneas indexed removal differs from its exact source and live roles";
@@ -30,7 +30,7 @@ struct Stamp {
 
 impl Stamp {
     fn matches(&self, bytes: &[u8]) -> bool {
-        self.bytes == bytes.len() && self.sha256 == format!("{:x}", Sha256::digest(bytes))
+        self.bytes == bytes.len() && self.sha256 == sha256_hex(bytes)
     }
 }
 

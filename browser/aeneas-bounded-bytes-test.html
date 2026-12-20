@@ -1,0 +1,131 @@
+<!doctype html><meta charset="utf-8"><title>Bounded byte views</title>
+<body><p id="result">Running scanner correctness checks…</p><script type="module">
+function assert(value, message='Assertion failed') {if (!value) throw Error(message);}
+assert.equal=(a,b,message)=>assert(Object.is(a,b), message ?? `${a} != ${b}`);
+assert.deepEqual=(a,b)=>{if(a!==null&&b!==null&&typeof a==='object'&&typeof b==='object'){assert.equal(Array.isArray(a),Array.isArray(b));assert.equal(Object.keys(a).join(','),Object.keys(b).join(','));for(const key of Object.keys(a))assert.deepEqual(a[key],b[key]);}else assert.equal(a,b);};
+assert.throws=(action,predicate)=>{try{action();}catch(error){assert(predicate===TypeError?error instanceof TypeError:predicate(error),'Wrong rejection');return;}throw Error('Expected rejection');};
+import {scannerCases, observeScanner, checkScannerBoundary, checkScannerChangingLength} from '../tools/scanner_unit_cases.mjs';
+import {checkByteIndex} from '../tools/byte_index_cases.mjs';
+import {check as checkLiterals} from '../tools/aeneas_literal_bytes_cases.mjs';
+
+const run = new URL(location.href).searchParams.get('run');
+assert(/^retirement-[a-z0-9_]+$/.test(run), 'Expected a fresh verification directory');
+const base = '../target/'+run+'/aeneas-bounded-bytes/';
+async function checked(path, hash) {
+  const response = await fetch(base+path);
+  assert(response.ok, path);
+  const bytes = await response.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256',bytes);
+  assert.equal(Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join(''),hash,path);
+  return bytes;
+}
+
+// The first two reads observe the public boundary and the loop test.
+// The ordinary profile checks length once more before reading the byte.
+function observe(scan, stop) {
+  const events = [], marker = {};
+  function record(value) {
+    events.push(value);
+    if (events.length === stop) throw marker;
+    assert(events.length < 12);
+  }
+  const view = Object.create(Uint8Array.prototype,{
+    length:{get(){ record('length'); return events.length <= 2 ? 2 : 0; }},
+    0:{get(){ record(0); return 35; }}
+  });
+  try { return {events,value:scan(view,0,0)}; }
+  catch (e) {
+    if (e === marker) return {events,marker:true};
+    assert.equal(e.constructor,Error);
+    assert.equal(e.message,'Rust panic');
+    return {events,panic:true};
+  }
+}
+
+const info = await (await fetch(base+'checked.json')).json();
+assert(info.complete);
+const rows = JSON.parse(new TextDecoder().decode(await checked('expected.json',info.expected)));
+const inputs = scannerCases();
+assert.equal(rows.length,inputs.length);
+assert.equal(rows.length,4247);
+assert.equal(Object.keys(info.modules).length,6);
+for (const group of ['index32','index64','scanner32','scanner64']) {
+  const index = group.startsWith('index');
+  for (const profile of index ? ['ordinary'] : ['ordinary','reuse']) {
+    const entry = info.modules[group+'-'+profile];
+    const prefix = group+'/'+profile+'-';
+    await checked(prefix+'legacy.mjs',entry.legacy);
+    const origin = await import(base+prefix+'legacy.mjs');
+    const variants = profile === 'reuse' ? ['llbc','llbc-default','default','compact'] : ['llbc','default','compact'];
+    assert.deepEqual(Object.keys(entry.variants),variants);
+    for (const variant of variants) {
+      const record = entry.variants[variant];
+      await checked(prefix+variant+'.mjs',record.sha);
+      await checked(prefix+variant+'.d.mts',record.ts);
+      const api = await import(base+prefix+variant+'.mjs');
+      if (index) {
+        assert.equal(checkByteIndex(api.read_byte,origin.read_byte,assert),record.getters);
+        continue;
+      }
+      for (const [i,c] of inputs.entries()) assert.equal(observeScanner(api.scan,c),rows[i],prefix+i);
+      checkScannerBoundary(api.scan,assert);
+      if (profile === 'reuse') assert.equal(checkScannerChangingLength(api.scan,origin.scan,assert),record.changes);
+      for (let i = 0; i <= 4; i++) assert.deepEqual(observe(api.scan,i),observe(origin.scan,i));
+    }
+  }
+}
+// Check live reads before and after the increment, with a byte access
+// through the same object and through a separate second argument.
+function exerciseGuards(api) {
+  function observe(fn, n, stop) {
+    const events = [], marker = {};
+    function event(key) {
+      events.push(key);
+      if (events.length === stop) throw marker;
+      assert(events.length <= 12);
+    }
+    const view = Object.create(Uint8Array.prototype,{
+      length:{get(){event('length');return events.length <= n ? 2 : 0;}},
+      0:{get(){event(0);return 10;}},
+      1:{get(){event(1);return 35;}}
+    });
+    try { return {events,value:fn(view)}; }
+    catch (error) {
+      if (error === marker) return {events,marker:true};
+      assert.equal(error.constructor,Error);
+      assert.equal(error.message,'Rust panic');
+      return {events,panic:true};
+    }
+  }
+  const observations = [];
+  for (const fn of [x=>api.guard_order(x,0),x=>api.guard_order(x,0xffffffff),
+    x=>api.other_slice(x,x),x=>api.other_slice(Uint8Array.of(1,2),x)])
+    for (const n of [2,3,10]) for (let i=0;i<=8;i++) observations.push(observe(fn,n,i));
+  for (const n of [0,1,0xfffffffe,0xffffffff]) {
+    observations.push(observe(()=>api.comparison_order(n),0,0));
+    observations.push(observe(()=>api.false_only(n),0,0));
+  }
+  return observations;
+}
+
+const guard = info.guard64;
+await checked('guard64/legacy.mjs',guard.legacy);
+const reference = exerciseGuards(await import(base+'guard64/legacy.mjs'));
+assert.equal(reference.length,116);
+assert.deepEqual(reference[0],{events:['length','length','length'],panic:true});
+for (const name of ['default','compact']) {
+  const file = 'guard64/'+name;
+  await checked(file+'.mjs',guard.variants[name].sha);
+  await checked(file+'.d.mts',guard.variants[name].ts);
+  assert.deepEqual(exerciseGuards(await import(base+file+'.mjs')),reference);
+}
+const literals = await (await fetch(base+'literal64/report.json')).json();
+assert(literals.complete);
+const rows64 = new TextDecoder().decode(await checked('literal64/rows.stdout',literals.hashes['rows.stdout']));
+for (const profile of ['legacy', 'aeneas', 'compact']) {
+  for (const ext of ['.mjs', '.d.mts']) await checked('literal64/'+profile+ext,literals.hashes[profile+ext]);
+  const api = await import(base+'literal64/'+profile+'.mjs');
+  assert.deepEqual(checkLiterals(api,rows64),literals.result);
+}
+document.querySelector('#result').textContent = 'BOUNDED VIEWS PASS';
+</script></body>

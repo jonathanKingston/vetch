@@ -4,6 +4,7 @@ use super::*;
 #[derive(PartialEq, Eq)]
 pub(super) enum OwnedType {
     Number,
+    Byte,
     I32,
     F64,
     Bool,
@@ -24,7 +25,7 @@ pub(super) const ERR_KEY: &str = "err";
 impl OwnedType {
     pub(super) fn typescript(&self) -> String {
         match self {
-            Self::Number | Self::I32 | Self::F64 => "number".into(),
+            Self::Byte | Self::Number | Self::I32 | Self::F64 => "number".into(),
             Self::Bool => "boolean".into(),
             Self::Text => "string".into(),
             Self::NumericEnum(tags) => tags
@@ -54,6 +55,7 @@ impl OwnedType {
     pub(super) fn contract(&self) -> Result<String> {
         Ok(match self {
             Self::Number => "u32".into(),
+            Self::Byte => return Err("byte elements cannot cross the checked host boundary".into()),
             Self::I32 => "i32".into(),
             Self::F64 => "f64".into(),
             Self::Bool => "bool".into(),
@@ -90,6 +92,9 @@ impl OwnedType {
 
     pub(super) fn predicate(&self, value: &str, depth: usize) -> String {
         match self {
+            Self::Byte => {
+                format!("Number.isInteger({value}) && {value} >= 0 && {value} <= 255")
+            }
             Self::Number => {
                 format!("Number.isInteger({value}) && {value} >= 0 && {value} <= 0xffffffff")
             }
@@ -160,7 +165,8 @@ impl Module {
         self.std_type(adt, "core", "option", "Option")
     }
 
-    /// `Option<u32>` or `Option<i32>`, the result of `checked_*` arithmetic.
+    /// `Option<T>` of a scalar `T` (see `copy_scalar`), such as the result of
+    /// `checked_*` arithmetic or of `next` on a range.
     /// Default modules can build and match these privately; they still cannot
     /// cross the public boundary outside the owned collection subset.
     pub(super) fn scalar_option(&self, ty: &Type) -> bool {
@@ -171,8 +177,28 @@ impl Module {
         let Some([element]) = adt.generics.get("types").map(Vec::as_slice) else {
             return false;
         };
-        decode::<Untagged<Type>>(element)
-            .is_ok_and(|element| element.get().unsigned("U32") || element.get().i32())
+        decode::<Untagged<Type>>(element).is_ok_and(|element| {
+            Self::copy_scalar(element.get()) || Self::scalar_tuple(element.get())
+        })
+    }
+
+    /// A tuple of scalars (see `copy_scalar`), such as `enumerate`'s
+    /// `(usize, &T)`. Private tuples are JS arrays.
+    pub(super) fn scalar_tuple(ty: &Type) -> bool {
+        matches!(ty, Type::Adt(tuple) if tuple.builtin.as_deref() == Some("Tuple")
+            && tuple.generics.get("types").is_some_and(|items| !items.is_empty()
+                && items.iter().all(|item| decode::<Untagged<Type>>(item)
+                    .is_ok_and(|item| Self::copy_scalar(item.get())))))
+    }
+
+    /// A `Copy` scalar, or a shared borrow of one. A shared borrow freezes its
+    /// place, so the JS value stands in for the reference.
+    pub(super) fn copy_scalar(ty: &Type) -> bool {
+        let ty = match ty {
+            Type::Ref(_, inner, Mutability::Shared) => inner.get(),
+            ty => ty,
+        };
+        ty.unsigned("U8") || ty.word() || ty.i32() || ty.f64() || ty.boolean() || ty.char_()
     }
 
     /// `Option<&str>`.
@@ -205,12 +231,22 @@ impl Module {
         decode(item).ok()
     }
 
-    fn is_string(&self, ty: &Type) -> bool {
+    pub(super) fn is_string(&self, ty: &Type) -> bool {
         matches!(ty, Type::Adt(adt) if self.std_type(adt, "alloc", "string", "String"))
     }
 
     pub(super) fn owned_type(&self, ty: &Type) -> Result<OwnedType> {
         self.owned_type_at(ty, 8)
+    }
+
+    // Collection elements may be bytes without exposing standalone u8
+    // parameters or changing the Uint8Array contract for borrowed slices.
+    fn collection_item(&self, ty: &Type, depth: usize) -> Result<OwnedType> {
+        if ty.unsigned("U8") {
+            Ok(OwnedType::Byte)
+        } else {
+            self.owned_type_at(ty, depth)
+        }
     }
 
     fn owned_type_at(&self, ty: &Type, depth: usize) -> Result<OwnedType> {
@@ -242,7 +278,7 @@ impl Module {
                 return Err("expected one element type".into());
             };
             let element: Untagged<Type> = decode(element)?;
-            let item = Box::new(self.owned_type_at(element.get(), depth - 1)?);
+            let item = Box::new(self.collection_item(element.get(), depth - 1)?);
             return Ok(if self.is_option(adt) {
                 OwnedType::Option(item)
             } else {
@@ -310,6 +346,14 @@ impl Module {
         {
             return self.owned_type(base.get());
         }
+        // A shared `&[T]` of scalars reads the caller's array like `&Vec<T>`.
+        if let Type::Ref(_, base, Mutability::Shared) = ty
+            && let Type::Slice(item, _) = base.get()
+            && !matches!(item.get(), Type::Ref(..))
+            && Self::copy_scalar(item.get())
+        {
+            return Ok(OwnedType::List(Box::new(self.owned_type(item.get())?)));
+        }
         self.owned_type(ty)
     }
 
@@ -365,7 +409,9 @@ impl FunctionEmitter<'_> {
                 if module
                     .vector_element(receiver.ty(), true)
                     .is_some_and(|item| {
-                        module.owned_type(value.ty()).is_ok_and(|ty| ty == item)
+                        module
+                            .collection_item(value.ty(), 8)
+                            .is_ok_and(|ty| ty == item)
                     })
                     && dest.unit() =>
             {
@@ -381,7 +427,7 @@ impl FunctionEmitter<'_> {
                     && matches!(dest, Type::Ref(_, item, kind)
                         if (*kind == Mutability::Mut) == (name == "index_mut")
                             && module.vector_element(receiver.ty(), name == "index_mut")
-                                .is_some_and(|element| module.owned_type(item.get()).is_ok_and(|ty| ty == element))) =>
+                                .is_some_and(|element| module.collection_item(item.get(), 8).is_ok_and(|ty| ty == element))) =>
             {
                 self.emission.helpers.insert(Helper::Index);
                 format!("$index({}, {})", args[0], args[1])
@@ -390,7 +436,9 @@ impl FunctionEmitter<'_> {
                 if offset.ty().unsigned("Usize")
                     && module
                         .vector_element(receiver.ty(), true)
-                        .is_some_and(|item| module.owned_type(dest).is_ok_and(|ty| ty == item)) =>
+                        .is_some_and(|item| {
+                            module.collection_item(dest, 8).is_ok_and(|ty| ty == item)
+                        }) =>
             {
                 self.emission.helpers.insert(Helper::Text);
                 format!("$remove({}, {})", args[0], args[1])
@@ -401,6 +449,47 @@ impl FunctionEmitter<'_> {
                 args[0].clone()
             }
             (Some("alloc"), Some("string"), "new", []) if module.is_string(dest) => "\"\"".into(),
+            // Both 32-bit ranges are exact JS numbers, below the threshold
+            // where decimal conversion can use exponential notation.
+            (Some("alloc"), Some("string"), "to_string", [value])
+                if matches!(value.ty(), Type::Ref(_, base, Mutability::Shared)
+                    if base.get().i32() || base.get().unsigned("U32"))
+                    && module.is_string(dest) =>
+            {
+                format!("(\"\" + {})", args[0])
+            }
+            // JS strings are immutable values, so copying text is the identity.
+            (Some("alloc"), Some("string"), "to_string", [text])
+                if borrowed_str(text.ty()) && module.is_string(dest) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("str"), "to_owned", [text])
+                if borrowed_str(text.ty()) && module.is_string(dest) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("string"), "deref", [text])
+                if matches!(text.ty(), Type::Ref(_, base, Mutability::Shared) if module.is_string(base.get()))
+                    && borrowed_str(dest) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("string"), "clone", [text])
+                if matches!(text.ty(), Type::Ref(_, base, Mutability::Shared) if module.is_string(base.get()))
+                    && module.is_string(dest) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("vec"), "pop", [receiver])
+                if matches!(module.owned_type(dest), Ok(OwnedType::Option(item))
+                    if module.vector_element(receiver.ty(), true).is_some_and(|element| *item == element)) =>
+            {
+                format!(
+                    "({0}.length === 0 ? {NONE_VALUE} : {SOME_PREFIX}{0}.pop(){SOME_SUFFIX})",
+                    args[0]
+                )
+            }
             // `String + &str` consumes the left string, so concatenation is exact.
             (Some("alloc"), Some("string"), "add", [left, right])
                 if module.is_string(left.ty())
@@ -460,6 +549,21 @@ impl FunctionEmitter<'_> {
             {
                 self.emission.helpers.insert(Helper::Text);
                 format!("$utf8.encode({}).length", args[0])
+            }
+            // A `&str` pattern: both strings are well formed, so the UTF-16
+            // search finds a match exactly when the UTF-8 one does.
+            (
+                Some("core"),
+                Some("str"),
+                "contains" | "starts_with" | "ends_with",
+                [text, pattern],
+            ) if borrowed_str(text.ty()) && borrowed_str(pattern.ty()) && dest.boolean() => {
+                let method = match name {
+                    "contains" => "includes",
+                    "starts_with" => "startsWith",
+                    _ => "endsWith",
+                };
+                format!("{}.{method}({})", args[0], args[1])
             }
             (Some("core"), Some("str"), "is_empty", [text])
                 if borrowed_str(text.ty()) && dest.boolean() =>

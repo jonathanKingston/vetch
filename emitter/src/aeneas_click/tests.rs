@@ -1,6 +1,6 @@
 use super::*;
+use crate::sha256_hex;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 #[test]
 #[ignore = "requires the unchanged browser app and independently replayed source roles"]
@@ -28,7 +28,7 @@ fn unchanged_aeneas_click_emits_with_real_selectors_and_live_removal() {
         read("AENEAS_LIVE_CLICK_IR"),
     );
     assert_eq!(
-        format!("{:x}", Sha256::digest(&ir)),
+        sha256_hex(&ir),
         "0e72ae9bb59676ca115afee5b9d4c7457f900ffcc439ecbc5fa4142517487f3d"
     );
     let files = SourceFiles {

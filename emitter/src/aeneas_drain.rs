@@ -1,4 +1,5 @@
 //! A checked functional drain can opt in to the existing live external ABI.
+use crate::sha256_hex;
 use crate::{
     compilation::{HostMapping, HostTargets},
     external_core::{DrainLayout, lower_drain_root},
@@ -6,7 +7,6 @@ use crate::{
 use core_ir as c;
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub(crate) mod layout;
 mod live;
@@ -75,7 +75,7 @@ struct Stamp {
 
 impl Stamp {
     fn check(&self, data: &[u8], label: &str) -> Result<(), String> {
-        if data.len() != self.bytes || format!("{:x}", Sha256::digest(data)) != self.sha256 {
+        if data.len() != self.bytes || sha256_hex(data) != self.sha256 {
             return Err(format!(
                 "drain {label} bytes differ from the source witness"
             ));

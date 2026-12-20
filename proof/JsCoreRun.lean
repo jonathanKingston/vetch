@@ -29,6 +29,9 @@ partial def decodeInput (j : Json) : Except String Input := do
   | "undef" => return .undef
   | "null" => return .null
   | "bytes" => return .bytes (← j.getObjValAs? (List Nat) "v")
+  | "bigint" => match (← j.getObjValAs? String "v").toInt? with
+    | some n => return .big n
+    | none => throw "malformed bigint"
   | "record" =>
       let fields ← j.getObjValAs? (List (String × Json)) "v"
       return .record (← fields.mapM fun (k, v) => do return (k, ← decodeInput v))
@@ -46,6 +49,7 @@ def encode (h : Heap) : Nat → Value → Json
   | _ + 1, .str s => tagged "str" (toJson s)
   | _ + 1, .undef => tagged "undef"
   | _ + 1, .null => tagged "null"
+  | _ + 1, .big n => tagged "bigint" (toJson (toString n))
   | d + 1, .ref a => match h[a]? with
     | some (.bytes cs) => tagged "bytes" (toJson cs)
     | some (.dense fields) =>

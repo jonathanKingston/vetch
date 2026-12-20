@@ -12,18 +12,11 @@ is the human version of this skill.
 
 ## 1. Check the toolchain
 
-From the repository root:
-
-- `rustup toolchain list` must include `nightly-2026-11-25` (with `rustc-dev`,
-  `rust-src`, `llvm-tools`). It must match `rust-toolchain.toml`.
-- `lean --version` must report 4.36.0. With elan, run it from the repository
-  root so `lean-toolchain` applies.
-- An Aeneas release bundle unpacked somewhere, usually `../aeneas-bundle`.
-  `../aeneas-bundle/charon toolchain-version` must print the same nightly.
-  The download URL is in `README.md` and `tools/setup_ci.sh`.
-
-If something is missing, install it with the commands in README step 1. Don't
-use another nightly or Charon: the LLBC format changes between versions.
+Follow the [quickstart setup](../../../QUICKSTART.md) for this checkout.
+Before generating certificates on a PR, run the
+[certificate preflight](../../../CI.md#certificate-preflight) from the
+repository root. Stop on a mismatch and report the expected and actual
+inputs. Keep the intended target and lockfiles intact, even on a cache miss.
 
 ## 2. Compile
 
@@ -58,27 +51,40 @@ Public (exported) functions take `u32`, `i32`, `f64` or `bool`. They return
 those, a local struct of them, or `Result`. Inside the crate, these work:
 Boolean logic including `!`, ordering comparisons on `u8`/`u32`/`usize`,
 `if`/`else`, `while` with `break`/`continue`, `for` over `a..b`/`a..=b` on
-`u32`/`i32`, scalar `const` items, integer `match`, local structs and
+`u32`/`i32`/`usize` with `.rev()`, `.step_by(n)` and `.enumerate()`, `for x in
+&arr` and `arr.iter()` over arrays and slices of scalars, `usize` arithmetic
+(32-bit, like wasm32), scalar `const` items, integer `match`, local structs and
 enums (with or without payloads), `&mut` borrows, methods, direct calls,
 checked arithmetic (panics like Rust), `%`, bitwise ops and shifts,
 selected methods such as `wrapping_add` and `checked_add` (match the `Option`
 or call `.unwrap()`, `.expect()` or `.unwrap_or()` on it), private
-`Option<u32>`/`Option<i32>` values and functions returning them,
+`Option` of scalars or scalar tuples and functions returning them (matched
+with `if let`, `_` arms and guards),
 `.unwrap()`/`.expect()`/`.unwrap_or()` on `Result`, `f64`, `Result` with
-`?` and a local error type, and generic functions and traits (static dispatch).
+`?` and a local error type, generic functions and traits (static dispatch), and closures called directly,
+passed to `F: Fn*` parameters or to `Option::map`/`and_then`/`filter`/
+`is_some_and`/`is_none_or`/`map_or`/`unwrap_or_else`/`or_else`.
 
 Rewrite these before compiling. They are rejected today:
 
 | Instead of | Write |
 | --- | --- |
-| `for` over `.iter()`, `.rev()`, `step_by` or `usize` ranges | `let mut i = 0; while i < n { …; i += 1; }` |
-| `match opt { Some(x) if … => …, _ => … }` | Exactly two arms, `Some(x) => …` and `None => …`, with an `if` inside |
-| `Option<T>` for `T` other than `u32`/`i32` | A local enum such as `enum Found { Yes(u32), No }` |
-| Other std methods (`map`, `unwrap_err`, …) | An explicit `match` |
+| `for` over a `Vec`, or `.map()`/`.filter()`/`.zip()` and other adapters | `let mut i = 0; while i < n { …; i += 1; }` |
+| `total += x` where `x: &u32` | `total += *x` |
+| `Option<T>` for a record, `String` or `Vec` `T` | A local enum such as `enum Found { Yes(Item), No }` |
+| Other std methods (`unwrap_err`, …) | An explicit `match` |
+| `opt.map(named_fn)` | `opt.map(\|v\| named_fn(v))` |
 | A non-scalar `const` (array, struct, `&str`) | The literal |
 | Tuples | A named struct |
-| `u8`/`u64`/`usize`/`&str`/`Vec`/struct parameters on exports | Scalar parameters |
-| `String`, `Vec`, `&[u8]`, closures, `dyn Trait`, `async` | Not general features yet. Say so, and don't fake them |
+| `u8`/`u64`/`usize` parameters on exports | `u32` parameters |
+| `chars()`, `char`, `format!`, `split` | The `&str` methods README.md lists under "Strings and vectors" |
+| A `&mut String` parameter | Return the new `String` |
+| A trait impl or `Result::unwrap` in a crate that uses `String`/`Vec` | Plain functions and an explicit `match` |
+| Stored or returned closures, `dyn Trait`, `async` | Not general features yet. Say so, and don't fake them |
+
+A crate that uses `String` or `Vec`, or exports `&str`/`&[T]` parameters, is
+compiled with the owned collection subset automatically: see "Strings and
+vectors" in README.md for the accepted methods.
 
 Don't derive `Debug` or other formatting traits. Charon extracts the derived
 `fmt`, and the emitter rejects it.
@@ -107,8 +113,10 @@ Don't derive `Debug` or other formatting traits. Charon extracts the derived
 - When you report results, be exact about verification. Lean proves properties of
   the scalar expression language described in `EMISSION-PROOF.md`. The repository's
   counter builds and scanner carry kernel-checked certificates. **A user's own crate gets no proof
-  or certificate.** The emitter isn't verified in general. Don't call the output
-  "verified" or "proved". Say it was compiled by the default emitter and tested.
+  or certificate** unless it was compiled with `compile_crate.sh --certify`, and then only
+  the exports that run prints as `certified` (also in `OUTPUT.certified/report.json`).
+  The emitter isn't verified in general. Don't call the output "verified" or "proved"
+  beyond those certified exports. Say the rest was compiled by the default emitter and tested.
 - The shared backend (`llbc-emit-js --shared`, `scalar-unit-emit`) is opt-in and
   admits a different subset (it rejects the quickstart crate, for example). Use
   the default emitter unless asked.
