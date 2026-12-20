@@ -70,6 +70,9 @@ inductive Ent where
   /-- Rust's `Ok` and `Err` of a scalar. Which one is known on this path. -/
   | ok_ (s : SExpr)
   | err_ (s : SExpr)
+  /-- An `i32` parameter: a JavaScript number from -2^31 to 2^31 - 1. Only
+  `to_string` reads it so far (`signedParam?`); `readE` refuses it. -/
+  | signed (s : SExpr)
   deriving DecidableEq, Repr
 
 /-- Scalar fields as nested-record leaves. -/
@@ -346,6 +349,7 @@ def EntRel (ctx : Ctx) (JL : List Value) : Ent → AValue → Prop
   | .nested r, v => NRel ctx JL r v
   | .ok_ s, v => ∃ x, v = .resOk x ∧ Den ctx JL s x
   | .err_ s, v => ∃ x, v = .resErr x ∧ Den ctx JL s x
+  | .signed s, v => ∃ x : I32, v = .signed x ∧ evalE ctx JL s = some (.num x.val)
 
 def ParamsRel (ctx : Ctx) (JL : List Value) (penv : List Ent) (P : List AValue) : Prop :=
   ∀ (i : Nat) v e, P[i]? = some v → penv[i]? = some e → EntRel ctx JL e v
@@ -638,8 +642,11 @@ theorem readE_sound (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env L)
       | none => simp [hva] at hv
       | some va =>
         obtain ⟨wa, ewa, ea⟩ := readE_sound hP hL a s hs va hva
-        cases va <;> simp [hva, AeneasScalar.castValue] at hv <;> subst hv <;> simp [Enc] at ea <;> subst ea
-        all_goals exact ⟨_, ewa, by simp [Enc, cast_u32_u32_val, cast_u32_u8_val, cast_usize_val, u32_val_le]⟩
+        cases va <;> simp [hva, AeneasScalar.castValue] at hv <;> subst hv <;> simp [Enc] at ea <;>
+          (try obtain ⟨ea, hle⟩ := ea) <;> (try subst ea)
+        all_goals refine ⟨_, ewa, ?_⟩
+        all_goals simp [Enc, cast_u32_u32_val, cast_u32_u8_val, cast_usize_val, u32_val_le]
+        all_goals (simp only [u32Max] at hle; omega)
   | .byteSliceLength x, s, hs, v, hv => by
     cases x <;> try (simp [readE] at hs; done)
     rename_i i
@@ -863,12 +870,13 @@ def below (b : Nat) : SExpr → Bool
   | .lit _ => true
   | .boolean _ => true
   | .less x y | .greater x y | .lessEq x y | .greaterEq x y | .equal x y | .different x y | .plus x y
-  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y =>
+  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y | .concat x y =>
     below b x && below b y
   | .not x | .toU32 x => below b x
   | .byteLen _ => true
   | .byteAt _ x => below b x
   | .null | .undef | .str _ | .pfield _ _ | .tagIs _ _ | .big _ => true
+  | e@(.mapHas ..) | e@(.mapGet ..) | e@(.mapSize ..) => JsCore.Sym.SExpr.below b e
 
 def Ent.below (b : Nat) : Ent → Bool
   | .scalar s => AeneasJsCoreCheck.below b s
@@ -878,6 +886,7 @@ def Ent.below (b : Nat) : Ent → Bool
   -- Nested records are only returned, never carried out of a loop.
   | .nested _ => false
   | .ok_ s | .err_ s => AeneasJsCoreCheck.below b s
+  | .signed s => AeneasJsCoreCheck.below b s
 
 theorem evalE_prefix (ctx : Ctx) (X Y : List Value) :
     ∀ s, below X.length s = true → evalE ctx (X ++ Y) s = evalE ctx X s := by
@@ -892,7 +901,7 @@ theorem evalE_prefix (ctx : Ctx) (X Y : List Value) :
   | boolean b => intro _; rfl
   | less a b iha ihb | greater a b iha ihb | lessEq a b iha ihb | greaterEq a b iha ihb
   | equal a b iha ihb | different a b iha ihb | plus a b iha ihb | rem a b iha ihb
-  | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb =>
+  | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb | concat a b iha ihb =>
     intro h
     simp only [below, Bool.and_eq_true] at h
     simp only [evalE, iha h.1, ihb h.2]
@@ -905,6 +914,8 @@ theorem evalE_prefix (ctx : Ctx) (X Y : List Value) :
   | tagIs _ _ => intro _; rfl
   | big _ => intro _; rfl
   | byteAt i e ih => intro h; simp only [below] at h; simp only [evalE, ih h]
+  | mapHas _ _ _ _ _ | mapGet _ _ _ _ _ | mapSize _ _ _ =>
+    intro h; simp only [below] at h; exact JsCore.Sym.evalE_below X Y _ h
 
 section
 variable {ctx : Ctx} {JL : List Value}
@@ -946,6 +957,9 @@ theorem entRel_append {r : Ent} {v : AValue} (X : List Value) (h : EntRel ctx JL
   | ok_ s | err_ s =>
     obtain ⟨x, rfl, hx⟩ := h
     exact ⟨x, rfl, den_append X hx⟩
+  | signed s =>
+    obtain ⟨x, rfl, hx⟩ := h
+    exact ⟨x, rfl, AeneasJsCoreRead.evalE_append ctx JL X s _ hx⟩
 
 theorem entRel_prefix {r : Ent} {v : AValue} (X : List Value) (hb : r.below JL.length = true)
     (h : EntRel ctx (JL ++ X) r v) : EntRel ctx JL r v := by
@@ -967,6 +981,10 @@ theorem entRel_prefix {r : Ent} {v : AValue} (X : List Value) (hb : r.below JL.l
   | ok_ s | err_ s =>
     obtain ⟨x, rfl, hx⟩ := h
     exact ⟨x, rfl, den_prefix X hb hx⟩
+  | signed s =>
+    obtain ⟨x, rfl, hx⟩ := h
+    simp only [Ent.below] at hb
+    exact ⟨x, rfl, by rw [← evalE_prefix ctx JL X s hb]; exact hx⟩
 
 theorem paramsRel_append {penv : List Ent} {P : List AValue} (X : List Value)
     (h : ParamsRel ctx JL penv P) : ParamsRel ctx (JL ++ X) penv P :=
@@ -1367,6 +1385,26 @@ def chkByteGuard (c : Cond) (yes no : Tree) (k : Nat → SExpr → Tree → Bool
     q == r && bound == atIndex && k q bound j
   | _, _, _ => false
 
+/-- An `i32` parameter, which only `to_string` reads. -/
+def signedParam? (penv : List Ent) : AExpr → Option SExpr
+  | .param i => match penv[i]? with
+    | some (.signed s) => some s
+    | _ => none
+  | _ => none
+
+theorem signedParam_sound {ctx : Ctx} {JL : List Value} {penv : List Ent} {P L : List AValue}
+    (hP : ParamsRel ctx JL penv P) {a : AExpr} {s : SExpr} (h : signedParam? penv a = some s) {v : AValue}
+    (hv : AeneasScalar.evalExpr P L a = some v) : ∃ x : I32, v = .signed x ∧ evalE ctx JL s = some (.num x.val) := by
+  cases a <;> simp only [signedParam?] at h <;> try (cases h)
+  rename_i i
+  simp only [AeneasScalar.evalExpr] at hv
+  cases he : penv[i]? with
+  | none => simp [he] at h
+  | some e =>
+    cases e <;> simp [he] at h
+    subst h
+    exact hP i v _ hv he
+
 mutual
 /-- `t` (with Aeneas locals `env`, `n` JavaScript locals and the expressions `fs`
 known to be below `u32::MAX`) computes as `j`. -/
@@ -1434,6 +1472,10 @@ def chkT (tab : Tab) (cal : Callee) (penv : List Ent) (fs : List SExpr) :
   | env, n, .matchEnum _ subj arms, j => match readE penv env subj with
     | some s => chkArms tab cal penv fs env n s arms j
     | none => false
+  -- `x.to_string()` of a `u32` is JavaScript `"" + x`.
+  | env, _, .text (.decimal false) a, .ret s => eqc ((readE penv env a).map (SExpr.concat (.str ""))) s
+  -- `x.to_string()` of an `i32` parameter is JavaScript `"" + x` too.
+  | _, _, .text (.decimal true) a, .ret s => eqc ((signedParam? penv a).map (SExpr.concat (.str ""))) s
   | _, _, _, _ => false
 
 /-- Enum match arms against `if (s === t0) A0 else if ... else An`: the last arm
@@ -1678,6 +1720,7 @@ theorem evalT_let_at (f : Nat) (e : SExpr) (j : Tree) :
   rw [evalT.eq_10]; simp only [evalE_fuel]
   cases evalE ctx JL e <;> rfl
 
+set_option maxHeartbeats 800000 in
 /-- Checked arithmetic. -/
 theorem arith_out (calls : AeneasScalar.CallResolver) (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env L)
     (op : Op) (a b : AExpr) (sa sb : SExpr)
@@ -3948,7 +3991,63 @@ theorem chkT_sound : ∀ (t : AeneasScalar.Tree) (penv : List Ent) (env : List E
   | .negate .., _, _, _, _, _, j, _, h, _, _, _ => by simp [chkT] at h
   | .vectorRemoveFront .., _, _, _, _, _, j, _, h, _, _, _ => by simp [chkT] at h
   | .vectorAppend .., _, _, _, _, _, j, _, h, _, _, _ => by simp [chkT] at h
-  | .text .., _, _, _, _, _, j, _, h, _, _, _ => by simp [chkT] at h
+  | .text op a, penv, env, JL, P, L, j, fs, h, hP, hL, hF => by
+    cases op <;> try (simp [chkT] at h; done)
+    rename_i signed
+    cases signed
+    rotate_left
+    · cases j <;> try (simp [chkT] at h; done)
+      rename_i s
+      simp only [chkT] at h
+      obtain ⟨s0, h0, hs⟩ := eqc_spec h
+      cases ha : signedParam? penv a with
+      | none => simp [ha] at h0
+      | some sa =>
+        simp only [ha, Option.map_some, Option.some.injEq] at h0
+        subst h0
+        simp only [AeneasScalar.evalCalls]
+        cases hv : AeneasScalar.evalExpr P L a with
+        | none => simp only [AeneasScalar.evalText]; exact sim_undef _ _ _
+        | some v =>
+          obtain ⟨x, rfl, hw⟩ := signedParam_sound hP ha hv
+          have hx : (x.val : Int).natAbs ≤ 9007199254740992 := by
+            have h1 := x.hmin; have h2 := x.hmax; simp [I32.min, I32.max] at h1 h2 ⊢; omega
+          refine ⟨fun y hy => ?_, fun e he' => by
+            simp only [AeneasScalar.evalText] at he'
+            simp [pure] at he'⟩
+          simp only [AeneasScalar.evalText, pure, Except.pure, Result.ok.injEq] at hy; subst hy
+          refine ⟨.ok (.str (AeneasDecimal.text x.val)), by simp [VRel, Enc], 0, fun f _ => ?_⟩
+          show evalT _ _ _ = _
+          rw [evalT.eq_1, ← hs]
+          simp only [evalE, evalE_fuel, hw, binary, hx, ite_true, JsCore.intDecimal, AeneasDecimal.text]
+          simp
+    cases j <;> try (simp [chkT] at h; done)
+    rename_i s
+    simp only [chkT] at h
+    obtain ⟨s0, h0, hs⟩ := eqc_spec h
+    cases ha : readE penv env a with
+    | none => simp [ha] at h0
+    | some sa =>
+      simp only [ha, Option.map_some, Option.some.injEq] at h0
+      subst h0
+      simp only [AeneasScalar.evalCalls]
+      cases hv : AeneasScalar.evalExpr P L a with
+      | none => simp only [AeneasScalar.evalText]; exact sim_undef _ _ _
+      | some v =>
+        obtain ⟨w, hw, he⟩ := readE_sound ctx P JL penv env L hP hL a sa ha v hv
+        cases v <;> try (simp only [AeneasScalar.evalText]; exact sim_undef _ _ _)
+        rename_i x
+        simp only [Enc] at he; subst he
+        have hx : (x.val : Int).natAbs ≤ 9007199254740992 := by have := x.hmax; simp [U32.max] at this ⊢; omega
+        refine ⟨fun y hy => ?_, fun e he' => by
+          simp only [AeneasScalar.evalText] at he'
+          simp [pure] at he'⟩
+        simp only [AeneasScalar.evalText, pure, Except.pure, Result.ok.injEq] at hy; subst hy
+        refine ⟨.ok (.str (AeneasDecimal.text x.val)), by simp [VRel, Enc], 0, fun f _ => ?_⟩
+        show evalT _ _ _ = _
+        rw [evalT.eq_1, ← hs]
+        simp only [evalE, evalE_fuel, hw, binary, hx, ite_true, JsCore.intDecimal, AeneasDecimal.text]
+        simp
   | .matchOption subj no yes, penv, env, JL, P, L, j, fs, h, hP, hL, hF => by
     cases subj <;> try (simp [chkT] at h; done)
     rename_i i
@@ -4481,7 +4580,9 @@ def Returns (tab : Tab) (v : AValue) (w : Value) (h : Heap) : Prop :=
     h[b]? = some (.record [("value", p)]) ∧ SameScalar x p) ∧
   (∀ x, v = .resErr x → ∃ a b p, w = .ref a ∧ h[a]? = some (.record [("ok", .null), ("err", .ref b)]) ∧
     h[b]? = some (.record [("value", p)]) ∧ SameScalar x p) ∧
-  (∀ x, v = .long x → w = .big x.val)
+  (∀ x, v = .long x → w = .big x.val) ∧
+  -- A `String` is the JavaScript string of the same characters.
+  (∀ t, v = .string t → w = .str t)
 
 theorem enc_bool {ctx : Ctx} {v : AValue} {w : Value} {b : Bool} (he : Enc ctx v w) (hb : v = .boolean b) :
     w = .bool b := by subst hb; simpa [Enc] using he
@@ -4524,7 +4625,7 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
       obtain ⟨fu, hh, hcall⟩ := hx
       refine ⟨fu, w, hh, hcall, ⟨fun x hx => enc_num q hx, fun b hb => enc_bool q hb, fun id vs hv' => ?_,
         fun hv' => ?_, fun u hv' => ?_, fun id x hv' => ?_, fun x hv' => ?_, fun x hv' => ?_, fun x hv' => ?_,
-        fun x hv' => ?_⟩⟩
+        fun x hv' => ?_, fun s hv' => ?_⟩⟩
       · subst hv'; simp [Enc] at q
       · subst hv'; simp only [Enc] at q; exact q
       · subst hv'; exact q
@@ -4533,6 +4634,7 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
       · subst hv'; simp [Enc] at q
       · subst hv'; simp [Enc] at q
       · subst hv'; exact q
+      · subst hv'; simpa [Enc] using q
     · rename_i fs
       obtain ⟨fu, hh, a, hcall, ha⟩ := hx
       rcases q with ⟨id, vs, rfl, hn, hrel⟩ | ⟨x, p, rfl, rfl, e⟩ |
@@ -4540,7 +4642,7 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
       · refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => ?_, fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv'⟩⟩
         simp only [AeneasScalar.Value.record.injEq] at hv'
         obtain ⟨rfl, rfl⟩ := hv'
         left
@@ -4549,13 +4651,13 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
       · refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x' hv' => ?_, fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv'⟩⟩
         simp only [AeneasScalar.Value.optSome.injEq] at hv'; subst hv'
         exact ⟨a, p, rfl, ha, fun n hn => enc_num e hn, fun b hb => enc_bool e hb⟩
       · refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => ?_, fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv'⟩⟩
         simp only [AeneasScalar.Value.record.injEq] at hv'
         obtain ⟨rfl, rfl⟩ := hv'
         right
@@ -4569,20 +4671,20 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
         refine ⟨fu, w, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => .inl hy, fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv'⟩⟩
       · rcases q with ⟨x, w0, rfl, rfl, e⟩ | ⟨x, w0, rfl, rfl, e⟩
         · obtain ⟨a, ws, rfl, ha, w1, ws1, rfl, ⟨b, ws2, rfl, hb, w2, ws3, rfl, rfl, rfl⟩, w3, ws4, rfl, rfl, rfl⟩ := hw
           refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
             fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
             fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x' hv' => ?_,
-            fun x hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+            fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv'⟩⟩
           simp only [AeneasScalar.Value.resOk.injEq] at hv'; subst hv'
           exact ⟨a, b, _, rfl, ha, hb, fun n hn => enc_num e hn, fun b hb => enc_bool e hb⟩
         · obtain ⟨a, ws, rfl, ha, w1, ws1, rfl, rfl, w3, ws4, rfl, ⟨b, ws2, rfl, hb, w2, ws3, rfl, rfl, rfl⟩, rfl⟩ := hw
           refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
             fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
             fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-            fun x' hv' => ?_, fun x hv' => by simp at hv'⟩⟩
+            fun x' hv' => ?_, fun x hv' => by simp at hv', fun s hv' => by simp at hv'⟩⟩
           simp only [AeneasScalar.Value.resErr.injEq] at hv'; subst hv'
           exact ⟨a, b, _, rfl, ha, hb, fun n hn => enc_num e hn, fun b hb => enc_bool e hb⟩
   · obtain ⟨f0, hf0⟩ := S.2 e hfail c
@@ -4713,6 +4815,10 @@ theorem evalWith_eq (P : List AValue) : ∀ (L : List AValue) (t : AeneasScalar.
   | L, .vectorRemoveFront _ _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .vectorAppend _ _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .text _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
+  | L, .mapContains _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
+  | L, .mapLen _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
+  | L, .mapInsert _ _ _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
+  | L, .mapNew => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .loop _ _ init body => by
     simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
     generalize AeneasScalar.evalArguments P L init = o
@@ -5060,6 +5166,8 @@ inductive PKind where
   | plain
   | record (id : Nat)
   | pay (id : Nat)
+  /-- An `i32`, passed as a number. -/
+  | signed
   deriving DecidableEq, Repr
 
 /-- The JavaScript type of a slot that holds `d` when unused. -/
@@ -5169,9 +5277,11 @@ def GoodK (tab : Tab) : PKind → AValue → Prop
   | .plain, v => AeneasJsCoreRead.Good v
   | .record id, v => GoodR tab (some id) v
   | .pay id, v => ∃ vs, v = .record id vs ∧ GoodP tab id vs
+  | .signed, v => ∃ x : I32, v = .signed x
 
 def inputK (tab : Tab) : PKind → AValue → Input
   | .pay id, .record _ vs => payInput tab id vs
+  | .signed, .signed x => .num x.val
   | _, v => inputR tab v
 
 /-- The JavaScript type of payload enum `id`: each variant's keys with their slot types. -/
@@ -5181,12 +5291,14 @@ def payTy (tab : Tab) (id : Nat) : Ty :=
 
 def tyOfK (tab : Tab) : PKind → AValue → Ty
   | .pay id, _ => payTy tab id
+  | .signed, _ => .i32
   | _, v => tyOfR tab v
 
 def entK (tab : Tab) (i : Nat) : PKind → Ent
   | .plain => .scalar (.param i)
   | .record id => entOf tab i (some id)
   | .pay _ => .scalar (.param i)
+  | .signed => .signed (.param i)
 
 def paramEntsKFrom (tab : Tab) : Nat → List PKind → List Ent
   | _, [] => []
@@ -5298,6 +5410,7 @@ def ArgRelK (tab : Tab) (c : Ctx) : PKind → AValue → Value → Prop
   | .record id, v, w => ArgRel tab c (some id) v w
   | .pay id, v, w => ∃ vs a nm keys, v = .record id vs ∧ GoodP tab id vs ∧ payVar tab id vs = some (nm, keys) ∧
       w = .ref a ∧ c.heap[a]? = some (.record (("$tag", .str nm) :: (payFields vs keys).map fun p => (p.1, encF p.2)))
+  | .signed, v, w => ∃ x : I32, v = .signed x ∧ w = .num x.val
 
 theorem payVar_of {tab : Tab} {id : Nat} {vs : List AValue} {vars : List (Name × List (Name × Nat))} {x : U32}
     {nm : Name} {keys : List (Name × Nat)} (hv : tab.views id = some vars) (h0 : vs[0]? = some (.uint x))
@@ -5329,6 +5442,9 @@ theorem alloc_argK (tab : Tab) (h : Heap) (o : PKind) (v : AValue) (g : GoodK ta
         pv, rfl, hc _ _ (by simp)⟩⟩
     simp only [inputK, payInput, pv, allocate, allocateFields]
     rw [allocFields_map h _ gf]
+  | signed =>
+    obtain ⟨x, rfl⟩ := g
+    exact ⟨.num x.val, [], by simp [inputK, allocate], fun c _ => ⟨x, rfl, rfl⟩⟩
 
 theorem alloc_relK (tab : Tab) : ∀ (ids : List PKind) (args : List AValue) (h : Heap),
     List.Forall₂ (GoodK tab) ids args →
@@ -5452,6 +5568,12 @@ theorem allOk_ofK (tab : Tab) (c : Ctx) : ∀ (ids : List PKind) (args : List AV
     | pay id =>
       obtain ⟨vs, a, nm, keys, rfl, gp, pv, rfl, ha⟩ := e
       exact okTy_pay tab c.heap id vs a nm keys gp pv ha
+    | signed =>
+      obtain ⟨x, rfl, rfl⟩ := e
+      have h1 := x.hmin; have h2 := x.hmax
+      simp [I32.min, I32.max] at h1 h2
+      simp only [tyOfK, okTy]
+      exact decide_eq_true (by omega)
 
 /-- The export theorem for record and payload enum arguments, for a tree that
 evaluates as the executor's tree. -/
@@ -5488,6 +5610,9 @@ theorem export_sound_of_k {k : Nat} {prog : Program} {path : String} {exported :
       exact fields_den ctx i _ (fun k => by simp only [ctx, List.nil_append] at ha; simp [evalE, fieldOf, ctx, hw, ha]) ns vs hd hl gf (fun _ _ => rfl)
     | pay id =>
       exact absurd (by simpa [paysOf] using paysFrom_pay tab 0 ids i id ho) hnp
+    | signed =>
+      obtain ⟨x, rfl, rfl⟩ := a
+      exact ⟨x, rfl, by simp [evalE, ctx, hw]⟩
   have hpay : ∀ x ∈ paysOf tab ids, ∃ v, args[x.1]? = some v ∧ PayRel tab ctx x.1 x.2.1 x.2.2 v := by
     intro x hx
     obtain ⟨i, h1, h2, h3⟩ := paysFrom_mem tab 0 ids x hx

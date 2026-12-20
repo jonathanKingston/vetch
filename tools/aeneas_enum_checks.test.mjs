@@ -767,6 +767,23 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/byte-controls-enum-replay.json',import.meta.url))),{
   sourceBase:'7e6fa53865159ab77871d07356c592f0daca9faa',previousSha256:hash(beforeBytes),
   cases:u64Capture.cases,generatedSourceSha256:u64Capture.generatedSourceSha256,
+  exporterSha256:'acaef7d197d4ea9b36ea80415bf15d6cb3309a5892e6af08f8ab4045234c896f',
+ });
+ // Reading the linked u32/i32 to_string model leaves both refusals unchanged.
+ const payloadLink=new URL('./fixtures/combined-payload-input-enum-replay.json',import.meta.url);
+ assert.equal(hash(payloadLink),'c9f3f6b6fbfcc20df6e1c757048ca28be8c352feee231e0f4c5cec096ab30dc6');
+ const {otherParent:_payloadOther,mainSha256:_payloadMain,...payloadRest}=JSON.parse(fs.readFileSync(payloadLink));
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decimal-text-enum-replay.json',import.meta.url))),{
+  ...payloadRest,sourceBase:'897244af25099201fd53517ba762d45065ce8c66',previousSha256:hash(payloadLink),
+  exporterSha256:'f7d476e1e0b92fa63800c0e4e8d269ea409743fec9edb1853c5b1f6a55f7ed6f',
+ });
+ const controlsPin=new URL('./fixtures/byte-controls-enum-replay.json',import.meta.url);
+ const decimalPin=new URL('./fixtures/decimal-text-enum-replay.json',import.meta.url);
+ assert.equal(hash(controlsPin),'2b2e4f1110aeb60e40918830da67ba7dfe65992dbb4fc8262e243ff7f29719bb');
+ assert.equal(hash(decimalPin),'27e3f95ace5a3dfc8b34dd7420c83ec58e84d049925a01a58e37bc3bc9d71874');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-text-map-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(controlsPin)),sourceBase:'74389d109d60b00fca9a3db91a00cd7f729b3867',otherParent:'6d09d2a0d1c3e5f5c29cc5ef32526a16e7369b91',
+  previousSha256:hash(controlsPin),mainSha256:hash(decimalPin),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

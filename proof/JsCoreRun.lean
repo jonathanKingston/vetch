@@ -57,6 +57,9 @@ def encode (h : Heap) : Nat → Value → Json
     | some (.record fields) =>
         tagged "record" (Json.arr (fields.map fun (k, v) => Json.arr #[toJson k, encode h d v]).toArray)
     | some (.error _) => tagged "error"
+    | some (.map es) =>
+        tagged "map" (Json.arr (es.map fun (k, v) => Json.arr #[encode h d k, encode h d v]).toArray)
+    | some (.weakMap _) => tagged "weakmap"
     | none => tagged "dangling"
 
 def runCase (line : String) : Except String Json := do
@@ -69,7 +72,7 @@ def runCase (line : String) : Except String Json := do
   match JsCore.Parse.parseProgram modules with
   | none => return Json.mkObj [("reject", true)]
   | some p =>
-    match callExport fuel p entry exported args with
+    match (do let (p, h) ← instantiate fuel p; callExportIn fuel p h entry exported args) with
     | .ok (v, h) => return Json.mkObj [("value", encode h 8 v)]
     | .error .thrown => return Json.mkObj [("throw", true)]
     | .error .stuck => return Json.mkObj [("fault", "stuck")]
