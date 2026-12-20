@@ -2,7 +2,7 @@
   "scope": "Signed projection model with exhaustive loop decoder. Prior results retained.",
   "sourceBase": "ceb9150046436ea5382adbdd49a435a53809747b",
   "receiptSha256": "6387f871aeb60736f02ecb0db51b2957e3551b438c11dce1e4edc2ebc5e1d4cb",
-  "previousSha256": "50da1017128179fb244d2fe4f9d8b299dda220820b51a3b3460f99c4f64a8ee1",
+  "previousSha256": "960917b8c3471cb32e71f7a38b9d12f935636b7e2c27f2f87a5a075259796e55",
   "kernelFlags": [
     "-j1",
     "-M4096",
@@ -22,11 +22,11 @@
       "compiledSha256": "94033b48a13062a5e1931fff195c8431cacdf5b5689aeb26bd11193dc08fa829"
     },
     "AeneasScalar": {
-      "sourceSha256": "12fbe8c4df45b784d8098cfa4201a766b86cbe67b76dfb9daea418a7d0e59396",
+      "sourceSha256": "76fc80987ef4d26c0d06f47344e5be320181cdc2d8e5b053d4bad7450ca18f0b",
       "compiledSha256": "e16bed8fc7f452330247f695b0cc71a020691299acf4421d9d2331115d07f27e"
     },
     "AeneasEncoding": {
-      "sourceSha256": "6cd4027ba5262e79fd911e497e03a085d9876af941efdb37d2689d804216a830",
+      "sourceSha256": "d2baa1358aac8886f40e784a317f1ab28123ae9d1b8a4a631933809ffee49c48",
       "compiledSha256": "b293e3dee9dd75893040bed663f1c3e142fa1b0fc40c186199b25c8d21a55699"
     },
     "AeneasUnsigned": {

@@ -21,8 +21,8 @@ def certificateBody (entry : String) : String :=
   "theorem parses : parseProgramChars modules = some program :=\n" ++
   "  eq_some_getD (by decide +kernel)\n\n" ++
   "/-- Both exports compute the counter tree Aeneas exported for the Rust source. -/\n" ++
-  s!"theorem update_computes : Computes program {e} \"update\" := by decide +kernel\n\n" ++
-  s!"theorem update_mut_computes : Computes program {e} \"update_mut\" := by decide +kernel\n\n" ++
+  s!"theorem update_computes : Computes program {e} \"update\" := by decide_closed_kernel\n\n" ++
+  s!"theorem update_mut_computes : Computes program {e} \"update_mut\" := by decide_closed_kernel\n\n" ++
   "theorem update_implements_model (count : U32) (increment : Bool) :\n" ++
   "    Implements (CounterModel.update_count count increment)\n" ++
   s!"      (fun fuel => callExport fuel program {e} \"update\" [.num count.val, .bool increment]) :=\n" ++
@@ -79,11 +79,11 @@ def main (args : List String) : IO UInt32 := do
     keyed := keyed ++ [s!"({reprStr spec}, characters{i})"]
     i := i + 1
   let certificate :=
-    "import JsCoreParse\nimport CounterSpec\n\n" ++
+    "import JsCoreParse\nimport JsCoreDecide\nimport CounterSpec\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
     "set_option maxRecDepth 100000\n" ++
-    -- A refuted `decide +kernel` makes the elaborator re-reduce the claim to word its error,
-    -- which can exhaust memory; a heartbeat cap makes it fall back to the kernel error.
+    -- A failed Computes proof must report the original kernel diagnostic.
+    -- Re-evaluating it just to print the failure can exhaust runner memory.
     "set_option maxHeartbeats 50000\n\n" ++
     s!"namespace {ns}\n" ++
     "open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar CounterSpec\n\n" ++

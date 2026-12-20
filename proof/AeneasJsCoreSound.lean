@@ -81,6 +81,40 @@ theorem sub_fail (x y : U32) (h : x.val < y.val) :
   show UScalar.sub x y = _
   simp [UScalar.sub, h]
 
+theorem div_ok (x y : U32) (h : y.val ≠ 0) :
+    ∃ z : U32, (x / y : Result U32) = .ok z ∧ z.val = x.val / y.val :=
+  UScalar.div_spec x h
+
+theorem div_fail (x y : U32) (h : y.val = 0) : (x / y : Result U32) = .fail .divisionByZero := by
+  have hz : y.bv = 0#32 := by
+    apply BitVec.eq_of_toNat_eq; simpa using h
+  simp only [HDiv.hDiv, UScalar.div, hz]; rfl
+
+theorem rem_ok (x y : U32) (h : y.val ≠ 0) :
+    ∃ z : U32, (x % y : Result U32) = .ok z ∧ z.val = x.val % y.val := by
+  refine ⟨⟨BitVec.umod x.bv y.bv⟩, ?_, ?_⟩
+  · simp [HMod.hMod, UScalar.rem, h]
+  · simp only [UScalar.val]; simp
+
+theorem rem_fail (x y : U32) (h : y.val = 0) : (x % y : Result U32) = .fail .divisionByZero := by
+  simp [HMod.hMod, UScalar.rem, h]
+
+theorem mul_ok (x y : U32) (h : x.val * y.val ≤ U32.max) :
+    ∃ z : U32, (x * y : Result U32) = .ok z ∧ z.val = x.val * y.val := by
+  show ∃ z : U32, UScalar.mul x y = .ok z ∧ _
+  have e := UScalar.mul_equiv x y
+  revert e
+  cases hr : UScalar.mul x y with
+  | ret r => intro e; simp_all
+  | vis i k => intro e; simp [UScalar.inBounds] at e; scalar_tac
+  | div => intro e; simp at e
+
+theorem mul_fail (x y : U32) (h : U32.max < x.val * y.val) :
+    (x * y : Result U32) = .fail .integerOverflow := by
+  show UScalar.mul x y = _
+  have : ¬ (x.val * y.val < 4294967296) := by scalar_tac
+  simp [UScalar.mul, UScalar.tryMk, UScalar.tryMkOpt, this]
+
 /-! ## Expressions -/
 
 section
@@ -240,10 +274,15 @@ theorem expr_sound (henv : Env ctx P) (hL : ∀ v ∈ L, Good v) :
     exact ⟨trivial, by simp [evalE, ea, encode]⟩
   | .unit, _, hs, _, _ | .record _ _, _, hs, _, _ | .field _ _ _, _, hs, _, _
   | .byteLiteral _, _, hs, _, _ | .cast _ _, _, hs, _, _ | .byteSliceLength _, _, hs, _, _
+  | .checked .., _, hs, _, _
+  | .wrap .., _, hs, _, _
+  | .word .., _, hs, _, _ | .complement .., _, hs, _, _
   | .vectorEmpty _, _, hs, _, _ | .enumLiteral _ _, _, hs, _, _ | .optionalU32None, _, hs, _, _
   | .optionalU32Some _, _, hs, _, _ | .vectorLength _ _, _, hs, _, _ | .enumResultOk _ _, _, hs, _, _
   | .enumResultErr _, _, hs, _, _ | .strLiteral _ _, _, hs, _, _ | .optionalRecordNone _, _, hs, _, _
   | .optionalRecordSome _ _ _, _, hs, _, _ | .enumTag _ _, _, hs, _, _ | .none _, _, hs, _, _
+  | .resultOk .., _, hs, _, _ | .resultErr .., _, hs, _, _
+  | .signedLiteral .., _, hs, _, _
   | .some _, _, hs, _, _ => by simp [toExpr] at hs
 
 /-- The Aeneas expression a condition reads as. -/
@@ -507,7 +546,11 @@ theorem tree_sound (ctx : Ctx) (P : List AeneasScalar.Value) (henv : Env ctx P) 
   | .assertFail, _, _, h, _ => by simp [toTree] at h
   | .call .., _, _, h, _ => by simp [toTree] at h
   | .byteSliceGet .., _, _, h, _ => by simp [toTree] at h
+  | .wordArrayGet .., _, _, h, _ => by simp [toTree] at h
   | .vectorIndex .., _, _, h, _ => by simp [toTree] at h
+  | .signedRem .., _, _, h, _ => by simp [toTree] at h
+  | .trySignedRem .., _, _, h, _ => by simp [toTree] at h
+  | .vectorRemoveFront .., _, _, h, _ => by simp [toTree] at h
   | .vectorAppend .., _, _, h, _ => by simp [toTree] at h
   | .text .., _, _, h, _ => by simp [toTree] at h
   | .loop .., _, _, h, _ => by simp [toTree] at h
