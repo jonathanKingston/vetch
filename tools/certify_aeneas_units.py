@@ -44,6 +44,7 @@ FIXTURES = [
      ["choose", "plus", "nested", "from_right"]),
     ("Fields", "tools/aeneas_field_arithmetic.rs", "fields", "FieldsSource",
      ["difference", "plus", "across", "offset", "sum"]),
+    ("VecSort", "tools/vec_sort.rs", "vec_sort", "VecSortSource", ["sorted", "sorted_signed"]),
     ("Loops", "tools/aeneas_loop_fixture.rs", "loop_proof_source", "LoopProof",
      ["rotate", "flip", "classify", "record", "calls", "captured", "nested", "guarded", "snapshot"]),
     ("Options", "tools/llbc_optional_scalar_fixture.rs", "optional_scalar_fixture", "OptionSource",
@@ -139,7 +140,7 @@ FIXTURES = [
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
-DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
+DEFAULT_EMITTER = {"VecMacro", "VecSort", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString", "FormatMacro", "StrParse"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
@@ -290,6 +291,7 @@ DEFAULT_MUTATIONS = {
     "parse sign dropped": (r"return negative \? 0 - value : value;", "return value;"),
     "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
     "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
+    "sort reversed": (r"\(a, b\) => a - b", "(a, b) => b - a"),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
     "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),

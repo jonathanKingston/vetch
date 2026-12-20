@@ -2041,6 +2041,16 @@ impl<'a> FunctionEmitter<'a> {
                     {
                         return self.place(&borrow.place, false);
                     }
+                    // Charon reborrows the slice obtained via Vec::deref_mut.
+                    // Keep the same array so sorting mutates the original vector.
+                    if module.bindings.owned_collections
+                        && matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
+                        && let Some(item) = Module::sortable_slice(target)
+                        && let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                        && Module::sortable_slice(base.ty.get()) == Some(item)
+                    {
+                        return self.place(base, false);
+                    }
                     // A mutable borrow of a range iterator passes its JS object,
                     // which `next` advances in place.
                     if matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
@@ -2702,6 +2712,13 @@ impl<'a> FunctionEmitter<'a> {
         }
         if let Some(code) = self.text_mut_call(meta, name, call)? {
             return Ok(code);
+        }
+        if !meta.is_local
+            && matches!(meta.name.as_slice(), [root, owner, PathPart::Other(_), _]
+                if root.ident() == Some("alloc") && owner.ident() == Some("slice"))
+            && matches!(name, "sort_by" | "sort_by_key" | "sort_by_cached_key")
+        {
+            return Err("custom slice sort comparators and keys are unsupported".into());
         }
         let args = self.operands(&call.args)?;
         let joined = args.join(", ");

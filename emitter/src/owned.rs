@@ -412,6 +412,23 @@ impl Module {
         self.owned_type(ty)
     }
 
+    // Only plain numeric slices: their JS representation preserves Rust Ord.
+    pub(super) fn sortable_slice(ty: &Type) -> Option<OwnedType> {
+        let Type::Ref(_, base, Mutability::Mut) = ty else {
+            return None;
+        };
+        let Type::Slice(item, _) = base.get() else {
+            return None;
+        };
+        if item.get().unsigned("U32") {
+            Some(OwnedType::Number)
+        } else if item.get().i32() {
+            Some(OwnedType::I32)
+        } else {
+            None
+        }
+    }
+
     fn vector_element(&self, ty: &Type, mutable: bool) -> Option<OwnedType> {
         let Type::Ref(_, base, kind) = ty else {
             return None;
@@ -490,6 +507,26 @@ impl FunctionEmitter<'_> {
                     && dest.unsigned("Usize") =>
             {
                 format!("{}.length", args[0])
+            }
+            (Some("alloc"), Some("vec"), "deref_mut", [receiver])
+                if Module::sortable_slice(dest).is_some_and(|item| {
+                    module.vector_element(receiver.ty(), true) == Some(item)
+                }) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("vec"), "deref_mut", [_]) => {
+                return Err("mutable Vec dereference requires Vec<u32> or Vec<i32>".into());
+            }
+            (Some("alloc"), Some("slice"), "sort", [receiver])
+                if Module::sortable_slice(receiver.ty()).is_some() && dest.unit() =>
+            {
+                // ES2019 stable sort; subtraction is exact over either 32-bit range.
+                // Discard the returned array: Rust mutates the slice and returns ().
+                format!(
+                    "(Array.prototype.sort.call({}, (a, b) => a - b), undefined)",
+                    args[0]
+                )
             }
             (Some("alloc"), Some("vec"), "push", [receiver, value])
                 if module
