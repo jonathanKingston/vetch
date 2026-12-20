@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { bindBorrowedText } from './aeneas_borrowed_text_externals.mjs';
 import { requireLeanRejection, requireProcessSuccess } from './lean_rejection.mjs';
+import { falseClaim } from './aeneas_certificate.mjs';
 
 export function functionalFixture({root, stage, bundle, lean, out, integrated}) {
   const lake = join(bundle, 'backends/lean/.lake');
@@ -22,7 +23,11 @@ export function functionalFixture({root, stage, bundle, lean, out, integrated}) 
   const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
   const save = () => writeFileSync(join(out, 'report.json'), JSON.stringify(receipt, null, 2) + '\n');
 
-  function invoke(label, command, argv, input, cwd = out, timeout = 120_000, extra = {}) {
+  function printOutput(result) {
+    process.stdout.write(result.stdout ?? '');
+    process.stderr.write(result.stderr ?? '');
+  }
+  function capture(label, command, argv, input, cwd = out, timeout = 120_000, extra = {}) {
     const result = spawnSync(command, argv, {
       cwd, env: {...env, ...extra}, input, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024,
     });
@@ -30,11 +35,27 @@ export function functionalFixture({root, stage, bundle, lean, out, integrated}) 
       writeFileSync(join(out, label + '.' + stream), result[stream] ?? '');
     receipt.commands.push({ label, command, argv, status: result.status, signal: result.signal, error: result.error?.message });
     save();
-    if (integrated && command === lean) {
-      process.stdout.write(result.stdout ?? '');
-      process.stderr.write(result.stderr ?? '');
-    }
     return result;
+  }
+  function invoke(label, command, ...args) {
+    const result = capture(label, command, ...args);
+    if (integrated && command === lean) printOutput(result);
+    return result;
+  }
+  function checkFalseClaim(tag, label, path, obligation) {
+    const log = integrated && process.env.VETCH_EXPECTED_REJECTIONS_LOG;
+    const result = (log ? capture : invoke)(tag, lean, [...kernel, path]);
+    try {
+      falseClaim(result, label, path, obligation);
+      if (log) {
+        appendFileSync(log, `\n=== ${path} (${obligation}) ===\n` +
+          `--- stdout ---\n${result.stdout}\n--- stderr ---\n${result.stderr}\n`);
+      }
+    } catch (error) {
+      if (log) printOutput(result);
+      throw error;
+    }
+    if (log) console.log(`[validation] expected Lean rejection passed: ${label} (${obligation})`);
   }
   function run(...args) {
     const result = invoke(...args);
@@ -87,5 +108,5 @@ export function functionalFixture({root, stage, bundle, lean, out, integrated}) 
       assert(!lstatSync(path, { throwIfNoEntry: false }), path);
     }
   }
-  return {kernel, receipt, sha, save, invoke, run, extract, exportArgs, refused, leanPath: env.LEAN_PATH};
+  return {kernel, receipt, sha, save, invoke, run, extract, exportArgs, refused, checkFalseClaim, leanPath: env.LEAN_PATH};
 }
