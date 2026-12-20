@@ -24,7 +24,7 @@ function initial(target) {
 
 function expected(source) {
   // Both layouts have a featured gallery and additional demos linked elsewhere.
-  const secondary = ["browser/", "scanner/", "bytecode/", "sound/fixed/", "dither/"];
+  const secondary = ["browser/", "scanner/", "bytecode/", "sound/fixed/", "dither/", "lean/primes/"];
   if (source === "") {
     const gallery = routes.filter(route => !secondary.includes(route) && route !== guitarTake);
     if (pages) return [...gallery, "dither/"].map(initial);
@@ -44,6 +44,8 @@ function expected(source) {
   if (source === stream) links.push(initial("commonmark-lab/"));
   if (pages && source === "ci-explorer/report-model/") links.push(initial("ci-explorer/"));
   if (source === "glitch/") links.push(initial("dither/"));
+  if (source === "lean/") links.push(initial("lean/primes/"));
+  if (source === "lean/primes/") links.push(initial("lean/"));
   if (source === "music/") links.push(initial("sequencer/"));
   if (source === "sound/") links.push(initial("sound/fixed/"), initial("sequencer/"));
   if (source === "sound/fixed/") links.push(initial("sound/"));

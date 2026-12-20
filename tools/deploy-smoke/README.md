@@ -124,8 +124,9 @@ and the network check also switches to them in place. Two-ink Dither opens
 from Glitch Art. Music Visualizer imports a generated PCM tone and checks a
 gain change, a non-silent WAV export, a muted export and invalid audio.
 It is a Web Audio app outside the compiler matrix. Other host-only checks
-advance a captured Lean proof, select a Streaming Markdown frame in the
-gallery and toggle dry playback while Guitar Take advances.
+advance a captured Lean proof, open a step of the recorded Mathlib primes
+proof, select a Streaming Markdown frame in the gallery and toggle dry
+playback while Guitar Take advances.
 Fixed-point sound opens from floating-point sound. The links for commonmark.js,
 cmark, Papa Parse, handwritten point selection, KDBush and handwritten particle
 motion are comparisons outside the four columns. The harness checks disabled

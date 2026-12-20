@@ -19,6 +19,7 @@ export const stream = "streaming-markdown/";
 export const demos = {
   [stream]: {engines: {css: "capture.css"}, hostOnly: true},
   "lean/": {engines: {proof: "proof.mjs proofs.json"}, hostOnly: true},
+  "lean/primes/": {engines: {capture: "primes.css"}, hostOnly: true},
   "city-traffic/": {engines: {wasm: "traffic.wasm"}, directOnly: /both bytecode builds are not available/i},
   [guitarTake]: {engines: {webAudio: "sequencer/guitar/take.mjs"}, hostOnly: true},
   "browser/": {...modes("#counter-mode", "mode",

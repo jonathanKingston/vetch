@@ -190,6 +190,14 @@ export async function interact(page, route, mode) {
       await shows(page, "#position", /^1 of /);
       await page.click("#next");
       return shows(page, "#position", /^2 of /);
+    case "lean/primes/": {
+      // A recorded proof: each step is a closed disclosure until opened.
+      const step = page.locator("details").nth(1);
+      assert.equal(await step.getAttribute("open"), null);
+      await step.locator(":scope > summary").click();
+      await page.waitForFunction(() => document.querySelectorAll("details")[1].open);
+      return;
+    }
     case "city-traffic/":
       await shows(page, "#tick", /^0$/);
       await page.click("#step");
