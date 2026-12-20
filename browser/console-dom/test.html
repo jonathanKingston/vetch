@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>js-dom console and performance verification</title>
+<p id="result">WAITING</p>
+<p id="status"></p>
+<button id="go">go</button>
+<script type="module">
+// Runs examples/console-dom, compiled from Rust, against the checked DOM host.
+// The console methods are recorded, then restored.
+import { mount, unmount } from "./dist/console-dom.mjs";
+import { start, dom_performance_now } from "./dist/dom-checked.mjs";
+
+const result = document.querySelector("#result");
+const lines = [];
+const saved = {};
+for (const level of ["log", "info", "warn", "error", "debug"]) {
+  saved[level] = console[level];
+  console[level] = (...data) => { lines.push([level, ...data]); };
+}
+
+function equal(actual, expected, label) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+try {
+  const stop = start(mount, unmount);
+  equal(lines, [["log", "mounted"], ["warn", "a warning"], ["error", "an error"],
+                ["debug", "debugging"]], "mount lines");
+  document.querySelector("#go").click();
+  equal(document.querySelector("#status").textContent, "timed", "status");
+  equal(lines.at(-1), ["info", "clicked"], "click line");
+  stop();
+  // Outside a callback there is no handle scope, so the host refuses.
+  let refused = false;
+  try { dom_performance_now(1); } catch (error) { refused = error instanceof TypeError; }
+  equal(refused, true, "stale handle");
+  Object.assign(console, saved);
+  result.textContent = "CONSOLE DOM PASS";
+} catch (error) {
+  Object.assign(console, saved);
+  result.textContent = `CONSOLE DOM FAIL: ${error.message}`;
+}
+</script>

@@ -3,6 +3,7 @@ use weedle::{
     argument::{Argument, ArgumentList},
     interface::{InterfaceMember, Special, StringifierOrInheritOrStatic},
     mixin::MixinMember,
+    namespace::NamespaceMember,
     types::{
         FloatingPointType, IntegerType, NonAnyType, ReturnType, SingleType, Type, UnionMemberType,
         UnionType,
@@ -83,8 +84,9 @@ pub struct Member<'a> {
 pub struct Idl<'a>(Definitions<'a>);
 
 pub fn normalize(file: &str, source: &str) -> String {
-    // Weedle2 5.0.0 cannot parse wildcard exposure or float-valued extended
-    // attributes. HTML's numeric reflect default belongs to an unused member.
+    // Weedle2 5.0.0 cannot parse wildcard exposure, float-valued extended
+    // attributes or `ObservableArray`. HTML's numeric reflect default and
+    // CSSOM's `adoptedStyleSheets` belong to unused members.
     let normalized: String = source
         .split_inclusive('\n')
         .map(|line| {
@@ -95,13 +97,17 @@ pub fn normalize(file: &str, source: &str) -> String {
             }
         })
         .collect();
-    if file == "html.idl" {
-        normalized.replace(
+    match file {
+        "html.idl" => normalized.replace(
             "[CEReactions, ReflectPositive, ReflectDefault=1.0] attribute double max;",
             "[CEReactions, ReflectPositive, ReflectDefault] attribute double max;",
-        )
-    } else {
-        normalized
+        ),
+        // Weedle2 cannot parse `ObservableArray`. The member is unused.
+        "cssom.idl" => normalized.replace(
+            "  attribute ObservableArray<CSSStyleSheet> adoptedStyleSheets;\n",
+            "",
+        ),
+        _ => normalized,
     }
 }
 
@@ -125,6 +131,142 @@ impl<'a> Idl<'a> {
             all.extend(definitions);
         }
         Ok(Self(all))
+    }
+
+    /// An operation of a namespace such as `console`.
+    pub fn namespace_operation(&self, namespace: &str, member: &str) -> Result<Member<'a>, String> {
+        let qualified = format!("{namespace}.{member}");
+        let found = exactly_one(
+            self.0
+                .iter()
+                .filter_map(|definition| match definition {
+                    Definition::Namespace(ns) if ns.identifier.0 == namespace => {
+                        Some(&ns.members.body)
+                    }
+                    Definition::PartialNamespace(ns) if ns.identifier.0 == namespace => {
+                        Some(&ns.members.body)
+                    }
+                    _ => None,
+                })
+                .flatten()
+                .filter_map(|item| match item {
+                    NamespaceMember::Operation(op)
+                        if op.identifier.as_ref().is_some_and(|id| id.0 == member) =>
+                    {
+                        Some(op)
+                    }
+                    _ => None,
+                }),
+            &qualified,
+        )?;
+        let name = found
+            .identifier
+            .as_ref()
+            .map(|id| id.0)
+            .ok_or_else(|| format!("{qualified}: unnamed operation"))?;
+        Ok(Member {
+            name,
+            signature: method(&found.args.body, &found.return_type),
+        })
+    }
+
+    /// The one overload of operation `receiver.member` that a call with
+    /// exactly `arity` arguments selects: every later argument is optional
+    /// or variadic. Overloads that need more arguments are not candidates,
+    /// so `fill()` selects `fill(optional CanvasFillRule)` over
+    /// `fill(Path2D, optional CanvasFillRule)`.
+    pub fn overload(
+        &self,
+        receiver: &'a str,
+        member: &str,
+        arity: usize,
+    ) -> Result<Member<'a>, String> {
+        let qualified = format!("{receiver}.{member}");
+        let mut selected = Vec::new();
+        for (name, candidate) in self.candidates(receiver, member)? {
+            let signature = candidate
+                .signature()
+                .map_err(|err| format!("{qualified}: {err}"))?;
+            let Signature::Method { inputs, .. } = &signature else {
+                return Err(format!("{qualified}: overloads must be operations"));
+            };
+            if arity <= inputs.len()
+                && inputs[arity..]
+                    .iter()
+                    .all(|input| input.optional || input.variadic)
+            {
+                selected.push(Member { name, signature });
+            }
+        }
+        exactly_one(
+            selected.into_iter(),
+            &format!("{qualified} with {arity} arguments"),
+        )
+    }
+
+    /// `member`, or for an overloaded operation the overload that `arity`
+    /// arguments select.
+    pub fn member_with_arity(
+        &self,
+        receiver: &'a str,
+        member: &str,
+        arity: Option<usize>,
+    ) -> Result<Member<'a>, String> {
+        match (self.member(receiver, member), arity) {
+            (Ok(found), _) => Ok(found),
+            (Err(_), Some(arity)) if self.candidates(receiver, member)?.len() > 1 => {
+                self.overload(receiver, member, arity)
+            }
+            (Err(error), _) => Err(error),
+        }
+    }
+
+    fn candidates<'d>(
+        &'d self,
+        receiver: &'a str,
+        member: &str,
+    ) -> Result<Vec<(&'a str, Candidate<'d, 'a>)>, String> {
+        let lineage = self.lineage(receiver)?;
+        let direct = lineage
+            .iter()
+            .flat_map(|&owner| self.interface_members(owner));
+        let included = self.0.iter().filter_map(|definition| match definition {
+            Definition::IncludesStatement(link) if lineage.contains(&link.lhs_identifier.0) => {
+                Some(link.rhs_identifier.0)
+            }
+            _ => None,
+        });
+        let mut mixed = Vec::new();
+        for owner in included {
+            let primary = exactly_one(
+                self.0.iter().filter_map(|definition| match definition {
+                    Definition::InterfaceMixin(mixin) if mixin.identifier.0 == owner => {
+                        Some(&mixin.members.body)
+                    }
+                    _ => None,
+                }),
+                owner,
+            )?;
+            let partials = self.0.iter().filter_map(|definition| match definition {
+                Definition::PartialInterfaceMixin(mixin) if mixin.identifier.0 == owner => {
+                    Some(&mixin.members.body)
+                }
+                _ => None,
+            });
+            mixed.extend(
+                std::iter::once(primary)
+                    .chain(partials)
+                    .flatten()
+                    .map(Candidate::Mixin),
+            );
+        }
+        Ok(direct
+            .chain(mixed)
+            .filter_map(|candidate| {
+                let name = candidate.name()?;
+                (name == member).then_some((name, candidate))
+            })
+            .collect())
     }
 
     pub fn member(&self, receiver: &'a str, member: &str) -> Result<Member<'a>, String> {
@@ -284,6 +426,36 @@ impl<'a> Idl<'a> {
         Ok(lineage)
     }
 
+    /// The one unnamed getter, setter or deleter of `interface`, such as
+    /// `DOMStringMap`'s, which JavaScript reaches as property access.
+    pub fn special_operation(
+        &self,
+        interface: &'a str,
+        special: &str,
+    ) -> Result<Signature<'a>, String> {
+        let qualified = format!("{interface} {special}");
+        let found = exactly_one(
+            self.interface_members(interface)
+                .filter_map(|member| match member {
+                    Candidate::Interface(InterfaceMember::Operation(op))
+                        if op.identifier.is_none()
+                            && op.modifier.is_none()
+                            && matches!(
+                                (op.special, special),
+                                (Some(Special::Getter(_)), "getter")
+                                    | (Some(Special::Setter(_)), "setter")
+                                    | (Some(Special::Deleter(_)), "deleter")
+                            ) =>
+                    {
+                        Some(op)
+                    }
+                    _ => None,
+                }),
+            &qualified,
+        )?;
+        Ok(method(&found.args.body, &found.return_type))
+    }
+
     fn interface_members(&self, owner: &'a str) -> impl Iterator<Item = Candidate<'_, 'a>> {
         self.0
             .iter()
@@ -437,6 +609,14 @@ fn single<'a>(ty: &NonAnyType<'a>) -> Value<'a> {
             ),
             FloatingPointType::Float(_) => Value::Other,
         },
+        // HR Time declares `typedef double DOMHighResTimeStamp`.
+        NonAnyType::Identifier(ty) if ty.type_.0 == "DOMHighResTimeStamp" => {
+            optional(Value::Double, ty.q_mark.is_some())
+        }
+        // CSSOM declares `typedef DOMString CSSOMString`.
+        NonAnyType::Identifier(ty) if ty.type_.0 == "CSSOMString" => {
+            optional(Value::Text, ty.q_mark.is_some())
+        }
         NonAnyType::Identifier(ty) => optional(Value::Object(ty.type_.0), ty.q_mark.is_some()),
         _ => Value::Other,
     }

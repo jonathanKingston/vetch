@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>js-dom input, focus and submit event verification</title>
+<p id="result">WAITING</p>
+<p id="input-type"></p><p id="input-data"></p><p id="composing"></p>
+<p id="focus-from"></p><p id="focus-input"></p><p id="submitter"></p><p id="listen"></p>
+<form id="form">
+  <input id="name">
+  <input id="second">
+  <button id="send" type="submit">send</button>
+</form>
+<script type="module">
+// Runs examples/events-dom, compiled from Rust, against the checked DOM host.
+// Events are dispatched synthetically, so the page does not need focus.
+import { mount, unmount } from "./dist/events-dom.mjs";
+import { start, dom_input_data } from "./dist/dom-checked.mjs";
+
+const result = document.querySelector("#result");
+const text = selector => document.querySelector(selector).textContent;
+
+function equal(actual, expected, label) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+try {
+  const stop = start(mount, unmount);
+  const name = document.querySelector("#name");
+  const second = document.querySelector("#second");
+  name.dispatchEvent(new InputEvent("input", { data: "a", inputType: "insertText" }));
+  equal([text("#input-type"), text("#input-data"), text("#composing")], ["insertText", "a", "no"], "insert");
+  name.dispatchEvent(new InputEvent("input", { inputType: "deleteContentBackward", isComposing: true }));
+  equal([text("#input-type"), text("#input-data"), text("#composing")],
+        ["deleteContentBackward", "-", "yes"], "delete");
+  name.dispatchEvent(new Event("input"));
+  equal(text("#input-type"), "not input", "plain input event");
+  second.dispatchEvent(new FocusEvent("focus", { relatedTarget: name }));
+  equal([text("#focus-from"), text("#focus-input")], ["name", "no"], "focus from name");
+  second.dispatchEvent(new FocusEvent("focus"));
+  equal(text("#focus-from"), "-", "focus from nothing");
+  second.dispatchEvent(new Event("focus"));
+  equal(text("#focus-from"), "not focus", "plain focus event");
+  const submitted = document.querySelector("#form").dispatchEvent(
+    new SubmitEvent("submit", { cancelable: true, submitter: document.querySelector("#send") }));
+  equal([submitted, text("#submitter")], [false, "send"], "submit");
+  equal(text("#listen"), "", "listeners");
+  stop();
+  // Outside a callback there is no handle scope, so the host refuses.
+  let refused = false;
+  try { dom_input_data(1); } catch (error) { refused = error instanceof TypeError; }
+  equal(refused, true, "stale handle");
+  result.textContent = "EVENTS DOM PASS";
+} catch (error) {
+  result.textContent = `EVENTS DOM FAIL: ${error.message}`;
+}
+</script>
