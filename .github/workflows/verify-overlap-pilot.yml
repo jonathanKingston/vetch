@@ -110,7 +110,9 @@ jobs:
           python3 tools/prepare_proof.py "$AENEAS_DIR"
 
       - name: Test validation tooling
-        run: python3 -m unittest discover -s tools -p 'test_validation_tooling.py' -v
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          python3 -m unittest discover -s tools -p 'test_validation_tooling.py' -v
 
       - name: Check overlap worker joins and failure handling
         run: bash tools/test_ci_overlap.sh
