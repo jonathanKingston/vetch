@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 import subprocess
+import threading
 import time
 
 
@@ -14,14 +15,30 @@ class Timings:
         self.records = []
 
     @contextmanager
-    def stage(self, name):
+    def stage(self, name, progress_name=None):
         start = time.monotonic()
         status = "failed"
         print(f"[validation] start {name}", flush=True)
+        stop = threading.Event()
+        interval = os.environ.get("VETCH_VERIFY_HEARTBEAT_SECONDS", "")
+        worker = None
+        if (progress_name and len(interval) <= 4 and interval.isascii()
+                and interval.isdecimal() and 0 < int(interval) <= 3600):
+            seconds = int(interval)
+            def heartbeat():
+                while not stop.wait(seconds):
+                    print(f"[validation] running {progress_name}: {time.monotonic() - start:.0f}s elapsed",
+                          flush=True)
+
+            worker = threading.Thread(target=heartbeat, daemon=True)
+            worker.start()
         try:
             yield
             status = "passed"
         finally:
+            if worker is not None:
+                stop.set()
+                worker.join()
             elapsed = time.monotonic() - start
             record = {"name": name, "seconds": elapsed, "status": status}
             self.records.append(record)
@@ -34,7 +51,12 @@ class Timings:
 
     def run(self, command, **kwargs):
         # Labels are diagnostics, not shell commands. Preserve subprocess semantics.
-        with self.stage("command: " + " ".join(str(arg) for arg in command)):
+        args = [str(arg) for arg in command]
+        # Keep periodic console messages short even where a check has many arguments.
+        subject = next((Path(arg).name for arg in args[1:]
+                        if Path(arg).suffix in {".lean", ".mjs", ".py", ".sh", ".toml"}), None)
+        progress_name = ": ".join(filter(None, (Path(args[0]).name, subject))) if args else None
+        with self.stage("command: " + " ".join(args), progress_name):
             return subprocess.run(command, **kwargs)
 
     def write(self, path):

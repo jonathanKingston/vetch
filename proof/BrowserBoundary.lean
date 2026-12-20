@@ -14,6 +14,9 @@ inductive Shape where
   | eventCallback
   /-- A Rust `fn(&mut State)` that the host calls when a timer fires. -/
   | timerCallback
+  /-- A Rust `fn(&mut State, Result<String, DomError>)` that the host calls
+      when a fetch settles. -/
+  | fetchCallback
   /-- A `Function` handle `{ raw }` naming a registered callback. -/
   | functionHandle
 
@@ -38,6 +41,7 @@ def Shape.RustValue : Shape → Type
   | .result ok => Except DomError ok.RustValue
   | .eventCallback => Unit
   | .timerCallback => Unit
+  | .fetchCallback => Unit
   | .functionHandle => U32
 
 /-- Decode a value that is not itself a `result`. -/
@@ -60,6 +64,8 @@ def decodeBase : (shape : Shape) → Wire → Option shape.RustValue
   | .eventCallback, _ => none
   | .timerCallback, .callable => some ()
   | .timerCallback, _ => none
+  | .fetchCallback, .callable => some ()
+  | .fetchCallback, _ => none
   | .functionHandle, .object [(key, value)] => if key = "raw" then decodeU32 value else none
   | .functionHandle, _ => none
   | .result _, _ => none
@@ -260,11 +266,64 @@ def calls : List Call := [
   ⟨"dom_target", [.u32], .u32, .generated⟩,
   ⟨"dom_current_target", [.u32], .u32, .generated⟩,
   ⟨"dom_hash", [], .result .text, .generated⟩,
+  ⟨"dom_performance", [], .u32, .generated⟩,
+  ⟨"dom_performance_now", [.u32], .f64, .generated⟩,
+  ⟨"dom_console_log", [.text], .unit, .generated⟩,
+  ⟨"dom_console_info", [.text], .unit, .generated⟩,
+  ⟨"dom_console_warn", [.text], .unit, .generated⟩,
+  ⟨"dom_console_error", [.text], .unit, .generated⟩,
+  ⟨"dom_console_debug", [.text], .unit, .generated⟩,
+  ⟨"dom_dataset", [.u32], .u32, .generated⟩,
+  ⟨"dom_dataset_get", [.u32, .text], .optionalText, .generated⟩,
+  ⟨"dom_dataset_set", [.u32, .text, .text], .result .unit, .generated⟩,
+  ⟨"dom_dataset_delete", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_style", [.u32], .u32, .generated⟩,
+  ⟨"dom_style_get_property_value", [.u32, .text], .result .text, .generated⟩,
+  ⟨"dom_style_set_property", [.u32, .text, .text], .result .unit, .generated⟩,
+  ⟨"dom_style_remove_property", [.u32, .text], .result .text, .generated⟩,
+  ⟨"dom_canvas_get_context", [.u32, .text], .result .u32, .generated⟩,
+  ⟨"dom_canvas_height", [.u32], .u32, .generated⟩,
+  ⟨"dom_canvas_set_height", [.u32, .u32], .unit, .generated⟩,
+  ⟨"dom_canvas_set_width", [.u32, .u32], .unit, .generated⟩,
+  ⟨"dom_canvas_width", [.u32], .u32, .generated⟩,
+  ⟨"dom_context_arc", [.u32, .f64, .f64, .f64, .f64, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_begin_path", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_clear_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_close_path", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_fill", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_fill_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_fill_text", [.u32, .text, .f64, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_font", [.u32], .text, .generated⟩,
+  ⟨"dom_context_global_alpha", [.u32], .f64, .generated⟩,
+  ⟨"dom_context_line_to", [.u32, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_line_width", [.u32], .f64, .generated⟩,
+  ⟨"dom_context_move_to", [.u32, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_restore", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_rotate", [.u32, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_save", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_scale", [.u32, .f64, .f64], .result .unit, .generated⟩,
+  ⟨"dom_context_set_fill_style_str", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_context_set_font", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_context_set_global_alpha", [.u32, .f64], .unit, .generated⟩,
+  ⟨"dom_context_set_line_width", [.u32, .f64], .unit, .generated⟩,
+  ⟨"dom_context_set_stroke_style_str", [.u32, .text], .unit, .generated⟩,
+  ⟨"dom_context_stroke", [.u32], .unit, .generated⟩,
+  ⟨"dom_context_stroke_rect", [.u32, .f64, .f64, .f64, .f64], .unit, .generated⟩,
+  ⟨"dom_context_translate", [.u32, .f64, .f64], .result .unit, .generated⟩,
   ⟨"dom_local_storage", [], .result .u32, .generated⟩,
   ⟨"dom_storage_get_item", [.u32, .text], .result .optionalText, .generated⟩,
   ⟨"dom_storage_set_item", [.u32, .text, .text], .result .unit, .generated⟩,
   ⟨"dom_storage_remove_item", [.u32, .text], .result .unit, .generated⟩,
   ⟨"dom_keyboard_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_input_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_focus_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_submit_event", [.u32], .u32, .generated⟩,
+  ⟨"dom_input_data", [.u32], .optionalText, .generated⟩,
+  ⟨"dom_input_input_type", [.u32], .text, .generated⟩,
+  ⟨"dom_input_is_composing", [.u32], .bool, .generated⟩,
+  ⟨"dom_focus_related_target", [.u32], .u32, .generated⟩,
+  ⟨"dom_submit_submitter", [.u32], .u32, .generated⟩,
   ⟨"dom_mouse_event", [.u32], .u32, .generated⟩,
   ⟨"dom_mouse_screen_x", [.u32], .i32, .generated⟩,
   ⟨"dom_mouse_screen_y", [.u32], .i32, .generated⟩,
@@ -290,14 +349,17 @@ def calls : List Call := [
   ⟨"dom_scroll_into_view", [.u32], .unit, .generated⟩,
   ⟨"dom_scroll_into_view_with_bool", [.u32, .bool], .unit, .generated⟩,
   ⟨"dom_scroll_into_view_with_options", [.u32, .u32, .u32, .u32, .u32], .unit, .generated⟩,
-  ⟨"dom_set_timeout", [.u32, .u32], .result .u32, .generated⟩,
-  ⟨"dom_clear_timeout", [.u32], .unit, .generated⟩,
-  ⟨"dom_request_animation_frame", [.u32], .result .u32, .generated⟩,
-  ⟨"dom_cancel_animation_frame", [.u32], .result .unit, .generated⟩,
+  ⟨"dom_set_timeout", [.u32, .i32], .result .i32, .generated⟩,
+  ⟨"dom_clear_timeout", [.i32], .unit, .generated⟩,
+  ⟨"dom_request_animation_frame", [.u32], .result .i32, .generated⟩,
+  ⟨"dom_cancel_animation_frame", [.i32], .result .unit, .generated⟩,
+  ⟨"dom_fetch_text", [.text, .u32], .unit, .generated⟩,
   ⟨"dom_event_function", [.eventCallback], .functionHandle,
     .statements ["handler"] "  return eventFunction(handler);"⟩,
   ⟨"dom_timer_function", [.timerCallback], .functionHandle,
     .statements ["handler"] "  return timerFunction(handler);"⟩,
+  ⟨"dom_fetch_function", [.fetchCallback], .functionHandle,
+    .statements ["handler"] "  return fetchFunction(handler);"⟩,
   ⟨"dom_read_json", [.text], .optionalSnapshot,
     .statements ["key"] r#"  try {
     const json = localStorage.getItem(key);
@@ -326,6 +388,7 @@ def Shape.contract : Shape → String
   | .result ok => "result(" ++ ok.contract ++ ",{name:text})"
   | .eventCallback => "fn(&mut state,{raw:u32})"
   | .timerCallback => "fn(&mut state)"
+  | .fetchCallback => "fn(&mut state,result(text,{name:text}))"
   | .functionHandle => "{raw:u32}"
 
 def Shape.guardName : Shape → String
@@ -341,6 +404,7 @@ def Shape.guardName : Shape → String
   | .result ok => "result(" ++ ok.guardName ++ ")"
   | .eventCallback => "eventCallback"
   | .timerCallback => "timerCallback"
+  | .fetchCallback => "fetchCallback"
   | .functionHandle => "functionHandle"
 
 def Call.wrapper (call : Call) : String :=
@@ -376,7 +440,7 @@ def Shape.plain : Shape → Bool
 /-- Every shape `guardRun` can be asked about by name. -/
 def guardShapes : List Shape :=
   let plain : List Shape := [.unit, .u32, .i32, .f64, .bool, .text, .optionalText, .snapshot,
-    .optionalSnapshot, .eventCallback, .timerCallback, .functionHandle]
+    .optionalSnapshot, .eventCallback, .timerCallback, .fetchCallback, .functionHandle]
   plain ++ (plain.filter (·.plain)).map .result
 
 /-- One case for `tools/browser_guards_diff.mjs`: `{"shape": guardName, "value": v}` gives
