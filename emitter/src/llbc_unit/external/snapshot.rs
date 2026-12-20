@@ -7,7 +7,7 @@ use core_ir as c;
 use std::collections::BTreeMap;
 
 impl Layout {
-    pub(super) fn from_source(
+    pub(crate) fn from_source(
         source: &LiveSnapshot<'_>,
         records: &BTreeMap<l::Id, c::RecordId>,
     ) -> super::Result<Self> {

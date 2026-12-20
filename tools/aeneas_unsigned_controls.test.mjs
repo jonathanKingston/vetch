@@ -23,7 +23,7 @@ test('source forgery requires real checking failure and never resource/process o
 });
 test('normal exact exporter refusals remain distinct and every output absence is checked',()=>{
  const dir=mkdtempSync(join(tmpdir(),'unsigned-refusals-'));const paths=[join(dir,'refused.json'),join(dir,'Refused.lean')];
- const diagnostics={unsupported_add:'checked arithmetic is currently limited to u32',unsupported_usize:'unsupported or erased nominal functional type: Aeneas.Std.Usize',unsupported_signed:'unsupported or erased nominal functional type: Aeneas.Std.I32'};
+ const diagnostics={unsupported_add:'shifts are currently limited to u32',unsupported_usize:'unsupported or erased nominal functional type: Aeneas.Std.Usize',unsupported_signed:'unsupported or erased nominal functional type: Aeneas.Std.I32'};
  try{
   for(const name of Object.keys(unsignedRefusals)){
    const good={status:1,signal:null,stdout:'',stderr:'uncaught exception: '+diagnostics[name]+'\n'};runUnsignedRefusal(name,paths,()=>good);

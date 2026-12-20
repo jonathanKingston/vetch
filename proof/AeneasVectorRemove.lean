@@ -1,14 +1,16 @@
-import Aeneas
+module
+public import Aeneas
+@[expose] public section
 
-/- Reference semantics for a proposed canonical Vec::remove binding. The
-   pinned translator still declares Vec::remove opaque. -/
+/- Reference semantics for the explicit Vec::remove binding. The pinned
+   translator still declares Vec::remove opaque before linkage. -/
 namespace AeneasVectorRemove
 open Aeneas.Std
 
-private def shifted (values : List α) (index : Nat) : List α :=
+def shifted (values : List α) (index : Nat) : List α :=
   values.take index ++ values.drop (index + 1)
 
-private theorem shifted_fits (values : List α) (index : Nat) :
+theorem shifted_fits (values : List α) (index : Nat) :
     (shifted values index).length ≤ values.length := by
   simp only [shifted, List.length_append, List.length_take, List.length_drop]
   omega

@@ -127,7 +127,7 @@ one stream per served file.
 the types admitted by each DOM call, and decoders into Rust-shaped values. Its
 `admitted_call` theorem relates an accepted result to both argument and result
 decoding. `checked_u32_preserves_exact_value` identifies the exact bounded
-integer, and `malformed_snapshot_recovers` checks the optional snapshot
+integer (or `-0` for zero), and `malformed_snapshot_recovers` checks the optional snapshot
 fallback. The platform contract covers arity, `u32`, Boolean, well-formed
 text, unit, and the todo snapshot and its optional form.
 
@@ -142,11 +142,68 @@ Rust. An invalid optional storage result becomes `None`. The build changes a
 generated result signature and checks that the emitter rejects it. Node also
 injects a wrong-type JS return value and tests malformed input and snapshots.
 
+The guards themselves are data. `proof/BrowserGuards.lean` describes each
+guard as a list of steps over a small set of JavaScript tests, prints
+`dom-checked.mjs`'s guard functions from that description, and runs it on
+`JsVal`, a model of the JavaScript values that can reach the boundary.
+`proof/BrowserGuardsSound.lean` proves `guard_sound`: for every shape a call
+uses, the guard returns the value unchanged when `decode` accepts the wire value
+it stands for and throws a `TypeError` otherwise. `optionalSnapshot_sound`
+proves that the storage read guard never throws and returns a value that
+decodes the same way, and `calls_guarded` checks that every call's arguments and
+result fall under one of the two. The proof found one place where the earlier
+hand-written guards and `decode` disagreed: one-field records were counted
+with `Object.keys`, so a non-enumerable own property could hide. The printed
+guards fix it. The `u32` guard admits `-0` on purpose, because stored
+snapshots keep it; the wire model has a `negZero` value that `decodeU32` reads
+as `0`, while `i32` rejects it.
+
+The proof covers the model. That each test prints to JavaScript meaning what
+the model says is checked, not proved: `tools/browser_guards_diff.mjs` runs the
+printed guards in Node and the Lean model on the same edge cases and random
+values, and `tools/test_browser_guards_mutants.py` plants 15 bugs in the
+printed guards and checks that the comparison catches each one. The model
+assumes boundary values are plain data: no getters, proxies or changed
+prototypes.
+
+TodoMVC's storage round trip is proved too. `proof/BrowserJson.lean` models
+`JSON.stringify` (`print`) and a fail-closed `JSON.parse` (`parse`) on `JsVal`;
+`proof/BrowserStorage.lean` proves `snapshot_roundtrip`: for every snapshot,
+the text `dom_write_json` stores parses back to the same object, and the
+`optionalSnapshot` guard on `dom_read_json`'s result hands Rust `Some` of the
+same snapshot. The JSON model leaves out what a snapshot never contains
+(fractions, exponents, integers past 2^53, escaped surrogates) and says so
+rather than guessing. `tools/browser_storage_diff.mjs` checks `print` and
+`parse` against V8 on random values, their printed text and mutated text,
+including syntax errors. It found that V8 prints integers from 10^21 up with
+an exponent, which the model now leaves out. Trusted: that `localStorage`
+returns the text it was given, and that emitted code builds the stored object
+in the shape `encodeSnapshot` describes.
+
 The Lean result assumes Charon's LLBC is faithful, the emitter implements the
 decoded signatures, and the JS predicates implement modeled wire types for
 ordinary data objects. Browser classes, handle lifetime, array and string
 operations, DOM effects, and actual application behavior are exercised through
 JavaScript and Chromium tests. Formal DOM semantics and compiler-wide type preservation are open roadmap items.
+
+`proof/BrowserRuntime.lean` models the scope machinery of the platform
+runtime: `start` and `stop`, the `scope.dispatch` queue and `drain`,
+`scopeCall` frames and their handles, Function handles and their kinds, and
+the listener, timer and fetch keys that `stop` disposes. An application is a script of `js-dom` calls
+per callback, and the host is a small DOM (listener lists with the DOM's
+duplicate and removal rules, one-shot timers, fetches it settles or aborts). `proof/BrowserRuntimeSound.lean`
+proves, over this model, that every state the host sees after `start` and any
+host steps is good (`runAll_good`): the runtime's own listener and timer lists
+cover everything the app put on the host. So `stop`, even when `unmount`
+panics, and a failed `start` leave no listener, timer or pending fetch of the app on the
+host, and after `stop` no event, timer or settling fetch runs a callback or logs anything
+(`quiet_after_stop`). That the model matches the JavaScript is checked, not
+proved: `tools/browser_runtime_diff.mjs` runs the real `start` from
+`dom-checked.mjs`, with the generated `dom-idl.mjs`, on a stub DOM with the same
+rules and compares the callback log and the host's final listeners and timers,
+and `tools/test_browser_runtime_mutants.py` plants 17 bugs (callbacks after
+`stop`, nested callbacks, LIFO queue, listeners or timers left after `stop`, and
+others), all caught.
 
 ## Concrete LLBC Option
 

@@ -10,10 +10,10 @@ const texts = ["", "a", "ab", "abc", "bab", "héllo", "日本語", "😀x😀", 
 const lists = [[], [1], [1, 2, 3], [MAX, 1], [0, 0, 0, 0], [7, MAX]];
 const cases = [];
 for (const t of texts) {
-  cases.push(["byte_length", t], ["copies", t], ["char_digest", t], ["without_spaces", t], ["low_bytes", t]);
+  cases.push(["byte_length", t], ["copies", t], ["char_digest", t], ["without_spaces", t], ["low_bytes", t], ["shout", t]);
   for (const flag of [false, true]) cases.push(["greet", t, flag]);
   for (const u of ["", "a", "b", "😀", "日本"]) {
-    cases.push(["same", t, u], ["different", t, u], ["mentions", t, u]);
+    cases.push(["same", t, u], ["different", t, u], ["mentions", t, u], ["opens_with", t, u]);
     for (const keep of [false, true]) cases.push(["two_lines", t, u, keep]);
   }
 }
