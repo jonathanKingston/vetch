@@ -79,7 +79,7 @@ impl ClosedModule {
                 &[],
                 None,
                 None,
-                reads,
+                SectionPolicy::Standard(reads),
             )
         })
     }
@@ -130,7 +130,7 @@ impl ClosedModule {
                     fields: &[],
                 }),
                 Some(targets),
-                ByteReads::ReuseGuard,
+                SectionPolicy::Standard(ByteReads::ReuseGuard),
             )
         })
     }

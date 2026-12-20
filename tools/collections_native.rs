@@ -27,6 +27,8 @@ fn evaluate(operation: &str, args: &[&str]) -> String {
         "char_digest" => char_digest(args[0]).to_string(),
         "without_spaces" => json(without_spaces(args[0])),
         "low_bytes" => format!("{:?}", low_bytes(args[0])),
+        "shout" => json(shout(args[0])),
+        "opens_with" => opens_with(args[0], args[1]).to_string(),
         _ => unreachable!("unknown fixture operation"),
     }
 }
