@@ -637,6 +637,27 @@ def verify_generics(bundle, rust_env, temp):
         verify_rejection(name, diagnostic, bundle, rust_env, temp)
 
 
+@timed("format macro")
+def verify_format_macro(bundle, rust_env, temp):
+    output = emit_fixture("format_macro", bundle, rust_env, temp)
+    native = temp / "format-macro-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "tools/format_macro_native.rs", "-o", native], env=rust_env)
+    cases = run([native], text=True, capture_output=True).stdout
+    run(["node", "--input-type=module", "-e", r"""
+        import { strictEqual } from "node:assert";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const {format_label} = await import(pathToFileURL(process.argv[1]));
+        const cases = readFileSync(0, "utf8").trimEnd().split("\n");
+        strictEqual(cases.length, 144);
+        for (const line of cases) {
+            const [n, count, active, name, expected] = line.split("\t");
+            strictEqual(format_label(+n, +count, active === "true", name), expected);
+        }
+    """, output], input=cases, text=True)
+
+
 @timed("branching")
 def verify_branching(bundle, rust_env, temp):
     output = emit_fixture("branching", bundle, rust_env, temp)
@@ -1132,6 +1153,7 @@ def verify_all(args):
         verify_ranges(bundle, native_env, temp)
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
+        verify_format_macro(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
         verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)

@@ -408,6 +408,9 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .add, .str x, .str y => .ok (.str (x ++ y))
   | .add, .str x, .num n => if n.natAbs ≤ 9007199254740992 then .ok (.str (x ++ intDecimal n)) else .error .stuck
   | .add, .num n, .str y => if n.natAbs ≤ 9007199254740992 then .ok (.str (intDecimal n ++ y)) else .error .stuck
+  -- A Boolean operand is converted to "true" or "false".
+  | .add, .str x, .bool b => .ok (.str (x ++ toString b))
+  | .add, .bool b, .str y => .ok (.str (toString b ++ y))
   | _, _, _ => .error .stuck
 
 def combine : AssignOp → Value → Value → Except Fault Value

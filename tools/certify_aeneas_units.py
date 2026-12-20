@@ -137,12 +137,14 @@ FIXTURES = [
     # `BTreeMap<String, u32>` behind a token: JavaScript holds a `Map` in `$maps.u32`.
     ("TextMaps", "tools/text_maps.rs", "text_maps", "TextMapsSource",
      ["definitions", "definition_slot", "replace"], ["--borrowed-text", "--text-maps"]),
+    ("FormatMacro", "tools/format_macro.rs", "format_macro", "FormatMacroSource",
+     ["format_label"], ["--format-text"]),
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
 DEFAULT_EMITTER = {"DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps"}
+                   "TextMaps", "FormatMacro"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -319,6 +321,8 @@ DEFAULT_MUTATIONS = {
     "u64 difference bound moved": (r"if \(difference < 0n\)", "if (difference < 1n)"),
     "u64 sum made difference": (r"(?<!function )\$u64_add\(", "$u64_sub("),
     "u64 relation flipped": (r"= \((v\d+) <(=?) (v\d+)\);", r"= (\1 >\2 \3);"),
+    "format separator changed": (r'"\} × "', '"} + "'),
+    "format argument dropped": (r'(= "" \+ v\d+ \+ " \{" \+ )v\d+', r'\g<1>""'),
     "u64 literal changed": (r"(\$u64_\w+\(\w+, )(\d+)n\)", lambda m: f"{m.group(1)}{int(m.group(2)) + 1}n)"),
     "map insert dropped": (r"(\bv\d+ = )\$mapInsert\([^;]*\);", r"\1null;"),
     "map key and value swapped": (r"(?<!function )\$mapInsert\(([^,]+), (\w+), (\w+)\)", r"$mapInsert(\1, \3, \2)"),
@@ -348,6 +352,9 @@ def default_edits(name, fn, text):
             raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
     if name == "IntegerToString":
         if missing := {"decimal conversion dropped", "decimal text prefixed"} - edits.keys():
+            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+    if name == "FormatMacro":
+        if missing := {"format separator changed", "format argument dropped"} - edits.keys():
             raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
     if name == "Iterators":
         required = {"literal changed", "condition negated", "remainder made division", "divisor changed"}
@@ -656,6 +663,61 @@ def bind_text_maps(text):
     if "\naxiom " in text:
         raise AssertionError("an opaque declaration is left unbound in a text-map module")
     return text
+# The pinned Aeneas release models `core::fmt::Arguments` and `rt::Argument` as
+# `Unit`, so `format!` cannot be linked by giving `alloc::fmt::format` a body.
+# Rename exactly the three calls of rustc's `format_args!` expansion to the model
+# in proof/AeneasFormat.lean, and give the opaque `Display` impls of `bool`,
+# `str` and `&T` (which the model never calls) the library's write-nothing body.
+FORMAT_AXIOMS = {
+    ("axiom alloc.fmt.format : core.fmt.Arguments → Result String\n"):
+        "def alloc.fmt.format : String → Result String := AeneasFormat.format\n",
+    ("axiom core.hint.must_use {T : Type _} : T → Result T\n"):
+        "def core.hint.must_use {T : Type _} : T → Result T := AeneasFormat.mustUse\n",
+}
+FORMAT_IMPLS = [
+    ("axiom Shared0T.Insts.CoreFmtDisplay.fmt\n"
+     "  {T : Type _} (DisplayInst : core.fmt.Display T) :\n"
+     "  T → core.fmt.Formatter → Result ((core.result.Result Unit core.fmt.Error)\n"
+     "    × core.fmt.Formatter)\n"),
+    ("axiom Bool.Insts.CoreFmtDisplay.fmt\n"
+     "  :\n"
+     "  Bool → core.fmt.Formatter → Result ((core.result.Result Unit\n"
+     "    core.fmt.Error) × core.fmt.Formatter)\n"),
+    ("axiom Str.Insts.CoreFmtDisplay.fmt\n"
+     "  :\n"
+     "  Str → core.fmt.Formatter → Result ((core.result.Result Unit\n"
+     "    core.fmt.Error) × core.fmt.Formatter)\n"),
+]
+FORMAT_RESULTS = {"alloc.fmt.format": "AeneasFormat.format",
+                  "core.hint.must_use": "AeneasFormat.mustUse"}
+FORMAT_CALLS = {"core.fmt.rt.Argument.new_display": "AeneasFormat.display",
+                "core.fmt.Arguments.new": "AeneasFormat.arguments"}
+
+
+def bind_format(text):
+    """Link a generated `format!` expansion, if there is one, to `AeneasFormat`."""
+    if "alloc.fmt.format" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1:
+        raise AssertionError("unexpected generated header")
+    for axiom, definition in FORMAT_AXIOMS.items():
+        if text.count(axiom) > 1:
+            raise AssertionError("duplicate opaque format declaration")
+        text = text.replace(axiom, definition)
+    for impl in FORMAT_IMPLS:
+        if text.count(impl) > 1:
+            raise AssertionError("duplicate opaque Display impl")
+        text = text.replace(impl, impl.replace("axiom ", "def ", 1) + "  := AeneasFormat.unwritten\n")
+    for call, model in FORMAT_CALLS.items():
+        text = text.replace(call, model)
+    # The bodies call the model directly; the linked definitions stay for
+    # anything else that names them.
+    for call, model in FORMAT_RESULTS.items():
+        text = re.sub(r"(?<!def )\b" + re.escape(call) + r"\b", model, text)
+    if "axiom alloc.fmt" in text or "core.fmt.rt.Argument.new" in text or "core.fmt.Arguments" in text:
+        raise AssertionError("unexpected format! expansion")
+    return text.replace(header, header + "public import AeneasFormat\n")
 
 
 def run(cmd, env=None, check=True):
@@ -777,7 +839,7 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_text_maps(bind_decimal(generated.read_text())))
+    generated.write_text(bind_text_maps(bind_format(bind_decimal(generated.read_text()))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:

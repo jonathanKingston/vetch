@@ -73,6 +73,9 @@ inductive Ent where
   /-- An `i32` parameter: a JavaScript number from -2^31 to 2^31 - 1. Only
   `to_string` reads it so far (`signedParam?`); `readE` refuses it. -/
   | signed (s : SExpr)
+  /-- A `&str` parameter: a JavaScript string of its (UTF-8 decoded) text.
+  Only `format!` reads it so far (`textParam?`). -/
+  | text (s : SExpr)
   deriving DecidableEq, Repr
 
 /-- Scalar fields as nested-record leaves. -/
@@ -350,6 +353,7 @@ def EntRel (ctx : Ctx) (JL : List Value) : Ent → AValue → Prop
   | .ok_ s, v => ∃ x, v = .resOk x ∧ Den ctx JL s x
   | .err_ s, v => ∃ x, v = .resErr x ∧ Den ctx JL s x
   | .signed s, v => ∃ x : I32, v = .signed x ∧ evalE ctx JL s = some (.num x.val)
+  | .text s, v => ∃ view, v = .str view ∧ evalE ctx JL s = some (.str ((AeneasBorrowedText.decode view).getD ""))
 
 def ParamsRel (ctx : Ctx) (JL : List Value) (penv : List Ent) (P : List AValue) : Prop :=
   ∀ (i : Nat) v e, P[i]? = some v → penv[i]? = some e → EntRel ctx JL e v
@@ -886,7 +890,7 @@ def Ent.below (b : Nat) : Ent → Bool
   -- Nested records are only returned, never carried out of a loop.
   | .nested _ => false
   | .ok_ s | .err_ s => AeneasJsCoreCheck.below b s
-  | .signed s => AeneasJsCoreCheck.below b s
+  | .signed s | .text s => AeneasJsCoreCheck.below b s
 
 theorem evalE_prefix (ctx : Ctx) (X Y : List Value) :
     ∀ s, below X.length s = true → evalE ctx (X ++ Y) s = evalE ctx X s := by
@@ -960,6 +964,9 @@ theorem entRel_append {r : Ent} {v : AValue} (X : List Value) (h : EntRel ctx JL
   | signed s =>
     obtain ⟨x, rfl, hx⟩ := h
     exact ⟨x, rfl, AeneasJsCoreRead.evalE_append ctx JL X s _ hx⟩
+  | text s =>
+    obtain ⟨x, rfl, hx⟩ := h
+    exact ⟨x, rfl, AeneasJsCoreRead.evalE_append ctx JL X s _ hx⟩
 
 theorem entRel_prefix {r : Ent} {v : AValue} (X : List Value) (hb : r.below JL.length = true)
     (h : EntRel ctx (JL ++ X) r v) : EntRel ctx JL r v := by
@@ -981,7 +988,7 @@ theorem entRel_prefix {r : Ent} {v : AValue} (X : List Value) (hb : r.below JL.l
   | ok_ s | err_ s =>
     obtain ⟨x, rfl, hx⟩ := h
     exact ⟨x, rfl, den_prefix X hb hx⟩
-  | signed s =>
+  | signed s | text s =>
     obtain ⟨x, rfl, hx⟩ := h
     simp only [Ent.below] at hb
     exact ⟨x, rfl, by rw [← evalE_prefix ctx JL X s hb]; exact hx⟩
@@ -1405,6 +1412,145 @@ theorem signedParam_sound {ctx : Ctx} {JL : List Value} {penv : List Ent} {P L :
     subst h
     exact hP i v _ hv he
 
+def textParam? (penv : List Ent) : AExpr → Option SExpr
+  | .param i => match penv[i]? with
+    | some (.text s) => some s
+    | _ => none
+  | _ => none
+
+theorem textParam_sound {ctx : Ctx} {JL : List Value} {penv : List Ent} {P L : List AValue}
+    (hP : ParamsRel ctx JL penv P) {a : AExpr} {s : SExpr} (h : textParam? penv a = some s) {v : AValue}
+    (hv : AeneasScalar.evalExpr P L a = some v) :
+    ∃ view, v = .str view ∧ evalE ctx JL s = some (.str ((AeneasBorrowedText.decode view).getD "")) := by
+  cases a <;> simp only [textParam?] at h <;> try (cases h)
+  rename_i i
+  simp only [AeneasScalar.evalExpr] at hv
+  cases he : penv[i]? with
+  | none => simp [he] at h
+  | some e =>
+    cases e <;> simp [he] at h
+    subst h
+    exact hP i v _ hv he
+
+/-! ### `format!` -/
+
+/-- A displayed text `"" + s` as a later operand of `+`: just `s`, since
+JavaScript `a + ("" + s)` is `a + s` for a string `a`. -/
+def unshown : SExpr → SExpr
+  | .concat (.str "") s => s
+  | s => s
+
+/-- The next operand of the left-nested `+` chain the emitter prints. -/
+def joinJ : Option SExpr → SExpr → SExpr
+  | none, s => s
+  | some a, s => .concat a (unshown s)
+
+/-- The JavaScript of a `format!` template (as `AeneasFormat.interpGo` reads
+it) applied to the displayed arguments `ss`, after the operands `acc`. -/
+def fmtGo : List Nat → Nat → List Nat → List SExpr → Option SExpr → Option SExpr
+  | [], _, _, _, _ => none
+  | b :: rest, k + 1, buf, args, acc =>
+    if k = 0 then (AeneasFormat.utf8 (buf ++ [b])).bind fun lit => fmtGo rest 0 [] args (some (joinJ acc (.str lit)))
+    else fmtGo rest k (buf ++ [b]) args acc
+  | b :: rest, 0, _, args, acc =>
+    if b = 0 then (match rest, args with
+      | [], [] => acc
+      | _, _ => none)
+    else if b = 0xc0 then (match args with
+      | a :: args => fmtGo rest 0 [] args (some (joinJ acc a))
+      | [] => none)
+    else if b ≤ 127 then fmtGo rest b [] args acc
+    else none
+
+/-- Operands so far: none (the empty text), or an expression for text `x`. -/
+def AccOk (ctx : Ctx) (JL : List Value) : Option SExpr → String → Prop
+  | none, x => x = ""
+  | some a, x => evalE ctx JL a = some (.str x)
+
+theorem concat_shown {x t : String} {v : Value} (h : JsCore.binary .add (.str "") v = .ok (.str t)) :
+    JsCore.binary .add (.str x) v = .ok (.str (x ++ t)) := by
+  cases v <;> simp [JsCore.binary] at h ⊢ <;> (try split at h) <;> simp_all
+
+theorem joinJ_ok {ctx : Ctx} {JL : List Value} {acc : Option SExpr} {x t : String} {s : SExpr}
+    (ha : AccOk ctx JL acc x) (hs : evalE ctx JL s = some (.str t)) :
+    evalE ctx JL (joinJ acc s) = some (.str (x ++ t)) := by
+  cases acc with
+  | none => simp only [AccOk] at ha; subst ha; simpa [joinJ] using hs
+  | some a =>
+    simp only [AccOk] at ha
+    simp only [joinJ]
+    by_cases hu : ∃ s', s = .concat (.str "") s'
+    · obtain ⟨s', rfl⟩ := hu
+      simp only [unshown]
+      simp only [evalE] at hs ⊢
+      cases h' : evalE ctx JL s' <;> simp [h'] at hs
+      rename_i v
+      have : JsCore.binary .add (.str "") v = .ok (.str t) := by
+        revert hs
+        rcases JsCore.binary .add (.str "") v with _ | w
+        · simp
+        · cases w <;> simp
+      simp [ha, concat_shown this]
+    · have : unshown s = s := by
+        cases s <;> try rfl
+        rename_i l r
+        cases l <;> try rfl
+        rename_i z
+        by_cases hz : z = ""
+        · subst hz; exact absurd ⟨r, rfl⟩ hu
+        · simp [unshown, hz]
+      rw [this]
+      simp [evalE, ha, hs, JsCore.binary]
+
+theorem fmtGo_sound {ctx : Ctx} {JL : List Value} (tpl : List Nat) :
+    ∀ (k : Nat) (buf : List Nat) (ss : List SExpr) (texts : List String)
+      (acc : Option SExpr) (x : String) (e : SExpr),
+    fmtGo tpl k buf ss acc = some e →
+    List.Forall₂ (fun s t => evalE ctx JL s = some (.str t)) ss texts → AccOk ctx JL acc x →
+    ∃ out, AeneasFormat.interpGo tpl k buf texts = some out ∧ evalE ctx JL e = some (.str (x ++ out)) := by
+  induction tpl with
+  | nil => intro k buf ss texts acc x e h; simp [fmtGo] at h
+  | cons b rest ih =>
+    intro k buf ss texts acc x e h hs ha
+    cases k with
+    | succ k =>
+      simp only [fmtGo] at h
+      simp only [AeneasFormat.interpGo]
+      by_cases hk : k = 0
+      · simp only [hk, ↓reduceIte] at h ⊢
+        cases hu : AeneasFormat.utf8 (buf ++ [b]) with
+        | none => simp [hu] at h
+        | some lit =>
+          simp only [hu, Option.bind_some] at h ⊢
+          have ha' : AccOk ctx JL (some (joinJ acc (.str lit))) (x ++ lit) :=
+            joinJ_ok ha (by simp [evalE])
+          obtain ⟨out, ho, he⟩ := ih 0 [] ss texts _ _ e h hs ha'
+          exact ⟨lit ++ out, by simp [ho], by simpa [String.append_assoc] using he⟩
+      · simp only [hk, ↓reduceIte] at h ⊢
+        exact ih k (buf ++ [b]) ss texts acc x e h hs ha
+    | zero =>
+      simp only [fmtGo] at h
+      simp only [AeneasFormat.interpGo]
+      by_cases h0 : b = 0
+      · simp only [h0, ↓reduceIte] at h ⊢
+        cases rest <;> cases hs <;> simp at h
+        subst h
+        exact ⟨"", rfl, by simpa [AccOk] using ha⟩
+      simp only [h0, ↓reduceIte] at h ⊢
+      by_cases hc : b = 0xc0
+      · simp only [hc, ↓reduceIte] at h ⊢
+        cases hs with
+        | nil => simp at h
+        | cons hst hss =>
+          rename_i s t ss' texts'
+          obtain ⟨out, ho, he⟩ := ih 0 [] ss' texts' _ (x ++ t) e h hss (joinJ_ok ha hst)
+          exact ⟨t ++ out, by simp [ho], by simpa [String.append_assoc] using he⟩
+      simp only [hc, ↓reduceIte] at h ⊢
+      by_cases hl : b ≤ 127
+      · simp only [hl, ↓reduceIte] at h ⊢
+        exact ih b [] ss texts acc x e h hs ha
+      · simp [hl] at h
+
 mutual
 /-- `t` (with Aeneas locals `env`, `n` JavaScript locals and the expressions `fs`
 known to be below `u32::MAX`) computes as `j`. -/
@@ -1604,6 +1750,25 @@ def chkB (tab : Tab) (cal : Callee) (penv : List Ent) (fs : List SExpr) (env : L
           chkB tab cal penv (newFacts penv env c ++ fs) env n y (skipJ (newFacts penv env c ++ fs) n') K &&
           chkB tab cal penv fs env n no (skipJ fs y') K
       | _ => false)
+  -- `format!`: each argument displayed is JavaScript `"" + x`; no code runs yet.
+  | .text (.decimal false) a, j, K => match readE penv env a with
+    | some s => K (env ++ [.scalar (.concat (.str "") s)]) n j
+    | none => false
+  | .text (.decimal true) a, j, K => match signedParam? penv a with
+    | some s => K (env ++ [.scalar (.concat (.str "") s)]) n j
+    | none => false
+  | .text .boolText a, j, K => match readE penv env a with
+    | some s => K (env ++ [.scalar (.concat (.str "") s)]) n j
+    | none => false
+  | .text .strText a, j, K => match textParam? penv a with
+    | some s => K (env ++ [.scalar (.concat (.str "") s)]) n j
+    | none => false
+  -- The template applied to them is the left-nested `+` of literals and texts.
+  | .format tpl args, j, K => match readEs penv env args with
+    | some ss => match fmtGo tpl 0 [] ss none with
+      | some e => K (env ++ [.scalar e]) n j
+      | none => false
+    | none => false
   | .call f args, j, K =>
     (match j with
       | .loop init' body' after => match readRs penv env args with
@@ -2619,6 +2784,150 @@ theorem chkB_ret_sound {α : Type} {Q : α → Outcome → Prop} (e : AExpr) (pe
     rename_i r
     refine sim_ret calls hP hL e r hr g _ fun y hy => ?_
     have := hK (env ++ [r]) [] j y (by simpa using h) (by simpa using localsRel_push hL hy)
+    simpa using this
+
+/-- The displayed texts of `format!` arguments, as JavaScript strings. -/
+theorem fmt_rel {P : List AValue} {JL : List Value} {penv env : List Ent} {L : List AValue}
+    (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env L) :
+    ∀ (args : List AExpr) (ss : List SExpr) (texts : List String), readEs penv env args = some ss →
+      AeneasScalar.formatTexts (args.map (AeneasScalar.evalExpr P L)) = some texts →
+      List.Forall₂ (fun s t => evalE ctx JL s = some (.str t)) ss texts
+  | [], ss, texts, hs, ht => by
+    simp [readEs] at hs; simp [AeneasScalar.formatTexts] at ht; subst hs ht; exact .nil
+  | e :: es, ss, texts, hs, ht => by
+    simp only [readEs, List.mapM_cons, Bind.bind, Option.bind] at hs
+    cases he : readE penv env e <;> simp [he] at hs
+    cases hes : es.mapM (readE penv env) <;> simp [hes] at hs
+    subst hs
+    simp only [List.map_cons] at ht
+    cases hv : AeneasScalar.evalExpr P L e with
+    | none => simp [hv, AeneasScalar.formatTexts] at ht
+    | some v =>
+      cases v <;> simp [hv, AeneasScalar.formatTexts] at ht
+      rename_i t
+      cases hrest : AeneasScalar.formatTexts (es.map (AeneasScalar.evalExpr P L)) <;> simp [hrest] at ht
+      subst ht
+      obtain ⟨w, hw, hw'⟩ := readE_sound ctx P JL penv env L hP hL e _ he _ hv
+      simp only [Enc] at hw'; subst hw'
+      exact .cons hw (fmt_rel hP hL es _ _ hes hrest)
+
+/-- A displayed `format!` argument binds JavaScript `"" + x`; no code runs. -/
+theorem chkB_text_sound {α : Type} {Q : α → Outcome → Prop} (op : AeneasScalar.TextOp) (a : AExpr) (penv : List Ent)
+    (env : List Ent) (JL : List Value) (P L : List AValue) (j : Tree) (K : List Ent → Nat → Tree → Bool)
+    (g : AValue → Result α) (fs : List SExpr) (h : chkB tab cal penv fs env JL.length (.text op a) j K = true)
+    (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env L)
+    (hK : ∀ env' X j' y, K env' (JL ++ X).length j' = true → LocalsRel ctx (JL ++ X) env' (L ++ [y]) →
+      Sim tab.lax Q (g y) fun f => evalT { ctx with fuel := f } (JL ++ X) j') :
+    Sim tab.lax Q (do let y ← AeneasScalar.evalCalls calls P L (.text op a); g y) fun f => evalT { ctx with fuel := f } JL j := by
+  have key : ∃ s, K (env ++ [.scalar (.concat (.str "") s)]) JL.length j = true ∧
+      (∀ y, AeneasScalar.evalCalls calls P L (.text op a) = .ok y → Den ctx JL (.concat (.str "") s) y) ∧
+      (∀ e, AeneasScalar.evalCalls calls P L (.text op a) = .fail e → e = .undef) := by
+    simp only [AeneasScalar.evalCalls]
+    cases op <;> try (simp [chkB] at h; done)
+    · rename_i signed
+      cases signed
+      · simp only [chkB] at h
+        cases ha : readE penv env a <;> simp only [ha, Bool.false_eq_true] at h
+        rename_i s
+        refine ⟨s, h, fun y hy => ?_, fun e he => ?_⟩
+        · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at hy
+          rename_i v
+          obtain ⟨w, hw, he⟩ := readE_sound ctx P JL penv env L hP hL a s ha v hv
+          cases v <;> simp [AeneasScalar.evalText, pure] at hy
+          rename_i x
+          simp only [Enc] at he; subst he hy
+          have hx : (x.val : Int).natAbs ≤ 9007199254740992 := by have := x.hmax; simp [U32.max] at this ⊢; omega
+          refine ⟨.str (AeneasDecimal.text x.val), ?_, rfl⟩
+          simp only [evalE, hw, binary, hx, ite_true, JsCore.intDecimal, AeneasDecimal.text]
+          simp
+        · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at he
+          · exact he.symm
+          rename_i v
+          cases v <;> simp [AeneasScalar.evalText, pure] at he <;> exact he.symm
+      · simp only [chkB] at h
+        cases ha : signedParam? penv a <;> simp only [ha, Bool.false_eq_true] at h
+        rename_i s
+        refine ⟨s, h, fun y hy => ?_, fun e he => ?_⟩
+        · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at hy
+          rename_i v
+          obtain ⟨x, rfl, hw⟩ := signedParam_sound hP ha hv
+          simp [AeneasScalar.evalText, pure] at hy
+          subst hy
+          have hx : (x.val : Int).natAbs ≤ 9007199254740992 := by
+            have h1 := x.hmin; have h2 := x.hmax; simp [I32.min, I32.max] at h1 h2 ⊢; omega
+          refine ⟨.str (AeneasDecimal.text x.val), ?_, rfl⟩
+          simp only [evalE, hw, binary, hx, ite_true, JsCore.intDecimal, AeneasDecimal.text]
+          simp
+        · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at he
+          · exact he.symm
+          rename_i v
+          cases v <;> simp [AeneasScalar.evalText, pure] at he <;> exact he.symm
+    · simp only [chkB] at h
+      cases ha : readE penv env a <;> simp only [ha, Bool.false_eq_true] at h
+      rename_i s
+      refine ⟨s, h, fun y hy => ?_, fun e he => ?_⟩
+      · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at hy
+        rename_i v
+        obtain ⟨w, hw, he⟩ := readE_sound ctx P JL penv env L hP hL a s ha v hv
+        cases v <;> simp [AeneasScalar.evalText, pure] at hy
+        rename_i b
+        simp only [Enc] at he; subst he hy
+        exact ⟨.str (toString b), by simp [evalE, hw, binary], rfl⟩
+      · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at he
+        · exact he.symm
+        rename_i v
+        cases v <;> simp [AeneasScalar.evalText, pure] at he <;> exact he.symm
+    · simp only [chkB] at h
+      cases ha : textParam? penv a <;> simp only [ha, Bool.false_eq_true] at h
+      rename_i s
+      refine ⟨s, h, fun y hy => ?_, fun e he => ?_⟩
+      · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at hy
+        rename_i v
+        obtain ⟨view, rfl, hw⟩ := textParam_sound hP ha hv
+        simp [AeneasScalar.evalText, pure] at hy
+        subst hy
+        exact ⟨.str _, by simp [evalE, hw, binary], rfl⟩
+      · cases hv : AeneasScalar.evalExpr P L a <;> simp [hv, AeneasScalar.evalText] at he
+        · exact he.symm
+        rename_i v
+        cases v <;> simp [AeneasScalar.evalText, pure] at he <;> exact he.symm
+  obtain ⟨s, hk, hok, hfail⟩ := key
+  refine sim_seq (fun y hy => ?_) (fun e he c => absurd (hfail e he) c.1)
+  have := hK (env ++ [.scalar (.concat (.str "") s)]) [] j y (by simpa using hk)
+    (by simpa using localsRel_push hL (show EntRel ctx JL (.scalar (.concat (.str "") s)) y from hok y hy))
+  simpa using this
+
+/-- `format!`: the template applied to the displayed arguments is the
+left-nested JavaScript `+` that `fmtGo` builds; no code runs. -/
+theorem chkB_format_sound {α : Type} {Q : α → Outcome → Prop} (tpl : List Nat) (args : List AExpr) (penv : List Ent)
+    (env : List Ent) (JL : List Value) (P L : List AValue) (j : Tree) (K : List Ent → Nat → Tree → Bool)
+    (g : AValue → Result α) (fs : List SExpr) (h : chkB tab cal penv fs env JL.length (.format tpl args) j K = true)
+    (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env L)
+    (hK : ∀ env' X j' y, K env' (JL ++ X).length j' = true → LocalsRel ctx (JL ++ X) env' (L ++ [y]) →
+      Sim tab.lax Q (g y) fun f => evalT { ctx with fuel := f } (JL ++ X) j') :
+    Sim tab.lax Q (do let y ← AeneasScalar.evalCalls calls P L (.format tpl args); g y) fun f => evalT { ctx with fuel := f } JL j := by
+  simp only [chkB] at h
+  cases hr : readEs penv env args <;> simp only [hr, Bool.false_eq_true] at h
+  rename_i ss
+  cases hf : fmtGo tpl 0 [] ss none <;> simp only [hf, Bool.false_eq_true] at h
+  rename_i e
+  have run : ∀ texts, AeneasScalar.formatTexts (args.map (AeneasScalar.evalExpr P L)) = some texts →
+      ∃ out, AeneasFormat.run tpl texts = .ok out ∧ evalE ctx JL e = some (.str out) := by
+    intro texts ht
+    obtain ⟨out, ho, he⟩ := fmtGo_sound tpl 0 [] ss texts none "" e hf (fmt_rel ctx hP hL args ss texts hr ht) rfl
+    exact ⟨out, by simp [AeneasFormat.run, AeneasFormat.interp, ho], by simpa using he⟩
+  simp only [AeneasScalar.evalCalls, AeneasScalar.evalFormat]
+  cases ht : AeneasScalar.formatTexts (args.map (AeneasScalar.evalExpr P L)) with
+  | none =>
+    exact sim_seq (fun y hy => by simp at hy) (fun e' he' c => by simp at he'; exact absurd he'.symm c.1)
+  | some texts =>
+    obtain ⟨out, ho, he⟩ := run texts ht
+    simp only [ho]
+    refine sim_seq (fun y hy => ?_) (fun e' he' c => by simp [pure] at he')
+    simp [pure] at hy
+    subst hy
+    have := hK (env ++ [.scalar e]) [] j (.string out) (by simpa using h)
+      (by simpa using localsRel_push hL (show EntRel ctx JL (.scalar e) (.string out) from ⟨.str out, he, rfl⟩))
     simpa using this
 
 theorem arith_eq_bind (ps : Ctx) (JL : List Value) (op : Op) (a b : SExpr) :
@@ -4325,6 +4634,10 @@ theorem chkB_sound {α : Type} {Q : α → Outcome → Prop} : ∀ (v : AeneasSc
     chkB_u8_sound tab calls ctx cal op a b penv env JL P L j K g fs h hP hL hK
   | .longArith op a b, penv, env, JL, P, L, j, K, g, fs, h, hP, hL, hF, hK =>
     chkB_u64_sound tab calls ctx cal op a b penv env JL P L j K g fs h hP hL hK
+  | .text op a, penv, env, JL, P, L, j, K, g, fs, h, hP, hL, hF, hK =>
+    chkB_text_sound tab calls ctx cal op a penv env JL P L j K g fs h hP hL hK
+  | .format tpl args, penv, env, JL, P, L, j, K, g, fs, h, hP, hL, hF, hK =>
+    chkB_format_sound tab calls ctx cal tpl args penv env JL P L j K g fs h hP hL hK
   | .loop ty sts init body, penv, env, JL, P, L, j, K, g, fs, h, hP, hL, hF, hK => by
     cases j <;> simp only [chkB, Bool.false_eq_true] at h
     rename_i init' body' after
@@ -4447,7 +4760,6 @@ theorem chkB_sound {α : Type} {Q : α → Outcome → Prop} : ∀ (v : AeneasSc
   | .negate .., _, _, _, _, _, j, _, _, _, h, _, _, _, _ => by simp [chkB] at h
   | .vectorRemoveFront .., _, _, _, _, _, j, _, _, _, h, _, _, _, _ => by simp [chkB] at h
   | .vectorAppend .., _, _, _, _, _, j, _, _, _, h, _, _, _, _ => by simp [chkB] at h
-  | .text .., _, _, _, _, _, j, _, _, _, h, _, _, _, _ => by simp [chkB] at h
   | .matchOption .., _, _, _, _, _, j, _, _, _, h, _, _, _, _ => by simp [chkB] at h
   | .matchResult .., _, _, _, _, _, j, _, _, _, h, _, _, _, _ => by simp [chkB] at h
 end
@@ -4819,6 +5131,7 @@ theorem evalWith_eq (P : List AValue) : ∀ (L : List AValue) (t : AeneasScalar.
   | L, .mapLen _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .mapInsert _ _ _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .mapNew => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
+  | L, .format _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .loop _ _ init body => by
     simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
     generalize AeneasScalar.evalArguments P L init = o
@@ -5168,6 +5481,8 @@ inductive PKind where
   | pay (id : Nat)
   /-- An `i32`, passed as a number. -/
   | signed
+  /-- A `&str`, passed as a string of its text. -/
+  | text
   deriving DecidableEq, Repr
 
 /-- The JavaScript type of a slot that holds `d` when unused. -/
@@ -5278,10 +5593,12 @@ def GoodK (tab : Tab) : PKind → AValue → Prop
   | .record id, v => GoodR tab (some id) v
   | .pay id, v => ∃ vs, v = .record id vs ∧ GoodP tab id vs
   | .signed, v => ∃ x : I32, v = .signed x
+  | .text, v => ∃ view, v = .str view
 
 def inputK (tab : Tab) : PKind → AValue → Input
   | .pay id, .record _ vs => payInput tab id vs
   | .signed, .signed x => .num x.val
+  | .text, .str view => .str ((AeneasBorrowedText.decode view).getD "")
   | _, v => inputR tab v
 
 /-- The JavaScript type of payload enum `id`: each variant's keys with their slot types. -/
@@ -5292,6 +5609,7 @@ def payTy (tab : Tab) (id : Nat) : Ty :=
 def tyOfK (tab : Tab) : PKind → AValue → Ty
   | .pay id, _ => payTy tab id
   | .signed, _ => .i32
+  | .text, _ => .text
   | _, v => tyOfR tab v
 
 def entK (tab : Tab) (i : Nat) : PKind → Ent
@@ -5299,6 +5617,7 @@ def entK (tab : Tab) (i : Nat) : PKind → Ent
   | .record id => entOf tab i (some id)
   | .pay _ => .scalar (.param i)
   | .signed => .signed (.param i)
+  | .text => .text (.param i)
 
 def paramEntsKFrom (tab : Tab) : Nat → List PKind → List Ent
   | _, [] => []
@@ -5411,6 +5730,7 @@ def ArgRelK (tab : Tab) (c : Ctx) : PKind → AValue → Value → Prop
   | .pay id, v, w => ∃ vs a nm keys, v = .record id vs ∧ GoodP tab id vs ∧ payVar tab id vs = some (nm, keys) ∧
       w = .ref a ∧ c.heap[a]? = some (.record (("$tag", .str nm) :: (payFields vs keys).map fun p => (p.1, encF p.2)))
   | .signed, v, w => ∃ x : I32, v = .signed x ∧ w = .num x.val
+  | .text, v, w => ∃ view, v = .str view ∧ w = .str ((AeneasBorrowedText.decode view).getD "")
 
 theorem payVar_of {tab : Tab} {id : Nat} {vs : List AValue} {vars : List (Name × List (Name × Nat))} {x : U32}
     {nm : Name} {keys : List (Name × Nat)} (hv : tab.views id = some vars) (h0 : vs[0]? = some (.uint x))
@@ -5445,6 +5765,9 @@ theorem alloc_argK (tab : Tab) (h : Heap) (o : PKind) (v : AValue) (g : GoodK ta
   | signed =>
     obtain ⟨x, rfl⟩ := g
     exact ⟨.num x.val, [], by simp [inputK, allocate], fun c _ => ⟨x, rfl, rfl⟩⟩
+  | text =>
+    obtain ⟨view, rfl⟩ := g
+    exact ⟨.str _, [], by simp [inputK, allocate], fun c _ => ⟨view, rfl, rfl⟩⟩
 
 theorem alloc_relK (tab : Tab) : ∀ (ids : List PKind) (args : List AValue) (h : Heap),
     List.Forall₂ (GoodK tab) ids args →
@@ -5574,6 +5897,9 @@ theorem allOk_ofK (tab : Tab) (c : Ctx) : ∀ (ids : List PKind) (args : List AV
       simp [I32.min, I32.max] at h1 h2
       simp only [tyOfK, okTy]
       exact decide_eq_true (by omega)
+    | text =>
+      obtain ⟨view, rfl, rfl⟩ := e
+      simp only [tyOfK, okTy]
 
 /-- The export theorem for record and payload enum arguments, for a tree that
 evaluates as the executor's tree. -/
@@ -5613,6 +5939,9 @@ theorem export_sound_of_k {k : Nat} {prog : Program} {path : String} {exported :
     | signed =>
       obtain ⟨x, rfl, rfl⟩ := a
       exact ⟨x, rfl, by simp [evalE, ctx, hw]⟩
+    | text =>
+      obtain ⟨view, rfl, rfl⟩ := a
+      exact ⟨view, rfl, by simp [evalE, ctx, hw]⟩
   have hpay : ∀ x ∈ paysOf tab ids, ∃ v, args[x.1]? = some v ∧ PayRel tab ctx x.1 x.2.1 x.2.2 v := by
     intro x hx
     obtain ⟨i, h1, h2, h3⟩ := paysFrom_mem tab 0 ids x hx
