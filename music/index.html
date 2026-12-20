@@ -5,9 +5,11 @@
 <section class="transport" aria-label="Playback"><button id="play" type="button" disabled>Play</button><label>Seek <output id="time">0.00 s</output><input id="seek" type="range" min="0" max="1" step=".001" value="0" disabled></label><button id="export" type="button" disabled>Export WAV</button></section>
 <section class="stage" id="stage" aria-labelledby="stage-title"><div class="stage-title"><h2 id="stage-title">Mix spectrum</h2><div><span id="stage-state">Example ready</span><button id="expand" type="button" aria-pressed="false" aria-controls="stage">Expand</button></div></div>
 <canvas id="spectrum" aria-hidden="true"></canvas></section>
+<div class="tab-audio"><button id="share-tab" type="button" disabled aria-describedby="tab-audio-status">Share tab audio</button><p id="tab-audio-status" role="status">See a live spectrum without recording the tab.</p></div>
+<section class="stage tab-spectrum" id="tab-spectrum-panel" aria-labelledby="tab-spectrum-title" hidden><div class="stage-title"><h2 id="tab-spectrum-title">Tab spectrum</h2></div><canvas id="tab-spectrum" aria-hidden="true"></canvas></section>
 
 <p class="privacy-note">Try the original three-track example, or add files to start your own mix. Files stay in this browser. The editor does not separate recordings.</p>
 <p id="status" role="status"></p><section aria-labelledby="wave-title"><h2 id="wave-title">Timeline</h2><div id="overview" class="waveform-overview"></div></section><div id="tracks"></div>
 <template id="track"><article><h2></h2>
 <div class="edit"><label>Gain <output>0 dB</output><input data-gain type="range" min="-36" max="6" value="0" step=".5"></label><label>Trim start (s)<input data-in type="number" min="0" value="0" step=".01"></label><label>Trim end (s)<input data-out type="number" min="0" step=".01"></label><label><input data-mute type="checkbox"> Mute</label><label><input data-solo type="checkbox"> Solo</label><button type="button" data-remove>Remove</button></div></article></template>
-</main><script src="music.mjs" type="module"></script></body></html>
+</main><script src="music.mjs" type="module"></script><script src="tab-audio-host.mjs" type="module"></script></body></html>
