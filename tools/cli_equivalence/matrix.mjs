@@ -47,6 +47,8 @@ export function matrix({inputs,strict,extra,dir,work}) {
       reference:entry.outputs,flags:[]};
     // The frozen reference predates the more specific legacy scalar diagnostic.
     if (id==='signed-core') row.legacy='add_i32: scalar Core supports only u8/u32/usize/bool/unit';
+    // ...and u8 exports: it still refuses the fixture at its first function, `byte`.
+    if (id==='unsigned-host'||id==='unsigned-wasm32') row.legacy='byte: public inputs must be u32, i32, f64 or bool';
     if (entry.refused) assert(row.reason,'missing expected production refusal for '+id);
     if (id==='host') row.flags=['--host-bindings',join(root,'counter-host-bindings.json')];
     if (id==='original'||id==='revised') row.flags=external(bindings);
@@ -95,6 +97,7 @@ export function matrix({inputs,strict,extra,dir,work}) {
     ['unsupported','rotate: unsupported integer method "rotate_left"','scalar Core requires local normal callees'],
     ['unsupported_match','signed_match: public inputs must be u32, i32, f64 or bool','record/scalar frontend refuses reference or unsupported type'],
     ['owned_drop','trait implementations are outside the owned collection subset','scalar Core refuses statement/effect'],
+    // Extracted from the pinned reference tree, whose result_unwrap.rs still calls `unwrap`.
     ['result_unwrap','force: foreign Rust call "unwrap"','scalar Core refuses generic calls'],
   ]) requests.push({id:name,source:extraInput(name),bindings:name==='owned_drop'?join(root,'todo-bindings.json'):common,legacy,reason});
   assert.equal(new Set(requests.map(r=>r.id)).size,requests.length);

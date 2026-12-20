@@ -55,6 +55,9 @@ fn operands<'a>(
 ) -> Result<()> {
     for value in values {
         match value {
+            l::Operand::Read(_) => {
+                return Err("mixed storage prelude refuses const item reads".into());
+            }
             l::Operand::Move(place) => {
                 if let Some(id) = read(place, tracked, live)? {
                     if !matches!(place.kind, l::PlaceKind::Local(_)) {

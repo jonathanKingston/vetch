@@ -312,6 +312,7 @@ fn scalar_preparation(statement: &l::Statement, body: &l::StructuredBody) -> boo
         {
             match operand {
                 l::Operand::Const(value) => scalar(value.get().ty.get()),
+                l::Operand::Read(_) => false,
                 l::Operand::Copy(place, _) | l::Operand::Move(place) => {
                     local(place).is_some_and(|id| typed_local(body, id).is_some_and(scalar))
                         && scalar(place.ty.get())

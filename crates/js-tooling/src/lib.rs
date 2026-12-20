@@ -14,7 +14,7 @@ use oxc::{ast, span, syntax};
 mod builders;
 mod record_guard;
 pub use builders::{
-    ArrayLength, Binary, BuildError, Expr, GeneratedModule, MAX_SAFE_INTEGER, ModuleBuilder,
+    ArrayLength, Binary, BuildError, Expr, GeneratedModule, Label, MAX_SAFE_INTEGER, ModuleBuilder,
     NumericIndex, SchemaField, Stmt, Symbol, Typeof, validate_export_name,
 };
 use oxc::{

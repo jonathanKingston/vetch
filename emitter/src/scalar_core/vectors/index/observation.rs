@@ -215,6 +215,7 @@ impl Observation<'_, '_> {
     fn preserve_owner(&self, statement: &l::Statement) -> Result<()> {
         let read = |operand: &l::Operand| match operand {
             l::Operand::Const(_) => true,
+            l::Operand::Read(_) => false,
             l::Operand::Move(place) => base(place) != Some(self.owner),
             l::Operand::Copy(place, _) => {
                 base(place) != Some(self.owner)
@@ -242,6 +243,7 @@ impl Observation<'_, '_> {
                 base(&call.dest) != Some(self.owner)
                     && call.call.args.iter().all(|arg| match arg {
                         l::Operand::Const(_) => true,
+                        l::Operand::Read(_) => false,
                         l::Operand::Move(place) | l::Operand::Copy(place, _) => {
                             base(place) != Some(self.owner)
                         }

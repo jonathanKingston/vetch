@@ -192,9 +192,9 @@ fn check_scope(assembly: Assembly) {
         out.join("scoped-preflight.json"),
         serde_json::to_vec_pretty(&json!({
             "mount": checked.root(),
-            "wholeDocumentSha256": format!("{:x}", Sha256::digest(&exact)),
-            "storageCertificateSha256": format!("{:x}", Sha256::digest(&cert)),
-            "ownedFirstRenderSha256": format!("{:x}", Sha256::digest(&first_render)),
+            "wholeDocumentSha256": sha256_hex(&exact),
+            "storageCertificateSha256": sha256_hex(&cert),
+            "ownedFirstRenderSha256": sha256_hex(&first_render),
             "ordinaryHelperLoweringRefused": refusal,
         }))
         .unwrap(),

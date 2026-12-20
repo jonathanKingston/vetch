@@ -233,6 +233,9 @@ impl Lower<'_> {
                 optional_record(place.ty.get())?
             }
             l::Operand::Const(value) => optional_record(value.get().ty.get())?,
+            l::Operand::Read(_) => {
+                return Err("const item reads are outside optional records".into());
+            }
         };
         if target_type.is_none() && source_type.is_none() {
             return Ok(None);

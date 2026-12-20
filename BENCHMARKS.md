@@ -10,17 +10,22 @@ scanner.
 and you can ship the shared build today with `JS_BACKEND=shared`. Its default
 profile is still clearly behind. TodoMVC is 1.5× larger after minifying and gzip,
 and 1.3–1.9× slower on interactive steps. The scanner is about 27× slower.
-The opt-in `compact-control` profile closes most of the speed gap: the scanner
-matches the default emitter, and TodoMVC is within about 20% except at startup.
-TodoMVC is still 1.45× larger after minifying and gzip. The production
-default stays on the default emitter until the size gap closes. See
+The opt-in `compact-control` profile closes the speed gap: it writes loops
+and joins as structured `while` and labelled blocks, so the scanner matches
+the default emitter and TodoMVC's add and toggle steps are as fast or faster.
+Startup and route changes stay about 10–15% slower. TodoMVC is still 1.32×
+larger after minifying and gzip. The no-flag build selects the shared
+counter only. Production TodoMVC and the scanner still use the legacy
+emitter. The legacy benchmark row reads retained legacy bytes, not the
+installed counter. See
 [ROADMAP.md](ROADMAP.md).
 
 ## Results
 
-Measured on 13 December 2026 at `0b0680e` with the pinned Chrome for Testing
-131.0.6778.85, headless, on a 4-core 2.1 GHz Xeon VM. Each value is the median of
-15 rounds, after one warm-up round. The variants alternate, and each round
+Measured on 14 December 2026 with the structured compact-control lowering
+(`crates/backend-js/src/reloop.rs`), with the pinned Chrome for Testing
+131.0.6778.85, headless, on a 4-core 2.3 GHz Xeon VM. Each value is the median of
+25 rounds, after one warm-up round. The variants alternate, and each round
 runs in a fresh tab. Compare the ratios, not the absolute times, which change
 with the machine.
 
@@ -31,8 +36,9 @@ with the machine.
   checked scanner `scanner-unit-llbc.mjs`.
 - **compact**: the same sources and roots, built by `scalar-unit-emit` with
   `--features backend-js/compact-control` ([COMPACT-CONTROL.md](crates/backend-js/COMPACT-CONTROL.md)).
-  Its TodoMVC passed `browser/todo/test.html` and the ABI differential
-  `abi/test.html` locally. CI does not run those checks for this profile yet.
+  Its TodoMVC passed `browser/todo/test.html`, the ABI differential
+  `abi/test.html` and the isolated renderer comparison locally. CI does not
+  run those checks for this profile yet.
 
 ### Bytes
 
@@ -42,14 +48,17 @@ Each module is bundled with its runtime imports (esbuild, ESM, ES2024).
 
 | Module | Measure | default | shared | compact |
 |---|---|---:|---:|---:|
-| TodoMVC `todo-app.mjs` | raw | 103,143 | 419,236 | 307,020 |
-| | gzip | 19,739 | 54,652 | 44,171 |
-| | minified | 42,117 | 99,082 | 83,478 |
-| | minified + gzip | **12,544** | **18,884** (1.51×) | **18,147** (1.45×) |
-| Counter `counter.mjs` | raw | 1,417 | 3,956 | 3,005 |
-| | minified + gzip | 388 | 397 | 339 |
-| Scanner `scanner.mjs` | raw | 1,156 | 19,842 | 1,696 |
+| TodoMVC `todo-app.mjs` | raw | 103,153 | 419,246 | 255,350 |
+| | gzip | 19,747 | 54,659 | 39,636 |
+| | minified | 42,117 | 99,082 | 71,026 |
+| | minified + gzip | **12,544** | **18,884** (1.51×) | **16,510** (1.32×) |
+| Counter `counter.mjs` | raw | 1,437 | 3,966 | 2,939 |
+| | minified + gzip | 388 | 397 | 341 |
+| Scanner `scanner.mjs` | raw | 1,176 | 19,852 | 1,709 |
 | | minified + gzip | 355 | 758 | 437 |
+
+Before the structured lowering, compact TodoMVC was 307,037 raw and 18,147
+minified + gzip (1.45×).
 
 ### Chromium timings
 
@@ -57,16 +66,19 @@ The TodoMVC steps drive the unchanged `browser/todo/index.html` through
 the DOM, as a user would. Each timed step includes the style and layout it
 causes. The page starts with 100 todos and empty storage.
 
-| Step (ms, median of 15) | default | shared | compact |
-|---|---:|---:|---:|
-| Load and mount, empty storage | 25.8 | 30.2 (1.17×) | 28.5 (1.10×) |
-| Add 100 todos (form submit) | 84.6 | 162.8 (1.92×) | 100.2 (1.18×) |
-| Toggle each of 100 | 99.4 | 146.5 (1.47×) | 95.7 (0.96×) |
-| 30 filter route changes (hashchange) | 97.3 | 112.4 (1.16×) | 108.5 (1.12×) |
-| Toggle all, twice | 3.7 | 4.5 | 3.6 |
-| Load and render 100 saved todos | 29.8 | 42.5 (1.43×) | 38.8 (1.30×) |
-| Clear 100 completed | 1.8 | 1.6 | 1.9 |
-| **Scanner throughput** (MiB/s, 1 MiB in 64 KiB chunks) | **321** | **12** (0.04×) | **320** (1.00×) |
+| Step (ms, median of 25) | default | shared | compact | compact, before |
+|---|---:|---:|---:|---:|
+| Load and mount, empty storage | 18.1 | 22.1 (1.22×) | 20.9 (1.15×) | 21.2 (1.17×) |
+| Add 100 todos (form submit) | 59.0 | 119.7 (2.03×) | 56.7 (0.96×) | 72.2 (1.22×) |
+| Toggle each of 100 | 78.2 | 113.1 (1.45×) | 62.4 (0.80×) | 70.9 (0.91×) |
+| 30 filter route changes (hashchange) | 76.6 | 85.4 (1.11×) | 83.5 (1.09×) | 82.6 (1.08×) |
+| Toggle all, twice | 2.9 | 3.7 | 2.4 | 2.7 |
+| Load and render 100 saved todos | 22.3 | 32.8 (1.47×) | 24.4 (1.09×) | 28.0 (1.26×) |
+| Clear 100 completed | 1.3 | 1.3 | 1.4 | 1.2 |
+| **Scanner throughput** (MiB/s, 1 MiB in 64 KiB chunks) | **416** | **13** (0.03×) | **396** (0.95×) | **399** (0.96×) |
+
+"compact, before" is the same profile before the structured lowering, which
+kept nested loops as state machines and split joins into block functions.
 
 ## Why the shared output is bigger and slower
 
@@ -91,19 +103,21 @@ continue;
 The scanner takes several transitions per input byte, so it allocates several
 arrays per byte. That accounts for nearly all of the 27× slowdown:
 compact-control turns the loop back into `while`, and the scanner then
-runs at the default emitter's speed (320 vs 321 MiB/s). In the
+runs at the default emitter's speed. In the
 TodoMVC profile, garbage collection takes 382 ms in the shared build against
-150 ms in the default and 163 ms in compact.
+150 ms in the default and 163 ms in the earlier compact build.
 
-Compact-control fixes only part of this in TodoMVC. Nested loops, such as
-`json::encode_number`, stay state machines. The live values move into `let`
-slots instead of arrays, but the build keeps forwarding-only states
-(`state = 17; continue;`) and stores that nothing reads. `encode_number`
-minifies to 363 bytes from the default emitter, 2,724 from the shared
-default (7.5×) and 1,202 from compact (3.3×). In the profile, the shared build
-spends 2.7 s of 7.9 s in generated kernels and blocks. The default emitter
-spends 0.7 s in its generated functions, plus 1.3 s in its `split`/`join`
-replace helper. Compact spends 1.2 s.
+Compact-control now structures every reducible function. Loop headers become
+labelled `while (true)` loops, joins become labelled blocks left by `break`,
+and carried values live in `let` slots (see
+[COMPACT-CONTROL.md](crates/backend-js/COMPACT-CONTROL.md)). Before this,
+nested loops such as `json::encode_number` stayed state machines with
+forwarding-only states, and joins and payload matches called separate
+block functions. In the earlier profile, the shared build spent 2.7 s of
+7.9 s in generated kernels and blocks, the default emitter 0.7 s plus 1.3 s in
+its `split`/`join` replace helper, and compact 1.2 s. Flattening the nested
+loops alone gave about 3–9% on the TodoMVC steps (40 alternating rounds).
+Removing the block function calls gave the rest.
 
 ### 2. Helpers are copied, not shared (size)
 
@@ -129,11 +143,13 @@ It is not what closes the transfer-size gap.
 After deduplication, the remaining gzip gap (12.3 KB vs 7.4 KB for
 `todo-dom.mjs`) comes from how each function is written:
 
-- **Basic blocks become functions.** There are 320 `block` functions (205
-  in compact), each called with its live values. The default emitter writes
-  structured `if`/`while` code with labelled `break`/`continue`.
+- **Basic blocks become functions.** There are 320 `block` functions in the
+  shared default, each called with its live values. Compact now has none:
+  like the default emitter, it writes structured `if`/`while` code with
+  labelled `break`/`continue`.
 - **Single static assignment copies remain.** 399 `const a = b;` copies in the
-  shared build and 594 in compact. Minifiers do not remove them.
+  shared build and 434 in compact. Minifiers do not remove them. Compact also
+  copies loop-invariant values into each inner loop's slots.
 - **Results and options use tuples.** Branches pass `[true, value]` and
   `[false, error]` arrays. Every host `Result` is checked again with
   `checkedResult`: object shape, own-key count, tag, and `isWellFormed()` on
@@ -153,10 +169,9 @@ numbers, but not the comparison.
 
 ### What would close the gap
 
-1. Lower nested loops to structured `while` with `let` locals in compact-control,
-   as it already does for the scanner, and drop forwarding-only states and
-   stores nothing reads. This addresses most of the remaining speed gap and
-   much of the size gap.
+1. Done for compact-control: loops and joins are structured `while` and
+   labelled blocks with `let` locals. Next, stop carrying loop-invariant
+   values through inner loop slots.
 2. Emit each helper once per module and key it by its type: decoders, checked
    arithmetic, record copiers and the event trampoline.
 3. Trust the `dom-checked.mjs` guard for host results and branch on the

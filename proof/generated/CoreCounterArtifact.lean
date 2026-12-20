@@ -1,8 +1,10 @@
 import JsCoreParse
+import JsCoreDecide
 import CounterSpec
 
 set_option Aeneas.customDoElab false
 set_option maxRecDepth 100000
+set_option maxHeartbeats 50000
 
 namespace CoreCounterArtifact
 open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar CounterSpec
@@ -152,9 +154,9 @@ theorem parses : parseProgramChars modules = some program :=
   eq_some_getD (by decide +kernel)
 
 /-- Both exports compute the counter tree Aeneas exported for the Rust source. -/
-theorem update_computes : Computes program "counter-core.mjs" "update" := by decide +kernel
+theorem update_computes : Computes program "counter-core.mjs" "update" := by decide_closed_kernel
 
-theorem update_mut_computes : Computes program "counter-core.mjs" "update_mut" := by decide +kernel
+theorem update_mut_computes : Computes program "counter-core.mjs" "update_mut" := by decide_closed_kernel
 
 theorem update_implements_model (count : U32) (increment : Bool) :
     Implements (CounterModel.update_count count increment)

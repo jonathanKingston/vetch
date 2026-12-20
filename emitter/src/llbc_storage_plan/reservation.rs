@@ -92,6 +92,7 @@ fn inert_local_scalar(destination: &l::Place, operand: &l::Operand) -> bool {
         && matches!(shape(destination.ty.get()), Ok(Shape::U32 | Shape::Bool))
         && match operand {
             l::Operand::Const(_) => true,
+            l::Operand::Read(_) => false,
             l::Operand::Move(source) | l::Operand::Copy(source, _) => {
                 matches!(source.kind, l::PlaceKind::Local(_))
                     && matches!(shape(source.ty.get()), Ok(Shape::U32 | Shape::Bool))

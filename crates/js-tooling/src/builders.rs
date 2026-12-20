@@ -435,6 +435,11 @@ enum IndexForm {
     Combined,
 }
 
+/// An unforgeable statement label. It names one labelled `while (true)` or
+/// block, is never a binding, and may only be targeted from inside it.
+#[derive(Debug, Clone)]
+pub struct Label(Symbol);
+
 /// Opaque statement; nested bodies introduce lexical scopes.
 #[derive(Debug, Clone)]
 pub struct Stmt(StmtKind);
@@ -451,6 +456,10 @@ enum StmtKind {
     CheckedWireArray(Symbol, Symbol, Symbol, WireArrayOperation, Expr),
     IndexedWrite(Symbol, NumericIndex, Expr),
     While(Expr, Vec<Stmt>),
+    LabeledLoop(Label, Vec<Stmt>),
+    LabeledBlock(Label, Vec<Stmt>),
+    Break(Label),
+    ContinueLabel(Label),
     ForEachIndex(Expr, NumericIndex, Vec<Stmt>),
     Continue,
     Function(Symbol, Vec<Symbol>, Vec<Stmt>),
@@ -668,6 +677,23 @@ impl Stmt {
     pub fn continue_() -> Self {
         Self(StmtKind::Continue)
     }
+    /// `label: while (true) { body }`. Only `continue label`, `break label`
+    /// or an outer transfer leaves it; falling off the body repeats it.
+    pub fn labeled_loop(label: &Label, body: Vec<Self>) -> Self {
+        Self(StmtKind::LabeledLoop(label.clone(), body))
+    }
+    /// `label: { body }`. `break label` resumes after the block.
+    pub fn labeled_block(label: &Label, body: Vec<Self>) -> Self {
+        Self(StmtKind::LabeledBlock(label.clone(), body))
+    }
+    /// `break label` to an enclosing labelled loop or block in this function.
+    pub fn break_to(label: &Label) -> Self {
+        Self(StmtKind::Break(label.clone()))
+    }
+    /// `continue label` to an enclosing labelled loop in this function.
+    pub fn continue_to(label: &Label) -> Self {
+        Self(StmtKind::ContinueLabel(label.clone()))
+    }
     pub fn constant(symbol: &Symbol, value: Expr) -> Self {
         Self(StmtKind::Const(symbol.clone(), value))
     }
@@ -711,6 +737,7 @@ pub enum BuildError {
     OutOfScope(String),
     ReturnOutsideFunction,
     ContinueOutsideLoop,
+    UnknownLabel(String),
     ImmutableAssignment(String),
     DuplicateExport(String),
     DuplicateImport(String),
@@ -883,6 +910,11 @@ impl ModuleBuilder {
         });
         Ok(symbol)
     }
+    /// Mint a fresh statement label. Labels share the symbol counter, so their
+    /// spelling never collides with a binding, but they are not bindings.
+    pub fn label(&mut self, hint: &str) -> Result<Label, BuildError> {
+        Ok(Label(self.symbol(hint)?))
+    }
     /// Mint an opaque unbound index token; only checked_index may bind it.
     pub fn numeric_index(&mut self, hint: &str) -> Result<NumericIndex, BuildError> {
         Ok(NumericIndex(self.symbol(hint)?))
@@ -903,6 +935,8 @@ impl ModuleBuilder {
             mutable: BTreeSet::new(),
             imported: self.imports.iter().map(|import| import.local.id).collect(),
             loop_depth: 0,
+            labels: vec![],
+            used_labels: BTreeSet::new(),
         };
         let mut visible = BTreeSet::new();
         for import in &self.imports {
@@ -1255,6 +1289,9 @@ struct Validator<'a> {
     mutable: BTreeSet<usize>,
     imported: BTreeSet<usize>,
     loop_depth: usize,
+    /// Enclosing labels of the current function: (id, labels a loop).
+    labels: Vec<(usize, bool)>,
+    used_labels: BTreeSet<usize>,
 }
 impl Validator<'_> {
     fn owned(&self, symbol: &Symbol) -> Result<(), BuildError> {
@@ -1578,6 +1615,30 @@ impl Validator<'_> {
                         return Err(BuildError::ContinueOutsideLoop);
                     }
                 }
+                StmtKind::LabeledLoop(label, body) | StmtKind::LabeledBlock(label, body) => {
+                    self.owned(&label.0)?;
+                    // A label is declared once in the whole module.
+                    if !self.used_labels.insert(label.0.id) || self.bound.contains(&label.0.id) {
+                        return Err(BuildError::DuplicateBinding(label.0.name.clone()));
+                    }
+                    let is_loop = matches!(statement.0, StmtKind::LabeledLoop(..));
+                    self.labels.push((label.0.id, is_loop));
+                    self.loop_depth += usize::from(is_loop);
+                    self.statements(body, &mut visible.clone(), in_function)?;
+                    self.loop_depth -= usize::from(is_loop);
+                    self.labels.pop();
+                }
+                StmtKind::Break(label) | StmtKind::ContinueLabel(label) => {
+                    self.owned(&label.0)?;
+                    let need_loop = matches!(statement.0, StmtKind::ContinueLabel(..));
+                    if !self
+                        .labels
+                        .iter()
+                        .any(|&(id, is_loop)| id == label.0.id && (is_loop || !need_loop))
+                    {
+                        return Err(BuildError::UnknownLabel(label.0.name.clone()));
+                    }
+                }
                 StmtKind::Const(symbol, expr) => {
                     self.expr(expr, visible)?;
                     self.bind(symbol, visible)?;
@@ -1589,9 +1650,11 @@ impl Validator<'_> {
                         self.bind(param, &mut inner)?;
                     }
                     let outer_depth = self.loop_depth;
+                    let outer_labels = std::mem::take(&mut self.labels);
                     self.loop_depth = 0;
                     self.statements(body, &mut inner, true)?;
                     self.loop_depth = outer_depth;
+                    self.labels = outer_labels;
                 }
                 StmtKind::Block(body) => {
                     self.statements(body, &mut visible.clone(), in_function)?
@@ -1616,6 +1679,9 @@ impl Validator<'_> {
     }
 }
 
+fn lower_label<'a>(label: &Label, ast: &AstBuilder<'a>) -> LabelIdentifier<'a> {
+    LabelIdentifier::new(SPAN, Ident::from_str_in(&label.0.name, ast), ast)
+}
 fn lower_schema_path<'a>(
     object: &Symbol,
     path: &[SchemaField],
@@ -2183,6 +2249,29 @@ fn lower_statement<'a>(stmt: &Stmt, ast: &AstBuilder<'a>) -> Statement<'a> {
             )
         }
         StmtKind::Continue => Statement::new_continue_statement(SPAN, None, ast),
+        StmtKind::LabeledLoop(label, body) => Statement::new_labeled_statement(
+            SPAN,
+            lower_label(label, ast),
+            Statement::new_while_statement(
+                SPAN,
+                lower_expr(&Expr::boolean(true), ast),
+                Statement::new_block_statement(SPAN, lower_statements(body, ast), ast),
+                ast,
+            ),
+            ast,
+        ),
+        StmtKind::LabeledBlock(label, body) => Statement::new_labeled_statement(
+            SPAN,
+            lower_label(label, ast),
+            Statement::new_block_statement(SPAN, lower_statements(body, ast), ast),
+            ast,
+        ),
+        StmtKind::Break(label) => {
+            Statement::new_break_statement(SPAN, Some(lower_label(label, ast)), ast)
+        }
+        StmtKind::ContinueLabel(label) => {
+            Statement::new_continue_statement(SPAN, Some(lower_label(label, ast)), ast)
+        }
         StmtKind::Const(symbol, expr) | StmtKind::Mutable(symbol, expr) => {
             Statement::new_variable_declaration(
                 SPAN,

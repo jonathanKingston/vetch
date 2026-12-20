@@ -2,10 +2,10 @@
 //! and the reported Lean width does not discharge a kernel numBits hypothesis.
 use super::{Document, Primitive, Scalar};
 use crate::llbc;
+use crate::sha256_hex;
 use core_ir::PointerWidth;
 use serde::Deserialize;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,7 +15,7 @@ pub(crate) struct SourceArtifacts {
     pub(crate) lean_module: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SourceTarget {
     version: u32,
@@ -37,7 +37,7 @@ fn pointer_body(body: &Value) -> bool {
         return false;
     };
     match values.first().and_then(Value::as_str) {
-        Some("byte_slice_len" | "byte_slice_get") => return true,
+        Some("byte_slice_len" | "byte_slice_get" | "word_array_get") => return true,
         Some("cast" | "bind") if values.get(1).and_then(Value::as_str) == Some("usize") => {
             return true;
         }
@@ -70,7 +70,7 @@ fn binding(bytes: &[u8], expected_bytes: u64, expected_sha: &str) -> bool {
         && expected_sha
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-        && format!("{:x}", Sha256::digest(bytes)) == expected_sha
+        && sha256_hex(bytes) == expected_sha
 }
 
 pub(crate) fn source_profile(
@@ -102,11 +102,34 @@ pub(crate) fn source_profile(
         // Historical fixed-width units do not depend on this profile.
         return Ok(PointerWidth::Bits64);
     }
-    let target = doc
-        .source_target
-        .ok_or("pointer-aware Aeneas requires source_target")?;
+    bound_source(doc.source_target.as_ref(), artifacts)?;
+    Ok(PointerWidth::Bits64)
+}
+
+// Effect-sensitive entry points require the same source binding even
+// when the erased functional expression has no explicit usize operand.
+pub(super) fn bound_source(
+    target: Option<&SourceTarget>,
+    artifacts: Option<&SourceArtifacts>,
+) -> Result<llbc::Source, String> {
+    bound_width(target, artifacts, PointerWidth::Bits64)
+}
+
+pub(super) fn bound_width(
+    target: Option<&SourceTarget>,
+    artifacts: Option<&SourceArtifacts>,
+    width: PointerWidth,
+) -> Result<llbc::Source, String> {
+    let target = target.ok_or("pointer-aware Aeneas requires source_target")?;
     let artifacts = artifacts.ok_or("pointer-aware Aeneas requires source_artifacts")?;
-    if target.version != 1 || target.pointer_bytes != 8 || target.lean_pointer_bits != 64 {
+    let expected = match width {
+        PointerWidth::Bits32 => 4,
+        PointerWidth::Bits64 => 8,
+    };
+    if target.version != 1 || target.pointer_bytes != expected || target.lean_pointer_bits != 64 {
+        if width == PointerWidth::Bits32 {
+            return Err("bounded byte slices require a 32-bit source and 64-bit Lean".into());
+        }
         return Err(
             "Aeneas pointer admission requires explicit matching 64-bit source and Lean widths"
                 .into(),
@@ -139,12 +162,12 @@ pub(crate) fn source_profile(
     {
         return Err("unexpected Aeneas source artifact Charon format".into());
     }
-    if source.translated.pointer_width()? != PointerWidth::Bits64
+    if source.translated.pointer_width()? != width
         || source.translated.target_information[0].key != target.target_key
     {
         return Err("Aeneas source target identity/width mismatch".into());
     }
-    Ok(PointerWidth::Bits64)
+    Ok(source)
 }
 
 // Aeneas replaces the source crate name with the selected Lean namespace.
@@ -223,8 +246,8 @@ mod tests {
         }}).to_string();
         let lean_module = "-- synthetic profile-binding fixture\nimport Aeneas\n".to_owned();
         let header = json!({"version":1,"module_name":"Scanner","target_key":"recorded-target",
-            "pointer_bytes":8,"lean_pointer_bits":64,"llbc_sha256":format!("{:x}",Sha256::digest(llbc.as_bytes())),
-            "llbc_bytes":llbc.len(),"lean_sha256":format!("{:x}",Sha256::digest(lean_module.as_bytes())),"lean_bytes":lean_module.len()});
+            "pointer_bytes":8,"lean_pointer_bits":64,"llbc_sha256":sha256_hex(llbc.as_bytes()),
+            "llbc_bytes":llbc.len(),"lean_sha256":sha256_hex(lean_module.as_bytes()),"lean_bytes":lean_module.len()});
         (
             json!({"version":1,"functions":[{"name":"Source.scan","parameters":["byte_slice"],"result":"u32","body":["ret",["literal",0]]}],"source_target":header}),
             SourceArtifacts {
@@ -237,6 +260,106 @@ mod tests {
     fn profile(doc: &Value, artifacts: Option<&SourceArtifacts>) -> Result<PointerWidth, String> {
         source_profile(doc.to_string().as_bytes(), artifacts)
     }
+    #[test]
+    fn mixed_receivers_keep_original_indices_and_require_both_families() {
+        use crate::aeneas_core::result_inputs::mixed::lower;
+        let (mut doc, artifacts) = fixture(8);
+        let roots = ["M.first", "M.pick", "M.second", "M.other"].map(str::to_owned);
+        let vector = |i: usize| {
+            json!({"name":roots[i],"parameters":[{"vector":"u32"},"u32"],
+            "result":"u32","body":["bind","usize",["ret",["cast","usize",["param",1]]],
+                ["vector_index","u32",["param",0],["local",0]]]})
+        };
+        let observe = |i: usize| {
+            json!({"name":roots[i],"parameters":[{"result":["u32","bool"]},"u32"],
+            "result":"u32","body":["match_result",["param",0],["add",["local",0],["param",1]],["ret",["param",1]]]})
+        };
+        doc["functions"] = json!([vector(0), observe(1), vector(2), observe(3)]);
+        let encode =
+            |d: &Value| serde_json::to_vec(&json!({"mixed_aeneas_result_index":d})).unwrap();
+        let bytes = encode(&doc);
+        let split = lower(&bytes, &roots, Some(&artifacts)).unwrap();
+        assert_eq!(split.indices, [0, 2]);
+        assert_eq!(split.vectors.len(), 2);
+        assert_eq!(split.receivers.len(), 2);
+        assert!(lower(&bytes, &roots, None).is_err());
+        assert!(lower(&bytes, &roots[..3], Some(&artifacts)).is_err());
+        for (field, value) in [
+            (
+                "/functions/2/parameters/0",
+                json!({"vector":"u32","result":["u32","bool"]}),
+            ),
+            ("/functions/0/body/2/1/2/1", json!(0)),
+            ("/functions/3/body/2/1/1", json!(1)),
+            ("/functions/1/result", json!("bool")),
+            ("/functions/2/body", json!(["call", "M.first", []])),
+        ] {
+            let mut bad = doc.clone();
+            *bad.pointer_mut(field).unwrap() = value;
+            assert!(
+                lower(&encode(&bad), &roots, Some(&artifacts)).is_err(),
+                "{field}"
+            );
+        }
+        for single in [vector(0), observe(0)] {
+            doc["functions"] = json!([single]);
+            assert!(lower(&encode(&doc), &roots[..1], Some(&artifacts)).is_err());
+        }
+    }
+
+    #[test]
+    fn private_arrays_use_the_full_bound_index_and_require_a_verified_profile() {
+        use crate::aeneas_core::{lower_unit, lower_with_profile};
+        use core_ir::{ExecutionError, Trap, UInt, Value};
+        let (mut doc, artifacts) = fixture(8);
+        let roots = ["Source.scan".to_owned()];
+        doc["functions"][0]["parameters"] = json!(["usize"]);
+        doc["functions"][0]["body"] = json!([
+            "word_array_get",
+            [["literal", 7], ["literal", 9]],
+            ["param", 0]
+        ]);
+        // The public ABI still refuses usize. Inspect the private helper
+        // behind a public wrapper that widens a u32 before calling it.
+        assert!(matches!(
+            lower_with_profile(doc.to_string().as_bytes(), &roots, Some(&artifacts)),
+            Err(message) if message.contains("public Aeneas usize")
+        ));
+        let mut helper = doc["functions"][0].clone();
+        helper["name"] = json!("Source.lookup");
+        doc["functions"][0]["parameters"] = json!(["u32"]);
+        doc["functions"][0]["body"] =
+            json!(["call", "Source.lookup", [["cast", "usize", ["param", 0]]]]);
+        doc["functions"].as_array_mut().unwrap().push(helper);
+        let input = doc.to_string();
+        assert!(lower_unit(input.as_bytes(), &roots).is_err());
+        assert!(lower_with_profile(input.as_bytes(), &roots, None).is_err());
+        let (mut program, width) =
+            lower_with_profile(input.as_bytes(), &roots, Some(&artifacts)).unwrap();
+        assert_eq!(program.functions.len(), 2);
+        let checked = program.functions.pop().unwrap().validate(width).unwrap();
+        let call = |value| {
+            checked.execute(&[Value::UInt {
+                ty: UInt::Usize,
+                value,
+            }])
+        };
+        for (index, value) in [(0, 7), (1, 9)] {
+            assert_eq!(
+                call(index),
+                Ok(Value::UInt {
+                    ty: UInt::U32,
+                    value
+                })
+            );
+        }
+        for i in [2, 1u64 << 32, (1u64 << 53) + 1, u64::MAX] {
+            assert_eq!(call(i), Err(ExecutionError::Trap(Trap::IndexOutOfBounds)));
+        }
+        doc["source_target"]["target_key"] = json!("different");
+        assert!(lower_with_profile(doc.to_string().as_bytes(), &roots, Some(&artifacts)).is_err());
+    }
+
     #[test]
     fn exact_artifacts_and_explicit_64_target_are_required() {
         let (doc, mut artifacts) = fixture(8);
@@ -321,8 +444,7 @@ mod tests {
             }
             artifacts.llbc = llbc.to_string();
             doc["source_target"]["llbc_bytes"] = json!(artifacts.llbc.len());
-            doc["source_target"]["llbc_sha256"] =
-                json!(format!("{:x}", Sha256::digest(artifacts.llbc.as_bytes())));
+            doc["source_target"]["llbc_sha256"] = json!(sha256_hex(artifacts.llbc.as_bytes()));
             assert_eq!(
                 profile(&doc, Some(&artifacts)).unwrap_err(),
                 "unexpected Aeneas source artifact Charon format"
@@ -342,8 +464,7 @@ mod tests {
             llbc["translated"]["target_information"] = targets;
             artifacts.llbc = llbc.to_string();
             doc["source_target"]["llbc_bytes"] = json!(artifacts.llbc.len());
-            doc["source_target"]["llbc_sha256"] =
-                json!(format!("{:x}", Sha256::digest(artifacts.llbc.as_bytes())));
+            doc["source_target"]["llbc_sha256"] = json!(sha256_hex(artifacts.llbc.as_bytes()));
             assert!(profile(&doc, Some(&artifacts)).is_err());
         }
     }

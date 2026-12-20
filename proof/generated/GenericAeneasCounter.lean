@@ -4,6 +4,7 @@ import AeneasScalarArtifact
 
 set_option Aeneas.customDoElab false
 set_option maxRecDepth 100000
+set_option maxHeartbeats 50000
 
 namespace GenericAeneasCounter
 open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar
@@ -142,9 +143,9 @@ theorem e0_update_computes :
   decide +kernel
 
 /-- The checker relates that tree to the tree Aeneas exported for `CounterModel.update_count`. -/
-theorem e0_update_checks : AeneasJsCoreCheck.chkT tab (AeneasJsCoreCheck.calleeAt tab 1)
-    (AeneasJsCoreCheck.params 2) [] 0 AeneasScalarArtifact.program e0_update_tree = true := by
-  decide +kernel
+theorem e0_update_checks : AeneasJsCoreCheck.chkTop tab (AeneasJsCoreCheck.calleeAt tab 1)
+    (AeneasJsCoreCheck.params 2) AeneasScalarArtifact.program e0_update_tree = true :=
+  AeneasJsCoreCheck.of_kernelOnly (by decide +kernel)
 
 /-- Calling `update` returns what `CounterModel.update_count` returns, and throws where it panics. -/
 theorem e0_update_agrees (p0 : U32) (p1 : Bool) :
@@ -170,9 +171,9 @@ theorem e0_update_mut_computes :
   decide +kernel
 
 /-- The checker relates that tree to the tree Aeneas exported for `CounterModel.update_count`. -/
-theorem e0_update_mut_checks : AeneasJsCoreCheck.chkT tab (AeneasJsCoreCheck.calleeAt tab 1)
-    (AeneasJsCoreCheck.params 2) [] 0 AeneasScalarArtifact.program e0_update_mut_tree = true := by
-  decide +kernel
+theorem e0_update_mut_checks : AeneasJsCoreCheck.chkTop tab (AeneasJsCoreCheck.calleeAt tab 1)
+    (AeneasJsCoreCheck.params 2) AeneasScalarArtifact.program e0_update_mut_tree = true :=
+  AeneasJsCoreCheck.of_kernelOnly (by decide +kernel)
 
 /-- Calling `update_mut` returns what `CounterModel.update_count` returns, and throws where it panics. -/
 theorem e0_update_mut_agrees (p0 : U32) (p1 : Bool) :

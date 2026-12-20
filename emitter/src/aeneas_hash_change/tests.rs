@@ -1,6 +1,6 @@
 use super::*;
+use crate::sha256_hex;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 #[test]
@@ -18,7 +18,7 @@ fn unchanged_aeneas_hash_change_uses_the_checked_live_model() {
         read("AENEAS_LIVE_CLICK_IR"),
     );
     assert_eq!(
-        format!("{:x}", Sha256::digest(&ir)),
+        sha256_hex(&ir),
         "0e72ae9bb59676ca115afee5b9d4c7457f900ffcc439ecbc5fa4142517487f3d"
     );
     let files = SourceFiles {

@@ -1,0 +1,81 @@
+import @Module@
+import AeneasLiveSetAllWitness
+import AeneasSourceTarget
+
+-- Substitute simple identifiers only. All projections, types and binders
+-- are elaborated against the original source module by the kernel.
+set_option Aeneas.customDoElab false
+
+namespace BooleanMapArtifact
+open Aeneas.Std
+
+private abbrev State := @Model@ × Bool × U32
+private abbrev Exit := alloc.vec.Vec @Row@ × Bool
+
+-- A conditional assignment on the live side becomes one pure writeback
+-- after the checked increment on the functional side.
+def step (value : Bool) (owner : @Model@) (changed : Bool) (index : U32) :
+    Result (ControlFlow State Exit) := do
+  let guard ← lift (UScalar.cast .Usize index)
+  if guard < alloc.vec.Vec.len owner.@Items@ then
+    let cursor ← lift (UScalar.cast .Usize index)
+    let item ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice @Row@) owner.@Items@ cursor
+    Aeneas.Std.bind (if item.@Flag@ != value then .ok (true, value) else .ok (changed, item.@Flag@))
+      (Aeneas.Std.uncurry fun dirty field => do
+        let next ← index + 1#u32
+        let updated := owner.@Items@.set cursor { item with @Flag@ := field }
+        .ok (.cont ({ @Items@ := updated }, dirty, next)))
+  else .ok (.done (owner.@Items@, changed))
+
+theorem source_step (value : Bool) (owner : @Model@) (changed : Bool) (index : U32) :
+    @Root@_loop.body value owner changed index = step value owner changed index := by
+  rw [@Root@_loop.body.eq_def]
+  simp only [step, bind_tc_eq, AeneasCapturedIndex.eliminate_closure]
+
+theorem source_loop (value : Bool) (owner : @Model@) (changed : Bool) (index : U32) :
+    @Root@_loop owner value changed index =
+      loop (fun (s : State) => step value s.1 s.2.1 s.2.2) (owner, changed, index) := by
+  rw [@Root@_loop.eq_def]
+  have steps :
+      (fun (s : State) => @Root@_loop.body value s.1 s.2.1 s.2.2) =
+      (fun s => step value s.1 s.2.1 s.2.2) :=
+    funext fun s => source_step value s.1 s.2.1 s.2.2
+  change loop (fun s => @Root@_loop.body value s.1 s.2.1 s.2.2) (owner, changed, index) = _
+  rw [steps]
+
+theorem source_eq (owner : @Model@) (value : Bool) :
+    @Root@ owner value =
+      Aeneas.Std.bind (loop (fun (s : State) => step value s.1 s.2.1 s.2.2) (owner, false, 0#u32))
+        (Aeneas.Std.uncurry fun items changed => .ok (changed, { @Items@ := items })) := by
+  rw [@Root@.eq_def, source_loop]
+
+theorem full_width_cursor (index : U32) : (UScalar.cast .Usize index).val = index.val := by
+  scalar_tac
+
+theorem bounds_before_index (value : Bool) (owner : @Model@) (changed : Bool)
+    (index : U32) (outside : owner.@Items@.val.length ≤ index.val) :
+    @Root@_loop.body value owner changed index = .ok (.done (owner.@Items@, changed)) := by
+  have guard : ¬ UScalar.cast .Usize index < alloc.vec.Vec.len owner.@Items@ := by
+    change ¬ (UScalar.cast .Usize index).val < (alloc.vec.Vec.len owner.@Items@).val
+    rw [full_width_cursor, alloc.vec.Vec.len_val]
+    exact Nat.not_lt.mpr outside
+  rw [source_step]
+  simp only [step, lift, bind_tc_eq, bind_ok, ite_eq_right guard]
+
+open Lean Elab Command in
+run_cmd do
+  let roles ← liftTermElabM <| AeneasLiveSetAllWitness.check
+    `@Module@ ``@Root@ ``@Root@_loop ``@Root@_loop.body
+    ``@Model@ ``@Row@ `@Items@ `@Flag@
+  let header ← liftIO <| AeneasSourceTarget.load "@Module@" "header.json" "@Module@.llbc" "@Module@.lean"
+  let document := "{\"conditional_bool_map\":" ++ roles.compress ++
+    ",\"source_target\":" ++ AeneasSourceTarget.encode header ++ "}\n"
+  elabCommand (← `(def $(mkIdent `document) : String := $(quote document)))
+
+#print axioms source_step
+#print axioms source_loop
+#print axioms source_eq
+#print axioms full_width_cursor
+#print axioms bounds_before_index
+
+end BooleanMapArtifact

@@ -325,8 +325,10 @@ fn a_private_result_transfers_only_its_payload_on_backward_edges() {
         );
     }
     let generated = backend_js::lower_unit(&unit).unwrap();
-    assert!(
+    // Compact control structures the graph by its real (acyclic) edges.
+    assert_eq!(
         generated.source().contains("while"),
+        !cfg!(feature = "compact-control"),
         "Result edges must participate in cycle detection"
     );
     let url = data_module(generated.source());

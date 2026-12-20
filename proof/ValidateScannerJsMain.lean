@@ -99,7 +99,10 @@ def main (args : List String) : IO UInt32 := do
   let certificate :=
     "import JsCoreParse\nimport ScannerCheck\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
-    "set_option maxRecDepth 100000\n\n" ++
+    "set_option maxRecDepth 100000\n" ++
+    -- A refuted `decide +kernel` makes the elaborator re-reduce the claim to word its error,
+    -- which can exhaust memory; a heartbeat cap makes it fall back to the kernel error.
+    "set_option maxHeartbeats 50000\n\n" ++
     s!"namespace {ns}\n" ++
     "open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar ScannerCheck\n\n" ++
     "-- Exact module bytes read by the driver; everything below is kernel-checked.\n" ++

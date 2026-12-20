@@ -1,0 +1,4 @@
+{
+  "exports": { "play": "play", "clamp_add": "clampAdd" },
+  "imports": {}
+}

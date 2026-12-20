@@ -856,7 +856,10 @@ fn dispatch_falls_back_for_wide_blocks() {
             }],
         });
         let output = backend_js::lower_scalar_private(&function).unwrap();
-        let slots = cfg!(feature = "compact-dispatch") && width == 32;
+        // Compact control structures the loop: one slot per carried value
+        // and no width cap. Compact dispatch caps its shared slots.
+        let slots = cfg!(feature = "compact-control")
+            || (cfg!(feature = "compact-dispatch") && width == 32);
         assert_eq!(output.module.source().contains("_incoming"), !slots);
         assert_eq!(output.module.source().contains("_slot"), slots);
         if slots {
@@ -907,10 +910,11 @@ fn forward_edges_alias_values_but_keep_shared_joins_and_unused_traps() {
         .lines()
         .filter(|line| line.starts_with("function ") && line.contains("_block("))
         .count();
+    // Compact control writes the join as a labelled block in one function.
     assert_eq!(
         count,
         if cfg!(feature = "compact-control") {
-            2
+            0
         } else {
             3
         }
@@ -990,8 +994,148 @@ fn bounded_loop_snapshots_swaps_and_rejects_a_second_cycle() {
             arguments: repeat.arguments.clone(),
         },
     };
+    // A second cycle leaves the single-header lowering. Compact control
+    // then nests both loops instead of falling back to state dispatch.
     let fallback = backend_js::lower_scalar_private(&validated(f)).unwrap();
-    assert!(fallback.module.source().contains("_state"));
+    assert_eq!(
+        fallback.module.source().contains("_state"),
+        !cfg!(feature = "compact-control")
+    );
+}
+
+/// sum over i < n of (sum over j < i, j != skip, of j), with the outer pair
+/// (x, y) swapped on every outer iteration and returned as x * 0 + total.
+/// Two loops nest, two back edges leave one branch, and a join follows the
+/// inner loop's exit test.
+fn nested_loops() -> Function {
+    let cmp = |result, op, left, right| {
+        instruction(
+            result,
+            Operation::Compare {
+                ty: ty(),
+                op,
+                left: id(left),
+                right: id(right),
+            },
+        )
+    };
+    let jump = |target, args: &[usize]| Edge {
+        target: BlockId(target),
+        arguments: args.iter().copied().map(id).collect(),
+    };
+    let params = |ids: &[usize]| ids.iter().map(|&i| (id(i), ty())).collect::<Vec<_>>();
+    Function {
+        parameters: vec![ty(), ty(), ty(), ty()],
+        result: ty(),
+        blocks: vec![
+            // entry(n, skip, x, y)
+            Block {
+                parameters: params(&[0, 1, 2, 3]),
+                instructions: vec![instruction(4, Operation::Literal(int(0)))],
+                terminator: Terminator::Jump(jump(1, &[4, 4, 0, 1, 2, 3])),
+            },
+            // outer(i, total, n, skip, x, y)
+            Block {
+                parameters: params(&[10, 11, 12, 13, 14, 15]),
+                instructions: vec![
+                    cmp(16, Comparison::Less, 10, 12),
+                    instruction(17, Operation::Literal(int(0))),
+                ],
+                terminator: Terminator::Branch {
+                    condition: id(16),
+                    yes: jump(2, &[10, 11, 12, 13, 14, 15, 17]),
+                    no: jump(5, &[11, 14]),
+                },
+            },
+            // inner(i, total, n, skip, x, y, j)
+            Block {
+                parameters: params(&[20, 21, 22, 23, 24, 25, 26]),
+                instructions: vec![cmp(27, Comparison::Less, 26, 20)],
+                terminator: Terminator::Branch {
+                    condition: id(27),
+                    yes: jump(3, &[20, 21, 22, 23, 24, 25, 26]),
+                    no: jump(4, &[20, 21, 22, 23, 24, 25]),
+                },
+            },
+            // body: skip j or add it, then repeat the inner loop
+            Block {
+                parameters: params(&[30, 31, 32, 33, 34, 35, 36]),
+                instructions: vec![
+                    instruction(37, add(31, 36)),
+                    instruction(38, Operation::Literal(int(1))),
+                    instruction(39, add(36, 38)),
+                    cmp(40, Comparison::Equal, 36, 33),
+                ],
+                terminator: Terminator::Branch {
+                    condition: id(40),
+                    yes: jump(2, &[30, 31, 32, 33, 34, 35, 39]),
+                    no: jump(2, &[30, 37, 32, 33, 34, 35, 39]),
+                },
+            },
+            // latch: i + 1 and swap x, y
+            Block {
+                parameters: params(&[50, 51, 52, 53, 54, 55]),
+                instructions: vec![
+                    instruction(56, Operation::Literal(int(1))),
+                    instruction(57, add(50, 56)),
+                ],
+                terminator: Terminator::Jump(jump(1, &[57, 51, 52, 53, 55, 54])),
+            },
+            // exit(total, x): join of the outer exit
+            Block {
+                parameters: params(&[60, 61]),
+                instructions: vec![
+                    instruction(62, Operation::Literal(int(0))),
+                    cmp(63, Comparison::Equal, 61, 62),
+                ],
+                terminator: Terminator::Branch {
+                    condition: id(63),
+                    yes: jump(6, &[60]),
+                    no: jump(6, &[60]),
+                },
+            },
+            Block {
+                parameters: params(&[70]),
+                instructions: vec![],
+                terminator: Terminator::Return(id(70)),
+            },
+        ],
+    }
+}
+
+#[test]
+fn nested_loops_preserve_carried_values_and_traps() {
+    let generated = backend_js::lower_scalar_private(&validated(nested_loops())).unwrap();
+    let source = format!(
+        "{}\nexport {{ {} as run }};",
+        generated.module.source(),
+        generated.entry_name
+    );
+    let control = cfg!(feature = "compact-control");
+    assert_eq!(source.contains("_state"), !control);
+    assert!(!source.contains("_block("));
+    if control {
+        // Two labelled loops and one join; no state machine or block calls.
+        assert_eq!(source.matches(": while (true)").count(), 2);
+        assert!(source.contains("continue $"));
+        assert!(source.contains("break $"));
+    }
+    ModuleFile::new(&source).run(
+        &format!(
+            r#"{LOAD}
+        import assert from "node:assert/strict";
+        const expect = (n, skip) => {{
+            let total = 0;
+            for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) if (j !== skip) total += j;
+            return total;
+        }};
+        for (const n of [0, 1, 2, 5, 17]) for (const skip of [0, 3, 99])
+            assert.equal(m.run(n, skip, 1, 2), expect(n, skip));
+        assert.throws(() => m.run(4294967295, 99, 1, 2), /Rust panic|overflow/i);
+    "#
+        ),
+        "",
+    );
 }
 
 #[test]

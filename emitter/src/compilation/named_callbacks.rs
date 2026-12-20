@@ -2,12 +2,12 @@
 //! independent checked table grants registration authority. No direct caller
 //! can provide its own route graph, state layout or trusted host mapping.
 use super::{checked_llbc, checked_manifest};
+use crate::sha256_hex;
 use crate::{
     llbc as l, llbc_callback_targets, llbc_host_capabilities,
     scalar_core::vectors::external_remove::fixed::named,
 };
 use backend_js::named_callbacks::{Application, lower};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
@@ -65,7 +65,7 @@ fn public(source: &l::Source) -> Result<BTreeMap<&str, usize>> {
 }
 
 pub fn compile(input: &[u8], manifest: &[u8], policy: &[u8]) -> Result<Unit> {
-    if format!("{:x}", Sha256::digest(policy)) != POLICY {
+    if sha256_hex(policy) != POLICY {
         return Err("unapproved named callback authority".into());
     }
     let manifest = checked_manifest(manifest)?;

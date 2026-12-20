@@ -1,0 +1,39 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+
+const [native, emitted] = process.argv.slice(2);
+const js = await import(pathToFileURL(emitted));
+const unsigned = [0, 1, 2, 3, 4, 9, 10, 11, 15, 16, 0xffffffeb, 0xffffffec, 0xffffffff];
+const cases = [];
+for (const name of ["capped", "doubled", "masked", "tier"]) {
+  for (const value of unsigned) cases.push([name, value]);
+}
+for (const value of [true, false]) cases.push(["enabled", value]);
+for (const value of [0, -0, 1, 2.5, -3, 1e308, 0.1]) cases.push(["scaled", value]);
+for (const value of [0, 7, -7, 2147483647, -2147483641, -2147483642, -2147483648]) {
+  cases.push(["shifted", value]);
+}
+
+const lines = cases.map(case_ => case_.map(value => Object.is(value, -0) ? "-0" : String(value)).join(" "));
+const expected = execFileSync(native, {
+  encoding: "utf8",
+  input: lines.join("\n") + "\n",
+}).trim().split("\n");
+assert.equal(expected.length, cases.length);
+
+for (const [index, [name, ...args]] of cases.entries()) {
+  if (expected[index] === "panic") {
+    assert.throws(() => js[name](...args), /^Error: Rust panic$/, lines[index]);
+    continue;
+  }
+  const got = js[name](...args);
+  const want = expected[index] === "-0.0" ? -0 : JSON.parse(expected[index]);
+  assert.ok(Object.is(got, want), `${lines[index]}: expected ${expected[index]}, got ${got}`);
+}
+// Literal consts are inlined; only the computed initializers remain as functions.
+const source = readFileSync(emitted, "utf8");
+assert.equal(source.match(/^function \$f\d+\(\) \{/gm)?.length, 2, "two computed const initializers");
+assert.ok(source.includes("$gt(v3, 10)"), "LIMIT is inlined");
+console.log(`Rust and JavaScript agree on ${cases.length} const item cases.`);

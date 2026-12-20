@@ -19,8 +19,8 @@ CRATES = {
 # Topological order; all are standalone Std-only models or import predecessors.
 MODELS = ("CoreScalar", "CoreUnsignedValues", "LlbcUnsigned", "CoreByteSlices", "CoreByteBoundsReuse", "CoreInitialization", "CoreRecords", "CoreRecordStorage", "CoreStorageEffects", "CoreArrays", "CoreRecordPaths",
           "CoreCalls", "CoreControl", "ScalarCallLinking", "CoreAddJs", "CoreScalarJs",
-          "ScalarBitOps", "ScalarWrapping", "ScalarCompare")
-SUITES = ("rust", "lean-models", "build", "scanner", "branching", "signed_float", "payload_enum", "result_try", "generics", "bit_ops", "wrapping_checked", "compare_not", "records", "calls")
+          "ScalarBitOps", "ScalarWrapping", "ScalarCompare", "ScalarRanges", "ScalarIterators", "ScalarUnwrap")
+SUITES = ("rust", "lean-models", "build", "scanner", "branching", "signed_float", "payload_enum", "result_try", "generics", "bit_ops", "wrapping_checked", "compare_not", "const_items", "ranges", "iterators", "closures", "collections", "unwrap", "records", "calls")
 
 
 def parser():
@@ -56,6 +56,7 @@ def execute(args):
     env = dict(os.environ, RUSTUP_TOOLCHAIN=toolchain)
     with tempfile.TemporaryDirectory() as folder:
         temp = Path(folder)
+        verify.stage_scalar_runtimes(temp)
         if args.suite == "calls":
             verify.verify_calls(ROOT, bundle, env, temp)
         else:

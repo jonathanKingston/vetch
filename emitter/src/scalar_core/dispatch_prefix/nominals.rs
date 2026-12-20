@@ -83,6 +83,10 @@ fn path(path: &[l::PathPart], expected: &[&str]) -> bool {
             .all(|(part, &name)| part.ident() == Some(name))
 }
 
+pub(crate) fn plain_fields(source: &l::Source, id: l::Id) -> Result<&[Value]> {
+    product(source, &nominal(id, &[], None)).map(|(_, fields)| fields)
+}
+
 pub(crate) fn product<'a>(
     source: &'a l::Source,
     ty: &Value,

@@ -1,0 +1,13 @@
+[package]
+name = "quickstart"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+# Rust's checked arithmetic is what the emitter turns into JS panics.
+[profile.dev]
+overflow-checks = true

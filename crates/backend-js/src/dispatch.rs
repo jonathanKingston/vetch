@@ -95,11 +95,11 @@ impl Incoming {
     }
 }
 
-fn needs_snapshot(block: &Block, i: usize, hosts: &Targets) -> bool {
+/// Checked wire operations require immutable operands throughout the
+/// length check and the subsequent read or removal.
+pub(super) fn checked_operand(block: &Block, i: usize, hosts: &Targets) -> bool {
     let id = block.parameters[i].0;
-    // Checked wire operations require immutable operands throughout the
-    // length check and the subsequent read or removal.
-    if block
+    block
         .instructions
         .iter()
         .any(|instr| match &instr.operation {
@@ -116,7 +116,11 @@ fn needs_snapshot(block: &Block, i: usize, hosts: &Targets) -> bool {
             }
             _ => false,
         })
-    {
+}
+
+fn needs_snapshot(block: &Block, i: usize, hosts: &Targets) -> bool {
+    let id = block.parameters[i].0;
+    if checked_operand(block, i, hosts) {
         return true;
     }
     // Writes proceed left to right. Save slot i before any write if a

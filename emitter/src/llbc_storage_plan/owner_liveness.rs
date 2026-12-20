@@ -21,7 +21,7 @@ fn root(place: &l::Place) -> Option<l::Id> {
 fn operand(place: &l::Operand) -> Option<&l::Place> {
     match place {
         l::Operand::Move(p) | l::Operand::Copy(p, _) => Some(p),
-        l::Operand::Const(_) => None,
+        l::Operand::Const(_) | l::Operand::Read(_) => None,
     }
 }
 fn inputs(value: &l::Rvalue) -> Vec<&l::Place> {

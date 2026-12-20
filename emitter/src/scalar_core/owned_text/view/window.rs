@@ -487,6 +487,7 @@ impl Analyzer<'_, '_> {
     fn scalar_read(&self, scope: &Window<'_>, operand: &l::Operand) -> bool {
         match operand {
             l::Operand::Const(value) => self.is_scalar(value.get().ty.get()),
+            l::Operand::Read(_) => false,
             // A nonmoving scalar field observation may read the wire owner.
             l::Operand::Copy(place, _) => {
                 self.is_scalar(place.ty.get())

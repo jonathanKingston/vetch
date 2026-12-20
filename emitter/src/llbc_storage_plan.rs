@@ -514,6 +514,7 @@ fn operand(
     initialized: &BTreeSet<l::Id>,
 ) -> Result<Shape> {
     match o {
+        l::Operand::Read(_) => Err("storage plan refuses const item reads".into()),
         l::Operand::Copy(p, _) | l::Operand::Move(p) => {
             let q = place(p, scope, layouts)?;
             if !initialized.contains(&q.local) {

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, cpSync, mkdirSync, readdirSync} from 'node:fs';
 import {extname, join, resolve} from 'node:path';
-import ts from 'typescript';
+// TypeScript 7 has no compatible public JavaScript compiler API.
+import ts from 'typescript-legacy-parser';
 import {names as aliasesForOneRoot, checkExports} from '../export_name_checks.mjs';
 import {checkGuardOrder} from '../guard_order_cases.mjs';
 import {checkLlbcUnsigned} from '../llbc_unsigned_assertions.mjs';
@@ -213,7 +214,7 @@ for (const profile of ['host','wasm32']) {
     assert.throws(()=>read_byte(null,-1),TypeError);
   }
   const word = 'unsigned-'+profile;
-  old(word,input(word),empty,'byte: public inputs must be u32, i32, f64 or bool');
+  old(word,input(word),empty,'size: public inputs must be u32, i32, f64 or bool');
   bridge(word,input(word),empty,'unsupported shared public signature');
   const wide = direct(word,input(word),roots.unsigned);
   const type = await types.surface(wide,roots.unsigned);
@@ -258,8 +259,11 @@ const addJs = direct('addition',add,['checked_add']);
 command('checked_add.mjs',addJs);
 const todo = input('todo');
 const json = input('todo_json_fixture');
-for (const [name,reason] of [['todo',storage],['todo_json_fixture','unsupported storage-plan builtin']]) {
-  direct(name,input(name),roots[name],{reason});
+const noHosts = config('todo-no-hosts',{imports:{},host_signatures:{}});
+for (const name of ['todo','todo_json_fixture']) {
+  // The flagless unit command selects the standalone external route.
+  matchPair(direct(name,input(name),roots[name]),direct(name+'-views',input(name),roots[name],
+    {flags:['--host-bindings',noHosts,'--wire-views','--external-views']}));
   bridge(name,input(name),cli('todo-bindings'),profileGap);
   await types.surface(old(name,input(name),cli('todo-bindings')),roots[name]);
 }
@@ -376,7 +380,7 @@ const generated = run('lean',['-j1','-DwarningAsError=true','--run','proof/Valid
   'SharedLlbcCounterArtifact',certificate,entry,entry,candidate,'../../dist/'+entry],
   {LEAN_PATH:inputs});
 assert.equal(success(generated,'#217 regeneration'),'Counter JavaScript parsed; generated certificate requires kernel checking.\n');
-assert.equal(hash(certificate),'586815a76129051d19d789d250eedd543f626d149e994571c5eaec543e8200d8');
+assert.equal(hash(certificate),'0b778f4f8c891b519e75c57bf4009086aa52d726696f4bb53f715a5a648b218c');
 report.regeneratedCertificate = hash(certificate);
 for (const [name,receipt] of Object.entries(report.inputs)) assert.equal(hash(join(inputs,name)),receipt.sha256);
 report.bindings = Object.fromEntries(['bindings','core-counter-bindings','counter-host-bindings','scanner-bindings',

@@ -1681,6 +1681,7 @@ impl Lower<'_> {
             return self.pattern_copy(payload, field, env, out);
         }
         match o {
+            l::Operand::Read(_) => Err("source const item reads are outside scalar Core".into()),
             l::Operand::Copy(p, _) | l::Operand::Move(p) => {
                 if let l::Type::Adt(adt) = p.ty.get()
                     && self.records.enums.is_candidate(adt)
