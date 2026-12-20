@@ -2615,7 +2615,8 @@ impl<'a> FunctionEmitter<'a> {
             match &statement.kind {
                 StatementKind::Assign(dest, Rvalue::Ref(borrow))
                     if let PlaceKind::Local(next) = dest.kind
-                        && let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                        && let PlaceKind::Projection(base, Projection::Deref) =
+                            &borrow.place.kind
                         && let PlaceKind::Local(from) = base.kind
                         && chain.contains(&from) =>
                 {
@@ -3624,7 +3625,8 @@ impl<'a> FunctionEmitter<'a> {
                     };
                     let backs = self.call_copy_backs(&statement.call);
                     if backs.is_empty() {
-                        resume = position + 1 + self.assignment(dest, &call, rest, &indent, lines)?;
+                        resume =
+                            position + 1 + self.assignment(dest, &call, rest, &indent, lines)?;
                     } else {
                         self.assignment(dest, &call, &[], &indent, lines)?;
                         for (cell, target) in backs {
