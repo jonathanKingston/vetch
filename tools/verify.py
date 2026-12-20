@@ -521,6 +521,27 @@ def verify_collections(bundle, rust_env, temp):
     run(["node", "tools/collections.mjs", native, output])
 
 
+@timed("opaque string-keyed definition maps")
+def verify_text_maps(bundle, rust_env, temp):
+    bindings = temp / "text-map-bindings.json"
+    bindings.write_text('{"owned_collections":true}')
+    output = temp / "text_maps.mjs"
+    native = temp / "text-maps-native"
+    llbc = extract_fixture("text_maps", bundle, rust_env, temp)
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, output, bindings])
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/text_maps_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/text_maps.mjs", native, output])
+    for name, diagnostic in [
+        ("text_map_order", 'foreign Rust call "first_key_value"'),
+        ("text_map_value", "unsupported: unsupported owned record"),
+        ("text_map_owned_input", "public map parameters must be borrowed"),
+        ("text_map_alias", "only one borrowed opaque map is allowed"),
+    ]:
+        verify_rejection(name, diagnostic, bundle, rust_env, temp, bindings=bindings)
+
+
 @timed("integer to_string")
 def verify_integer_to_string(bundle, rust_env, temp):
     output = emit_fixture("integer_to_string", bundle, rust_env, temp)
@@ -1095,6 +1116,7 @@ def verify_all(args):
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
+        verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)

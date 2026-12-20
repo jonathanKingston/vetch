@@ -2,6 +2,7 @@ import Aeneas
 import AeneasBorrowedText
 import AeneasDecimal
 import AeneasSourceTarget
+import AeneasTextMap
 set_option Aeneas.customDoElab false
 namespace AeneasScalar
 open Aeneas Aeneas.Std
@@ -33,6 +34,8 @@ inductive Scalar where
   /-- Rust `Result<T, E>` with scalar payloads. -/
   | result (ok err : Scalar)
   | u64
+  /-- A `BTreeMap<String, u32>` (modelled by `AeneasTextMap`). -/
+  | textMap
   deriving Repr, Inhabited, BEq
 
 inductive Value where
@@ -60,6 +63,8 @@ inductive Value where
   | resOk (value : Value)
   | resErr (value : Value)
   | long (value : U64)
+  /-- A `BTreeMap<String, u32>`: its entries, oldest first (`AeneasTextMap.Map`). -/
+  | textMap (entries : List (String × U32))
 
 def encodeOptionalRecord (id : Nat) (encode : α → Value) : Option α → Value
   | none => .optionalRecord id none
@@ -303,6 +308,14 @@ inductive Tree where
   | mul (left right : ScalarExpr)
   | byteArith (op : ByteOp) (left right : ScalarExpr)
   | longArith (op : LongOp) (left right : ScalarExpr)
+  /-- `map.contains_key(key)` for a `&str` key. -/
+  | mapContains (map key : ScalarExpr)
+  /-- `map.len()`. -/
+  | mapLen (map : ScalarExpr)
+  /-- `map.insert(key, value)` for a `String` key: the product `(old value, map after)`. -/
+  | mapInsert (product : Nat) (map key value : ScalarExpr)
+  /-- `BTreeMap::new()`. -/
+  | mapNew
   deriving Repr
 inductive LoopStep where
   | cont (values : List ScalarExpr)
@@ -333,6 +346,8 @@ def castValue : Scalar → Value → Option Value
   | .i32, .uint x => some (.signed (UScalar.hcast .I32 x))
   | .u32, .byte x => some (.uint (UScalar.cast .U32 x))
   | .u32, .uint x => some (.uint (UScalar.cast .U32 x))
+  -- `map.len() as u32` (a pointer-width count, truncated).
+  | .u32, .usize x => some (.uint (UScalar.cast .U32 x))
   | _, _ => none
 
 
@@ -744,6 +759,23 @@ def evalShift (op : ShiftOp) (left right : Option Value) : Result Value :=
     | .shr => do return .signed (← x >>> n)
   | _, _ => .fail .undef
 
+/-! ## `BTreeMap<String, u32>` steps, by the model's own functions -/
+
+def evalMapContains : Option Value → Option Value → Result Value
+  | some (.textMap en), some (.str key) => do
+    return .boolean (← AeneasTextMap.containsKey AeneasTextMap.borrowString AeneasTextMap.compareStr en key)
+  | _, _ => .fail .undef
+
+def evalMapLen : Option Value → Result Value
+  | some (.textMap en) => do return .usize (← AeneasTextMap.len en)
+  | _ => .fail .undef
+
+def evalMapInsert (product : Nat) : Option Value → Option Value → Option Value → Result Value
+  | some (.textMap en), some (.string key), some (.uint x) => do
+    let r ← AeneasTextMap.insert AeneasTextMap.compareString en key x
+    return .record product [encodeOption .uint r.1, .textMap r.2]
+  | _, _, _ => .fail .undef
+
 mutual
 noncomputable def evalWith (params locals : List Value) : Tree → Result Value
   | .ret a => match evalExpr params locals a with | some v => .ok v | none => .fail .undef
@@ -818,6 +850,11 @@ noncomputable def evalWith (params locals : List Value) : Tree → Result Value
       | some (.byte x), some (.byte y) => do return .byte (← op.apply x y) | _, _ => .fail .undef
   | .longArith op a b => match evalExpr params locals a, evalExpr params locals b with
       | some (.long x), some (.long y) => do return .long (← op.apply x y) | _, _ => .fail .undef
+  | .mapContains m k => evalMapContains (evalExpr params locals m) (evalExpr params locals k)
+  | .mapLen m => evalMapLen (evalExpr params locals m)
+  | .mapInsert product m k v =>
+    evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
+  | .mapNew => .ok (.textMap [])
 noncomputable def evalStepWith (params locals : List Value) : LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with
       | some values => .ok (.cont values) | none => .fail .undef
@@ -862,6 +899,7 @@ def encodeScalar : Scalar → String
   | .option payload => "{\"option\":" ++ encodeScalar payload ++ "}"
   | .result ok err => "{\"result\":[" ++ encodeScalar ok ++ "," ++ encodeScalar err ++ "]}"
   | .u64 => "\"u64\""
+  | .textMap => "\"text_map\""
 
 -- Source values of `Result T E`, given the value codecs of both payloads.
 def encodeResult {α β : Type} (ok : α → Value) (err : β → Value) : core.result.Result α β → Value
@@ -1049,6 +1087,11 @@ def encode : Tree → String
   | .mul a b => "[\"mul\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]"
   | .byteArith op a b => "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]"
   | .longArith op a b => "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]"
+  | .mapContains m k => "[\"map_contains\"," ++ encodeExpr m ++ "," ++ encodeExpr k ++ "]"
+  | .mapLen m => "[\"map_len\"," ++ encodeExpr m ++ "]"
+  | .mapInsert product m k v => "[\"map_insert\"," ++ toString product ++ "," ++ encodeExpr m ++ "," ++
+      encodeExpr k ++ "," ++ encodeExpr v ++ "]"
+  | .mapNew => "[\"map_new\"]"
 def encodeStep : LoopStep → String
   | .cont values => "[\"continue\",[" ++ String.intercalate "," (values.map encodeExpr) ++ "]]"
   | .done value => "[\"done\"," ++ encodeExpr value ++ "]"

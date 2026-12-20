@@ -28,6 +28,9 @@ mod payload_enum;
 #[path = "result.rs"]
 mod result;
 
+#[path = "text_map.rs"]
+mod text_map;
+
 #[path = "try_from.rs"]
 mod try_from;
 
@@ -420,7 +423,13 @@ enum Helper {
     UnwrapOkOr,
     Checked,
     FloatCast,
+    // Modules without an opaque map keep the original combined text block.
+    TextBundle,
     Text,
+    TextList,
+    Utf8,
+    Remove,
+    TextMap,
     Push,
     Patterns,
 }
@@ -688,6 +697,7 @@ function $f64_to_u32(value) {
   return Math.trunc(Math.min(Math.max(value, 0), 0xffffffff)) >>> 0;
 }"#
             }
+            Self::TextMap => text_map::SOURCE,
             Self::Push => "function $push(array, item) {\n  array.push(item);\n}",
             // Rust inserts an empty pattern's replacement between characters,
             // not between UTF-16 code units.
@@ -700,7 +710,7 @@ function $splitOnce(text, pattern) {
   return at < 0 ? null : { value: [text.slice(0, at), text.slice(at + pattern.length)] };
 }"#
             }
-            Self::Text => {
+            Self::TextBundle => {
                 r#"const $utf8 = new TextEncoder();
 function $text(value) {
   return typeof value === "string" && value.isWellFormed();
@@ -711,6 +721,25 @@ function $list(value, accepts) {
   return true;
 }
 function $remove(value, index) {
+  if (index >= value.length) throw new Error("Rust panic");
+  return value.splice(index, 1)[0];
+}"#
+            }
+            Self::Text => {
+                r#"function $text(value) {
+  return typeof value === "string" && value.isWellFormed();
+}"#
+            }
+            Self::TextList => {
+                r#"function $list(value, accepts) {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i++) if (!accepts(value[i])) return false;
+  return true;
+}"#
+            }
+            Self::Utf8 => "const $utf8 = new TextEncoder();",
+            Self::Remove => {
+                r#"function $remove(value, index) {
   if (index >= value.length) throw new Error("Rust panic");
   return value.splice(index, 1)[0];
 }"#
@@ -1219,8 +1248,24 @@ impl Module {
         if exports.is_empty() {
             return Err("module has no supported public functions".into());
         }
+        // Only map modules print the text helpers separately (the Lean JS
+        // reader takes `$text` alone); every other module keeps its bytes.
+        let text_parts = [Helper::Text, Helper::TextList, Helper::Utf8, Helper::Remove];
+        if !emission.helpers.contains(&Helper::TextMap)
+            && text_parts
+                .iter()
+                .any(|part| emission.helpers.contains(part))
+        {
+            for part in &text_parts {
+                emission.helpers.remove(part);
+            }
+            emission.helpers.insert(Helper::TextBundle);
+        }
         if emission.helpers.contains(&Helper::Scalar) {
             emission.helpers.remove(&Helper::ScalarAddShared);
+        }
+        if emission.helpers.contains(&Helper::TextMap) {
+            declarations.insert(0, "declare const $mapKind: unique symbol;".into());
         }
         let code = emission
             .imports
@@ -3491,6 +3536,7 @@ impl<'a> FunctionEmitter<'a> {
         )];
         let typing = if export.is_some() || callback {
             let mut params = Vec::new();
+            let mut has_map_parameter = false;
             for (index, arg) in args.iter().enumerate() {
                 let local = lookup(&by_index, index + 1, "parameter")?;
                 if self.module.bindings.owned_collections
@@ -3498,8 +3544,18 @@ impl<'a> FunctionEmitter<'a> {
                     && !local.ty.get().borrowed_bytes()
                 {
                     let ty = self.module.owned_public_arg(local.ty.get())?;
+                    if matches!(ty, owned::OwnedType::TextMap) {
+                        if callback || has_map_parameter {
+                            return Err("only one borrowed opaque map is allowed on a public function; no maps in callbacks".into());
+                        }
+                        has_map_parameter = true;
+                        self.emission.helpers.insert(Helper::TextMap);
+                    }
                     if ty.uses_validation_helpers() {
                         self.emission.helpers.insert(Helper::Text);
+                    }
+                    if ty.uses_list_helper() {
+                        self.emission.helpers.insert(Helper::TextList);
                     }
                     let predicate = if self.module.bindings.compact_locals
                         && let owned::OwnedType::Record(id, _) = &ty
@@ -3571,7 +3627,14 @@ impl<'a> FunctionEmitter<'a> {
             let ret = if let Some(ty) = ret.public_type() {
                 ty.to_owned()
             } else if self.module.bindings.owned_collections {
-                self.module.owned_type(ret)?.typescript()
+                let result = self.module.owned_type(ret)?;
+                if matches!(result, owned::OwnedType::TextMap) {
+                    if callback {
+                        return Err("opaque maps cannot cross a callback boundary".into());
+                    }
+                    self.emission.helpers.insert(Helper::TextMap);
+                }
+                result.typescript()
             } else if let Type::Adt(adt) = ret {
                 if self.module.is_payload_enum(adt) {
                     self.module.enum_typescript(adt)?
