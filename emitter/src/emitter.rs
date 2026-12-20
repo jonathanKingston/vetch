@@ -3717,7 +3717,11 @@ impl<'a> FunctionEmitter<'a> {
                     if let owned::OwnedType::List(item) = &ty
                         && matches!(**item, owned::OwnedType::Number | owned::OwnedType::I32)
                     {
-                        list_guards.push((lines.len(), arg.clone(), **item == owned::OwnedType::I32));
+                        list_guards.push((
+                            lines.len(),
+                            arg.clone(),
+                            **item == owned::OwnedType::I32,
+                        ));
                     } else {
                         if ty.uses_validation_helpers() {
                             self.emission.helpers.insert(Helper::Text);
