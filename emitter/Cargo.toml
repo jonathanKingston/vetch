@@ -11,11 +11,11 @@ default-run = "llbc-emit-js"
 experimental-inline-private-records = []
 
 [dependencies]
-serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.145"
-sha2 = "=0.10.9"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "=0.11.3"
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
-syn = { version = "=2.0.119", features = ["full"] }
+syn = { version = "=3.0.10", features = ["full"] }
 weedle = { package = "weedle2", version = "=5.0.0" }
 
 core-ir = { path = "../crates/core-ir" }

@@ -191,7 +191,7 @@ fn with_mounted_registry(
         self,
         render_replay::{AppendRole, RenderReplay},
     };
-    use sha2::{Digest, Sha256};
+    use crate::sha256_hex;
     use std::collections::BTreeMap;
     let raw = input("AENEAS_CHANGE_OWNED_MOUNT_IR");
     if env::var_os("AENEAS_MOUNT_CHECKED_WHOLE_IR").is_some() {
@@ -200,7 +200,7 @@ fn with_mounted_registry(
         assert_eq!(raw, input("AENEAS_MOUNT_CHECKED_WHOLE_IR"));
     } else {
         assert_eq!(
-            format!("{:x}", Sha256::digest(&raw)),
+            sha256_hex(&raw),
             "96da17cbf960515cd0a7fb749264c1c62bcd27c4e7943ad399808921b4a59e8f"
         );
     }
@@ -266,7 +266,7 @@ fn with_mounted_registry(
         );
     } else {
         assert_eq!(
-            format!("{:x}", Sha256::digest(&event_source)),
+            sha256_hex(&event_source),
             "5cbb312f9e1810444a1997b94898fa3dfeb13a32919177892325ff26350d196c"
         );
     }

@@ -139,9 +139,9 @@ fn original_local_vector_observer_binds_private_roles() {
     ] {
         let input = fs::read(&path).unwrap();
         if actual {
-            use sha2::{Digest, Sha256};
+            use llbc_emit_js::sha256_hex;
             assert_eq!(
-                format!("{:x}", Sha256::digest(&input)),
+                sha256_hex(&input),
                 "079a2d0fa9c6e0ea2f4b9efd59cfb6d1ddbde3ec854da9b47221b26af444aeba"
             );
         }

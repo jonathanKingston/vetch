@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { bindBorrowedText } from './aeneas_borrowed_text_externals.mjs';
 import { requireLeanRejection, requireProcessSuccess } from './lean_rejection.mjs';
+import { falseClaim } from './aeneas_certificate.mjs';
 
 export function functionalFixture({root, stage, bundle, lean, out, integrated}) {
   const lake = join(bundle, 'backends/lean/.lake');
@@ -22,32 +23,53 @@ export function functionalFixture({root, stage, bundle, lean, out, integrated}) 
   const sha = file => createHash('sha256').update(readFileSync(file)).digest('hex');
   const save = () => writeFileSync(join(out, 'report.json'), JSON.stringify(receipt, null, 2) + '\n');
 
-  function invoke(label, command, argv, input, cwd = out) {
+  function printOutput(result) {
+    process.stdout.write(result.stdout ?? '');
+    process.stderr.write(result.stderr ?? '');
+  }
+  function capture(label, command, argv, input, cwd = out, timeout = 120_000) {
     const result = spawnSync(command, argv, {
-      cwd, env, input, encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024,
+      cwd, env, input, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024,
     });
     for (const stream of ['stdout', 'stderr'])
       writeFileSync(join(out, label + '.' + stream), result[stream] ?? '');
     receipt.commands.push({ label, command, argv, status: result.status, signal: result.signal, error: result.error?.message });
     save();
-    if (integrated && command === lean) {
-      process.stdout.write(result.stdout ?? '');
-      process.stderr.write(result.stderr ?? '');
-    }
     return result;
+  }
+  function invoke(label, command, ...args) {
+    const result = capture(label, command, ...args);
+    if (integrated && command === lean) printOutput(result);
+    return result;
+  }
+  function checkFalseClaim(tag, label, path, obligation) {
+    const log = integrated && process.env.VETCH_EXPECTED_REJECTIONS_LOG;
+    const result = (log ? capture : invoke)(tag, lean, [...kernel, path]);
+    try {
+      falseClaim(result, label, path, obligation);
+      if (log) {
+        appendFileSync(log, `\n=== ${path} (${obligation}) ===\n` +
+          `--- stdout ---\n${result.stdout}\n--- stderr ---\n${result.stderr}\n`);
+      }
+    } catch (error) {
+      if (log) printOutput(result);
+      throw error;
+    }
+    if (log) console.log(`[validation] expected Lean rejection passed: ${label} (${obligation})`);
   }
   function run(...args) {
     const result = invoke(...args);
     requireProcessSuccess(result, args[0]);
     return result.stdout;
   }
-  function extract(module, namespace, source, split = false) {
+  function extract(module, namespace, source, split = false, crateName = module.toLowerCase(), selected = []) {
     const llbc = join(out, module + '.llbc');
     const dest = split ? join(out, module) : out;
     if (split) mkdirSync(dest);
     run(module + '-charon', join(bundle, 'charon'), [
       'rustc', '--preset=aeneas', '--sysroot=default', '--no-dedup-serialized-ast',
-      '--dest-file=' + llbc, '--', '--crate-name=' + module.toLowerCase(), '--crate-type=lib',
+      ...selected.flatMap(name => ['--start-from', crateName + '::' + name]),
+      '--dest-file=' + llbc, '--', '--crate-name=' + crateName, '--crate-type=lib',
       '--edition=2024', '-C', 'overflow-checks=on', source,
     ]);
     run(module + '-aeneas', join(bundle, 'aeneas'), [
@@ -74,7 +96,17 @@ export function functionalFixture({root, stage, bundle, lean, out, integrated}) 
     assert.equal(result.stderr, marker + diagnostic + '\n');
     requireLeanRejection({ ...result, stderr: result.stderr.slice(marker.length) }, stem, diagnostic);
     assert.equal(result.stdout, '');
-    for (const suffix of suffixes) assert(!existsSync(join(out, stem + suffix)));
+    // Some callers pass the absolute destination used in exportArgs.
+    // Joining it to out a second time can hide a partial publication.
+    assert.equal(typeof stem, 'string');
+    assert(stem.length > 0);
+    const base = resolve(out, stem);
+    assert.equal(dirname(base), resolve(out), 'expected an output in the fixture directory');
+    assert.deepEqual(suffixes, marker === 'uncaught exception: ' ? ['.json', '.lean'] : ['.mjs', '.d.mts']);
+    for (const suffix of suffixes) {
+      const path = base + suffix;
+      assert(!lstatSync(path, { throwIfNoEntry: false }), path);
+    }
   }
-  return {kernel, receipt, sha, save, invoke, run, extract, exportArgs, refused};
+  return {kernel, receipt, sha, save, invoke, run, extract, exportArgs, refused, checkFalseClaim};
 }

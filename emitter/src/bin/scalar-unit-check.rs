@@ -131,6 +131,15 @@ fn parse_argument(ty: &Type, text: &str) -> Result<Value, Box<dyn std::error::Er
         _ => return Err("unsupported diagnostic argument".into()),
     })
 }
+fn parse_owned_text(text: &str) -> Result<Value, Box<dyn std::error::Error>> {
+    let hex = text
+        .strip_prefix("owned:")
+        .ok_or("owned string argument requires owned: prefix")?;
+    let bytes = parse_hex(hex, "malformed owned string hexadecimal argument")?;
+    u32::try_from(bytes.len())?;
+    Ok(Value::String(String::from_utf8(bytes)?.into()))
+}
+
 fn parse_borrowed_text(text: &str) -> Result<Value, Box<dyn std::error::Error>> {
     let hex = text
         .strip_prefix("str:")
@@ -143,15 +152,42 @@ fn parse_borrowed_text(text: &str) -> Result<Value, Box<dyn std::error::Error>> 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args().skip(1).peekable();
     let trap_kind = args.next_if(|arg| arg == "--trap-kind").is_some();
-    let mode = args.next_if(|arg| matches!(arg.as_str(), "--fresh-vectors" | "--text-values"));
+    let mode = args.next_if(|arg| {
+        matches!(
+            arg.as_str(),
+            "--fresh-vectors"
+                | "--fresh-records"
+                | "--word-methods"
+                | "--signed-remainder"
+                | "--text-values"
+        )
+    });
     let [frontend, input, manifest]: [String; 3] = args.collect::<Vec<_>>().try_into().map_err(
-        |_| "usage: scalar-unit-check [--trap-kind] [--fresh-vectors|--text-values] FRONTEND INPUT MANIFEST",
+        |_| "usage: scalar-unit-check [--trap-kind] [--fresh-vectors|--fresh-records|--word-methods|--signed-remainder|--text-values] FRONTEND INPUT MANIFEST",
     )?;
     let unit = if mode.as_deref() == Some("--text-values") {
         if frontend != "aeneas" {
             return Err("text values require Aeneas".into());
         }
         llbc_emit_js::compilation::compile_text_values(&fs::read(input)?, &fs::read(manifest)?)?
+    } else if mode.as_deref() == Some("--word-methods") {
+        if frontend != "aeneas" {
+            return Err("word methods require Aeneas".into());
+        }
+        llbc_emit_js::compilation::compile_word_methods(&fs::read(input)?, &fs::read(manifest)?)?
+    } else if mode.as_deref() == Some("--signed-remainder") {
+        if frontend != "aeneas" {
+            return Err("signed remainder requires Aeneas".into());
+        }
+        llbc_emit_js::compilation::compile_guarded_remainder(
+            &fs::read(input)?,
+            &fs::read(manifest)?,
+        )?
+    } else if mode.as_deref() == Some("--fresh-records") {
+        if frontend != "aeneas" {
+            return Err("fresh records require Aeneas".into());
+        }
+        llbc_emit_js::compilation::compile_fresh_records(&fs::read(input)?, &fs::read(manifest)?)?
     } else if mode.is_some() {
         if frontend != "aeneas" {
             return Err("fresh vectors require Aeneas".into());
@@ -185,6 +221,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 {
                     parse_borrowed_text(text)
+                } else if *ty == Type::String
+                    && unit.boundary() == core_ir::Boundary::CheckedRustStrings
+                {
+                    parse_owned_text(text)
                 } else if let Type::Option(payload) = *ty
                     && unit.boundary() == core_ir::Boundary::CheckedRustOptions
                 {
@@ -302,6 +342,27 @@ mod tests {
             for text in ["-1", "1.5", "18446744073709551616", "bigint", ""] {
                 assert!(parse_argument(&Type::UInt(ty), text).is_err());
             }
+        }
+    }
+
+    #[test]
+    fn owned_text_is_distinct_from_borrowed_and_preserves_utf8() {
+        for (raw, expected) in [("owned:", ""), ("owned:00f09f9982", "\0🙂")] {
+            assert_eq!(
+                parse_owned_text(raw).unwrap(),
+                Value::String(expected.into())
+            );
+            assert!(parse_borrowed_text(raw).is_err());
+        }
+        for invalid in [
+            "str:61",
+            "61",
+            "owned:c080",
+            "owned:0",
+            "owned:eda080",
+            "owned:gg",
+        ] {
+            assert!(parse_owned_text(invalid).is_err());
         }
     }
 

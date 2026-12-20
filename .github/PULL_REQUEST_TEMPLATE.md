@@ -9,7 +9,9 @@ List new constructs, or state that the accepted subset is unchanged.
 ## Behavior proved in Lean
 
 Name the checked properties and their assumptions; distinguish new proofs from
-existing proofs exercised by this PR.
+existing proofs exercised by this PR. New feature functions must be certified by
+the Lean checker (`tools/certify_aeneas_units.py`); paste the output of
+`python3 tools/proof_coverage.py`. See CI.md, "Lean proof coverage".
 
 ## Behavior tested
 

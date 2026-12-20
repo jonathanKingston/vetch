@@ -1,0 +1,22 @@
+{
+  "sourceBase": "efef75144e6f69fce81e74e1782e17cbfddcc1dc",
+  "previousSha256": "ba2988fedede13f9ee01516bc5404159050046b6c578473506296fe0009c89d8",
+  "generatedSourceSha256": "1e50b401a8da2ae2703f361cec23d67cd81221f91cd7bd530519788c68f65bbb",
+  "exporterSha256": "d3aa86aec8cef762e76d4354f64027621aea29b0c9c0c84d4feeffdbbb0d132e",
+  "cases": {
+    "record_parameter": {
+      "status": 1,
+      "signal": null,
+      "driver": "record_parameter_probe.lean",
+      "stdout": "record_parameter_probe.lean:4:0: error: functional enum parameters require a separate decoder\n",
+      "stderr": ""
+    },
+    "payload": {
+      "status": 1,
+      "signal": null,
+      "driver": "payload_probe.lean",
+      "stdout": "payload_probe.lean:4:0: error: functional enum requires a closed U32 discriminant observer\n",
+      "stderr": ""
+    }
+  }
+}

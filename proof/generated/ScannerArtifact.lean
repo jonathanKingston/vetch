@@ -3,6 +3,7 @@ import ScannerCheck
 
 set_option Aeneas.customDoElab false
 set_option maxRecDepth 100000
+set_option maxHeartbeats 50000
 
 namespace ScannerArtifact
 open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar ScannerCheck

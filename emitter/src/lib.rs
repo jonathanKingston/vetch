@@ -37,3 +37,30 @@ pub mod declarations;
 
 /// Checked source storage planning; source admission requires its checked per-function plan.
 pub mod llbc_storage_plan;
+
+/// Lowercase SHA-256 hex with two digits per byte, including leading zeroes.
+#[doc(hidden)]
+pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
+}
+
+#[cfg(test)]
+#[test]
+fn sha256_hex_preserves_lowercase_and_leading_zeroes() {
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    );
+    assert_eq!(
+        sha256_hex(b"39"),
+        "0b918943df0962bc7a1824c0555a389347b4febdc7cf9d1254406d80ce44e3f9",
+    );
+}

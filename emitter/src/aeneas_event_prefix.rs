@@ -1,4 +1,5 @@
 //! Join the original functional event prefix to the shared live dispatcher.
+use crate::sha256_hex;
 use crate::{
     aeneas_drain::{
         LayoutTables,
@@ -11,7 +12,6 @@ use crate::{
 };
 use core_ir as c;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SOURCE: &str = "Aeneas event dispatch differs from the original checked source roles";
@@ -38,7 +38,7 @@ struct Stamp {
 
 impl Stamp {
     fn matches(&self, data: &[u8]) -> bool {
-        self.bytes == data.len() && self.sha256 == format!("{:x}", Sha256::digest(data))
+        self.bytes == data.len() && self.sha256 == sha256_hex(data)
     }
 }
 
