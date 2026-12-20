@@ -37,6 +37,16 @@ MUTANTS = [
 # behaves the same.
 
 
+def caught(result, description):
+    if result.returncode == 0:
+        return False
+    if (result.returncode == 3 and result.stdout == "GUARD_MODEL_MISMATCH\n"
+            and not result.stderr):
+        return True
+    raise SystemExit(f"guard comparison failed for {description} (exit {result.returncode})\n"
+                     f"{result.stdout}{result.stderr}")
+
+
 def main():
     guards = Path(sys.argv[1]).read_text(encoding="utf-8")
     survivors = []
@@ -46,9 +56,10 @@ def main():
                 raise SystemExit(f"mutant no longer applies: {description}")
             mutant = Path(scratch) / "guards.mjs"
             mutant.write_text(guards.replace(before, after, 1), encoding="utf-8")
-            result = subprocess.run(["node", "tools/browser_guards_diff.mjs", str(mutant)],
-                                    capture_output=True, text=True)
-            if result.returncode == 0:
+            result = subprocess.run(
+                ["node", "tools/browser_guards_diff.mjs", str(mutant), "400", "1", "--mutant"],
+                capture_output=True, text=True)
+            if not caught(result, description):
                 survivors.append(description)
     if survivors:
         raise SystemExit("guard mutants not caught: " + "; ".join(survivors))

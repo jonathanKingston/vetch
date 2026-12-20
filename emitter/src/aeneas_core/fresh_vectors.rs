@@ -21,6 +21,82 @@ pub(crate) fn lower(bytes: &[u8], roots: &[String]) -> Result<crate::compilation
     {
         return Err("fresh vectors require closed roots and flat scalar records".into());
     }
+    if !doc
+        .functions
+        .iter()
+        .any(|d| matches!(d.result, Scalar::Vector { .. }))
+    {
+        return Err("fresh vector result required".into());
+    }
+    lower_document(
+        &doc,
+        roots,
+        &mut host_calls::Linked::default(),
+        Features::FreshVectors,
+        None,
+    )
+    .map(|(program, _)| program)
+}
+
+// Accept a source-bound private decoder only inside an assembled vector
+// module. The ordinary fresh mode still requires its plain interchange.
+pub(crate) fn bound_words(
+    input: &[u8],
+    roots: &[String],
+    artifacts: Option<&SourceArtifacts>,
+) -> Result<crate::compilation::Program> {
+    const BAD: &str = "expected a fresh word vector with the original parameter order";
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Bound {
+        private_aeneas_result: Document,
+    }
+    let bound: Bound = serde_json::from_slice(input).map_err(|_| BAD)?;
+    let doc = bound.private_aeneas_result;
+    if doc.version != 1
+        || !doc.records.is_empty()
+        || !doc.enums.is_empty()
+        || !doc.hosts.is_empty()
+        || roots.is_empty()
+        || doc.functions.iter().map(|d| &d.name).ne(roots)
+    {
+        return Err(BAD.into());
+    }
+    let source = source_provenance::bound_source(doc.source_target.as_ref(), artifacts)?;
+    let context = crate::llbc_unit::source_records(&source, c::PointerWidth::Bits64, &[], false)?;
+    for f in &doc.functions {
+        let (_, name) = f.name.split_once('.').ok_or(BAD)?;
+        let d = crate::compilation::word_vectors::public_root(&source, name)?;
+        if f.result.core() != c::Type::Vector(c::VectorElement::UInt(c::UInt::U32))
+            || !f
+                .parameters
+                .iter()
+                .all(|p| matches!(p, Scalar::Named(Primitive::U32)))
+        {
+            return Err(BAD.into());
+        }
+        let original = context.returned_word_parameters(d, f.parameters.len())?;
+        let mut body = &f.body;
+        for (i, slot) in original.iter().enumerate() {
+            let push = if i + 1 == original.len() {
+                body
+            } else {
+                let ("bind", [_, push, next]) = parts(body)? else {
+                    return Err(BAD.into());
+                };
+                body = next;
+                push
+            };
+            let ("vector_append", [_, _, item]) = parts(push)? else {
+                return Err(BAD.into());
+            };
+            if *item != serde_json::json!(["param", slot]) {
+                return Err(BAD.into());
+            }
+        }
+    }
+    // The existing grammar verifies every intermediate type and that each
+    // vector receiver is exactly the result of the previous append.
     lower_document(
         &doc,
         roots,
@@ -39,6 +115,11 @@ fn parameter(value: &Value) -> bool {
 // besides parameter references and flat constructors can hide a dependency.
 // The ordinary expression, layout and Core checks still validate all types.
 pub(super) fn check(function: &Declaration) -> Result<()> {
+    // A literal step on the root's one word cannot call a vector
+    // constructor or retain its result. Still require a vector above.
+    if offset::companion(function) {
+        return Ok(());
+    }
     let Scalar::Vector { vector } = function.result else {
         return Err("fresh vector result required".into());
     };
@@ -221,6 +302,33 @@ mod tests {
             panic!("expected vector")
         };
         assert_eq!(elements.as_ref(), &[Bool(true), Bool(true), Bool(false)]);
+    }
+
+    #[test]
+    fn independent_offsets_cannot_reach_a_vector_or_replace_its_constructor() {
+        let policy = br#"{"roots":["x","other"],"exports":[{"name":"rows","function":1},{"name":"step","function":0}],"boundary":"checked_rust_scalars"}"#;
+        let mut doc = document();
+        let offset = json!({"name":"x","parameters":["u32"],"result":"u32",
+            "body":["sub",["param",0],["literal",3]]});
+        doc["functions"].as_array_mut().unwrap().insert(0, offset);
+        let compile = |value: &Value| compile_fresh_aeneas(value.to_string().as_bytes(), policy);
+        let unit = compile(&doc).unwrap();
+        assert_eq!(unit.exports()[0].name, "rows");
+        for (pointer, bad) in [
+            ("/functions/0/body", json!(["call", "other", []])),
+            ("/functions/0/body/2/1", json!(4294967296u64)),
+            (
+                "/functions/1/body/2/3",
+                json!(["call", "x", [["literal", 3]]]),
+            ),
+        ] {
+            let mut wrong = doc.clone();
+            *wrong.pointer_mut(pointer).unwrap() = bad;
+            assert!(compile(&wrong).is_err());
+        }
+        doc["functions"][1] = doc["functions"][0].clone();
+        doc["functions"][1]["name"] = json!("other");
+        assert!(compile(&doc).is_err());
     }
 
     #[test]

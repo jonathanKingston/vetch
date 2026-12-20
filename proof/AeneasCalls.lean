@@ -12,9 +12,20 @@ mutual
 noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) : Tree → Result Value
   | .ret a => match evalExpr params locals a with | some v => .ok v | none => .fail .undef
   | .add a b => match evalExpr params locals a, evalExpr params locals b with
-      | some (.uint x), some (.uint y) => do return .uint (← x + y) | _, _ => .fail .undef
+      | some (.uint x), some (.uint y) => do return .uint (← x + y)
+      | some (.signed x), some (.signed y) => do return .signed (← x + y)
+      | _, _ => .fail .undef
+  | .trySignedRem a b => evalTryRem (evalExpr params locals a) (evalExpr params locals b)
+  | .signedRem a b => match evalExpr params locals a, evalExpr params locals b with
+      | some (.signed x), some (.signed y) => do return .signed (← IScalar.rem x y)
+      | _, _ => .fail .undef
+  | .arithmetic op a b => evalArithmetic op (evalExpr params locals a) (evalExpr params locals b)
+  | .negate a => evalNegate (evalExpr params locals a)
+  | .shift op a b => evalShift op (evalExpr params locals a) (evalExpr params locals b)
   | .sub a b => match evalExpr params locals a, evalExpr params locals b with
-      | some (.uint x), some (.uint y) => do return .uint (← x - y) | _, _ => .fail .undef
+      | some (.uint x), some (.uint y) => do return .uint (← x - y)
+      | some (.signed x), some (.signed y) => do return .signed (← x - y)
+      | _, _ => .fail .undef
   | .branch c yes no => match evalCondition params locals c with
       | some b => if b then evalCalls calls params locals yes else evalCalls calls params locals no
       | none => .fail .undef
@@ -40,8 +51,12 @@ noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) 
   | .call callee arguments => match evalArguments params locals arguments with
       | some values => calls callee values
       | none => .fail .undef
+  | .wordArrayGet values index =>
+    evalArrayIndex (evalArguments params locals values) (evalExpr params locals index)
   | .vectorIndex element vector index =>
     evalVectorIndex element (evalExpr params locals vector) (evalExpr params locals index)
+  | .vectorRemoveFront element productId vector =>
+    evalVectorRemoveFront element productId (evalExpr params locals vector)
   | .vectorAppend element vector value =>
     evalVectorAppend element (evalExpr params locals vector) (evalExpr params locals value)
   | .text op operand => evalText op (evalExpr params locals operand)
@@ -55,10 +70,25 @@ noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) 
       | some .optNone => evalCalls calls params locals no
       | some (.optSome value) => evalCalls calls params (locals ++ [value]) yes
       | _ => .fail .undef
+  | .div a b => match evalExpr params locals a, evalExpr params locals b with
+      | some (.uint x), some (.uint y) => do return .uint (← x / y) | _, _ => .fail .undef
+  | .rem a b => match evalExpr params locals a, evalExpr params locals b with
+      | some (.uint x), some (.uint y) => do return .uint (← x % y) | _, _ => .fail .undef
   | .matchResult subject ok err => match evalExpr params locals subject with
       | some (.resOk value) => evalCalls calls params (locals ++ [value]) ok
       | some (.resErr value) => evalCalls calls params (locals ++ [value]) err
       | _ => .fail .undef
+  | .mul a b => match evalExpr params locals a, evalExpr params locals b with
+      | some (.uint x), some (.uint y) => do return .uint (← x * y) | _, _ => .fail .undef
+  | .byteArith op a b => match evalExpr params locals a, evalExpr params locals b with
+      | some (.byte x), some (.byte y) => do return .byte (← op.apply x y) | _, _ => .fail .undef
+  | .longArith op a b => match evalExpr params locals a, evalExpr params locals b with
+      | some (.long x), some (.long y) => do return .long (← op.apply x y) | _, _ => .fail .undef
+  | .mapContains m k => evalMapContains (evalExpr params locals m) (evalExpr params locals k)
+  | .mapLen m => evalMapLen (evalExpr params locals m)
+  | .mapInsert product m k v =>
+    evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
+  | .mapNew => .ok (.textMap [])
 noncomputable def evalStepCalls (calls : CallResolver) (params locals : List Value) :
     LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with
@@ -99,6 +129,16 @@ theorem evalVectorLength_mapped {α : Type} (element : VectorElement)
     evalVectorLength element (.vector element (vector.val.map encode)) =
       some (.usize (alloc.vec.Vec.len vector)) :=
   evalVectorLength_encodeVector element encode vector
+
+-- Private fixed arrays have no intervening observable reads or writes.
+theorem wordArrayGet_make (n : Usize) (xs : List U32) (h : xs.length = n.val) (i : Usize) :
+    Aeneas.Std.Array.index_usize (Aeneas.Std.Array.make n xs h) i =
+      readWordArray (xs.map Value.uint) i := by
+  simp only [Aeneas.Std.Array.index_usize, Aeneas.Std.Array.getElem?_Usize_eq,
+    Aeneas.Std.Array.make_val, readWordArray, List.getElem?_map]
+  cases xs[i.val]? <;> rfl
+
+#print axioms wordArrayGet_make
 
 -- Match the result effect before encoding the selected element. In particular,
 -- failure carries the same bounds error and never runs a continuation.
