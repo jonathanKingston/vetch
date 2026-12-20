@@ -1109,6 +1109,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreMono.olean" "$2/proof/JsCoreMono.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalar.olean" "$2/proof/JsCoreScalar.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSym.olean" "$2/proof/JsCoreSym.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymMaps.olean" "$2/proof/JsCoreSymMaps.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymSound.olean" "$2/proof/JsCoreSymSound.lean"
         check lean -j1 -DwarningAsError=true --root="$2/proof" "$2/proof/JsCoreDenseTests.lean"
         check node "$2/tools/js_core_fuzz.mjs" --cases 0 --seed 1 --scalar "$1/dist/scalar.mjs" \
@@ -1124,6 +1125,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSourceTarget.olean" "$2/proof/AeneasSourceTarget.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasBorrowedText.olean" "$2/proof/AeneasBorrowedText.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextMap.olean" "$2/proof/AeneasTextMap.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFormat.olean" "$2/proof/AeneasFormat.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalar.olean" "$2/proof/AeneasScalar.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreScalar.olean" "$2/proof/AeneasJsCoreScalar.lean"
@@ -1172,6 +1174,8 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasLoop.olean" "$2/proof/AeneasLoop.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalarFuel.olean" "$2/proof/JsCoreScalarFuel.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreCheck.olean" "$2/proof/AeneasJsCoreCheck.lean"
+        # Proved once: the checker for functions taking a BTreeMap<String, u32> token is sound.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreMaps.olean" "$2/proof/AeneasJsCoreMaps.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreDecide.olean" "$2/proof/JsCoreDecide.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFunctionalLoops.olean" "$2/proof/AeneasFunctionalLoops.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalarTactics.olean" "$2/proof/AeneasScalarTactics.lean"

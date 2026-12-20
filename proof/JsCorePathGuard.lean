@@ -73,6 +73,8 @@ private theorem pair_ok (w : Bound p path g) {x : Expr} (s : Layout)
     | some object =>
       cases object with
       | error _ => simp [supported, ha] at ok
+      | map _ => simp [supported, ha] at ok
+      | weakMap _ => simp [supported, ha] at ok
       | dense _ =>
         simp only [valid, ha]
         apply short
@@ -151,6 +153,8 @@ theorem check (w : Bound p path g) (s t : Layout)
     | some object =>
       cases object with
       | error _ => simp [supported, ha] at ok
+      | map _ => simp [supported, ha] at ok
+      | weakMap _ => simp [supported, ha] at ok
       | dense _ =>
         simp only [accepts, ha]
         apply short

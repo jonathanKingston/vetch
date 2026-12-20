@@ -132,13 +132,17 @@ FIXTURES = [
     # `to_string` of a u32 or i32 through the standard Display, against JavaScript `"" + x`.
     ("IntegerToString", "tools/integer_to_string.rs", "integer_to_string", "IntegerToStringSource",
      ["unsigned_decimal", "signed_decimal"], ["--decimal-text"]),
+    # `BTreeMap<String, u32>` behind a token: JavaScript holds a `Map` in `$maps.u32`.
+    ("TextMaps", "tools/text_maps.rs", "text_maps", "TextMapsSource",
+     ["definitions", "definition_slot", "replace"], ["--borrowed-text", "--text-maps"]),
     ("FormatMacro", "tools/format_macro.rs", "format_macro", "FormatMacroSource",
      ["format_label"], ["--format-text"]),
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
 DEFAULT_EMITTER = {"DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
-                   "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString", "FormatMacro"}
+                   "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
+                   "TextMaps", "FormatMacro"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -149,7 +153,8 @@ PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls"}
 KERNEL_REJECTION = re.compile(
     r"^\s*\(kernel\) application type mismatch\s+id \(Eq\.refl true\)\s+"
     r"argument has type\s+true = true\s+but function has type\s+"
-    r"decide\s*\((Option\.map Tree\.canon(?: |\r?\n[ \t]+)\(symExport|AeneasJsCoreCheck\.chkTopK?)\b")
+    r"decide\s*\((Option\.map Tree\.canon(?: |\r?\n[ \t]+)\(symExport|AeneasJsCoreCheck\.chkTopK?"
+    r"|AeneasJsCoreMaps\.(?:chk|newMapShape))\b")
 
 # label: (pattern, replacement); applied once, to the first match, where the pattern matches.
 MUTATIONS = {
@@ -235,6 +240,13 @@ MUTATIONS = {
 
 # Edits that keep the module's meaning, so the kernel rightly accepts them.
 EQUIVALENT = {
+    # Every text-map module carries all of its map helpers; an export that does not call one
+    # is unchanged by editing it.
+    ("TextMaps", "definitions", "map insert keeps the old value"),
+    ("TextMaps", "definition_slot", "new map made weak"),
+    ("TextMaps", "definition_slot", "new map not stored"),
+    ("TextMaps", "replace", "new map made weak"),
+    ("TextMaps", "replace", "new map not stored"),
     # These return no record: the renamed `Size` result converter is never called.
     ("RecordParams", "difference", "boundary field renamed"),
     ("RecordParams", "wider", "boundary field renamed"),
@@ -310,6 +322,11 @@ DEFAULT_MUTATIONS = {
     "format separator changed": (r'"\} × "', '"} + "'),
     "format argument dropped": (r'(= "" \+ v\d+ \+ " \{" \+ )v\d+', r'\g<1>""'),
     "u64 literal changed": (r"(\$u64_\w+\(\w+, )(\d+)n\)", lambda m: f"{m.group(1)}{int(m.group(2)) + 1}n)"),
+    "map insert dropped": (r"(\bv\d+ = )\$mapInsert\([^;]*\);", r"\1null;"),
+    "map key and value swapped": (r"(?<!function )\$mapInsert\(([^,]+), (\w+), (\w+)\)", r"$mapInsert(\1, \3, \2)"),
+    "map insert keeps the old value": (r"map\.set\(key, value\);", "map.set(key, old);"),
+    "new map made weak": (r"store\.set\(token, new Map\(\)\);", "store.set(token, new WeakMap());"),
+    "new map not stored": (r"\n  store\.set\(token, new Map\(\)\);", ""),
 }
 
 
@@ -384,7 +401,9 @@ SECTION_READS = {(SECTION_SOURCE, fn) for fn in ("one", "difference")}
 STORES |= {(SECTION_SOURCE, fn) for fn in ("flip", "put")}
 SHARED_RECORDS = SECTION_READS | {(STORE_SOURCE, "copy_tag"), ("tools/aeneas_field_arithmetic.rs", "across")}
 RECORDS = FIELD_READS | SECTION_READS | STORES | RETURNS | PATHS
-TARGET64_SOURCES = BYTE_SOURCES | {source for source, _ in TEXT_MOVES | RECORDS}
+# Map functions borrow `&str` keys, whose bytes are bound to the 64-bit target.
+TEXT_MAP_SOURCES = {"tools/text_maps.rs"}
+TARGET64_SOURCES = BYTE_SOURCES | TEXT_MAP_SOURCES | {source for source, _ in TEXT_MOVES | RECORDS}
 
 
 def record_edits(source, fn):
@@ -544,6 +563,95 @@ def bind_decimal(text):
     return text.replace(DECIMAL_AXIOM, DECIMAL_DEF).replace(header, header + "public import AeneasDecimal\n")
 
 
+# `BTreeMap<K, V>` and the operations a text-map fixture uses, which Aeneas
+# leaves opaque, bound to the model in proof/AeneasTextMap.lean. Each entry is
+# the exact generated declaration and its replacement; nothing else is edited.
+TEXT_MAP_BINDINGS = [
+    ("axiom alloc.collections.btree.map.BTreeMap (K : Type _) (V : Type _) (A :\n  Type _) : Type\n",
+     "abbrev alloc.collections.btree.map.BTreeMap (K : Type) (V : Type) (A : Type) : Type :=\n"
+     "  AeneasTextMap.Map K V\n"),
+    ("axiom alloc.collections.btree.map.BTreeMapKVGlobal.new\n  (K : Type _) (V : Type _) :\n"
+     "  Result (alloc.collections.btree.map.BTreeMap K V alloc.alloc.Global)\n",
+     "def alloc.collections.btree.map.BTreeMapKVGlobal.new\n  (K : Type) (V : Type) :\n"
+     "  Result (alloc.collections.btree.map.BTreeMap K V alloc.alloc.Global) :=\n  AeneasTextMap.new K V\n"),
+    ("axiom alloc.collections.btree.map.BTreeMap.contains_key\n"
+     "  {K : Type _} {V : Type _} {A : Type _} {Q : Type _}\n"
+     "  (coreallocAllocatorCloneInst : core.alloc.AllocatorClone A)\n"
+     "  (coreborrowBorrowInst : core.borrow.Borrow K Q) (corecmpOrdInst :\n"
+     "  core.cmp.Ord K) (corecmpOrdInst1 : core.cmp.Ord Q) :\n"
+     "  alloc.collections.btree.map.BTreeMap K V A → Q → Result Bool\n",
+     "def alloc.collections.btree.map.BTreeMap.contains_key\n"
+     "  {K : Type} {V : Type} {A : Type} {Q : Type}\n"
+     "  (coreallocAllocatorCloneInst : core.alloc.AllocatorClone A)\n"
+     "  (coreborrowBorrowInst : core.borrow.Borrow K Q) (corecmpOrdInst :\n"
+     "  core.cmp.Ord K) (corecmpOrdInst1 : core.cmp.Ord Q) :\n"
+     "  alloc.collections.btree.map.BTreeMap K V A → Q → Result Bool :=\n"
+     "  AeneasTextMap.containsKey coreborrowBorrowInst.borrow corecmpOrdInst1.cmp\n"),
+    ("axiom alloc.collections.btree.map.BTreeMap.insert\n"
+     "  {K : Type _} {V : Type _} {A : Type _} (coreallocAllocatorCloneInst :\n"
+     "  core.alloc.AllocatorClone A) (corecmpOrdInst : core.cmp.Ord K) :\n"
+     "  alloc.collections.btree.map.BTreeMap K V A → K → V → Result ((Option V)\n"
+     "    × (alloc.collections.btree.map.BTreeMap K V A))\n",
+     "def alloc.collections.btree.map.BTreeMap.insert\n"
+     "  {K : Type} {V : Type} {A : Type} (coreallocAllocatorCloneInst :\n"
+     "  core.alloc.AllocatorClone A) (corecmpOrdInst : core.cmp.Ord K) :\n"
+     "  alloc.collections.btree.map.BTreeMap K V A → K → V → Result ((Option V)\n"
+     "    × (alloc.collections.btree.map.BTreeMap K V A)) :=\n"
+     "  AeneasTextMap.insert corecmpOrdInst.cmp\n"),
+    ("axiom alloc.collections.btree.map.BTreeMap.len\n"
+     "  {K : Type _} {V : Type _} {A : Type _} (coreallocAllocatorCloneInst :\n"
+     "  core.alloc.AllocatorClone A) :\n"
+     "  alloc.collections.btree.map.BTreeMap K V A → Result Std.Usize\n",
+     "def alloc.collections.btree.map.BTreeMap.len\n"
+     "  {K : Type} {V : Type} {A : Type} (coreallocAllocatorCloneInst :\n"
+     "  core.alloc.AllocatorClone A) :\n"
+     "  alloc.collections.btree.map.BTreeMap K V A → Result Std.Usize :=\n"
+     "  AeneasTextMap.len\n"),
+    ("axiom alloc.string.String.Insts.CoreBorrowBorrowStr.borrow\n  : String → Result Str\n",
+     "def alloc.string.String.Insts.CoreBorrowBorrowStr.borrow\n  : String → Result Str :=\n"
+     "  AeneasTextMap.borrowString\n"),
+    ("axiom Str.Insts.AllocBorrowToOwnedString.to_owned : Str → Result String\n",
+     "def Str.Insts.AllocBorrowToOwnedString.to_owned : Str → Result String :=\n"
+     "  AeneasBorrowedText.toOwned\n"),
+    ("axiom Str.Insts.CoreCmpOrd.cmp : Str → Str → Result Ordering\n",
+     "def Str.Insts.CoreCmpOrd.cmp : Str → Str → Result Ordering :=\n  AeneasTextMap.compareStr\n"),
+    ("axiom alloc.string.String.Insts.CoreCmpOrd.cmp\n  : String → String → Result Ordering\n",
+     "def alloc.string.String.Insts.CoreCmpOrd.cmp\n  : String → String → Result Ordering :=\n"
+     "  AeneasTextMap.compareString\n"),
+    # The equality and partial order the `Ord` instances carry: unused by the
+    # modelled operations, bound to the same byte-wise order so the
+    # instances (and so the source functions) are computable.
+    ("axiom Str.Insts.CoreCmpPartialOrdStr.partial_cmp\n  : Str → Str → Result (Option Ordering)\n",
+     "def Str.Insts.CoreCmpPartialOrdStr.partial_cmp\n  : Str → Str → Result (Option Ordering) :=\n"
+     "  AeneasTextMap.partialStr\n"),
+    ("axiom Str.Insts.CoreCmpPartialEqStr.eq : Str → Str → Result Bool\n",
+     "def Str.Insts.CoreCmpPartialEqStr.eq : Str → Str → Result Bool :=\n  AeneasTextMap.equalStr\n"),
+    ("axiom alloc.string.String.Insts.CoreCmpPartialEqString.eq\n  : String → String → Result Bool\n",
+     "def alloc.string.String.Insts.CoreCmpPartialEqString.eq\n  : String → String → Result Bool :=\n"
+     "  AeneasTextMap.equalString\n"),
+    ("axiom alloc.string.String.Insts.CoreCmpPartialOrdString.partial_cmp\n"
+     "  : String → String → Result (Option Ordering)\n",
+     "def alloc.string.String.Insts.CoreCmpPartialOrdString.partial_cmp\n"
+     "  : String → String → Result (Option Ordering) :=\n  AeneasTextMap.partialString\n"),
+]
+
+
+def bind_text_maps(text):
+    """Bind a generated `BTreeMap` and its operations to `AeneasTextMap`, if it is used."""
+    if "alloc.collections.btree.map.BTreeMap" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1:
+        raise AssertionError("unexpected generated module header")
+    text = text.replace(header, header + "public import AeneasBorrowedText\npublic import AeneasTextMap\n")
+    for axiom, definition in TEXT_MAP_BINDINGS:
+        if text.count(axiom) == 1:
+            text = text.replace(axiom, definition)
+        elif axiom.split("\n")[0] in text:
+            raise AssertionError(f"unexpected opaque declaration: {axiom.splitlines()[0]}")
+    if "\naxiom " in text:
+        raise AssertionError("an opaque declaration is left unbound in a text-map module")
+    return text
 # The pinned Aeneas release models `core::fmt::Arguments` and `rt::Argument` as
 # `Unit`, so `format!` cannot be linked by giving `alloc::fmt::format` a body.
 # Rename exactly the three calls of rustc's `format_args!` expansion to the model
@@ -720,16 +828,18 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_format(bind_decimal(generated.read_text())))
+    generated.write_text(bind_text_maps(bind_format(bind_decimal(generated.read_text()))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:
         move = (source, fn) in TEXT_MOVES
         bound = source in BYTE_SOURCES or move or (source, fn) in RECORDS
         unit, artifact = out / f"{fn}.json", out / f"{fn}Artifact.lean"
+        # The text-map mode reads the target header before its flags.
+        modes = ([*target_flags, *flags] if source in TEXT_MAP_SOURCES
+                 else [*flags, *(target_flags if bound else [])])
         run(["lean", "-DwarningAsError=true", "--run", root / "proof/RunAeneasScalar.lean", name,
-             f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *flags,
-             *(target_flags if bound else [])], env)
+             f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *modes], env)
         run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
              "-o", out / f"{fn}Artifact.olean", artifact], env)
         manifest = {"roots": [f"{namespace}.{fn}"], "exports": [{"name": fn, "function": 0}],
