@@ -1,0 +1,21 @@
+{
+  "core": "./frame.mjs",
+  "entry": "mount",
+  "exports": ["mount", "frame"],
+  "bindings": {
+    "request_frame": {
+      "args": ["u32"],
+      "result": "word",
+      "op": {"frame": {"callback": "frame", "args": [{"arg": 0}], "forward_timestamp": true}}
+    },
+    "cancel_frame": {"args": ["u32"], "op": {"cancel_frame": 0}},
+    "report": {
+      "args": ["&str"],
+      "op": {"read": {"call": {
+        "on": {"member": [{"global": "document"}, "body"]},
+        "method": "append",
+        "args": [{"arg": 0}]
+      }}}
+    }
+  }
+}

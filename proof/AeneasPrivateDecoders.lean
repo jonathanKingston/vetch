@@ -3,6 +3,169 @@ import AeneasScalar
 namespace AeneasPrivateDecoders
 open Aeneas.Std AeneasScalar
 
+-- A valid None decodes successfully. An ill-typed Some fails the whole decode.
+def decodeMaybe {α : Type} (decode : Value → Option α) : Value → Option (Option α)
+  | .optNone => some none
+  | .optSome raw => Option.map some (decode raw)
+  | _ => none
+
+theorem decodeMaybe_roundtrip {α : Type} (encode : α → Value) (decode : Value → Option α)
+    (roundtrip : ∀ item, decode (encode item) = some item) (item : Option α) :
+    decodeMaybe decode (encodeOption encode item) = some item := by
+  cases item <;> simp [encodeOption, decodeMaybe, roundtrip]
+
+theorem decodeMaybe_sound {α : Type} (encode : α → Value) (decode : Value → Option α)
+    (sound : ∀ value item, decode value = some item → encode item = value)
+    (value : Value) (item : Option α) (decoded : decodeMaybe decode value = some item) :
+    encodeOption encode item = value := by
+  cases value <;> simp only [decodeMaybe] at decoded <;> try contradiction
+  case optNone => cases decoded; rfl
+  case optSome raw =>
+    cases h : decode raw with
+    | none => simp [h] at decoded
+    | some x =>
+      simp [h] at decoded
+      subst item
+      exact congrArg Value.optSome (sound raw x h)
+
+theorem decodeMaybe_refuses {α : Type} (decode : Value → Option α)
+    (raw : Value) (invalid : decode raw = none) :
+    decodeMaybe decode (.optSome raw) = none := by
+  simp [decodeMaybe, invalid]
+
+#print axioms decodeMaybe_roundtrip
+#print axioms decodeMaybe_sound
+#print axioms decodeMaybe_refuses
+
+def decodeUnit : Value → Option Unit
+  | .unit x => some x
+  | _ => none
+
+theorem decodeUnit_roundtrip (x : Unit) : decodeUnit (.unit x) = some x := rfl
+
+theorem decodeUnit_sound (v : Value) (x : Unit)
+    (h : decodeUnit v = some x) : Value.unit x = v := by
+  cases v <;> simp [decodeUnit] at h
+  rfl
+
+#print axioms decodeUnit_roundtrip
+#print axioms decodeUnit_sound
+
+def decodeWord : Value → Option U32
+  | .uint x => some x
+  | _ => none
+
+def decodeSigned : Value → Option I32
+  | .signed x => some x
+  | _ => none
+
+theorem decodeSigned_roundtrip (x : I32) : decodeSigned (.signed x) = some x := rfl
+
+theorem decodeSigned_sound (v : Value) (x : I32)
+    (h : decodeSigned v = some x) : Value.signed x = v := by
+  cases v <;> simp [decodeSigned] at h
+  subst x
+  rfl
+
+#print axioms decodeSigned_roundtrip
+#print axioms decodeSigned_sound
+
+-- Even a discriminant-only caller rejects invalid active payloads.
+def decodeOwnedText : Value → Option String
+  | .string x => some x
+  | _ => none
+
+theorem decodeOwnedText_roundtrip (x : Option String) :
+    decodeMaybe decodeOwnedText (encodeOption Value.string x) = some x :=
+  decodeMaybe_roundtrip Value.string decodeOwnedText (fun _ => rfl) x
+
+theorem decodeOwnedText_sound (v : Value) (x : Option String)
+    (h : decodeMaybe decodeOwnedText v = some x) : encodeOption Value.string x = v := by
+  apply decodeMaybe_sound Value.string decodeOwnedText _ v x h
+  intro raw item good
+  cases raw <;> simp [decodeOwnedText] at good
+  subst item
+  rfl
+
+#print axioms decodeOwnedText_roundtrip
+#print axioms decodeOwnedText_sound
+
+def decodeFlag : Value → Option Bool
+  | .boolean x => some x
+  | _ => none
+
+theorem decodeOptionalSigned_roundtrip (x : Option I32) :
+    decodeMaybe decodeSigned (encodeOption Value.signed x) = some x :=
+  decodeMaybe_roundtrip Value.signed decodeSigned decodeSigned_roundtrip x
+
+theorem decodeOptionalSigned_sound (v : Value) (x : Option I32)
+    (h : decodeMaybe decodeSigned v = some x) : encodeOption Value.signed x = v :=
+  decodeMaybe_sound Value.signed decodeSigned decodeSigned_sound v x h
+
+#print axioms decodeOptionalSigned_roundtrip
+#print axioms decodeOptionalSigned_sound
+
+theorem decodeWord_roundtrip (x : Option U32) :
+    decodeMaybe decodeWord (encodeOption Value.uint x) = some x :=
+  decodeMaybe_roundtrip Value.uint decodeWord (fun _ => rfl) x
+
+theorem decodeFlag_roundtrip (x : Option Bool) :
+    decodeMaybe decodeFlag (encodeOption Value.boolean x) = some x :=
+  decodeMaybe_roundtrip Value.boolean decodeFlag (fun _ => rfl) x
+
+theorem decodeWord_sound (v : Value) (x : Option U32)
+    (h : decodeMaybe decodeWord v = some x) : encodeOption Value.uint x = v := by
+  apply decodeMaybe_sound Value.uint decodeWord _ v x h
+  intro raw item good
+  cases raw <;> simp [decodeWord] at good
+  subst item
+  rfl
+
+theorem decodeFlag_sound (v : Value) (x : Option Bool)
+    (h : decodeMaybe decodeFlag v = some x) : encodeOption Value.boolean x = v := by
+  apply decodeMaybe_sound Value.boolean decodeFlag _ v x h
+  intro raw item good
+  cases raw <;> simp [decodeFlag] at good
+  subst item
+  rfl
+
+#print axioms decodeWord_roundtrip
+#print axioms decodeWord_sound
+#print axioms decodeFlag_roundtrip
+#print axioms decodeFlag_sound
+
+-- The Result discriminant selects exactly one decoder. Malformed active
+-- payloads and non-Result values have no decoding.
+def decodeDataResult {α β : Type} (ok : Value → Option α) (err : Value → Option β) :
+    Value → Option (core.result.Result α β)
+  | .resOk raw => Option.map core.result.Result.Ok (ok raw)
+  | .resErr raw => Option.map core.result.Result.Err (err raw)
+  | _ => none
+
+theorem decodeDataResult_roundtrip {α β : Type}
+    (putOk : α → Value) (putErr : β → Value)
+    (getOk : Value → Option α) (getErr : Value → Option β)
+    (hOk : ∀ x, getOk (putOk x) = some x) (hErr : ∀ y, getErr (putErr y) = some y)
+    (x : core.result.Result α β) :
+    decodeDataResult getOk getErr (encodeResult putOk putErr x) = some x := by
+  cases x <;> simp [decodeDataResult, encodeResult, hOk, hErr]
+
+theorem decodeDataResult_sound {α β : Type}
+    (putOk : α → Value) (putErr : β → Value)
+    (getOk : Value → Option α) (getErr : Value → Option β)
+    (hOk : ∀ v x, getOk v = some x → putOk x = v)
+    (hErr : ∀ v y, getErr v = some y → putErr y = v)
+    (v : Value) (x : core.result.Result α β)
+    (h : decodeDataResult getOk getErr v = some x) : encodeResult putOk putErr x = v := by
+  cases v <;> simp [decodeDataResult] at h
+  · obtain ⟨a, ha, rfl⟩ := h
+    simp [encodeResult, hOk _ _ ha]
+  · obtain ⟨b, hb, rfl⟩ := h
+    simp [encodeResult, hErr _ _ hb]
+
+#print axioms decodeDataResult_roundtrip
+#print axioms decodeDataResult_sound
+
 def decodeVector {α : Type} (element : VectorElement) (decode : Value → Option α) :
     Value → Option (alloc.vec.Vec α)
   | .vector actual values =>
@@ -156,4 +319,16 @@ theorem decodeEnum_sound {α : Type} (layout : Nat) (table : List (U32 × α)) (
     · simp [decodeEnum, exactLayout] at decoded
 
 #print axioms decodeEnum_sound
+
+-- A constant subscript is kept as an exact bounded source value. Even
+-- though the compact document reuses its u32 literal, the lookup and
+-- comparison are still performed at the full usize width.
+theorem castLiteralIndex (n : Nat) (h : n < 4294967296) :
+    UScalar.cast .Usize (U32.ofNatCore n h) =
+      Usize.ofNat n (Nat.le_of_lt_succ h) := by
+  apply UScalar.eq_of_val_eq
+  rw [U32.cast_Usize_val_eq, U32.ofNatCore_val_eq]
+  exact (Usize.ofNatCore_val_eq (UScalar.bound_suffices .Usize n (Nat.le_of_lt_succ h))).symm
+
+#print axioms castLiteralIndex
 end AeneasPrivateDecoders

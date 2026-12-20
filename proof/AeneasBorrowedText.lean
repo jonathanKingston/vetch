@@ -37,6 +37,40 @@ def toOwned (view : Str) : Result String :=
   | some text => .ok text
   | none => .fail .undef
 
+-- Replacement is literal, left to right and non-overlapping. Rust matches
+-- the empty string at scalar boundaries, including both ends of the input.
+def replaceNonempty (first : Char) (rest value : List Char) : Nat → List Char → List Char
+  | 0, input => input
+  | _ + 1, [] => []
+  | fuel + 1, c :: cs =>
+    if first = c ∧ cs.take rest.length = rest then
+      value ++ replaceNonempty first rest value fuel (cs.drop rest.length)
+    else c :: replaceNonempty first rest value fuel cs
+
+def replaceChars (input needle value : List Char) : List Char :=
+  match needle with
+  | [] => value ++ input.flatMap (fun c => c :: value)
+  | first :: rest => replaceNonempty first rest value input.length input
+
+def replace (view pattern replacement : Str) : Result String := do
+  let text ← toOwned view
+  let needle ← toOwned pattern
+  let value ← toOwned replacement
+  .ok (String.ofList (replaceChars text.toList needle.toList value.toList))
+
+theorem empty_pattern (input value : List Char) :
+    replaceChars input [] value = value ++ input.flatMap (fun c => c :: value) := rfl
+
+theorem starts_with_pattern (first : Char) (rest tail value : List Char) :
+    replaceChars (first :: (rest ++ tail)) (first :: rest) value =
+      value ++ replaceNonempty first rest value (rest ++ tail).length tail := by
+  simp [replaceChars, replaceNonempty]
+
+example : replaceChars ['a','a','a','a','a'] ['a','a'] ['$','&'] =
+    ['$','&','$','&','a'] := by decide +kernel
+example : replaceChars ['é','🍂'] [] ['!'] = ['!','é','!','🍂','!'] := by decide +kernel
+example : replaceChars [] [] ['!'] = ['!'] := by decide +kernel
+
 -- A Rust String owns valid UTF-8. The canonical view preserves every byte
 -- and uses the source usize bound rather than the narrower literal helper.
 def ownedBytes (text : String) : List U8 :=
@@ -83,6 +117,48 @@ def trim (view : Str) : Result Str := do
   else
     .fail .undef
 
+private theorem list_bytes (bs : ByteArray) : bs.toList = bs.data.toList := by
+  have loop (i : Nat) (r : List UInt8) :
+      ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
+    fun_induction ByteArray.toList.loop bs i r with
+    | case1 i r h ih =>
+      have hi : i < bs.data.size := h
+      rw [ih, List.drop_eq_getElem_cons (by simpa using hi : i < bs.data.toList.length)]
+      have read : bs.get! i = bs.data[i] := by
+        cases bs
+        simp_all only [ByteArray.get!, getElem!_pos]
+      simp [read]
+    | case2 i r h =>
+      have hi : bs.data.size ≤ i := Nat.le_of_not_gt h
+      rw [List.drop_eq_nil_of_le (by simpa using hi)]
+      simp
+  unfold ByteArray.toList
+  simpa using loop 0 []
+
+-- Copying a literal reads all its UTF-8 bytes, including embedded NULs.
+theorem toOwned_literal (text : String) (fits : text.toByteArray.size ≤ U32.max) :
+    toOwned (Aeneas.Std.toStr text fits) = .ok text := by
+  have raw : bytes (Aeneas.Std.toStr text fits) = text.toByteArray := by
+    apply ByteArray.ext
+    apply Array.toList_inj.mp
+    simp only [bytes, Array.toList_map]
+    rw [show (fun byte : U8 => UInt8.ofNat byte.val) = UInt8.ofNat ∘ (fun byte : U8 => byte.val) from rfl,
+        ← List.map_map, toStr_values, List.map_map, list_bytes]
+    simp [Function.comp_def]
+  simp [toOwned, decode, raw, String.fromUTF8?, text.isValidUTF8]
+
+-- The boundary copies the contents of the selected view. The size check
+-- belongs to the pinned trim operation, before conversion to an owned result.
+theorem trim_projection {view : Str} {text : String} (h : decode view = some text)
+    (fits : (trimString text).toByteArray.size ≤ U32.max) :
+    (do toOwned (← trim view)) = .ok (trimString text) := by
+  have result : trim view = .ok (Aeneas.Std.toStr (trimString text) fits) := by
+    have bound := fits
+    rw [String.size_toByteArray] at bound
+    simp [trim, toOwned, h, bound]
+  rw [result]
+  simp [toOwned_literal]
+
 -- Contents can cross the value boundary after either arm. These claims
 -- assume the two checked inputs decoded successfully, independent of which
 -- arm the caller selects. No heap identity or escaping reference is needed.
@@ -107,5 +183,7 @@ end AeneasBorrowedText
 #print axioms AeneasBorrowedText.borrowOwned_bytes
 #print axioms AeneasBorrowedText.borrowOwned_accepts
 
+#print axioms AeneasBorrowedText.toOwned_literal
+#print axioms AeneasBorrowedText.trim_projection
 #print axioms AeneasBorrowedText.choice_content
 #print axioms AeneasBorrowedText.choice_bytes

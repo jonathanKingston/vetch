@@ -1,0 +1,86 @@
+{
+  "scope": "Replay unchanged loop adapters with exact i32 and u32 bitwise operations in the scalar model.",
+  "sourceBase": "e34cac74260a40b29786436296e2b289e715018f",
+  "previousSha256": "ac9c0e839d0496ab0ac7dbbc45f9a32fe691f617434c7d71efc993858438bc43",
+  "receiptSha256": "6387f871aeb60736f02ecb0db51b2957e3551b438c11dce1e4edc2ebc5e1d4cb",
+  "kernelFlags": [
+    "-j1",
+    "-M4096",
+    "-DElab.async=false",
+    "-DwarningAsError=true"
+  ],
+  "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+  "actualSourceSha256": "73317b664a5bcc1199a790d906f8132b3522df4b1c24dccb5756aa664c6fdcc4",
+  "actualCompiledSha256": "e89f80be2245ca065a48d2358b73ba15e737e763a1ef50ccf318cf157158fb8c",
+  "models": {
+    "AeneasSourceTarget": {
+      "sourceSha256": "3c6a9215ef30aa57bba206ba98a9c61e4137b2ca8b7b877d5815fa0e19ae9114",
+      "compiledSha256": "22ab08e53f40a1885c0cf4ae02b56df108e0fde302ef9105a097c08e6bea2fb2"
+    },
+    "AeneasBorrowedText": {
+      "sourceSha256": "7655e8a12be758f53fbf9f96d3713e261331027358708d143656efcae57c9d7e",
+      "compiledSha256": "b167d45fc2880986fbebf9b6bb71c65aae341531477a7bacc5e5328f7ad7ac7e"
+    },
+    "AeneasScalar": {
+      "sourceSha256": "3b53111613ce06bcb4d924fa7390216267237f3501e8055791ddfe426bf454d4",
+      "compiledSha256": "3850b0d43b480ea90035d549cace2be6697c48cefba0d726b15732cc3cfee44d"
+    },
+    "AeneasEncoding": {
+      "sourceSha256": "9fa218d9847b6cf0579fa6478291eda7ea8490e0fe1f760dfc0b8354713b04e6",
+      "compiledSha256": "03f22e28c81a73e5a1e9431a6a666c9ac8c295aeb47c1474447cdf5e8d30610c"
+    },
+    "AeneasUnsigned": {
+      "sourceSha256": "e4f6972852058f2a5c37a8d9c3241f7c69713e5c3501843c8e60f88f0464a126",
+      "compiledSha256": "6025e4c3b23d1458378cbc11b6e74b39c661764593176130ef394fda22cd08a0"
+    },
+    "AeneasLoopState": {
+      "sourceSha256": "3bbe6ae9c7b5804855c2469976426348ddc908b2be96076a3fea03711cd647bd",
+      "compiledSha256": "f4d0d396f8bbf0779d9615d6160946bf4a2c6e62f1406eabdb14b7f7f89d1307"
+    },
+    "AeneasLoopResult": {
+      "sourceSha256": "46388e5b6bd8473eeb4f19e4365cbb04a6b408f70242de685b99302cbdc9fb02",
+      "compiledSha256": "187ad1409f8e0b95e6e4fd5b3a582301799b89cb0876a923d2d13b173dd74aee"
+    }
+  },
+  "positiveSourceSha256": "e2c998147130838b8f0eaed247c703999ec1fccacbc14cfa053ee32181222fd8",
+  "positives": {
+    "AeneasLoopStateTests": {
+      "status": 0,
+      "requiredLedgers": 5,
+      "sourceSha256": "cc6be743b8ccf92b536d69e178d9b7a46c23d85a251489e724fd0a9b563f1057",
+      "stdoutSha256": "b2f5e1221fcab724b1360fc27737fe29e8283133be104e6a591d4af86e1c20c6"
+    },
+    "AeneasLoopResultTests": {
+      "status": 0,
+      "requiredLedgers": 4,
+      "sourceSha256": "e2c998147130838b8f0eaed247c703999ec1fccacbc14cfa053ee32181222fd8",
+      "stdoutSha256": "8fb10024c3f7583b831e826c42dd171cafc756d0da9deb64ee971b866bbe0d2a"
+    }
+  },
+  "refusals": {
+    "swap": {
+      "inputSha256": "a91a9e6170f8c5c2fcaf14f73e2f009cb4d5291f4b772962fd402bb0b3a37659",
+      "status": 1,
+      "stdoutSha256": "52558a8e0e046f212ae9d19e8b520c7526fcb8ac17f73a9895d28641e103b848",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "unused-effect": {
+      "inputSha256": "f7a4ff42dc0943626263f7242e86f9e12e40f9d6b3acb9329ea97c02d28d7f78",
+      "status": 1,
+      "stdoutSha256": "a9629de01f45a0eb53269c083c7d441621cb9efcaafdad68cf27eb5bd476820f",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "decoder": {
+      "inputSha256": "d871f01b3332d58034d33b3edc222610b5f94c86046d97e23675d24509c1494c",
+      "status": 1,
+      "stdoutSha256": "75bf4d8751e63e53b12b80eb7f2b5359c7c0ca242dad7830a3c29fa222e39a58",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "result": {
+      "inputSha256": "8e7fd778afd9dd660e43a6b5ad6b584dd716c8493017874a060aef9ca98595da",
+      "status": 1,
+      "stdoutSha256": "56297dd8f304f592f9b707e1ae7aee5c802ddd8b8293fa103e18ebb358b95be7",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}
