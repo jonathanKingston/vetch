@@ -76,8 +76,8 @@ pub(super) const SLOT: &str = r#"class $ArraySlot {
     this.array = array;
     this.i = i;
   }
-  get value() { return this.array[this.i]; }
-  set value(x) { this.array[this.i] = x; }
+  get() { return this.array[this.i]; }
+  set(x) { this.array[this.i] = x; }
 }
 function $slot(array, i) {
   if (i >= array.length) throw new Error("Rust panic");

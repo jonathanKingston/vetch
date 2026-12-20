@@ -94,7 +94,29 @@ pub(super) fn witness(
     }
     let mut parts = vec!["&mut state".to_string()];
     for argument in arguments {
-        parts.push(schemas.contract(argument.get(), &mut active, &mut ids, 7)?);
+        // A callback may receive an owned `Result`, such as a fetch callback's
+        // `Result<String, DomError>`, with the same `result(ok,err)` schema as
+        // a host result.
+        let result = match argument.get() {
+            l::Type::Adt(adt) => {
+                let decl = schemas
+                    .types
+                    .get(&adt.id)
+                    .ok_or("unknown host nominal type")?;
+                l::result_schema::payloads(decl, adt)?.map(|sides| (adt.id, sides))
+            }
+            _ => None,
+        };
+        parts.push(if let Some((id, [ok, err])) = result {
+            ids.insert(id);
+            format!(
+                "result({},{})",
+                schemas.contract(ok.get(), &mut active, &mut ids, 6)?,
+                schemas.contract(err.get(), &mut active, &mut ids, 6)?
+            )
+        } else {
+            schemas.contract(argument.get(), &mut active, &mut ids, 7)?
+        });
     }
     Ok(SchemaWitness {
         contract: format!("fn({})", parts.join(",")),
