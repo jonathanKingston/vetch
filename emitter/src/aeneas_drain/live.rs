@@ -1,12 +1,12 @@
 //! The independently checked LLBC source evidence for external effects.
 use super::{SourceFiles, Witness, short};
 use crate::compilation::{HostMapping, compile_hosted_llbc_external};
+use crate::sha256_hex;
 use core_ir::{
     CompilationUnit, ExternalEffect, ExternalType, FunctionId, HostCapability, PointerWidth,
     RecordAccess, RecordId, Type, UInt,
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 pub(super) struct Evidence {
     pub(super) unit: CompilationUnit,
@@ -180,7 +180,7 @@ pub(super) fn verify(witness: &Witness, files: SourceFiles<'_>) -> Result<Eviden
 pub(super) fn receipt(witness: &Witness, witness_bytes: &[u8], binding: &HostMapping) -> Value {
     json!({
         "kind": "checked-llbc-live-drain-provenance-v1",
-        "witness_sha256": format!("{:x}", Sha256::digest(witness_bytes)),
+        "witness_sha256": sha256_hex(witness_bytes),
         "root": witness.root, "record": witness.record, "element": witness.element,
         "vector_field": witness.vector_field, "raw_field": witness.raw_field,
         "host": witness.host, "host_module": binding.specifier, "host_export": binding.exported_name,

@@ -36,6 +36,10 @@ fn a_typed_core_host_call_requires_a_backend_mapping() {
     )
     .unwrap();
     assert!(matches!(
+        backend_js::lower_closed_calls(&unit),
+        Err(backend_js::LoweringError::UnsupportedSignature),
+    ));
+    assert!(matches!(
         backend_js::lower_unit(&unit),
         Err(backend_js::LoweringError::UnsupportedOperation(ValueId(0))),
     ));

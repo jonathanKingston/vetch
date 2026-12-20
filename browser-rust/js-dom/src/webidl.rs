@@ -88,6 +88,11 @@ unsafe extern "Rust" {
     safe fn dom_offset_left(node: u32) -> i32;
     safe fn dom_offset_width(node: u32) -> i32;
     safe fn dom_offset_height(node: u32) -> i32;
+    safe fn dom_input_data(event: u32) -> Option<String>;
+    safe fn dom_input_input_type(event: u32) -> String;
+    safe fn dom_input_is_composing(event: u32) -> bool;
+    safe fn dom_focus_related_target(event: u32) -> u32;
+    safe fn dom_submit_submitter(event: u32) -> u32;
     safe fn dom_key(event: u32) -> String;
     safe fn dom_code(event: u32) -> String;
     safe fn dom_repeat(event: u32) -> bool;
@@ -133,21 +138,70 @@ unsafe extern "Rust" {
     safe fn dom_mouse_shift_key(event: u32) -> bool;
     safe fn dom_mouse_alt_key(event: u32) -> bool;
     safe fn dom_mouse_meta_key(event: u32) -> bool;
+    safe fn dom_style(node: u32) -> u32;
+    safe fn dom_dataset(node: u32) -> u32;
+    safe fn dom_style_get_property_value(style: u32, property: &str) -> Result<String, DomError>;
+    safe fn dom_style_set_property(style: u32, property: &str, value: &str) -> Result<(), DomError>;
+    safe fn dom_style_remove_property(style: u32, property: &str) -> Result<String, DomError>;
+    safe fn dom_canvas_width(node: u32) -> u32;
+    safe fn dom_canvas_set_width(node: u32, value: u32);
+    safe fn dom_canvas_height(node: u32) -> u32;
+    safe fn dom_canvas_set_height(node: u32, value: u32);
+    safe fn dom_canvas_get_context(node: u32, context_id: &str) -> Result<u32, DomError>;
+    safe fn dom_context_clear_rect(context: u32, x: f64, y: f64, w: f64, h: f64);
+    safe fn dom_context_fill_rect(context: u32, x: f64, y: f64, w: f64, h: f64);
+    safe fn dom_context_stroke_rect(context: u32, x: f64, y: f64, w: f64, h: f64);
+    safe fn dom_context_begin_path(context: u32);
+    safe fn dom_context_close_path(context: u32);
+    safe fn dom_context_move_to(context: u32, x: f64, y: f64);
+    safe fn dom_context_line_to(context: u32, x: f64, y: f64);
+    safe fn dom_context_rect(context: u32, x: f64, y: f64, w: f64, h: f64);
+    safe fn dom_context_save(context: u32);
+    safe fn dom_context_restore(context: u32);
+    safe fn dom_context_translate(context: u32, x: f64, y: f64) -> Result<(), DomError>;
+    safe fn dom_context_rotate(context: u32, angle: f64) -> Result<(), DomError>;
+    safe fn dom_context_scale(context: u32, x: f64, y: f64) -> Result<(), DomError>;
+    safe fn dom_context_arc(context: u32, x: f64, y: f64, radius: f64, start_angle: f64, end_angle: f64) -> Result<(), DomError>;
+    safe fn dom_context_fill(context: u32);
+    safe fn dom_context_stroke(context: u32);
+    safe fn dom_context_fill_text(context: u32, text: &str, x: f64, y: f64) -> Result<(), DomError>;
+    safe fn dom_context_set_fill_style_str(context: u32, value: &str);
+    safe fn dom_context_set_stroke_style_str(context: u32, value: &str);
+    safe fn dom_context_line_width(context: u32) -> f64;
+    safe fn dom_context_set_line_width(context: u32, value: f64);
+    safe fn dom_context_font(context: u32) -> String;
+    safe fn dom_context_set_font(context: u32, value: &str);
+    safe fn dom_context_global_alpha(context: u32) -> f64;
+    safe fn dom_context_set_global_alpha(context: u32, value: f64);
+    safe fn dom_performance_now(performance: u32) -> f64;
     safe fn dom_local_storage() -> Result<u32, DomError>;
     safe fn dom_storage_get_item(storage: u32, key: &str) -> Result<Option<String>, DomError>;
     safe fn dom_storage_set_item(storage: u32, key: &str, value: &str) -> Result<(), DomError>;
     safe fn dom_storage_remove_item(storage: u32, key: &str) -> Result<(), DomError>;
     safe fn dom_keyboard_event(event: u32) -> u32;
     safe fn dom_mouse_event(event: u32) -> u32;
+    safe fn dom_input_event(event: u32) -> u32;
+    safe fn dom_focus_event(event: u32) -> u32;
+    safe fn dom_submit_event(event: u32) -> u32;
     safe fn dom_text_eq(left: &str, right: &str) -> bool;
     safe fn dom_add_event_listener(node: u32, type_: &str, listener: u32) -> Result<(), DomError>;
     safe fn dom_add_event_listener_with_options(node: u32, type_: &str, listener: u32, options_capture: u32, options_once: u32, options_passive: u32) -> Result<(), DomError>;
     safe fn dom_remove_event_listener(node: u32, type_: &str, listener: u32) -> Result<(), DomError>;
     safe fn dom_remove_event_listener_with_options(node: u32, type_: &str, listener: u32, options_capture: u32) -> Result<(), DomError>;
-    safe fn dom_set_timeout(handler: u32, timeout: u32) -> Result<u32, DomError>;
-    safe fn dom_clear_timeout(handle: u32);
-    safe fn dom_request_animation_frame(callback: u32) -> Result<u32, DomError>;
-    safe fn dom_cancel_animation_frame(handle: u32) -> Result<(), DomError>;
+    safe fn dom_set_timeout(handler: u32, timeout: i32) -> Result<i32, DomError>;
+    safe fn dom_clear_timeout(handle: i32);
+    safe fn dom_request_animation_frame(callback: u32) -> Result<i32, DomError>;
+    safe fn dom_cancel_animation_frame(handle: i32) -> Result<(), DomError>;
+    safe fn dom_fetch_text(input: &str, callback: u32);
+    safe fn dom_performance() -> u32;
+    safe fn dom_dataset_get(map: u32, name: &str) -> Option<String>;
+    safe fn dom_dataset_set(map: u32, name: &str, value: &str) -> Result<(), DomError>;
+    safe fn dom_dataset_delete(map: u32, name: &str);
+    safe fn dom_console_log(data_1: &str);
+    safe fn dom_console_info(data_1: &str);
+    safe fn dom_console_warn(data_1: &str);
+    safe fn dom_console_error(data_1: &str);
+    safe fn dom_console_debug(data_1: &str);
 }
 
 pub fn query_selector(selector: &str) -> Result<Option<Element>, DomError> {
@@ -497,6 +551,37 @@ impl Element {
         DomRect { raw: dom_get_bounding_client_rect(self.raw) }
     }
 
+    pub fn style(&self) -> CssStyleDeclaration {
+        CssStyleDeclaration { raw: dom_style(self.raw) }
+    }
+
+    pub fn dataset(&self) -> DomStringMap {
+        DomStringMap { raw: dom_dataset(self.raw) }
+    }
+
+    pub fn width(&self) -> u32 {
+        dom_canvas_width(self.raw)
+    }
+
+    pub fn set_width(&self, value: u32) {
+        dom_canvas_set_width(self.raw, value);
+    }
+
+    pub fn height(&self) -> u32 {
+        dom_canvas_height(self.raw)
+    }
+
+    pub fn set_height(&self, value: u32) {
+        dom_canvas_set_height(self.raw, value);
+    }
+
+    pub fn get_context(&self, context_id: &str) -> Result<Option<CanvasRenderingContext2d>, DomError> {
+        match dom_canvas_get_context(self.raw, context_id) {
+            Ok(raw) => Ok(optional_context_2d(raw)),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn add_event_listener_with_callback(&self, type_: &str, listener: &Function) -> Result<(), DomError> {
         dom_add_event_listener(self.raw, type_, listener.raw)
     }
@@ -565,9 +650,28 @@ impl Event {
     pub fn dyn_ref_mouse_event(&self) -> Option<MouseEvent> {
         optional_mouse_event(dom_mouse_event(self.raw))
     }
+
+    pub fn dyn_ref_input_event(&self) -> Option<InputEvent> {
+        optional_input_event(dom_input_event(self.raw))
+    }
+
+    pub fn dyn_ref_focus_event(&self) -> Option<FocusEvent> {
+        optional_focus_event(dom_focus_event(self.raw))
+    }
+
+    pub fn dyn_ref_submit_event(&self) -> Option<SubmitEvent> {
+        optional_submit_event(dom_submit_event(self.raw))
+    }
 }
 
 impl Window {
+    pub fn local_storage(&self) -> Result<Option<Storage>, DomError> {
+        match dom_local_storage() {
+            Ok(raw) => Ok(optional_storage(raw)),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn add_event_listener_with_callback(&self, type_: &str, listener: &Function) -> Result<(), DomError> {
         dom_add_event_listener(self.raw, type_, listener.raw)
     }
@@ -584,20 +688,28 @@ impl Window {
         dom_remove_event_listener_with_options(self.raw, type_, listener.raw, options.capture)
     }
 
-    pub fn set_timeout_with_callback_and_timeout_and_arguments_0(&self, handler: &Function, timeout: u32) -> Result<u32, DomError> {
+    pub fn set_timeout_with_callback_and_timeout_and_arguments_0(&self, handler: &Function, timeout: i32) -> Result<i32, DomError> {
         dom_set_timeout(handler.raw, timeout)
     }
 
-    pub fn clear_timeout_with_handle(&self, handle: u32) {
+    pub fn clear_timeout_with_handle(&self, handle: i32) {
         dom_clear_timeout(handle);
     }
 
-    pub fn request_animation_frame(&self, callback: &Function) -> Result<u32, DomError> {
+    pub fn request_animation_frame(&self, callback: &Function) -> Result<i32, DomError> {
         dom_request_animation_frame(callback.raw)
     }
 
-    pub fn cancel_animation_frame(&self, handle: u32) -> Result<(), DomError> {
+    pub fn cancel_animation_frame(&self, handle: i32) -> Result<(), DomError> {
         dom_cancel_animation_frame(handle)
+    }
+
+    pub fn fetch_text_with_str(&self, input: &str, callback: &Function) {
+        dom_fetch_text(input, callback.raw);
+    }
+
+    pub fn performance(&self) -> Option<Performance> {
+        optional_performance(dom_performance())
     }
 }
 
@@ -816,6 +928,193 @@ impl DomRect {
 
     pub fn left(&self) -> f64 {
         dom_rect_left(self.raw)
+    }
+}
+
+impl CssStyleDeclaration {
+    pub fn get_property_value(&self, property: &str) -> Result<String, DomError> {
+        dom_style_get_property_value(self.raw, property)
+    }
+
+    pub fn set_property(&self, property: &str, value: &str) -> Result<(), DomError> {
+        dom_style_set_property(self.raw, property, value)
+    }
+
+    pub fn remove_property(&self, property: &str) -> Result<String, DomError> {
+        dom_style_remove_property(self.raw, property)
+    }
+}
+
+impl CanvasRenderingContext2d {
+    pub fn clear_rect(&self, x: f64, y: f64, w: f64, h: f64) {
+        dom_context_clear_rect(self.raw, x, y, w, h);
+    }
+
+    pub fn fill_rect(&self, x: f64, y: f64, w: f64, h: f64) {
+        dom_context_fill_rect(self.raw, x, y, w, h);
+    }
+
+    pub fn stroke_rect(&self, x: f64, y: f64, w: f64, h: f64) {
+        dom_context_stroke_rect(self.raw, x, y, w, h);
+    }
+
+    pub fn begin_path(&self) {
+        dom_context_begin_path(self.raw);
+    }
+
+    pub fn close_path(&self) {
+        dom_context_close_path(self.raw);
+    }
+
+    pub fn move_to(&self, x: f64, y: f64) {
+        dom_context_move_to(self.raw, x, y);
+    }
+
+    pub fn line_to(&self, x: f64, y: f64) {
+        dom_context_line_to(self.raw, x, y);
+    }
+
+    pub fn rect(&self, x: f64, y: f64, w: f64, h: f64) {
+        dom_context_rect(self.raw, x, y, w, h);
+    }
+
+    pub fn save(&self) {
+        dom_context_save(self.raw);
+    }
+
+    pub fn restore(&self) {
+        dom_context_restore(self.raw);
+    }
+
+    pub fn translate(&self, x: f64, y: f64) -> Result<(), DomError> {
+        dom_context_translate(self.raw, x, y)
+    }
+
+    pub fn rotate(&self, angle: f64) -> Result<(), DomError> {
+        dom_context_rotate(self.raw, angle)
+    }
+
+    pub fn scale(&self, x: f64, y: f64) -> Result<(), DomError> {
+        dom_context_scale(self.raw, x, y)
+    }
+
+    pub fn arc(&self, x: f64, y: f64, radius: f64, start_angle: f64, end_angle: f64) -> Result<(), DomError> {
+        dom_context_arc(self.raw, x, y, radius, start_angle, end_angle)
+    }
+
+    pub fn fill(&self) {
+        dom_context_fill(self.raw);
+    }
+
+    pub fn stroke(&self) {
+        dom_context_stroke(self.raw);
+    }
+
+    pub fn fill_text(&self, text: &str, x: f64, y: f64) -> Result<(), DomError> {
+        dom_context_fill_text(self.raw, text, x, y)
+    }
+
+    pub fn set_fill_style_str(&self, value: &str) {
+        dom_context_set_fill_style_str(self.raw, value);
+    }
+
+    pub fn set_stroke_style_str(&self, value: &str) {
+        dom_context_set_stroke_style_str(self.raw, value);
+    }
+
+    pub fn line_width(&self) -> f64 {
+        dom_context_line_width(self.raw)
+    }
+
+    pub fn set_line_width(&self, value: f64) {
+        dom_context_set_line_width(self.raw, value);
+    }
+
+    pub fn font(&self) -> String {
+        dom_context_font(self.raw)
+    }
+
+    pub fn set_font(&self, value: &str) {
+        dom_context_set_font(self.raw, value);
+    }
+
+    pub fn global_alpha(&self) -> f64 {
+        dom_context_global_alpha(self.raw)
+    }
+
+    pub fn set_global_alpha(&self, value: f64) {
+        dom_context_set_global_alpha(self.raw, value);
+    }
+}
+
+impl Performance {
+    pub fn now(&self) -> f64 {
+        dom_performance_now(self.raw)
+    }
+}
+
+impl DomStringMap {
+    pub fn get(&self, name: &str) -> Option<String> {
+        dom_dataset_get(self.raw, name)
+    }
+
+    pub fn set(&self, name: &str, value: &str) -> Result<(), DomError> {
+        dom_dataset_set(self.raw, name, value)
+    }
+
+    pub fn delete(&self, name: &str) {
+        dom_dataset_delete(self.raw, name);
+    }
+}
+
+impl InputEvent {
+    pub fn data(&self) -> Option<String> {
+        dom_input_data(self.raw)
+    }
+
+    pub fn input_type(&self) -> String {
+        dom_input_input_type(self.raw)
+    }
+
+    pub fn is_composing(&self) -> bool {
+        dom_input_is_composing(self.raw)
+    }
+}
+
+impl FocusEvent {
+    pub fn related_target(&self) -> Option<Element> {
+        optional_element(dom_focus_related_target(self.raw))
+    }
+}
+
+impl SubmitEvent {
+    pub fn submitter(&self) -> Option<Element> {
+        optional_element(dom_submit_submitter(self.raw))
+    }
+}
+
+/// The console namespace, as web-sys's `console` module.
+pub mod console {
+    use super::*;
+
+    pub fn log_1(data_1: &str) {
+        dom_console_log(data_1);
+    }
+
+    pub fn info_1(data_1: &str) {
+        dom_console_info(data_1);
+    }
+
+    pub fn warn_1(data_1: &str) {
+        dom_console_warn(data_1);
+    }
+
+    pub fn error_1(data_1: &str) {
+        dom_console_error(data_1);
+    }
+
+    pub fn debug_1(data_1: &str) {
+        dom_console_debug(data_1);
     }
 }
 

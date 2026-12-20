@@ -348,12 +348,12 @@ fn unchanged_mount_wire_restore_prefix_uses_shared_targets() {
     fs::write(
         output.join("live-observations.json"),
         serde_json::to_vec_pretty(&json!({
-            "sourceSha256": format!("{:x}", Sha256::digest(&llbc)),
-            "leanSha256": format!("{:x}", Sha256::digest(&lean)),
-            "leanObjectSha256": format!("{:x}", Sha256::digest(&object)),
-            "hostBindingsSha256": format!("{:x}", Sha256::digest(&bindings)),
-            "javascriptSha256": format!("{:x}", Sha256::digest(emitted.source())),
-            "declarationsSha256": format!("{:x}", Sha256::digest(&declarations)),
+            "sourceSha256": sha256_hex(&llbc),
+            "leanSha256": sha256_hex(&lean),
+            "leanObjectSha256": sha256_hex(&object),
+            "hostBindingsSha256": sha256_hex(&bindings),
+            "javascriptSha256": sha256_hex(emitted.source()),
+            "declarationsSha256": sha256_hex(&declarations),
             "returned": returned, "hostFailures": failures, "bounds": bounds,
         }))
         .unwrap(),
@@ -362,9 +362,9 @@ fn unchanged_mount_wire_restore_prefix_uses_shared_targets() {
     fs::write(
         output.join("borrow-match.json"),
         serde_json::to_vec_pretty(&json!({
-            "sourceSha256": format!("{:x}", Sha256::digest(&llbc)),
-            "leanSha256": format!("{:x}", Sha256::digest(&lean)),
-            "hostBindingsSha256": format!("{:x}", Sha256::digest(&bindings)),
+            "sourceSha256": sha256_hex(&llbc),
+            "leanSha256": sha256_hex(&lean),
+            "hostBindingsSha256": sha256_hex(&bindings),
             "paths": matched,
         }))
         .unwrap(),

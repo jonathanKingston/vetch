@@ -1,11 +1,11 @@
 //! Shared checked browser module emission for the scoped Aeneas replays.
+use crate::sha256_hex;
 use crate::{compilation::HostTargets, llbc_unit::LoweredLlbc};
 use backend_js::{
     CheckedExternalTargets, CheckedOwnedRecordImport, CheckedWireImport, CheckedWireTargets,
     HostImport, WireFieldTarget,
 };
 use core_ir as c;
-use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
 
 pub(in crate::llbc_unit) fn emit(unit: &c::CompilationUnit, targets: &HostTargets) -> String {
@@ -98,5 +98,5 @@ pub(super) fn read(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap()
 }
 pub(super) fn sha(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    sha256_hex(bytes)
 }

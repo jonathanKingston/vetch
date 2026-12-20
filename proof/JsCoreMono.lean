@@ -126,6 +126,13 @@ theorem step_stmt : ∀ p path ls h s, FuelLe (execStmt (f + 1) p path ls h s) (
   case cont => simp only [execStmt]; fuel_mono
   case ret v => cases v <;> simp only [execStmt] <;> fuel_mono
   case throw => simp only [execStmt]; fuel_mono
+  case labeled l body =>
+    unfold execStmt
+    apply FuelLe.bind (hS _ _ _ _ _)
+    intro ⟨fl, ls', h''⟩
+    dsimp only
+    repeat' split
+    all_goals exact FuelLe.refl _
 
 theorem step_stmts : ∀ p path ls h ss, FuelLe (execList (f + 1) p path ls h ss) (execList (f + 2) p path ls h ss) := by
   obtain ⟨hE, hL, hF, hC, hD, hS, hX⟩ := ih

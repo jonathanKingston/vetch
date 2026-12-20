@@ -325,6 +325,13 @@ impl Type {
     pub(crate) fn unsigned(&self, width: &str) -> bool {
         matches!(self, Self::Scalar(Scalar::Integer(IntegerType::Unsigned(name))) if name == width)
     }
+
+    /// `u32` or `usize`. The emitter gives `usize` wasm32's width, so both
+    /// are 32-bit unsigned words and share the checked `u32` arithmetic.
+    #[allow(dead_code)] // Only the default emitter (main.rs) uses it.
+    pub(crate) fn word(&self) -> bool {
+        self.unsigned("U32") || self.unsigned("Usize")
+    }
 }
 
 #[derive(Deserialize)]
@@ -346,6 +353,7 @@ pub enum Scalar {
     Integer(IntegerType),
     Float(String),
     Bool,
+    Char,
     #[serde(other)]
     Unsupported,
 }
@@ -501,6 +509,8 @@ pub enum ConstantKind {
     Integer(IntegerConstant),
     Float(FloatConstant),
     Bool(bool),
+    /// A `char` literal, as a one-character string.
+    Char(String),
     Str(String),
     Discriminant(Adt, Id),
     /// A named function, reified by a following `FnDefToFnPtr` cast.
@@ -582,6 +592,8 @@ pub enum BorrowKind {
     Shared,
     Mut,
     TwoPhaseMut,
+    /// A borrowck-only borrow of a match scrutinee while a guard runs.
+    Shallow,
     #[serde(other)]
     Unsupported,
 }
@@ -663,6 +675,9 @@ pub struct Bindings {
     pub exports: BTreeMap<String, String>,
     #[serde(default)]
     pub imports: BTreeMap<String, (String, String)>,
+    /// Use the ABI symbol to name and order generated host imports.
+    #[serde(default)]
+    pub stable_host_imports: bool,
     #[serde(default)]
     pub host_signatures: BTreeMap<String, (Vec<String>, String)>,
     #[serde(default)]

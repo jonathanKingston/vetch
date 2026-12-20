@@ -1,5 +1,6 @@
 //! Compiler-owned mount storage replay and an adapter for the original live
 //! LLBC restore body. After this prefix, route receives an owned Model.
+use crate::sha256_hex;
 use crate::{
     aeneas_drain::{LayoutTables, SourceFiles},
     compilation::{HostTargets, aeneas_live::Registry},
@@ -7,7 +8,6 @@ use crate::{
 };
 use core_ir as c;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 mod owned;
 mod relocate;
@@ -55,7 +55,7 @@ pub(crate) struct Stamp {
 
 impl Stamp {
     pub(crate) fn matches(&self, data: &[u8]) -> bool {
-        self.bytes == data.len() && self.sha256 == format!("{:x}", Sha256::digest(data))
+        self.bytes == data.len() && self.sha256 == sha256_hex(data)
     }
 }
 

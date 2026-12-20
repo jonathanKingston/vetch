@@ -1,6 +1,7 @@
 //! Checked owned mount tail. The browser frame, not Rust's returned record,
 //! owns listener cleanup when an earlier registration succeeds and a later
 //! call fails.
+use crate::sha256_hex;
 use crate::{
     aeneas_drain::{LayoutTables, SourceFiles},
     compilation::{HostMapping, compile_hosted_llbc_wire},
@@ -8,7 +9,6 @@ use crate::{
 use core_ir as c;
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 const WORD: c::Type = c::Type::UInt(c::UInt::U32);
 const MAX_STEPS: usize = 256;
@@ -59,7 +59,7 @@ struct Stamp {
 
 impl Stamp {
     fn check(&self, actual: &[u8]) -> bool {
-        actual.len() == self.bytes && format!("{:x}", Sha256::digest(actual)) == self.sha256
+        actual.len() == self.bytes && sha256_hex(actual) == self.sha256
     }
 }
 

@@ -10,12 +10,12 @@ use crate::{
     aeneas_drain,
 };
 
+use crate::sha256_hex;
 use backend_js::{
     CheckedExternalTargets, CheckedOwnedRecordImport, CheckedWireImport, CheckedWireTargets,
     HostImport, WireFieldTarget,
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 #[test]
@@ -95,7 +95,7 @@ fn compose_actual_mount_caller() {
     // source-profile/public entry point must continue to refuse this envelope.
     let private = read("AENEAS_MOUNT_PRIVATE_IR");
     assert_eq!(
-        format!("{:x}", Sha256::digest(&private)),
+        sha256_hex(&private),
         "96da17cbf960515cd0a7fb749264c1c62bcd27c4e7943ad399808921b4a59e8f"
     );
     let raw: Value = serde_json::from_slice(&private).unwrap();

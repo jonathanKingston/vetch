@@ -76,6 +76,11 @@ impl Type {
         matches!(self, Self::Scalar(Scalar::Bool))
     }
 
+    /// `char`, held as its Unicode scalar value (a JavaScript number).
+    fn char_(&self) -> bool {
+        matches!(self, Self::Scalar(Scalar::Char))
+    }
+
     /// `i32`, a two's-complement integer held as a JavaScript number.
     fn i32(&self) -> bool {
         matches!(self, Self::Scalar(Scalar::Integer(IntegerType::Signed(name))) if name == "I32")
@@ -132,8 +137,10 @@ impl Type {
     }
 
     fn public_type(&self) -> Option<&'static str> {
-        if self.unsigned("U32") || self.i32() || self.f64() {
+        if self.unsigned("U32") || self.unsigned("U8") || self.i32() || self.f64() {
             Some("number")
+        } else if self.unsigned("U64") {
+            Some("bigint")
         } else if self.boolean() {
             Some("boolean")
         } else if self.unit() {
@@ -157,6 +164,12 @@ fn constant(value: &Constant) -> Result<String> {
             }
             Ok(number.to_string())
         }
+        ConstantKind::Integer(IntegerConstant::Unsigned(width, value)) if width == "U64" => {
+            let number = value
+                .parse::<u64>()
+                .map_err(|_| format!("integer outside u64 range: {value}"))?;
+            Ok(format!("{number}n"))
+        }
         ConstantKind::Integer(IntegerConstant::Signed(width, value)) if width == "I32" => {
             let number = value
                 .parse::<i32>()
@@ -175,6 +188,13 @@ fn constant(value: &Constant) -> Result<String> {
             Ok(f64_literal(f64::from_bits(bits)))
         }
         ConstantKind::Bool(value) => Ok(value.to_string()),
+        ConstantKind::Char(value) => {
+            let mut chars = value.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) => Ok(u32::from(c).to_string()),
+                _ => Err("invalid char literal".into()),
+            }
+        }
         ConstantKind::Str(value) => Ok(js_string(value)),
         _ => Err("unsupported constant".into()),
     }
@@ -196,9 +216,34 @@ fn f64_literal(value: f64) -> String {
     }
 }
 
+/// The name of a scalar type the default emitter holds as a JS value.
+fn scalar_name(ty: &Type) -> Option<&'static str> {
+    [("U8", "u8"), ("U32", "u32"), ("Usize", "usize")]
+        .into_iter()
+        .find(|(width, _)| ty.unsigned(width))
+        .map(|(_, name)| name)
+        .or_else(|| {
+            if ty.i32() {
+                Some("i32")
+            } else if ty.f64() {
+                Some("f64")
+            } else if ty.boolean() {
+                Some("bool")
+            } else if ty.char_() {
+                Some("char")
+            } else {
+                None
+            }
+        })
+}
+
 /// A numeric `as` cast that leaves the JavaScript value unchanged.
 fn identity_cast(target: &Type, source: &Type) -> bool {
-    (target.unsigned("Usize") && source.unsigned("U32"))
+    (target.unsigned("Usize") && (source.unsigned("U8") || source.word()))
+        || (target.unsigned("U32") && source.unsigned("Usize"))
+        // A `char` is its scalar value; `u8 as char` is always a valid one.
+        || (target.unsigned("U32") && source.char_())
+        || (target.char_() && source.unsigned("U8"))
         || (target.unsigned("U32") && (source.unsigned("U8") || source.unsigned("U32")))
         || (target.i32() && (source.unsigned("U8") || source.i32()))
         || (target.f64()
@@ -239,12 +284,15 @@ fn const_literal(decl: &Declaration) -> Result<Option<String>> {
 /// truncation to `u8`, and Rust's saturating float-to-integer conversion
 /// (`NaN` becomes 0).
 fn converting_cast(target: &Type, source: &Type, value: &str) -> Option<(String, Option<Helper>)> {
-    if target.unsigned("U8") && (source.unsigned("U32") || source.i32()) {
-        // `&` reads the 32-bit pattern, so this keeps the low byte of either.
+    if target.unsigned("U8") && (source.word() || source.char_()) {
+        // A non-negative value: `% 256` keeps its low byte.
+        Some((format!("({value} % 256)"), None))
+    } else if target.unsigned("U8") && source.i32() {
+        // `&` reads the 32-bit pattern, so this keeps the low byte of a negative value too.
         Some((format!("({value} & 255)"), None))
-    } else if target.unsigned("U32") && source.i32() {
+    } else if target.word() && source.i32() {
         Some((format!("({value} >>> 0)"), None))
-    } else if target.i32() && source.unsigned("U32") {
+    } else if target.i32() && source.word() {
         Some((format!("({value} | 0)"), None))
     } else if target.i32() && source.f64() {
         Some((format!("$f64_to_i32({value})"), Some(Helper::FloatCast)))
@@ -352,8 +400,20 @@ enum Helper {
     I32Ops,
     U32Ops,
     Shift,
+    U8,
+    U8Add,
+    U8Mul,
+    U64,
+    U64Add,
+    U64Sub,
     Range,
     RangeInclusive,
+    RangeBack,
+    RangeInclusiveBack,
+    StepBy,
+    SliceIter,
+    Chars,
+    Enumerate,
     Unwrap,
     UnwrapOr,
     UnwrapOk,
@@ -394,6 +454,57 @@ impl Helper {
   if (!Number.isInteger(value) || value < 0 || value > 0xffffffff) {
     throw new RangeError("Expected a Rust u32");
   }
+}"#
+            }
+            // Returns its argument, in the shape `proof/JsCoreSym.lean`'s `u8Guard?` reads.
+            Self::U8 => {
+                r#"function $u8(value) {
+  if (Number.isInteger(value)) {
+    if (value < 0) throw new RangeError("Expected a Rust u8");
+    if (value > 255) throw new RangeError("Expected a Rust u8");
+  } else {
+    throw new RangeError("Expected a Rust u8");
+  }
+  return value;
+}"#
+            }
+            // `+=` and a range test, the forms `proof/JsCoreSym.lean` reads.
+            Self::U8Add => {
+                r#"function $u8_add(left, right) {
+  let value = left;
+  value += right;
+  if (value > 255) throw new Error("Rust panic");
+  return value;
+}"#
+            }
+            // The checked `u32` product (never out of range on bytes) and a range test.
+            Self::U8Mul => {
+                r#"function $u8_mul(left, right) {
+  const product = $u32_mul(left, right);
+  if (product > 255) throw new Error("Rust panic");
+  return product;
+}"#
+            }
+            // A `u64` is a BigInt, as wasm-bindgen passes it. The guard has the
+            // shape `proof/JsCoreSym.lean`'s `guardTy?` reads as `Ty.u64`.
+            Self::U64 => {
+                r#"function $u64(value) {
+  if (typeof value !== "bigint" || value < 0n || value > 18446744073709551615n) throw new RangeError("Expected a Rust u64");
+}"#
+            }
+            // Checked `u64` `+` and `-`, in the shape `helper64?` reads.
+            Self::U64Add => {
+                r#"function $u64_add(left, right) {
+  const sum = left + right;
+  if (sum > 18446744073709551615n) throw new Error("Rust panic");
+  return sum;
+}"#
+            }
+            Self::U64Sub => {
+                r#"function $u64_sub(left, right) {
+  const difference = left - right;
+  if (difference < 0n) throw new Error("Rust panic");
+  return difference;
 }"#
             }
             Self::I32 => {
@@ -501,6 +612,66 @@ function $checked_i32_rem(left, right) {
   return { value: range.start };
 }"#
             }
+            // `next` on `(a..b).rev()` and `(a..=b).rev()`: `next_back` on the
+            // same range object. `end` only falls while it is above `start`.
+            Self::RangeBack => {
+                r#"function $range_next_back(range) {
+  if (range.start >= range.end) return null;
+  return { value: --range.end };
+}"#
+            }
+            Self::RangeInclusiveBack => {
+                r#"function $range_inclusive_next_back(range) {
+  if (range.exhausted || range.start > range.end) return null;
+  if (range.start < range.end) return { value: range.end-- };
+  range.exhausted = true;
+  return { value: range.end };
+}"#
+            }
+            // `(a..b).step_by(n)`: `step_by(0)` panics; `next` yields `start`
+            // and advances by `step` only while that stays below `end`, so the
+            // sum never leaves the element type.
+            // `next` on `slice::Iter<T>` of a scalar `T`: a shared borrow of
+            // an element is the element's value.
+            Self::SliceIter => {
+                r#"function $slice_next(iter) {
+  if (iter.index >= iter.array.length) return null;
+  return { value: iter.array[iter.index++] };
+}"#
+            }
+            // `next` on `str::chars()`: well-formed text has no lone
+            // surrogates, so each code point is one Rust `char`.
+            Self::Chars => {
+                r#"function $chars_next(iter) {
+  if (iter.index >= iter.text.length) return null;
+  const value = iter.text.codePointAt(iter.index);
+  iter.index += value > 0xffff ? 2 : 1;
+  return { value };
+}"#
+            }
+            // `next` on `.enumerate()`: the inner item paired with a `usize`
+            // count. Rust steps the inner iterator before checking overflow;
+            // an exhausted inner iterator never advances the count.
+            Self::Enumerate => {
+                r#"function $enumerate_next(iter, next) {
+  const item = next(iter.inner);
+  if (item === null) return null;
+  if (iter.count === 0xffffffff) throw new Error("Rust panic");
+  return { value: [iter.count++, item.value] };
+}"#
+            }
+            Self::StepBy => {
+                r#"function $step_by(range, step) {
+  if (step === 0) throw new Error("Rust panic");
+  return { start: range.start, end: range.end, step };
+}
+function $step_by_next(range) {
+  if (range.start >= range.end) return null;
+  const value = range.start;
+  range.start = range.end - value > range.step ? value + range.step : range.end;
+  return { value };
+}"#
+            }
             Self::Shift => {
                 r#"function $shift(amount) {
   if (amount < 0 || amount > 31) throw new Error("Rust panic");
@@ -563,10 +734,48 @@ struct Module {
 struct Emission {
     helpers: BTreeSet<Helper>,
     imports: Vec<(Id, String)>,
+    stable_imports: BTreeMap<String, String>,
     owned_guards: BTreeMap<Id, String>,
 }
 
-pub fn emit(source: Source, bindings: Bindings) -> Result<(String, String)> {
+impl Emission {
+    fn import_host(
+        &mut self,
+        id: Id,
+        stable: bool,
+        symbol: &str,
+        module: &str,
+        imported: &str,
+    ) -> Result<String> {
+        let imported = identifier(imported)?;
+        let line = |alias: &str| {
+            format!(
+                "import {{ {imported} as {alias} }} from {};",
+                js_string(module)
+            )
+        };
+        if stable {
+            let alias = format!("$host_{}", identifier(symbol)?);
+            self.stable_imports
+                .entry(alias.clone())
+                .or_insert_with(|| line(&alias));
+            return Ok(alias);
+        }
+        let alias = format!("$host{id}");
+        if !self.imports.iter().any(|(old, _)| *old == id) {
+            self.imports.push((id, line(&alias)));
+        }
+        Ok(alias)
+    }
+}
+
+pub struct EmittedModule {
+    pub js: String,
+    pub declarations: String,
+    pub export_arities: BTreeMap<String, usize>,
+}
+
+pub fn emit(source: Source, bindings: Bindings) -> Result<EmittedModule> {
     if source.charon_version != "0.1.336" || source.translated.preset != "Aeneas" {
         return Err("expected Charon 0.1.336 with the Aeneas LLBC preset".into());
     }
@@ -606,10 +815,194 @@ pub fn emit(source: Source, bindings: Bindings) -> Result<(String, String)> {
         callbacks: BTreeSet::new(),
     };
     module.callbacks = callbacks::targets(&module.functions);
+    // A crate whose own functions take or return `String` or `Vec`, or export
+    // a `&str` parameter, gets the owned collection subset without asking.
+    // Crates without them keep the default subset and its exact output.
+    if !module.bindings.owned_collections && module.uses_collections() {
+        module.bindings.owned_collections = true;
+    }
     module.emit()
 }
 
+/// The iterators a `for` loop over a range drives; see `Module::range_iter`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RangeIter {
+    Range,
+    Inclusive,
+    Rev,
+    RevInclusive,
+    StepBy,
+    Slice,
+    /// `str::chars()`: `{ text, index }` over UTF-16 code units.
+    Chars,
+    /// `.enumerate()` of any of the others: `{ inner, count }`.
+    Enumerate(Inner),
+}
+
+/// The iterator inside an `Enumerate`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inner {
+    Range,
+    Inclusive,
+    Rev,
+    RevInclusive,
+    StepBy,
+    Slice,
+    Chars,
+}
+
+impl From<Inner> for RangeIter {
+    fn from(inner: Inner) -> Self {
+        match inner {
+            Inner::Range => Self::Range,
+            Inner::Inclusive => Self::Inclusive,
+            Inner::Rev => Self::Rev,
+            Inner::RevInclusive => Self::RevInclusive,
+            Inner::StepBy => Self::StepBy,
+            Inner::Slice => Self::Slice,
+            Inner::Chars => Self::Chars,
+        }
+    }
+}
+
+impl RangeIter {
+    fn inner(self) -> Option<Inner> {
+        Some(match self {
+            Self::Range => Inner::Range,
+            Self::Inclusive => Inner::Inclusive,
+            Self::Rev => Inner::Rev,
+            Self::RevInclusive => Inner::RevInclusive,
+            Self::StepBy => Inner::StepBy,
+            Self::Slice => Inner::Slice,
+            Self::Chars => Inner::Chars,
+            Self::Enumerate(_) => return None,
+        })
+    }
+
+    /// The helper and function that advance this iterator.
+    fn next(self) -> (Helper, &'static str) {
+        let inner = match self {
+            Self::Enumerate(_) => return (Helper::Enumerate, "$enumerate_next"),
+            other => other.inner().expect("not enumerate"),
+        };
+        match inner {
+            Inner::Range => (Helper::Range, "$range_next"),
+            Inner::Inclusive => (Helper::RangeInclusive, "$range_inclusive_next"),
+            Inner::Rev => (Helper::RangeBack, "$range_next_back"),
+            Inner::RevInclusive => (Helper::RangeInclusiveBack, "$range_inclusive_next_back"),
+            Inner::StepBy => (Helper::StepBy, "$step_by_next"),
+            Inner::Slice => (Helper::SliceIter, "$slice_next"),
+            Inner::Chars => (Helper::Chars, "$chars_next"),
+        }
+    }
+}
+
 impl Module {
+    /// Whether a local function's signature or locals name `String` or
+    /// `Vec`, or a public one takes `&str` or a non-byte slice.
+    fn uses_collections(&self) -> bool {
+        self.functions
+            .values()
+            .filter(|d| d.item_meta.is_local && !d.item_meta.is_extern)
+            .any(|decl| {
+                let Ok(signature) = decode::<Signature>(&decl.signature) else {
+                    return false;
+                };
+                signature
+                    .inputs
+                    .iter()
+                    .chain([&signature.output])
+                    .any(|ty| self.names_collection(ty.get(), 8))
+                    || decl.item_meta.attr_info.public
+                        && signature.inputs.iter().any(|ty| {
+                            ty.get().borrowed_str()
+                                || matches!(ty.get(), Type::Ref(_, base, Mutability::Shared)
+                                    if matches!(base.get(), Type::Slice(item, _)
+                                        if !item.get().unsigned("U8")))
+                        })
+                    || matches!(decode(&decl.body), Ok(Body::Structured(body))
+                        if body.locals.locals.iter().any(|local| self.names_collection(local.ty.get(), 8)))
+            })
+    }
+
+    /// A closure state whose captures need no cleanup: dropping it is a no-op.
+    fn dropless_closure(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Adt(adt) if self.closure_state(adt) && self.fields(adt).is_ok())
+    }
+
+    /// The state struct Charon generates for a closure.
+    pub(super) fn closure_state(&self, adt: &Adt) -> bool {
+        adt.builtin.is_none()
+            && self.records.get(&adt.id).is_some_and(|decl| {
+                decl.item_meta.is_local && decl.item_meta.name.last().is_some_and(PathPart::closure)
+            })
+    }
+
+    /// A value a closure can hold as JS: a scalar or a shared borrow of one
+    /// (the borrow freezes it), a record or a borrow of one (the JS object,
+    /// as for `&mut` record arguments), arrays and slices of scalars, and
+    /// text. A `&mut` scalar would need a cell, so it is refused.
+    fn closure_capture(&self, ty: &Type) -> bool {
+        let record = |ty: &Type| matches!(ty, Type::Adt(adt) if self.fields(adt).is_ok());
+        let scalars = |ty: &Type| {
+            matches!(ty, Type::Array(item, ..) | Type::Slice(item, _)
+                if !matches!(item.get(), Type::Ref(..)) && Self::copy_scalar(item.get()))
+        };
+        Self::copy_scalar(ty)
+            || record(ty)
+            || ty.borrowed_str()
+            || match ty {
+                Type::Ref(_, base, Mutability::Shared) => {
+                    record(base.get()) || scalars(base.get()) || self.owned_type(base.get()).is_ok()
+                }
+                Type::Ref(_, base, Mutability::Mut) => record(base.get()) || Self::scalar_cell(ty),
+                _ => false,
+            }
+    }
+
+    /// `&mut T` for a scalar `T`: a JS `{ get, set }` cell over the place.
+    fn scalar_cell(ty: &Type) -> bool {
+        matches!(ty, Type::Ref(_, base, Mutability::Mut)
+            if !matches!(base.get(), Type::Ref(..)) && Self::copy_scalar(base.get()))
+    }
+
+    /// `&[T]` for a scalar `T`.
+    fn scalar_slice_ref(ty: &Type) -> bool {
+        matches!(ty, Type::Ref(_, base, Mutability::Shared)
+            if matches!(base.get(), Type::Slice(item, _)
+                if !matches!(item.get(), Type::Ref(..)) && Self::copy_scalar(item.get())))
+    }
+
+    /// `&Vec<T>` for a scalar `T`.
+    fn scalar_vec_ref(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Ref(_, base, Mutability::Shared)
+        if matches!(base.get(), Type::Adt(vec) if self.std_type(vec, "alloc", "vec", "Vec")
+            && matches!(vec.generics.get("types").map(Vec::as_slice), Some([item])
+                if decode::<Untagged<Type>>(item).is_ok_and(|item| {
+                    !matches!(item.get(), Type::Ref(..)) && Self::copy_scalar(item.get())
+                }))))
+    }
+
+    fn names_collection(&self, ty: &Type, depth: usize) -> bool {
+        if depth == 0 {
+            return false;
+        }
+        match ty {
+            Type::Ref(_, inner, _) => self.names_collection(inner.get(), depth - 1),
+            Type::Adt(adt) => {
+                self.std_type(adt, "alloc", "string", "String")
+                    || self.std_type(adt, "alloc", "vec", "Vec")
+                    || adt.generics.get("types").is_some_and(|items| {
+                        items.iter().any(|item| {
+                            decode::<Untagged<Type>>(item)
+                                .is_ok_and(|item| self.names_collection(item.get(), depth - 1))
+                        })
+                    })
+            }
+            _ => false,
+        }
+    }
+
     /// `Range<T>` (`Some(false)`) or `RangeInclusive<T>` (`Some(true)`) of
     /// `u32` or `i32`. Ranges are private JS objects `{ start, end }`, plus
     /// `exhausted` for inclusive ranges; they never cross the boundary.
@@ -628,7 +1021,55 @@ impl Module {
             return None;
         };
         let element: Untagged<Type> = decode(element).ok()?;
-        (element.get().unsigned("U32") || element.get().i32()).then_some(inclusive)
+        (element.get().word() || element.get().i32()).then_some(inclusive)
+    }
+
+    /// A range, `.rev()` / `.step_by(n)` of one, or `slice::Iter` over
+    /// scalars: the iterators a `for` loop can drive. Range adapters share
+    /// the range's JS object; a slice iterator is `{ array, index }`.
+    fn range_iter(&self, ty: &Type) -> Option<RangeIter> {
+        if let Some(inclusive) = self.range_kind(ty) {
+            return Some(if inclusive {
+                RangeIter::Inclusive
+            } else {
+                RangeIter::Range
+            });
+        }
+        let Type::Adt(adt) = ty else { return None };
+        let decl = self.records.get(&adt.id)?;
+        if decl.item_meta.is_local {
+            return None;
+        }
+        let path: Vec<_> = decl
+            .item_meta
+            .name
+            .iter()
+            .filter_map(PathPart::ident)
+            .collect();
+        if path == ["core", "str", "iter", "Chars"] {
+            return Some(RangeIter::Chars);
+        }
+        let [inner] = adt.generics.get("types").map(Vec::as_slice)? else {
+            return None;
+        };
+        let inner: Untagged<Type> = decode(inner).ok()?;
+        if path == ["core", "iter", "adapters", "enumerate", "Enumerate"] {
+            return self
+                .range_iter(inner.get())?
+                .inner()
+                .map(RangeIter::Enumerate);
+        }
+        if path == ["core", "slice", "iter", "Iter"] {
+            return (!matches!(inner.get(), Type::Ref(..)) && Self::copy_scalar(inner.get()))
+                .then_some(RangeIter::Slice);
+        }
+        let inclusive = self.range_kind(inner.get())?;
+        match (path.as_slice(), inclusive) {
+            (["core", "iter", "adapters", "rev", "Rev"], false) => Some(RangeIter::Rev),
+            (["core", "iter", "adapters", "rev", "Rev"], true) => Some(RangeIter::RevInclusive),
+            (["core", "iter", "adapters", "step_by", "StepBy"], false) => Some(RangeIter::StepBy),
+            _ => None,
+        }
     }
 
     fn function_name(&self, decl: &Declaration) -> Result<String> {
@@ -652,14 +1093,23 @@ impl Module {
     }
 
     fn fields(&self, adt: &Adt) -> Result<Vec<String>> {
-        if adt.builtin.is_some() || adt.generics.values().any(|args| !args.is_empty()) {
+        // A closure's state is a local struct of its captures. Borrowed
+        // captures give it lifetime parameters and outlives bounds, which
+        // have no JS meaning.
+        let closure = self.closure_state(adt);
+        let generic = |generics: &Generics| {
+            generics.iter().any(|(key, args)| {
+                !args.is_empty() && !(closure && matches!(key.as_str(), "regions" | "outlives"))
+            })
+        };
+        if adt.builtin.is_some() || generic(&adt.generics) {
             return Err("only non-generic named records are supported".into());
         }
         let decl = lookup(&self.records, adt.id, "record")?;
         if !decl.item_meta.is_local {
             return Err("only local structs are supported".into());
         }
-        if decl.generics.values().any(|args| !args.is_empty()) {
+        if generic(&decl.generics) {
             return Err("only non-generic named records are supported".into());
         }
         let RecordKind::Struct(fields) = decode(&decl.kind)?;
@@ -675,16 +1125,22 @@ impl Module {
                     || ty.f64()
                     || ty.boolean()
                     || matches!(ty, Type::Adt(adt) if self.is_payload_enum(adt))
-                    || (self.bindings.owned_collections && self.owned_type(ty).is_ok()))
+                    || (self.bindings.owned_collections && self.owned_type(ty).is_ok())
+                    || (closure && self.closure_capture(ty)))
                 {
-                    return Err("record fields must be u32, i32, f64, bool or enums".into());
+                    return Err(if closure {
+                        "closures may capture scalars, records, arrays, slices and text, or borrow them"
+                    } else {
+                        "record fields must be u32, i32, f64, bool or enums"
+                    }
+                    .into());
                 }
                 Ok(identifier(&field.name)?.to_owned())
             })
             .collect()
     }
 
-    fn emit(&self) -> Result<(String, String)> {
+    fn emit(&self) -> Result<EmittedModule> {
         if let Some(root) = &self.bindings.scalar_core_root
             && self
                 .functions
@@ -704,7 +1160,7 @@ impl Module {
         let mut outputs = Vec::new();
         let mut declarations = Vec::new();
         let mut exports = Vec::new();
-        let mut export_names = BTreeSet::new();
+        let mut export_arities = BTreeMap::new();
         for decl in self
             .functions
             .values()
@@ -718,7 +1174,10 @@ impl Module {
                 if decl.item_meta.name.last().is_some_and(PathPart::drop_glue) {
                     continue;
                 }
-                if !self.is_enum_try_from(decl) && !self.is_enum_clone(decl) {
+                if !self.is_enum_try_from(decl)
+                    && !self.is_enum_clone(decl)
+                    && !self.is_closure_method(decl)
+                {
                     return Err(
                         "trait implementations are outside the owned collection subset".into(),
                     );
@@ -735,7 +1194,8 @@ impl Module {
             {
                 let export =
                     identifier(self.bindings.exports.get(name).map_or(name, String::as_str))?;
-                if !export_names.insert(export) {
+                let arity = decode::<Signature>(&decl.signature)?.inputs.len();
+                if export_arities.insert(export.to_owned(), arity).is_some() {
                     return Err(format!("duplicate JS export {export:?}"));
                 }
                 exports.push(format!("{} as {export}", self.function_name(decl)?));
@@ -766,6 +1226,7 @@ impl Module {
             .imports
             .into_iter()
             .map(|(_, value)| value)
+            .chain(emission.stable_imports.into_values())
             .chain(
                 emission
                     .helpers
@@ -777,10 +1238,11 @@ impl Module {
             .chain([format!("export {{ {} }};", exports.join(", "))])
             .collect::<Vec<_>>()
             .join("\n\n");
-        Ok((
-            format!("{BANNER}{code}\n"),
-            format!("{BANNER}{}\n", declarations.join("\n")),
-        ))
+        Ok(EmittedModule {
+            js: format!("{BANNER}{code}\n"),
+            declarations: format!("{BANNER}{}\n", declarations.join("\n")),
+            export_arities,
+        })
     }
 }
 
@@ -796,6 +1258,10 @@ struct FunctionEmitter<'a> {
     discarded: BTreeSet<Id>,
     unit_return: bool,
     expressions: BTreeMap<Id, String>,
+    /// `&mut String` temporaries: the borrowed place to read and to write.
+    /// JS strings are immutable, so the only uses are receivers of
+    /// `push_str`, `+=` and `clear`, which reassign the place.
+    text_targets: BTreeMap<Id, (String, String)>,
 }
 
 fn count_places(node: &Value, counts: &mut BTreeMap<Id, usize>, compact: bool) {
@@ -879,6 +1345,7 @@ impl<'a> FunctionEmitter<'a> {
             discarded: BTreeSet::new(),
             unit_return: false,
             expressions: BTreeMap::new(),
+            text_targets: BTreeMap::new(),
         })
     }
 
@@ -1011,6 +1478,11 @@ impl<'a> FunctionEmitter<'a> {
                 }
             }
             PlaceKind::Projection(base, Projection::Deref)
+                if !writing && Module::scalar_cell(base.ty.get()) =>
+            {
+                Ok(format!("{}.get()", self.place(base, false)?))
+            }
+            PlaceKind::Projection(base, Projection::Deref)
                 if !writing && matches!(base.ty.get(), Type::Ref(..)) =>
             {
                 self.place(base, false)
@@ -1071,10 +1543,15 @@ impl<'a> FunctionEmitter<'a> {
                     return Err("fields require a named record".into());
                 };
                 if !writing
-                    && self
+                    && (self
                         .module
                         .tuple_arity(adt)
                         .is_ok_and(|arity| *index < arity)
+                        || (Module::scalar_tuple(base.ty.get()) || self.owned_tuple(adt))
+                            && adt
+                                .generics
+                                .get("types")
+                                .is_some_and(|items| *index < items.len()))
                 {
                     return Ok(format!("{}[{index}]", self.place(base, false)?));
                 }
@@ -1134,6 +1611,12 @@ impl<'a> FunctionEmitter<'a> {
     fn operand(&self, operand: &Operand) -> Result<String> {
         match operand {
             Operand::Const(value) => constant(value.get()),
+            Operand::Move(Place {
+                kind: PlaceKind::Local(temp),
+                ..
+            }) if self.text_targets.contains_key(temp) => {
+                Err("a `&mut String` can only receive push, push_str, += or clear".into())
+            }
             Operand::Move(place) => self.place(place, false),
             Operand::Read(place) if matches!(place.kind, PlaceKind::Global(_)) => {
                 self.place(place, false)
@@ -1144,15 +1627,23 @@ impl<'a> FunctionEmitter<'a> {
                 if !(ty.unsigned("U32")
                     || ty.unsigned("Usize")
                     || ty.unsigned("U8")
+                    || ty.unsigned("U64")
                     || ty.i32()
                     || ty.f64()
                     || ty.boolean()
+                    || ty.char_()
                     // A JS function reference is immutable, like the fn pointer it lowers.
                     || matches!(ty, Type::FnPtr(_))
                     || matches!(ty, Type::Adt(adt) if self.module.u32_variants(adt).is_ok()
                         || self.module.is_payload_enum(adt)
                         || (!self.module.bindings.owned_collections && self.module.owned_result(adt)))
                     || (!self.module.bindings.owned_collections && ty.unit())
+                    // A shared borrow of a scalar, or of an array or slice of
+                    // scalars, freezes what it points at, so copies may share it.
+                    || matches!(ty, Type::Ref(_, base, Mutability::Shared)
+                        if Module::copy_scalar(base.get())
+                            || matches!(base.get(), Type::Array(item, ..) | Type::Slice(item, _)
+                                if !matches!(item.get(), Type::Ref(..)) && Module::copy_scalar(item.get())))
                     || (self.module.bindings.owned_collections
                         && matches!(ty, Type::Ref(_, base, Mutability::Shared)
                             if base.get().builtin("Str") || self.module.owned_type(base.get()).is_ok())))
@@ -1176,15 +1667,24 @@ impl<'a> FunctionEmitter<'a> {
         match value {
             Rvalue::Use(value, _) => self.operand(value),
             Rvalue::BinaryOp(op @ (BinaryOp::Eq | BinaryOp::Ne), left, right) => {
-                let both_u32 = left.ty().unsigned("U32") && right.ty().unsigned("U32");
+                let both_u32 = left.ty().word() && right.ty().word();
                 let both_u8 = left.ty().unsigned("U8") && right.ty().unsigned("U8");
+                let both_u64 = left.ty().unsigned("U64") && right.ty().unsigned("U64");
                 let both_bool = left.ty().boolean() && right.ty().boolean();
                 let both_i32 = left.ty().i32() && right.ty().i32();
                 let both_f64 = left.ty().f64() && right.ty().f64();
-                if !target.boolean() || !(both_u32 || both_u8 || both_bool || both_i32 || both_f64)
+                let both_char = left.ty().char_() && right.ty().char_();
+                if !target.boolean()
+                    || !(both_u32
+                        || both_u8
+                        || both_u64
+                        || both_bool
+                        || both_i32
+                        || both_f64
+                        || both_char)
                 {
                     return Err(
-                        "equality requires matching u8, u32, i32, f64 or bool operands and a bool result"
+                        "equality requires matching u8, u32, u64, i32, f64 or bool operands and a bool result"
                             .into(),
                     );
                 }
@@ -1216,9 +1716,10 @@ impl<'a> FunctionEmitter<'a> {
                 left,
                 right,
             ) if target.boolean()
-                && ["U8", "U32", "Usize"]
+                && (["U8", "U32", "U64", "Usize"]
                     .into_iter()
                     .any(|width| left.ty().unsigned(width) && right.ty().unsigned(width))
+                    || left.ty().char_() && right.ty().char_())
                 && !(matches!(op, BinaryOp::Lt | BinaryOp::Gt) && left.ty().unsigned("U32")) =>
             {
                 if self.module.bindings.checked_add_only {
@@ -1251,10 +1752,7 @@ impl<'a> FunctionEmitter<'a> {
                 | BinaryOp::Rem(Overflow::Panic)),
                 left,
                 right,
-            ) if target.unsigned("U32")
-                && left.ty().unsigned("U32")
-                && right.ty().unsigned("U32") =>
-            {
+            ) if target.word() && left.ty().word() && right.ty().word() => {
                 if self.module.bindings.checked_add_only {
                     return Err("add-only runtime requested for a non-add scalar operation".into());
                 }
@@ -1268,6 +1766,69 @@ impl<'a> FunctionEmitter<'a> {
                 self.emission.helpers.insert(Helper::U32Ops);
                 Ok(format!("{helper}({left}, {right})"))
             }
+            // Checked `u8` `+ - * / %`. On bytes, `u32` subtraction, division and
+            // remainder panic exactly when the `u8` ones do, so they reuse the
+            // checked `u32` helpers.
+            Rvalue::BinaryOp(
+                op @ (BinaryOp::Add(Overflow::Panic)
+                | BinaryOp::Sub(Overflow::Panic)
+                | BinaryOp::Mul(Overflow::Panic)
+                | BinaryOp::Div(Overflow::Panic)
+                | BinaryOp::Rem(Overflow::Panic)),
+                left,
+                right,
+            ) if target.unsigned("U8") && left.ty().unsigned("U8") && right.ty().unsigned("U8") => {
+                if self.module.bindings.checked_add_only {
+                    return Err("add-only runtime requested for a non-add scalar operation".into());
+                }
+                let left = self.operand(left)?;
+                let right = self.operand(right)?;
+                Ok(match op {
+                    BinaryOp::Add(_) => {
+                        self.emission.helpers.insert(Helper::U8Add);
+                        format!("$u8_add({left}, {right})")
+                    }
+                    BinaryOp::Sub(_) => {
+                        self.emission.helpers.insert(Helper::Scalar);
+                        format!("$sub({left}, {right})")
+                    }
+                    BinaryOp::Mul(_) => {
+                        self.emission.helpers.insert(Helper::U32Ops);
+                        self.emission.helpers.insert(Helper::U8Mul);
+                        format!("$u8_mul({left}, {right})")
+                    }
+                    BinaryOp::Div(_) => {
+                        self.emission.helpers.insert(Helper::U32Ops);
+                        format!("$u32_div({left}, {right})")
+                    }
+                    _ => {
+                        self.emission.helpers.insert(Helper::U32Ops);
+                        format!("$u32_rem({left}, {right})")
+                    }
+                })
+            }
+            // Checked `u64` `+` and `-` on BigInts.
+            Rvalue::BinaryOp(
+                op @ (BinaryOp::Add(Overflow::Panic) | BinaryOp::Sub(Overflow::Panic)),
+                left,
+                right,
+            ) if target.unsigned("U64")
+                && left.ty().unsigned("U64")
+                && right.ty().unsigned("U64") =>
+            {
+                if self.module.bindings.checked_add_only {
+                    return Err("add-only runtime requested for a non-add scalar operation".into());
+                }
+                let left = self.operand(left)?;
+                let right = self.operand(right)?;
+                Ok(if matches!(op, BinaryOp::Add(_)) {
+                    self.emission.helpers.insert(Helper::U64Add);
+                    format!("$u64_add({left}, {right})")
+                } else {
+                    self.emission.helpers.insert(Helper::U64Sub);
+                    format!("$u64_sub({left}, {right})")
+                })
+            }
             Rvalue::BinaryOp(op, left, right)
                 if (left.ty().i32() && right.ty().i32())
                     || (left.ty().f64() && right.ty().f64()) =>
@@ -1275,7 +1836,7 @@ impl<'a> FunctionEmitter<'a> {
                 self.signed_or_float(op, left, right, target)
             }
             Rvalue::BinaryOp(op, left, right) => {
-                if !left.ty().unsigned("U32") || !right.ty().unsigned("U32") {
+                if !left.ty().word() || !right.ty().word() {
                     return Err("unsupported rvalue: BinaryOp with non-u32 operands".into());
                 }
                 let left = self.operand(left)?;
@@ -1283,8 +1844,8 @@ impl<'a> FunctionEmitter<'a> {
                 let lowered = match op {
                     BinaryOp::Lt => "$lt",
                     BinaryOp::Gt => "$gt",
-                    BinaryOp::Add(Overflow::Panic) if target.unsigned("U32") => CHECKED_U32_ADD,
-                    BinaryOp::Sub(Overflow::Panic) if target.unsigned("U32") => "$sub",
+                    BinaryOp::Add(Overflow::Panic) if target.word() => CHECKED_U32_ADD,
+                    BinaryOp::Sub(Overflow::Panic) if target.word() => "$sub",
                     _ => return Err("unsupported rvalue: BinaryOp".into()),
                 };
                 if self.module.bindings.checked_add_only {
@@ -1350,17 +1911,26 @@ impl<'a> FunctionEmitter<'a> {
                 self.place(place, false)
             }
             Rvalue::Ref(borrow) => {
+                // Guards borrow the scrutinee shallowly so borrowck can stop
+                // them from changing it. Only a `FakeRead` uses the result.
+                if matches!(borrow.kind, BorrowKind::Shallow) {
+                    return self.place(&borrow.place, false);
+                }
                 if let Type::Ref(_, base, mutability) = target {
                     let ty = base.get();
                     if matches!(borrow.kind, BorrowKind::Shared)
                         && *mutability == Mutability::Shared
                         && (ty.builtin("Str")
                             || matches!(ty, Type::Array(..))
+                            || matches!(ty, Type::Slice(item, _)
+                                if !matches!(item.get(), Type::Ref(..)) && Module::copy_scalar(item.get()))
                             || matches!(ty, Type::Adt(adt) if module.is_payload_enum(adt))
                             // A shared borrow freezes its place, so the value stands in for it.
                             || ((ty.unsigned("U32") || ty.boolean())
                                 && matches!(&borrow.place.kind, PlaceKind::Projection(base, Projection::Field(Some(_), _))
-                                    if matches!(base.ty.get(), Type::Adt(adt) if module.is_payload_enum(adt)))))
+                                    if matches!(base.ty.get(), Type::Adt(adt) if module.is_payload_enum(adt)))
+                            // The same holds for any scalar: `&x` is `x` while the borrow lives.
+                            || ty.unsigned("U8") || ty.word() || ty.i32() || ty.f64() || ty.boolean()))
                     {
                         return self.place(&borrow.place, false);
                     }
@@ -1387,13 +1957,13 @@ impl<'a> FunctionEmitter<'a> {
                     // which `next` advances in place.
                     if matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
                         && *mutability == Mutability::Mut
-                        && module.range_kind(ty).is_some()
+                        && module.range_iter(ty).is_some()
                     {
                         match &borrow.place.kind {
                             PlaceKind::Local(_) => return self.place(&borrow.place, false),
                             PlaceKind::Projection(base, Projection::Deref)
                                 if matches!(base.ty.get(), Type::Ref(_, inner, Mutability::Mut)
-                                    if module.range_kind(inner.get()).is_some()) =>
+                                    if module.range_iter(inner.get()).is_some()) =>
                             {
                                 return self.place(base, false);
                             }
@@ -1414,6 +1984,23 @@ impl<'a> FunctionEmitter<'a> {
                     {
                         module.fields(adt)?;
                         return self.place(&borrow.place, false);
+                    }
+                    // `&mut x` of a scalar is a cell over the place. Rust keeps
+                    // the borrow exclusive, so reads and writes through the
+                    // cell are the only accesses to `x` while it lives.
+                    if matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
+                        && Module::scalar_cell(target)
+                    {
+                        if let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                            && Module::scalar_cell(base.ty.get())
+                        {
+                            return self.place(base, false);
+                        }
+                        let read = self.place(&borrow.place, false)?;
+                        let write = self.place(&borrow.place, true)?;
+                        return Ok(format!(
+                            "{{ get: () => {read}, set: ($value) => {{ {write} = $value; }} }}"
+                        ));
                     }
                 }
                 Err("unsupported rvalue: Ref".into())
@@ -1649,7 +2236,10 @@ impl<'a> FunctionEmitter<'a> {
         args: &[String],
         destination: &Type,
     ) -> Option<String> {
-        if meta.name.first().and_then(PathPart::ident) != Some("core") {
+        if !matches!(
+            meta.name.first().and_then(PathPart::ident),
+            Some("core" | "alloc")
+        ) {
             return None;
         }
         let module = self.module;
@@ -1657,31 +2247,97 @@ impl<'a> FunctionEmitter<'a> {
             ("new", [start, end], [a, b])
                 if meta.lang_item.as_deref() == Some("RangeInclusiveNew")
                     && module.range_kind(destination) == Some(true)
-                    && (start.ty().unsigned("U32") && end.ty().unsigned("U32")
+                    && (start.ty().word() && end.ty().word()
                         || start.ty().i32() && end.ty().i32()) =>
             {
                 Some(format!("{{ start: {a}, end: {b}, exhausted: false }}"))
             }
-            ("into_iter", [range], [value])
+            ("rev", [range], [value])
                 if module.range_kind(range.ty()).is_some()
-                    && matches!((range.ty(), destination), (Type::Adt(a), Type::Adt(b)) if a == b) =>
+                    && matches!(
+                        module.range_iter(destination),
+                        Some(RangeIter::Rev | RangeIter::RevInclusive)
+                    ) =>
+            {
+                Some(value.clone())
+            }
+            ("step_by", [range, step], [value, amount])
+                if module.range_kind(range.ty()) == Some(false)
+                    && step.ty().unsigned("Usize")
+                    && module.range_iter(destination) == Some(RangeIter::StepBy) =>
+            {
+                self.emission.helpers.insert(Helper::StepBy);
+                Some(format!("$step_by({value}, {amount})"))
+            }
+            // `array.iter()` is `array.as_slice().iter()`; `&array` and `&slice`
+            // in a `for` loop call `IntoIterator::into_iter` on the borrow.
+            ("as_slice", [array], [value])
+                if matches!(array.ty(), Type::Ref(_, a, Mutability::Shared)
+                    if matches!(a.get(), Type::Array(..)))
+                    && matches!(destination, Type::Ref(_, s, Mutability::Shared)
+                        if matches!(s.get(), Type::Slice(..))) =>
+            {
+                Some(value.clone())
+            }
+            // `Vec<T>` derefs to its JS array, so `v.iter()` and `for x in &v`
+            // iterate it like a slice.
+            ("deref", [items], [value])
+                if module.scalar_vec_ref(items.ty())
+                    && matches!(destination, Type::Ref(_, s, Mutability::Shared)
+                        if matches!(s.get(), Type::Slice(..))) =>
+            {
+                Some(value.clone())
+            }
+            ("iter" | "into_iter", [items], [value])
+                if module.range_iter(destination) == Some(RangeIter::Slice)
+                    && (matches!(items.ty(), Type::Ref(_, a, Mutability::Shared)
+                        if matches!(a.get(), Type::Array(..) | Type::Slice(..)))
+                        || module.scalar_vec_ref(items.ty())) =>
+            {
+                Some(format!("{{ array: {value}, index: 0 }}"))
+            }
+            ("chars", [text], [value])
+                if text.ty().borrowed_str()
+                    && module.range_iter(destination) == Some(RangeIter::Chars) =>
+            {
+                Some(format!("{{ text: {value}, index: 0 }}"))
+            }
+            ("enumerate", [iter], [value])
+                if module
+                    .range_iter(iter.ty())
+                    .and_then(RangeIter::inner)
+                    .is_some()
+                    && matches!(
+                        module.range_iter(destination),
+                        Some(RangeIter::Enumerate(_))
+                    ) =>
+            {
+                Some(format!("{{ inner: {value}, count: 0 }}"))
+            }
+            ("into_iter", [range], [value])
+                if module.range_iter(range.ty()).is_some()
+                    && module.range_iter(range.ty()) == module.range_iter(destination)
+                    && matches!((range.ty(), destination), (Type::Adt(a), Type::Adt(b)) if a.id == b.id) =>
             {
                 Some(value.clone())
             }
             ("next", [receiver], [value])
                 if module.scalar_option(destination)
                     && matches!(receiver.ty(), Type::Ref(_, range, Mutability::Mut)
-                        if module.range_kind(range.get()).is_some()) =>
+                        if module.range_iter(range.get()).is_some()) =>
             {
                 let Type::Ref(_, range, _) = receiver.ty() else {
                     return None;
                 };
-                let (helper, function) = if module.range_kind(range.get())? {
-                    (Helper::RangeInclusive, "$range_inclusive_next")
-                } else {
-                    (Helper::Range, "$range_next")
-                };
+                let kind = module.range_iter(range.get())?;
+                let (helper, function) = kind.next();
                 self.emission.helpers.insert(helper);
+                if let RangeIter::Enumerate(inner) = kind {
+                    // The inner iterator's `next` is passed in by name.
+                    let (inner_helper, inner_next) = RangeIter::from(inner).next();
+                    self.emission.helpers.insert(inner_helper);
+                    return Some(format!("{function}({value}, {inner_next})"));
+                }
                 Some(format!("{function}({value})"))
             }
             _ => None,
@@ -1701,12 +2357,14 @@ impl<'a> FunctionEmitter<'a> {
         let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
             return None;
         };
-        if root.ident() != Some("core") || self.module.bindings.owned_collections {
+        if root.ident() != Some("core") {
             return None;
         }
         let receiver = operands.first()?.ty();
+        // Scalar Options share one layout in both subsets.
         let option = owner.ident() == Some("option") && self.module.scalar_option(receiver);
-        let result = owner.ident() == Some("result")
+        let result = !self.module.bindings.owned_collections
+            && owner.ident() == Some("result")
             && matches!(receiver, Type::Adt(adt) if self.module.owned_result(adt)
                 && matches!(self.module.result_sides(adt), Ok((result::Side::Unit | result::Side::Value(_), _))));
         if !option && !result {
@@ -1730,12 +2388,195 @@ impl<'a> FunctionEmitter<'a> {
         Some(format!("{function}({})", arguments.join(", ")))
     }
 
+    /// A tuple of owned values, such as the packed arguments of a closure
+    /// taking a `String`. Private tuples are JS arrays.
+    fn owned_tuple(&self, adt: &Adt) -> bool {
+        self.module.bindings.owned_collections
+            && adt.builtin.as_deref() == Some("Tuple")
+            && adt.generics.get("types").is_some_and(|items| {
+                !items.is_empty()
+                    && items.iter().all(|item| {
+                        decode::<Untagged<Type>>(item)
+                            .is_ok_and(|item| self.module.owned_type(item.get()).is_ok())
+                    })
+            })
+    }
+
+    /// The function a closure argument runs: the `call_once` of the
+    /// `FnOnce` impl Charon generates for the closure. It takes the closure
+    /// state and its arguments packed as a tuple (a JS array).
+    fn closure_body(&self, trait_ref: &Value) -> Result<String> {
+        let refused = || "closure arguments must be local closures".to_owned();
+        let target = &trait_ref["skip_binder"]["Untagged"]["kind"]["TraitImpl"];
+        let id = target["id"].as_u64().ok_or_else(refused)?;
+        if ["types", "const_generics", "trait_refs"].iter().any(|key| {
+            target["generics"][*key]
+                .as_array()
+                .is_some_and(|args| !args.is_empty())
+        }) {
+            return Err(refused());
+        }
+        let implementation = self
+            .module
+            .trait_impls
+            .iter()
+            .find(|item| item["def_id"].as_u64() == Some(id))
+            .ok_or_else(refused)?;
+        let [method] = implementation["methods"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+        else {
+            return Err(refused());
+        };
+        let function = method["skip_binder"]["id"]
+            .as_u64()
+            .and_then(|id| Id::try_from(id).ok())
+            .ok_or_else(refused)?;
+        let decl = lookup(&self.module.functions, function, "closure body")?;
+        if !decl.item_meta.is_local || short_name(&decl.item_meta)? != "call_once" {
+            return Err(refused());
+        }
+        self.module.function_name(decl)
+    }
+
+    /// `map`, `and_then`, `filter`, `is_some_and`, `is_none_or`, `map_or`,
+    /// `unwrap_or_else` and `or_else` on an `Option` whose closure argument
+    /// is a local closure. Options are `null | { value }`; operands are
+    /// places, so reading one twice is safe.
+    fn option_closure_call(
+        &self,
+        meta: &ItemMeta,
+        name: &str,
+        reference: &FunctionRef,
+        call: &Call,
+        args: &[String],
+        destination: &Type,
+    ) -> Result<Option<String>> {
+        let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
+            return Ok(None);
+        };
+        if root.ident() != Some("core") || owner.ident() != Some("option") {
+            return Ok(None);
+        }
+        let Some(receiver) = call.args.first() else {
+            return Ok(None);
+        };
+        let module = &self.module;
+        let option = |ty: &Type| {
+            module.scalar_option(ty)
+                || module.bindings.owned_collections
+                    && matches!(module.owned_type(ty), Ok(owned::OwnedType::Option(_)))
+        };
+        if !option(receiver.ty()) {
+            return Ok(None);
+        }
+        let closure_ty = match (name, call.args.as_slice()) {
+            (
+                "map" | "and_then" | "filter" | "is_some_and" | "is_none_or" | "unwrap_or_else"
+                | "or_else",
+                [_, closure],
+            )
+            | ("map_or", [_, _, closure]) => closure.ty(),
+            _ => return Ok(None),
+        };
+        if !matches!(closure_ty, Type::Adt(adt) if self.module.closure_state(adt)) {
+            return Err(format!("{name:?} needs a closure literal argument"));
+        }
+        // The other bound is a builtin `Destruct`.
+        let trait_refs: Vec<_> = reference
+            .generics
+            .get("trait_refs")
+            .into_iter()
+            .flatten()
+            .filter(|bound| {
+                bound["skip_binder"]["Untagged"]["kind"]
+                    .get("BuiltinOrAuto")
+                    .is_none()
+            })
+            .collect();
+        let [trait_ref] = trait_refs.as_slice() else {
+            return Err(format!("{name:?}: expected one closure bound"));
+        };
+        let body = self.closure_body(trait_ref)?;
+        let o = &args[0];
+        let state = args.last().expect("closure argument");
+        let some = |value: &str| format!("{body}({state}, [{value}])");
+        let code = match name {
+            "map" if option(destination) => {
+                format!(
+                    "({o} === null ? null : {{ value: {} }})",
+                    some(&format!("{o}.value"))
+                )
+            }
+            "and_then" if option(destination) => {
+                format!("({o} === null ? null : {})", some(&format!("{o}.value")))
+            }
+            "filter" => format!(
+                "({o} !== null && {} ? {o} : null)",
+                some(&format!("{o}.value"))
+            ),
+            "is_some_and" => format!("({o} !== null && {})", some(&format!("{o}.value"))),
+            "is_none_or" => format!("({o} === null || {})", some(&format!("{o}.value"))),
+            "map_or" => format!(
+                "({o} === null ? {} : {})",
+                args[1],
+                some(&format!("{o}.value"))
+            ),
+            "unwrap_or_else" => format!("({o} === null ? {body}({state}, []) : {o}.value)"),
+            "or_else" if option(destination) => {
+                format!("({o} === null ? {body}({state}, []) : {o})")
+            }
+            _ => return Err(format!("unsupported Option closure result for {name:?}")),
+        };
+        Ok(Some(code))
+    }
+
+    /// `push_str`, `+= &str` and `clear` on a `&mut String` temporary.
+    fn text_mut_call(
+        &mut self,
+        meta: &ItemMeta,
+        name: &str,
+        call: &Call,
+    ) -> Result<Option<String>> {
+        let Some(Operand::Move(Place {
+            kind: PlaceKind::Local(temp),
+            ..
+        })) = call.args.first()
+        else {
+            return Ok(None);
+        };
+        let Some((current, target)) = self.text_targets.get(temp).cloned() else {
+            return Ok(None);
+        };
+        let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
+            return Err("a `&mut String` can only receive push, push_str, += or clear".into());
+        };
+        if root.ident() != Some("alloc") || owner.ident() != Some("string") {
+            return Err("a `&mut String` can only receive push, push_str, += or clear".into());
+        }
+        let value = match (name, &call.args[1..]) {
+            ("push_str" | "add_assign", [text]) if text.ty().borrowed_str() => {
+                format!("{current} + {}", self.operand(text)?)
+            }
+            ("clear", []) => "\"\"".into(),
+            ("push", [c]) if c.ty().char_() => {
+                format!("{current} + String.fromCodePoint({})", self.operand(c)?)
+            }
+            _ => return Err("a `&mut String` can only receive push, push_str, += or clear".into()),
+        };
+        Ok(Some(format!("({target} = {value}, undefined)")))
+    }
+
     fn call(&mut self, call: &Call, destination: &Type) -> Result<String> {
         let llbc::Function::Regular(reference) = &call.func;
         let FunctionKind::Fun(id) = reference.kind;
         let decl = lookup(&self.module.functions, id, "callee")?;
         let meta = &decl.item_meta;
         let name = short_name(meta)?;
+        if let Some(code) = self.text_mut_call(meta, name, call)? {
+            return Ok(code);
+        }
         let args = self.operands(&call.args)?;
         let joined = args.join(", ");
         if meta.is_local && meta.is_extern {
@@ -1781,22 +2622,13 @@ impl<'a> FunctionEmitter<'a> {
                     "checked host import must preserve its symbol for {name:?}"
                 ));
             }
-            let alias = format!("$host{}", decl.def_id);
-            if !self
-                .emission
-                .imports
-                .iter()
-                .any(|(id, _)| *id == decl.def_id)
-            {
-                self.emission.imports.push((
-                    decl.def_id,
-                    format!(
-                        "import {{ {} as {alias} }} from {};",
-                        identifier(imported)?,
-                        js_string(module)
-                    ),
-                ));
-            }
+            let alias = self.emission.import_host(
+                decl.def_id,
+                self.module.bindings.stable_host_imports,
+                &external.symbol,
+                module,
+                imported,
+            )?;
             return Ok(format!("{alias}({joined})"));
         }
         if meta.is_local {
@@ -1825,6 +2657,26 @@ impl<'a> FunctionEmitter<'a> {
         {
             return Ok(code);
         }
+        // `==` / `!=` on `&str` and `String` compare contents: equal UTF-8 is
+        // equal UTF-16 for well-formed text.
+        if self.module.bindings.owned_collections
+            && matches!(meta.name.first().and_then(PathPart::ident), Some("core" | "alloc"))
+            && matches!(name, "eq" | "ne")
+            && destination.boolean()
+            && let [left, right] = call.args.as_slice()
+            && [left, right].into_iter().all(|operand| {
+                matches!(operand.ty(), Type::Ref(_, text, Mutability::Shared)
+                    if text.get().borrowed_str() || self.module.owned_type(text.get()) == Ok(owned::OwnedType::Text))
+            })
+        {
+            let operator = if name == "eq" { STRICT_EQ } else { STRICT_NE };
+            return Ok(format!("({} {operator} {})", args[0], args[1]));
+        }
+        if let Some(code) =
+            self.option_closure_call(meta, name, reference, call, &args, destination)?
+        {
+            return Ok(code);
+        }
         if let Some(code) = self.unwrap_call(meta, name, &call.args, &args) {
             return Ok(code);
         }
@@ -1835,7 +2687,8 @@ impl<'a> FunctionEmitter<'a> {
             ([root, slice, PathPart::Other(_), _], "len", [receiver])
                 if root.ident() == Some("core")
                     && slice.ident() == Some("slice")
-                    && receiver.ty().borrowed_bytes()
+                    && (receiver.ty().borrowed_bytes()
+                        || Module::scalar_slice_ref(receiver.ty()))
                     && destination.unsigned("Usize") =>
             {
                 return Ok(format!("{}.length", args[0]));
@@ -1845,8 +2698,13 @@ impl<'a> FunctionEmitter<'a> {
                     && slice.ident() == Some("slice")
                     && index.ident() == Some("index")
                     && offset.ty().unsigned("Usize")
-                    && receiver.ty().borrowed_bytes()
-                    && matches!(destination, Type::Ref(_, value, Mutability::Shared) if value.get().unsigned("U8")) =>
+                    && (receiver.ty().borrowed_bytes()
+                        && matches!(destination, Type::Ref(_, value, Mutability::Shared) if value.get().unsigned("U8"))
+                        || matches!((receiver.ty(), destination),
+                            (Type::Ref(_, slice, Mutability::Shared), Type::Ref(_, value, Mutability::Shared))
+                            if matches!(slice.get(), Type::Slice(item, _)
+                                if scalar_name(item.get()).is_some()
+                                    && scalar_name(item.get()) == scalar_name(value.get())))) =>
             {
                 self.emission.helpers.insert(Helper::Index);
                 return Ok(format!("$index({}, {})", args[1], args[0]));
@@ -2053,8 +2911,6 @@ impl<'a> FunctionEmitter<'a> {
         };
         if !(self.module.bindings.owned_collections || self.module.scalar_option(place.ty.get()))
             || !self.module.is_option(adt)
-            || switch.data.fallback.is_some()
-            || switch.branches.len() != 2
         {
             return Err("only exhaustive Option matches are supported".into());
         }
@@ -2073,7 +2929,10 @@ impl<'a> FunctionEmitter<'a> {
                 return Err("invalid Option variant label".into());
             }
         }
-        let (Some(none), Some(some)) = (none, some) else {
+        // `if let`, `_` arms and guards leave one variant to the fallback arm.
+        let (Some(none), Some(some)) =
+            (none.or(switch.data.fallback), some.or(switch.data.fallback))
+        else {
             return Err("missing Option variant".into());
         };
         if none == some {
@@ -2423,6 +3282,32 @@ impl<'a> FunctionEmitter<'a> {
                 StatementKind::Drop { place, .. }
                     if self.module.bindings.owned_collections
                         && self.module.owned_type(place.ty.get()).is_ok() => {}
+                // A closure's state has no destructor in JS.
+                StatementKind::Drop { place, .. }
+                    if self.module.dropless_closure(place.ty.get()) => {}
+                // `&mut text` names the place that `text_mut_call` reassigns.
+                StatementKind::Assign(dest, Rvalue::Ref(borrow))
+                    if self.module.bindings.owned_collections
+                        && matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
+                        && matches!(dest.kind, PlaceKind::Local(_))
+                        && matches!(dest.ty.get(), Type::Ref(_, text, Mutability::Mut)
+                            if self.module.is_string(text.get())) =>
+                {
+                    let PlaceKind::Local(temp) = dest.kind else {
+                        unreachable!()
+                    };
+                    let current = self.place(&borrow.place, false)?;
+                    let target = self.place(&borrow.place, true)?;
+                    self.text_targets.insert(temp, (current, target));
+                }
+                // `*r = v` through a `&mut` scalar cell.
+                StatementKind::Assign(dest, value)
+                    if let PlaceKind::Projection(base, Projection::Deref) = &dest.kind
+                        && Module::scalar_cell(base.ty.get()) =>
+                {
+                    let rhs = self.value(value, dest.ty.get())?;
+                    lines.push(format!("{indent}{}.set({rhs});", self.place(base, false)?));
+                }
                 StatementKind::Assign(dest, value) => {
                     let rhs = self.value(value, dest.ty.get())?;
                     if self.module.bindings.readable_locals
@@ -2460,8 +3345,9 @@ impl<'a> FunctionEmitter<'a> {
                             | StatementKind::UnwindResume
                             | StatementKind::UndefinedBehavior => false,
                             StatementKind::Drop { place, .. } => {
-                                !self.module.bindings.owned_collections
-                                    || self.module.owned_type(place.ty.get()).is_err()
+                                !self.module.dropless_closure(place.ty.get())
+                                    && (!self.module.bindings.owned_collections
+                                        || self.module.owned_type(place.ty.get()).is_err())
                             }
                             StatementKind::UnwindTerminate(_) => {
                                 !self.module.bindings.owned_collections
@@ -2650,6 +3536,25 @@ impl<'a> FunctionEmitter<'a> {
                     continue;
                 }
                 let ty = local.ty.get();
+                if ty.unsigned("U64") {
+                    self.emission.helpers.insert(Helper::U64);
+                    lines.push(format!("  $u64({arg});"));
+                    params.push(format!(
+                        "{}: bigint",
+                        identifier(local.name.as_deref().unwrap_or(arg))?
+                    ));
+                    continue;
+                }
+                if ty.unsigned("U8") {
+                    // The guard returns the byte; reads keep using the parameter.
+                    self.emission.helpers.insert(Helper::U8);
+                    lines.push(format!("  const {arg}_u8 = $u8({arg});"));
+                    params.push(format!(
+                        "{}: number",
+                        identifier(local.name.as_deref().unwrap_or(arg))?
+                    ));
+                    continue;
+                }
                 let (ty, validator, helper) = match (ty.public_type(), ty.scalar_guard()) {
                     (Some(public), Some((validator, helper))) => (public, validator, helper),
                     _ if ty.borrowed_bytes() => ("Uint8Array", "$bytes", Helper::Bytes),
@@ -2719,5 +3624,33 @@ impl<'a> FunctionEmitter<'a> {
         }
         lines.push("}".into());
         Ok((lines.join("\n"), typing))
+    }
+}
+
+#[cfg(test)]
+mod host_import_names {
+    use super::Emission;
+
+    #[test]
+    fn stable_imports_ignore_declaration_ids_and_discovery_order() {
+        let mut a = Emission::default();
+        let mut b = Emission::default();
+        let add = |e: &mut Emission, id, symbol| {
+            e.import_host(id, true, symbol, "./host.mjs", symbol)
+                .unwrap()
+        };
+        assert_eq!(add(&mut a, 19, "read"), "$host_read");
+        assert_eq!(add(&mut a, 92, "load"), "$host_load");
+        add(&mut b, 3, "load");
+        add(&mut b, 8, "read");
+        add(&mut b, 9, "read");
+        assert_eq!(a.stable_imports, b.stable_imports);
+        let names: Vec<_> = a.stable_imports.keys().map(String::as_str).collect();
+        assert_eq!(names, ["$host_load", "$host_read"]);
+        assert_eq!(
+            a.import_host(19, false, "read", "./host.mjs", "read")
+                .unwrap(),
+            "$host19"
+        );
     }
 }

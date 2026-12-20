@@ -128,9 +128,9 @@ fn unchanged_apply_joins_only_checked_live_signatures() {
 #[test]
 #[ignore = "requires the pinned unchanged TodoMVC Aeneas and LLBC artifacts"]
 fn unchanged_apply_uses_the_real_aeneas_renderer_helpers() {
+    use crate::sha256_hex;
     use backend_js::{CheckedExternalTargets, CheckedOwnedRecordImport, HostImport};
     use serde_json::Value;
-    use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
 
     let read = |name| std::fs::read(std::env::var_os(name).unwrap()).unwrap();
@@ -143,7 +143,7 @@ fn unchanged_apply_uses_the_real_aeneas_renderer_helpers() {
         read("AENEAS_MOUNT_PRIVATE_IR"),
     );
     assert_eq!(
-        format!("{:x}", Sha256::digest(&private)),
+        sha256_hex(&private),
         "96da17cbf960515cd0a7fb749264c1c62bcd27c4e7943ad399808921b4a59e8f"
     );
     let files = SourceFiles {

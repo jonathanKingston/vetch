@@ -1,4 +1,5 @@
 //! Bind a checked functional Boolean traversal to shared live Core effects.
+use crate::sha256_hex;
 use crate::{
     aeneas_drain::{
         LayoutTables,
@@ -10,7 +11,6 @@ use crate::{
 };
 use core_ir as c;
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy)]
 pub struct SourceFiles<'a> {
@@ -39,7 +39,7 @@ struct Stamp {
 
 impl Stamp {
     fn matches(&self, data: &[u8]) -> bool {
-        self.bytes == data.len() && self.sha256 == format!("{:x}", Sha256::digest(data))
+        self.bytes == data.len() && self.sha256 == sha256_hex(data)
     }
 }
 

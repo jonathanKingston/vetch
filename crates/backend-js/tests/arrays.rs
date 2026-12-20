@@ -162,6 +162,103 @@ fn get_setcopy_and_snapshot_immutability_match_core_for_all_widths_and_profiles(
     }
 }
 #[test]
+fn compact_literal_slot_requires_the_same_fresh_array_and_a_valid_index() {
+    let word = UInt::U32;
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let make = |array, index, slot| {
+            function(
+                vec![
+                    Type::UInt(word),
+                    Type::UInt(word),
+                    t(word, 2),
+                    Type::UInt(UInt::Usize),
+                ],
+                Type::UInt(word),
+                vec![
+                    i(
+                        4,
+                        Operation::Binary {
+                            ty: word,
+                            op: Arithmetic::Sub,
+                            overflow: Overflow::Checked,
+                            left: v(0),
+                            right: v(1),
+                        },
+                    ),
+                    i(
+                        5,
+                        Operation::Array {
+                            element: word,
+                            values: vec![v(4), v(0)],
+                        },
+                    ),
+                    i(6, Operation::Literal(u(word, slot))),
+                    i(
+                        7,
+                        Operation::Cast {
+                            value: v(6),
+                            target: UInt::Usize,
+                        },
+                    ),
+                    i(8, Operation::ArrayGet { array, index }),
+                ],
+                8,
+            )
+            .validate(profile)
+            .unwrap()
+        };
+        let execute = |f: &ValidatedFunction, x, y| {
+            f.execute(&[
+                u(word, x),
+                u(word, y),
+                Value::array(word, vec![u(word, 7), u(word, 9)]),
+                u(UInt::Usize, 0),
+            ])
+        };
+        let selected = make(v(5), v(7), 1);
+        let js = private(&selected);
+        assert_eq!(
+            js.contains("Number.isInteger"),
+            !cfg!(feature = "compact-control")
+        );
+        assert_eq!(execute(&selected, 8, 3), Ok(u(word, 8)));
+        assert_eq!(
+            execute(&selected, 2, 3),
+            Err(ExecutionError::Trap(Trap::Underflow))
+        );
+        run(
+            &js,
+            "assert.equal(m.run(8,3,[7,9],0),8); assert.throws(()=>m.run(2,3,[7,9],0),/Rust panic/);",
+        );
+        for (array, index, expected) in [(v(2), v(7), 9), (v(5), v(3), 5)] {
+            let decoy = make(array, index, 1);
+            assert_eq!(execute(&decoy, 8, 3), Ok(u(word, expected)));
+            let js = private(&decoy);
+            assert!(js.contains("Number.isInteger"));
+            run(
+                &js,
+                &format!("assert.equal(m.run(8,3,[7,9],0),{expected});"),
+            );
+        }
+        for index in [2, u64::from(u32::MAX)] {
+            let outside = make(v(5), v(7), index);
+            assert_eq!(
+                execute(&outside, 8, 3),
+                Err(ExecutionError::Trap(Trap::IndexOutOfBounds))
+            );
+            assert_eq!(
+                execute(&outside, 2, 3),
+                Err(ExecutionError::Trap(Trap::Underflow))
+            );
+            run(
+                &private(&outside),
+                "assert.throws(()=>m.run(8,3,[7,9],0),/Rust panic/);",
+            );
+        }
+    }
+}
+
+#[test]
 fn full_width_checks_precede_conversion_and_copy_reads() {
     let ty = t(UInt::Usize, 2);
     let set = function(

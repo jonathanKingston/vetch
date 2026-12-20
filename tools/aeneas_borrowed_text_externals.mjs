@@ -11,10 +11,12 @@ const viewBinding = ['alloc::string::{alloc::string::String}::as_str',
   'alloc.string.String.as_str', 'String', 'Str', 'borrowOwned'];
 const escape = value => value.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
 
-export function bindBorrowedText(template, {ownedView = false} = {}) {
+export function bindBorrowedText(template, {ownedView = false, directReplace = false} = {}) {
   assert.equal(template.split('public import Aeneas\n').length, 2);
   let source = template;
-  const selected = ownedView ? [...bindings, viewBinding] : bindings;
+  const selected = ownedView ? [...bindings, viewBinding] : [...bindings];
+  if (directReplace) selected.push(['alloc::str::{str}::replace', 'alloc.str.Str.replace',
+    'Str → Str → Str', 'String', 'replace']);
   for (const [rustName, leanName, input, result, model] of selected) {
     const declaration = new RegExp(
       '(@\\[rust_fun\\s+"' + escape(rustName) + '"\\]\\s*)axiom ' +

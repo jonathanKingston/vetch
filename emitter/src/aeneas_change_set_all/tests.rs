@@ -1,7 +1,7 @@
 use super::*;
+use crate::sha256_hex;
 use crate::{aeneas_core, aeneas_drain::layout::Owned, aeneas_event_prefix, aeneas_set_all};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 #[test]
@@ -140,7 +140,7 @@ fn authentic_change_site_requires_live_apply_in_the_actual_owned_registry() {
     // Add the dispatch proof's own Event layout for the preflight.
     let private = read("AENEAS_CHANGE_OWNED_MOUNT_IR");
     assert_eq!(
-        format!("{:x}", Sha256::digest(&private)),
+        sha256_hex(&private),
         "96da17cbf960515cd0a7fb749264c1c62bcd27c4e7943ad399808921b4a59e8f"
     );
     let envelope: Value = serde_json::from_slice(&private).unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use sha2::{Digest, Sha256};
+use llbc_emit_js::sha256_hex;
 use std::{fs, path::Path};
 
 fn witness(input: &Value, name: &str) -> Result<Witness> {
@@ -237,7 +237,7 @@ fn common(input: &Value) -> Witness {
 fn unchanged_todomvc_snapshot_roles() {
     let encoded = fs::read(std::env::var_os("LLBC_BOUNDED_VEC_ACTUAL").unwrap()).unwrap();
     assert_eq!(
-        format!("{:x}", Sha256::digest(&encoded)),
+        sha256_hex(&encoded),
         "079a2d0fa9c6e0ea2f4b9efd59cfb6d1ddbde3ec854da9b47221b26af444aeba"
     );
     let input = serde_json::from_slice(&encoded).unwrap();
