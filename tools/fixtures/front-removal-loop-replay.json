@@ -1,0 +1,86 @@
+{
+  "scope": "Replay both unchanged adapters with the front removal node. All source, result, mutation and diagnostic checks are identical.",
+  "sourceBase": "2848e6a1f9d7010348aa1eebc6c78b77cf62d118",
+  "receiptSha256": "6387f871aeb60736f02ecb0db51b2957e3551b438c11dce1e4edc2ebc5e1d4cb",
+  "previousSha256": "73408cc49142047218aceb0d6c2288dfb1cb6fb98fd00c1c3a62b08ea27f3779",
+  "kernelFlags": [
+    "-j1",
+    "-M4096",
+    "-DElab.async=false",
+    "-DwarningAsError=true"
+  ],
+  "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+  "actualSourceSha256": "73317b664a5bcc1199a790d906f8132b3522df4b1c24dccb5756aa664c6fdcc4",
+  "actualCompiledSha256": "e89f80be2245ca065a48d2358b73ba15e737e763a1ef50ccf318cf157158fb8c",
+  "models": {
+    "AeneasSourceTarget": {
+      "sourceSha256": "5f0be7423f94eab2d74cadfe172ee2cfa37ee837af3fe6b8d31181a28250bed0",
+      "compiledSha256": "4c72f6ccedd96824b4aeacf89c9869fb66ebce344ecde5fb6b3a97a1c8cc20b4"
+    },
+    "AeneasBorrowedText": {
+      "sourceSha256": "027d7b7be1f907ff2dbdfbec31abe56272223b22a77d2391dab94d5a2d216718",
+      "compiledSha256": "dee4f951fc3f79994d84e5398d332f2e8dada601036678345650631860769690"
+    },
+    "AeneasScalar": {
+      "sourceSha256": "562caae5eceffaeafed88db1ab59d46488fcb728d8959f2e8b587992dadc4cf1",
+      "compiledSha256": "bf25169a6251bf97e2d20c101dbbd5efd41eb05dcec498c28523f8179d9bd82f"
+    },
+    "AeneasEncoding": {
+      "sourceSha256": "26b8f1b8f035f1dd7eaa0bbe29d4fb29aa3ecfc41891533a30dba6ab90f1de2f",
+      "compiledSha256": "8ced64167b789cc948416aaf5fda420fd786a52e7eb129ef01a3e29d1168f66d"
+    },
+    "AeneasUnsigned": {
+      "sourceSha256": "e4f6972852058f2a5c37a8d9c3241f7c69713e5c3501843c8e60f88f0464a126",
+      "compiledSha256": "4f6bf61494c5ed652f2f3deeb348700d8fb80a0034248bc4ee3f59da05f9161b"
+    },
+    "AeneasLoopState": {
+      "sourceSha256": "3bbe6ae9c7b5804855c2469976426348ddc908b2be96076a3fea03711cd647bd",
+      "compiledSha256": "f4d0d396f8bbf0779d9615d6160946bf4a2c6e62f1406eabdb14b7f7f89d1307"
+    },
+    "AeneasLoopResult": {
+      "sourceSha256": "46388e5b6bd8473eeb4f19e4365cbb04a6b408f70242de685b99302cbdc9fb02",
+      "compiledSha256": "187ad1409f8e0b95e6e4fd5b3a582301799b89cb0876a923d2d13b173dd74aee"
+    }
+  },
+  "positives": {
+    "AeneasLoopStateTests": {
+      "status": 0,
+      "requiredLedgers": 5,
+      "sourceSha256": "cc6be743b8ccf92b536d69e178d9b7a46c23d85a251489e724fd0a9b563f1057",
+      "stdoutSha256": "b2f5e1221fcab724b1360fc27737fe29e8283133be104e6a591d4af86e1c20c6"
+    },
+    "AeneasLoopResultTests": {
+      "status": 0,
+      "requiredLedgers": 4,
+      "sourceSha256": "e0346c6a6c7427db5bf2fa05d5aee989f3381953131cc57f5f1b902557e4a376",
+      "stdoutSha256": "8fb10024c3f7583b831e826c42dd171cafc756d0da9deb64ee971b866bbe0d2a"
+    }
+  },
+  "refusals": {
+    "swap": {
+      "inputSha256": "a91a9e6170f8c5c2fcaf14f73e2f009cb4d5291f4b772962fd402bb0b3a37659",
+      "status": 1,
+      "stdoutSha256": "52558a8e0e046f212ae9d19e8b520c7526fcb8ac17f73a9895d28641e103b848",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "unused-effect": {
+      "inputSha256": "f7a4ff42dc0943626263f7242e86f9e12e40f9d6b3acb9329ea97c02d28d7f78",
+      "status": 1,
+      "stdoutSha256": "a9629de01f45a0eb53269c083c7d441621cb9efcaafdad68cf27eb5bd476820f",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "decoder": {
+      "inputSha256": "502bcf0825881a561d850247819beb3b42cff850545f00e19b928d38ce1638b0",
+      "status": 1,
+      "stdoutSha256": "75bf4d8751e63e53b12b80eb7f2b5359c7c0ca242dad7830a3c29fa222e39a58",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "result": {
+      "inputSha256": "a6e89f8524ebeb3c98c3618f98f6c2e452b80951b15008a7cd0400021fed0554",
+      "status": 1,
+      "stdoutSha256": "d8662be98c3229a30651fc4af4a2d074f0837f5ab0608022d1fdfd1e47743cc4",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  },
+  "positiveSourceSha256": "e0346c6a6c7427db5bf2fa05d5aee989f3381953131cc57f5f1b902557e4a376"
+}

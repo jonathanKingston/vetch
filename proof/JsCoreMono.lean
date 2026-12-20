@@ -56,6 +56,20 @@ macro "fuel_mono" : tactic => `(tactic| (
     | split
     | apply_assumption)))
 
+/-- As `fuel_mono`, but closing a step by the induction hypothesis before
+splitting: a sub-expression whose value needs a hypothesis to compute (a
+module constant) is not split by constructor. -/
+macro "fuel_mono_expr" : tactic => `(tactic| (
+  repeat (first
+    | exact FuelLe.refl _
+    | assumption
+    | apply FuelLe.bind
+    | intro ⟨_, _, _⟩
+    | intro ⟨_, _⟩
+    | intro _
+    | apply_assumption
+    | split)))
+
 theorem step_zero : Step 0 := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;>
     first
@@ -74,7 +88,7 @@ include ih
 theorem step_expr : ∀ p path ls h e, FuelLe (evalExpr (f + 1) p path ls h e) (evalExpr (f + 2) p path ls h e) := by
   obtain ⟨hE, hL, hF, hC, hD, hS, hX⟩ := ih
   intro p path ls h e
-  cases e <;> simp only [evalExpr] <;> fuel_mono
+  cases e <;> simp only [evalExpr] <;> fuel_mono_expr
 
 theorem step_list : ∀ p path ls h es, FuelLe (evalList (f + 1) p path ls h es) (evalList (f + 2) p path ls h es) := by
   obtain ⟨hE, hL, hF, hC, hD, hS, hX⟩ := ih
@@ -126,6 +140,13 @@ theorem step_stmt : ∀ p path ls h s, FuelLe (execStmt (f + 1) p path ls h s) (
   case cont => simp only [execStmt]; fuel_mono
   case ret v => cases v <;> simp only [execStmt] <;> fuel_mono
   case throw => simp only [execStmt]; fuel_mono
+  case labeled l body =>
+    unfold execStmt
+    apply FuelLe.bind (hS _ _ _ _ _)
+    intro ⟨fl, ls', h''⟩
+    dsimp only
+    repeat' split
+    all_goals exact FuelLe.refl _
 
 theorem step_stmts : ∀ p path ls h ss, FuelLe (execList (f + 1) p path ls h ss) (execList (f + 2) p path ls h ss) := by
   obtain ⟨hE, hL, hF, hC, hD, hS, hX⟩ := ih

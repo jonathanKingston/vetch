@@ -81,22 +81,22 @@ def contract(ty, records):
     return "{" + fields + "}"
 
 
-def guard_checks(ty, value, records, depth=0):
-    if isinstance(ty, list):
-        suffix = str(depth) if depth else ""
-        index, item = f"i{suffix}", f"item{suffix}"
-        yield f'checked({value}, Array.isArray({value}), "array");'
-        yield f"for (let {index} = 0; {index} < {value}.length; {index}++) {{"
-        yield f"  const {item} = {value}[{index}];"
-        yield from ("  " + line for line in guard_checks(ty[0], item, records, depth + 1))
-        yield "}"
-    elif ty in PRIMITIVES:
-        yield f"{ty}({value});"
-    else:
-        fields = records[ty]
-        yield f"record({value}, {json.dumps(list(fields))});"
-        for name, inner in fields.items():
-            yield from guard_checks(inner, f"{value}.{name}", records, depth)
+def guard_name(ty):
+    return ty if ty in PRIMITIVES else ty[0].lower() + ty[1:]
+
+
+def guard_steps(fields):
+    """Steps of a record guard in BrowserGuards.lean's guard language."""
+    keys = ", ".join(json.dumps(field) for field in fields)
+    yield f'check [.isRecord [{keys}]] "record"'
+    for field, ty in fields.items():
+        if isinstance(ty, list):
+            if isinstance(ty[0], list):
+                raise ValueError(f"nested arrays are not supported in field {field!r}")
+            yield f'.check ["{field}"] [.isArray] "array"'
+            yield f'.each ["{field}"] (.named "{guard_name(ty[0])}")'
+        else:
+            yield f'.call (.named "{guard_name(ty)}") ["{field}"]'
 
 
 def rust_source(records):
@@ -111,7 +111,7 @@ def rust_source(records):
 def lean_source(records):
     lines = [
         f"-- {SOURCE}",
-        "import BrowserWire",
+        "import BrowserGuards",
         "",
         "namespace BrowserBoundary",
     ]
@@ -128,10 +128,14 @@ def lean_source(records):
         "",
         f'def snapshotContract := "{contract("Snapshot", records)}"',
         "",
-        'def snapshotGuard := r#"function snapshot(value) {',
     ))
-    lines.extend("  " + line for line in guard_checks("Snapshot", "value", records))
-    lines.extend(("  return value;", "}", '"#', "", "end BrowserBoundary"))
+    for name, fields in records.items():
+        steps = ",\n  ".join(guard_steps(fields))
+        lines.extend((f'def {guard_name(name)}Guard := guardFn "{guard_name(name)}" [', f"  {steps}]", ""))
+    names = ", ".join(f"{guard_name(name)}Guard" for name in records)
+    lines.extend(("/-- One guard per record, printed by `BrowserBoundary.GuardFn.js`. -/",
+                  f"def recordGuards : Table := entries [{names}]"))
+    lines.extend(("", "end BrowserBoundary"))
     return "\n".join(lines) + "\n"
 
 

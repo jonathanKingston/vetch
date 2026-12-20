@@ -3,7 +3,15 @@
 //! wrapper may pass a checked argument identity to these kernels.
 use super::*;
 mod functional;
-pub use functional::compile_live_aeneas;
+mod group;
+mod result_group;
+pub use group::emit as emit_group;
+pub use result_group::emit as emit_result_group;
+mod nested;
+mod tagged;
+pub use functional::{compile_live_aeneas, emit_mixed_products};
+pub use nested::compile_nested_reads;
+pub use tagged::{compile_tagged_maps, compile_tagged_pairs, compile_tagged_reads};
 
 #[cfg(test)]
 mod tests;

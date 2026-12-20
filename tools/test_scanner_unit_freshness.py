@@ -20,11 +20,18 @@ class ScannerReceiptTests(unittest.TestCase):
             names = ("src/scanner.rs", "tools/scanner_native.rs", "tools/scanner_unit.mjs",
                      "tools/scanner_unit_cases.mjs", "tools/scanner_unit_freshness.mjs",
                      "tools/lean_rejection.mjs", "dist/scalar.mjs", "dist/scalar-add.mjs", "node_modules/typescript/bin/tsc",
-                     "target/emitter/debug/scalar-unit-emit")
+                     "target/emitter/debug/scalar-unit-emit", "package-lock.json",
+                     "node_modules/typescript/package.json", "node_modules/typescript/lib/tsc.js",
+                     "node_modules/typescript/lib/_tsc.js", "node_modules/typescript/lib/lib.d.ts",
+                     "node_modules/typescript/lib/lib.dom.d.ts", "node_modules/typescript/lib/lib.es2024.full.d.ts")
             for name in names:
                 file = root / name
                 file.parent.mkdir(parents=True, exist_ok=True)
                 file.write_text("synthetic " + name)
+            (root / "tools/typescript_inputs.mjs").write_bytes(
+                (Path(__file__).parent / "typescript_inputs.mjs").read_bytes())
+            (root / "node_modules/typescript/package.json").write_text(
+                json.dumps({"name": "typescript", "bin": {"tsc": "bin/tsc"}, "version": "5.8.3"}))
             output = root / "output"
             output.mkdir()
             (output / "report.json").write_text('{"complete":true,"requestId":"stale"}')
@@ -60,6 +67,8 @@ class ScannerReceiptTests(unittest.TestCase):
                     paths[1].write_text("changed current module")
                 if mode == "changed-runtime":
                     (root / "scalar.mjs").write_text("changed consumed runtime")
+                if mode == "changed-typechecker":
+                    (root / "node_modules/typescript/lib/_tsc.js").write_text("changed checker")
                 if mode.startswith("changed-published:"):
                     (output / mode.split(":",1)[1]).write_text("changed published file")
                 if mode == "changed-attempt":
@@ -74,7 +83,7 @@ class ScannerReceiptTests(unittest.TestCase):
 
     def test_silent_stale_incomplete_or_mutated_reports_refuse(self):
         modes = ["silent", "stale", "incomplete", "wrong-frontend", "missing-binding", "missing-output", "wrong-attempt",
-                 "changed-input", "changed-runtime", "changed-attempt", "changed-receipt"]
+                 "changed-input", "changed-runtime", "changed-typechecker", "changed-attempt", "changed-receipt"]
         modes += ["changed-published:" + name for name in verify.SCANNER_PUBLISHED]
         for mode in modes:
             with self.subTest(mode=mode), self.assertRaises(SystemExit):
