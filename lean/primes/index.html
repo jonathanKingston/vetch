@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta data-vetch-network="same-origin" http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Infinitely many primes · Vetch</title><link rel="icon" href="../../vetch-pod.svg"><link rel="stylesheet" href="../proof.css"><link rel="stylesheet" href="../../site-header.css"><link rel="stylesheet" href="primes.css"></head><body><nav class="vetch-site-header" aria-label="Site"><a class="vetch-site-logo" href="../../" aria-label="Vetch home"><img src="../../vetch-wordmark.svg" width="108" height="26" alt="Vetch"></a><div class="vetch-site-links"><a href="../../#register">Demos</a><a href="../../architecture/">Architecture</a><a href="https://github.com/jonathanKingston/vetch">GitHub</a></div></nav><main><nav class="vetch-section-links" aria-label="On this demo"><a href="../">Lean proof explorer</a></nav>
+<header><h1>Infinitely many primes</h1><p>Give Lean any bound. This proof shows there is a prime above it.</p><p class="capture">Recorded with Lean 4.36.0 from unchanged Mathlib source. Nothing runs in the browser.</p></header>
+<section aria-label="Four proof steps"><details open><summary><span class="step">01</span><code>rw [not_bddAbove_iff]</code><span class="line-no">Line 48</span></summary><p>Rewrite “no upper bound” as a proposition about every candidate bound.</p><div class="states"><div><h3>Before</h3><pre>⊢ ¬BddAbove {p | Prime p}</pre></div><div><h3>After</h3><pre>⊢ ∀ (x : ℕ), ∃ y ∈ {p | Prime p}, x &lt; y</pre></div></div></details><details ><summary><span class="step">02</span><code>intro n</code><span class="line-no">Line 49</span></summary><p>Pick a bound n. The goal is now to find a prime above it.</p><div class="states"><div><h3>Before</h3><pre>⊢ ∀ (x : ℕ), ∃ y ∈ {p | Prime p}, x &lt; y</pre></div><div><h3>After</h3><pre>n : ℕ
+⊢ ∃ y ∈ {p | Prime p}, n &lt; y</pre></div></div></details><details ><summary><span class="step">03</span><code>obtain ⟨p, hi, hp⟩ := exists_infinite_primes n.succ</code><span class="line-no">Line 50</span></summary><p>Get a prime p at or above n + 1 from the preceding theorem.</p><div class="states"><div><h3>Before</h3><pre>n : ℕ
+⊢ ∃ y ∈ {p | Prime p}, n &lt; y</pre></div><div><h3>After</h3><pre>n p : ℕ
+hi : n.succ ≤ p
+hp : Prime p
+⊢ ∃ y ∈ {p | Prime p}, n &lt; y</pre></div></div></details><details ><summary><span class="step">04</span><code>exact ⟨p, hp, hi⟩</code><span class="line-no">Line 51</span></summary><p>Supply p and the two facts Lean needs. No goals remain.</p><div class="states"><div><h3>Before</h3><pre>n p : ℕ
+hi : n.succ ≤ p
+hp : Prime p
+⊢ ∃ y ∈ {p | Prime p}, n &lt; y</pre></div><div><h3>After</h3><pre>no goals</pre></div></div></details></section>
+<section class="primes-source"><h2>Lean source</h2><pre>47  theorem not_bddAbove_setOfPred_prime : ¬BddAbove { p | Prime p } := by
+48    rw [not_bddAbove_iff]
+49    intro n
+50    obtain ⟨p, hi, hp⟩ := exists_infinite_primes n.succ
+51    exact ⟨p, hp, hi⟩</pre><p><a href="Infinite.lean" download>Download the full .lean file</a> · <a href="goals.jsonl" download>Download the recorded trace</a></p>
+<p>From <a href="https://github.com/leanprover-community/mathlib4/blob/fc4f59e577feb1a4956671bc04ac18aaaf8cd842/Mathlib/Data/Nat/Prime/Infinite.lean">Mathlib v4.36.0</a>. <a href="LICENSE-Mathlib.txt">Apache 2.0 licence</a>.</p></section></main></body></html>

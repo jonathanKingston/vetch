@@ -1,0 +1,12 @@
+{"data":"⊢ ¬BddAbove {p | Prime p}","kind":"trace","pos":{"line":48},"severity":"information","vetch":{"column":3,"phase":"before","tactic":"rwSeq","version":1}}
+{"data":"⊢ ∀ (x : ℕ), ∃ y ∈ {p | Prime p}, x < y","kind":"trace","pos":{"line":48},"severity":"information","vetch":{"column":3,"phase":"after","tactic":"rwSeq","version":1}}
+{"data":"⊢ ¬BddAbove {p | Prime p}","kind":"trace","pos":{"line":48},"severity":"information","vetch":{"column":7,"phase":"before","tactic":"null","version":1}}
+{"data":"⊢ ∀ (x : ℕ), ∃ y ∈ {p | Prime p}, x < y","kind":"trace","pos":{"line":48},"severity":"information","vetch":{"column":7,"phase":"after","tactic":"null","version":1}}
+{"data":"⊢ ∀ (x : ℕ), ∃ y ∈ {p | Prime p}, x < y","kind":"trace","pos":{"line":49},"severity":"information","vetch":{"column":3,"phase":"before","tactic":"intro","version":1}}
+{"data":"n : ℕ\n⊢ ∃ y ∈ {p | Prime p}, n < y","kind":"trace","pos":{"line":49},"severity":"information","vetch":{"column":3,"phase":"after","tactic":"intro","version":1}}
+{"data":"⊢ ∀ (x : ℕ), ∃ y ∈ {p | Prime p}, x < y","kind":"trace","pos":{"line":49},"severity":"information","vetch":{"column":3,"phase":"before","tactic":"null","version":1}}
+{"data":"n : ℕ\n⊢ ∃ y ∈ {p | Prime p}, n < y","kind":"trace","pos":{"line":49},"severity":"information","vetch":{"column":3,"phase":"after","tactic":"null","version":1}}
+{"data":"n : ℕ\n⊢ ∃ y ∈ {p | Prime p}, n < y","kind":"trace","pos":{"line":50},"severity":"information","vetch":{"column":3,"phase":"before","tactic":"obtain","version":1}}
+{"data":"n p : ℕ\nhi : n.succ ≤ p\nhp : Prime p\n⊢ ∃ y ∈ {p | Prime p}, n < y","kind":"trace","pos":{"line":50},"severity":"information","vetch":{"column":3,"phase":"after","tactic":"obtain","version":1}}
+{"data":"n p : ℕ\nhi : n.succ ≤ p\nhp : Prime p\n⊢ ∃ y ∈ {p | Prime p}, n < y","kind":"trace","pos":{"line":51},"severity":"information","vetch":{"column":3,"phase":"before","tactic":"exact","version":1}}
+{"data":"no goals","kind":"trace","pos":{"line":51},"severity":"information","vetch":{"column":3,"phase":"after","tactic":"exact","version":1}}

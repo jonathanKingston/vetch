@@ -1,0 +1,11 @@
+main .capture { max-width: 55ch; font-size: .94rem; }
+details { padding: .8rem 0; border-top: 1px solid #b9aa93; }
+details:last-child { border-bottom: 1px solid #b9aa93; }
+summary { cursor: pointer; padding: .35rem 0; }
+summary code { overflow-wrap: anywhere; }
+.step, .line-no { color: #633b52; font-size: .82rem; margin-inline: .45rem; }
+.states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.states pre, .primes-source pre { background: #fbf5e7; border: 1px solid #c3b398; padding: .75rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.states h3 { margin: .4rem 0; }
+.primes-source { margin-top: 2rem; }
+@media (max-width: 650px) { .states { grid-template-columns: 1fr; gap: .25rem; } }
