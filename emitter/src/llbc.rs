@@ -679,6 +679,9 @@ pub struct Bindings {
     pub exports: BTreeMap<String, String>,
     #[serde(default)]
     pub imports: BTreeMap<String, (String, String)>,
+    /// Use the ABI symbol to name and order generated host imports.
+    #[serde(default)]
+    pub stable_host_imports: bool,
     #[serde(default)]
     pub host_signatures: BTreeMap<String, (Vec<String>, String)>,
     #[serde(default)]

@@ -48,8 +48,9 @@ separate from historical61 cohorts and from the new durable-controller checks.
 
 The new mandatory `verify_llbc_u8_switches.mjs` stage extracts the durable tools
 fixture separately for genuine host64/Wasm32, compares independent native/Wasm,
-Core and generated Node results, checks TypeScript, retains the old public-byte
-ABI refusal and runs the separate legacy bridge. It runs after the existing
+Core and generated Node results, checks TypeScript, runs the same source cases
+through the legacy emitter's public-byte ABI (accepted since `u8` exports were
+added; it was refused before) and runs the separate legacy bridge. It runs after the existing
 unsigned stage without removing any old command. Its portable assertion adapter
 also drives one correctness browser document. Generated modules remain outside
 dist. Fresh run directories preserve failed attempts; only a complete profile

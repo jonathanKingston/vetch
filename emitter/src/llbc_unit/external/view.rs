@@ -37,6 +37,20 @@ impl From<SelectorAction> for Selection {
     }
 }
 
+impl LiveView<'_> {
+    pub(crate) fn lower_owned(
+        &self,
+        records: &RecordContext<'_>,
+        effects: &mut Effects<'_>,
+    ) -> Result<c::Function> {
+        let output = *records
+            .ids
+            .get(&self.roles().output_type)
+            .ok_or("missing live view output layout")?;
+        owned(&Layout::from_source(self, records)?, output, effects)
+    }
+}
+
 impl Layout {
     pub(super) fn from_source(view: &LiveView<'_>, records: &RecordContext<'_>) -> Result<Self> {
         let roles = view.roles();

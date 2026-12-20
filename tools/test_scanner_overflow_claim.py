@@ -18,7 +18,9 @@ from test_validation import require_rejection
 
 CHECKS_REJECTION = re.compile(
     r"Tactic `decide` proved that the proposition\s+AeneasJsCoreCheck\.chkT"
-    r"|\(kernel\) application type mismatch.*?decide\s*\(AeneasJsCoreCheck\.chkT", re.S)
+    r"|\(kernel\) application type mismatch.*?decide\s*\(AeneasJsCoreCheck\.chkT"
+    # A refuted check stops the elaborator at `kernelOnly` (see AeneasJsCoreCheck.kernelOnly).
+    r"|failed to reduce\s+@decide\s*\(AeneasJsCoreCheck\.kernelOnly\s*\(AeneasJsCoreCheck\.chkT", re.S)
 CHECKED = "headings = ($add(headings, 1));"
 
 
