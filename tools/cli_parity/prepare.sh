@@ -61,7 +61,7 @@ mkdir "$revised" "$revised/dist"
     "$charon" cargo --merge-crates --merged-crate-name todomvc "${flags[@]}" \
         --dest-file="$revised/todo-dom.llbc" -- --locked --workspace --target-dir "$revised/target"
 )
-for name in BrowserPlatform BrowserWire TodoSnapshot; do
+for name in BrowserPlatform BrowserWire BrowserGuards TodoSnapshot BrowserJson; do
     lean -j1 -DwarningAsError=true --root=proof -o "$inputs/$name.olean" "proof/$name.lean"
 done
 lean -j1 -DwarningAsError=true --run proof/BrowserBoundary.lean bindings > "$revised/dom-bindings.json"
