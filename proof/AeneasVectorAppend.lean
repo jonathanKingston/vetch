@@ -27,6 +27,23 @@ theorem append_refuses_dense_limit (element : VectorElement) (values : List Valu
       .fail .maximumSizeExceeded := by
   simp [evalVectorAppend, Nat.not_lt_of_ge full]
 
+-- A source Vec can have more capacity than a dense JS array. At the
+-- cap a stable push agrees with neither a silent no-op nor an unconditional
+-- success assertion about the dense evaluator.
+theorem wide_push_at_limit {α : Type} (encode : α → Value) (element : VectorElement)
+    (before : alloc.vec.Vec α) (item : α)
+    (full : before.val.length = U32.max) (wide : U32.max < Usize.max) :
+    evalVectorAppend element (some (encodeVector element encode before)) (some (encode item)) =
+      .fail .maximumSizeExceeded ∧
+    (∃ next, before.push item = .ok next ∧ next.val = before.val ++ [item]) := by
+  constructor
+  · apply append_refuses_dense_limit
+    simp only [List.length_map, full, Nat.le_refl]
+  · have fits : before.val.length + 1 ≤ Usize.max := by rw [full]; exact wide
+    simp [alloc.vec.Vec.push, fits, List.concat_eq_append, alloc.vec.Vec.from_val]
+
+#print axioms wide_push_at_limit
+
 -- A fresh linear chain never observes a prior vector from the caller.
 -- For an already decoded sequence of items the only size premise concerns
 -- the number of pushes. Source-specific certificates separately check each

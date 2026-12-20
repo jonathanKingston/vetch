@@ -47,6 +47,8 @@ export function matrix({inputs,strict,extra,dir,work}) {
       reference:entry.outputs,flags:[]};
     // The frozen reference predates the more specific legacy scalar diagnostic.
     if (id==='signed-core') row.legacy='add_i32: scalar Core supports only u8/u32/usize/bool/unit';
+    // ...and u8 exports: it still refuses the fixture at its first function, `byte`.
+    if (id==='unsigned-host'||id==='unsigned-wasm32') row.legacy='byte: public inputs must be u32, i32, f64 or bool';
     if (entry.refused) assert(row.reason,'missing expected production refusal for '+id);
     if (id==='host') row.flags=['--host-bindings',join(root,'counter-host-bindings.json')];
     if (id==='original'||id==='revised') row.flags=external(bindings);

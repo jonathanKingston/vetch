@@ -10,7 +10,8 @@ idl = json.loads(idl_path.read_text())
 # Snapshot storage belongs to TodoMVC, and the callback constructors take the
 # application's state type, which js-dom's `callbacks!` names. Every other
 # js-dom contract has a generated binding.
-application = {"dom_read_json", "dom_write_json", "dom_event_function", "dom_timer_function"}
+application = {"dom_read_json", "dom_write_json", "dom_event_function", "dom_timer_function",
+               "dom_fetch_function"}
 checked_dom = {
     name: signature for name, signature in bindings["host_signatures"].items()
     if name not in application
