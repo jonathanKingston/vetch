@@ -17,9 +17,11 @@ impl Plan {
         m: &mut ModuleBuilder,
         ir: &'a Function,
         cyclic: bool,
+        inline_forward: bool,
     ) -> Result<Self, BuildError> {
         // Bound both nested JS branches and repeated moves of a long chain.
-        if !cfg!(feature = "compact-control") || cyclic || ir.blocks.len() > 64 {
+        if !(inline_forward || cfg!(feature = "compact-control")) || cyclic || ir.blocks.len() > 64
+        {
             return Ok(Self::default());
         }
         let mut incoming = vec![vec![]; ir.blocks.len()];

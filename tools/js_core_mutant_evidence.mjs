@@ -14,7 +14,7 @@ function value(v) {
   if (!v || typeof v !== 'object') return false;
   if (Object.hasOwn(v, 'v') && Object.keys(v).length !== 2) return false;
   switch (v.t) {
-    case 'num': return Number.isInteger(v.v);
+    case 'num': return Number.isInteger(v.v) || (typeof v.v === 'string' && /^big:-?[0-9]+$/.test(v.v));
     case 'bool': return typeof v.v === 'boolean';
     case 'str': return typeof v.v === 'string';
     case 'bytes': return Array.isArray(v.v) && v.v.every(n => Number.isInteger(n) && n >= 0 && n <= 255);
@@ -42,7 +42,7 @@ export function checkComparison(run, cases, shipped) {
   assert.deepEqual(Object.keys(record).sort(), ['first', 'rejected', 'seed', 'tally']);
   const { seed, rejected, tally, first } = record;
   assert.equal(seed, 11);
-  assert.equal(rejected, 61, 'syntax refusal set incomplete');
+  assert.equal(rejected, 63, 'syntax refusal set incomplete');
   const sizes = { dense: 18, shipped, generated: cases };
   assert.deepEqual(Object.keys(tally).sort(), Object.keys(sizes).filter(name => sizes[name]).sort());
   let mismatches = 0;

@@ -50,6 +50,10 @@ def Enc (ctx : Ctx) : AValue → Value → Prop
   | .unit _, w => w = .undef
   -- A field-less enum is its discriminant.
   | .enumeration _ x, w => w = .num x.val
+  -- A `u64` is a BigInt.
+  | .long x, w => w = .big x.val
+  -- A `String` is a JavaScript string of the same characters.
+  | .string s, w => w = .str s
   | _, _ => False
 
 theorem enc_num {ctx : Ctx} {v : AValue} {w : Value} {n : Nat} (he : Enc ctx v w) (hn : numOf v = some n) :
@@ -90,7 +94,18 @@ def LocalsRel (ctx : Ctx) (JL : List Value) (env : List SExpr) (L : List AValue)
   env.length = L.length ∧ ∀ (i : Nat) v s, L[i]? = some v → env[i]? = some s →
     ∃ w, evalE ctx JL s = some w ∧ Enc ctx v w
 
+-- The evaluator also orders signed inputs. This JavaScript checker has
+-- only unsigned numeric encodings. Derive the exclusion from the actual
+-- operand relation so that no new premise is required of the caller.
+theorem excludes_signed {ctx : Ctx} {a : Option AValue} {e : Option Value}
+    (h : ∀ v, a = some v → ∃ w, e = some w ∧ Enc ctx v w) :
+    ∀ x : I32, a ≠ some (.signed x) := by
+  intro x hx
+  obtain ⟨_, _, henc⟩ := h _ hx
+  exact henc
+
 theorem less_cases {P L : List AValue} {a b : AeneasScalar.ScalarExpr} {r : AValue}
+    (ha : ∀ x : I32, AeneasScalar.evalExpr P L a ≠ some (.signed x))
     (h : AeneasScalar.evalExpr P L (.less a b) = some r) :
     ∃ va vb n m, AeneasScalar.evalExpr P L a = some va ∧ AeneasScalar.evalExpr P L b = some vb ∧
       numOf va = some n ∧ numOf vb = some m ∧ r = .boolean (decide (n < m)) := by
@@ -98,6 +113,7 @@ theorem less_cases {P L : List AValue} {a b : AeneasScalar.ScalarExpr} {r : AVal
   split at h
   all_goals first
     | (simp at h; done)
+    | (rename_i x y hx hy; exact (ha x hx).elim)
     | (rename_i x y hx hy
        refine ⟨_, _, _, _, hx, hy, rfl, rfl, ?_⟩
        simp only [Option.some.injEq] at h
@@ -119,6 +135,7 @@ theorem greater_cases {P L : List AValue} {a b : AeneasScalar.ScalarExpr} {r : A
        simp [UScalar.lt_equiv, UScalar.le_equiv, GT.gt, GE.ge])
 
 theorem lessEqual_cases {P L : List AValue} {a b : AeneasScalar.ScalarExpr} {r : AValue}
+    (ha : ∀ x : I32, AeneasScalar.evalExpr P L a ≠ some (.signed x))
     (h : AeneasScalar.evalExpr P L (.lessEqual a b) = some r) :
     ∃ va vb n m, AeneasScalar.evalExpr P L a = some va ∧ AeneasScalar.evalExpr P L b = some vb ∧
       numOf va = some n ∧ numOf vb = some m ∧ r = .boolean (decide (n ≤ m)) := by
@@ -126,6 +143,7 @@ theorem lessEqual_cases {P L : List AValue} {a b : AeneasScalar.ScalarExpr} {r :
   split at h
   all_goals first
     | (simp at h; done)
+    | (rename_i x y hx hy; exact (ha x hx).elim)
     | (rename_i x y hx hy
        refine ⟨_, _, _, _, hx, hy, rfl, rfl, ?_⟩
        simp only [Option.some.injEq] at h
@@ -247,7 +265,8 @@ theorem readE_sound (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) :
   | .less a b, s, hs, v, hv => by
     cases ha : readE env a <;> cases hb : readE env b <;> simp [readE, ha, hb] at hs
     subst hs; rename_i sa sb
-    obtain ⟨va, vb, n, m, hva, hvb, hn, hm, rfl⟩ := less_cases hv
+    obtain ⟨va, vb, n, m, hva, hvb, hn, hm, rfl⟩ := less_cases
+      (AeneasJsCoreRead.excludes_signed (readE_sound hP hL a sa ha)) hv
     obtain ⟨wa, ewa, ea⟩ := readE_sound hP hL a sa ha va hva
     obtain ⟨wb, ewb, eb⟩ := readE_sound hP hL b sb hb vb hvb
     refine ⟨_, ?_, rfl⟩
@@ -263,7 +282,8 @@ theorem readE_sound (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) :
   | .lessEqual a b, s, hs, v, hv => by
     cases ha : readE env a <;> cases hb : readE env b <;> simp [readE, ha, hb] at hs
     subst hs; rename_i sa sb
-    obtain ⟨va, vb, n, m, hva, hvb, hn, hm, rfl⟩ := lessEqual_cases hv
+    obtain ⟨va, vb, n, m, hva, hvb, hn, hm, rfl⟩ := lessEqual_cases
+      (AeneasJsCoreRead.excludes_signed (readE_sound hP hL a sa ha)) hv
     obtain ⟨wa, ewa, ea⟩ := readE_sound hP hL a sa ha va hva
     obtain ⟨wb, ewb, eb⟩ := readE_sound hP hL b sb hb vb hvb
     refine ⟨_, ?_, rfl⟩
@@ -341,6 +361,9 @@ theorem readE_sound (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) :
   | .unit, _, hs, _, _ => by simp [readE] at hs
   | .record .., _, hs, _, _ => by simp [readE] at hs
   | .field .., _, hs, _, _ => by simp [readE] at hs
+  | .checked .., _, hs, _, _
+  | .wrap .., _, hs, _, _
+  | .word .., _, hs, _, _ | .complement .., _, hs, _, _ => by simp [readE] at hs
   | .vectorEmpty .., _, hs, _, _ => by simp [readE] at hs
   | .enumLiteral id tag, s, hs, v, hv => by
     simp only [readE, Option.some.injEq] at hs; subst hs
@@ -357,6 +380,9 @@ theorem readE_sound (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) :
   | .optionalRecordSome .., _, hs, _, _ => by simp [readE] at hs
   | .enumTag .., _, hs, _, _ => by simp [readE] at hs
   | .none .., _, hs, _, _ => by simp [readE] at hs
+  | .resultOk .., _, hs, _, _ => by simp [readE] at hs
+  | .resultErr .., _, hs, _, _ => by simp [readE] at hs
+  | .signedLiteral .., _, hs, _, _ => by simp [readE] at hs
   | .some .., _, hs, _, _ => by simp [readE] at hs
 
 end
@@ -385,7 +411,8 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> cases hb : evalE ctx JL b <;> rw [ha, hb] at h <;>
       first | (simp [equalValues] at h; done) | (rw [iha _ ha, ihb _ hb]; exact h)
-  | plus a b iha ihb | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb =>
+  | plus a b iha ihb | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb
+  | concat a b iha ihb =>
     intro w h
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> cases hb : evalE ctx JL b <;> rw [ha, hb] at h <;>
@@ -398,6 +425,10 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
   | byteLen i => intro w h; simpa [evalE] using h
   | null => intro w h; simpa [evalE] using h
   | undef => intro w h; simpa [evalE] using h
+  | str _ => intro w h; simpa [evalE] using h
+  | pfield _ _ => intro w h; simpa [evalE] using h
+  | tagIs _ _ => intro w h; simpa [evalE] using h
+  | big _ => intro w h; simpa [evalE] using h
   | byteAt i e ih =>
     intro w h
     simp only [evalE] at h ⊢
@@ -479,6 +510,7 @@ def opTree : Op → AeneasScalar.ScalarExpr → AeneasScalar.ScalarExpr → Aene
   | .sub, a, b => .sub a b
   | .div, a, b => .div a b
   | .rem, a, b => .rem a b
+  | .mul, a, b => .mul a b
 
 /-- How an Aeneas result and a JsCore outcome correspond. -/
 def Rel (ctx : Ctx) (r : Result AValue) (o : Outcome) : Prop :=
@@ -515,6 +547,7 @@ theorem arith_rel (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) (op : Op)
   cases va <;> cases vb <;>
     (try (cases op <;> simp only [opTree, AeneasScalar.evalWith, hva, hvb] <;>
       exact rel_undef _ _))
+  all_goals try exact False.elim enca
   rename_i x y
   simp [Enc] at enca encb; subst enca encb
   rw [ea, eb]
@@ -584,6 +617,22 @@ theorem arith_rel (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) (op : Op)
       simp [hz, Functor.map] at hv; subst hv
       rw [AeneasJsCoreSound.checked_ok _ _ _ hb c]
       exact ⟨_, rfl, by simp [Enc, Op.apply, room, hzv]⟩
+  | mul =>
+    simp only [opTree, AeneasScalar.evalWith, hva, hvb]
+    by_cases room : x.val * y.val ≤ U32.max
+    · obtain ⟨z, hz, hzv⟩ := AeneasJsCoreSound.mul_ok x y room
+      have c : 0 ≤ Op.mul.apply x.val y.val ∧ Op.mul.apply x.val y.val ≤ u32Max := by
+        simp only [Op.apply]; unfold u32Max; rw [AeneasJsCoreSound.u32_max] at room
+        exact ⟨Int.mul_nonneg (by omega) (by omega), by exact_mod_cast room⟩
+      refine ⟨fun v hv => ?_, fun e he _ _ => by simp [hz, Functor.map] at he⟩
+      simp [hz, Functor.map] at hv; subst hv
+      rw [AeneasJsCoreSound.checked_ok _ _ _ hb c]
+      exact ⟨_, rfl, by simp [Enc, Op.apply, hzv]⟩
+    · have c : ¬ (0 ≤ Op.mul.apply x.val y.val ∧ Op.mul.apply x.val y.val ≤ u32Max) := by
+        simp only [Op.apply]; unfold u32Max; rw [AeneasJsCoreSound.u32_max] at room
+        intro ⟨_, h⟩; exact room (by exact_mod_cast h)
+      refine ⟨fun v hv => by simp [AeneasJsCoreSound.mul_fail x y (by omega), Functor.map] at hv,
+        fun e _ _ _ => AeneasJsCoreSound.checked_panic _ _ _ hb c⟩
 
 end
 
@@ -737,7 +786,14 @@ theorem readT_sound (ctx : Ctx) (P : List AValue) (hP : ArgsRel ctx P) :
   | .assertFail .., _, _, _, _, h, _ => by simp [readT] at h
   | .call .., _, _, _, _, h, _ => by simp [readT] at h
   | .byteSliceGet .., _, _, _, _, h, _ => by simp [readT] at h
+  | .wordArrayGet .., _, _, _, _, h, _ => by simp [readT] at h
   | .vectorIndex .., _, _, _, _, h, _ => by simp [readT] at h
+  | .signedRem .., _, _, _, _, h, _ => by simp [readT] at h
+  | .trySignedRem .., _, _, _, _, h, _ => by simp [readT] at h
+  | .arithmetic .., _, _, _, _, h, _ => by simp [readT] at h
+  | .negate .., _, _, _, _, h, _ => by simp [readT] at h
+  | .shift .., _, _, _, _, h, _ => by simp [readT] at h
+  | .vectorRemoveFront .., _, _, _, _, h, _ => by simp [readT] at h
   | .vectorAppend .., _, _, _, _, h, _ => by simp [readT] at h
   | .text .., _, _, _, _, h, _ => by simp [readT] at h
   | .loop .., _, _, _, _, h, _ => by simp [readT] at h
@@ -752,6 +808,7 @@ def Good : AValue → Prop
   | .boolean _ => True
   | .byte _ => True
   | .bytes s => (s.val.length : Int) ≤ u32Max
+  | .long _ => True
   | _ => False
 
 def input : AValue → Input
@@ -759,12 +816,14 @@ def input : AValue → Input
   | .boolean b => .bool b
   | .byte x => .num x.val
   | .bytes s => .bytes (s.val.map (·.val))
+  | .long x => .big x.val
   | _ => .undef
 
 def tyOf : AValue → Ty
   | .uint _ => .u32
   | .boolean _ => .bool
   | .byte _ => .u8
+  | .long _ => .u64
   | _ => .bytes
 
 /-- `Enc` depends only on the heap, and only on cells already there. -/
@@ -804,6 +863,13 @@ theorem alloc_rel : ∀ (args : List AValue) (h : Heap), (∀ v ∈ args, Good v
       cases i with
       | zero => simp at hu; subst hu; exact ⟨_, rfl, fun c _ => by simp [Enc]⟩
       | succ i => simpa using hr i u (by simpa using hu)
+    case long x =>
+      obtain ⟨ws, h', ha, hlen, hr⟩ := alloc_rel rest h grest
+      refine ⟨.big x.val :: ws, h', by simp [allocateAll, allocate, input, ha], by simp [hlen], ?_⟩
+      intro i u hu
+      cases i with
+      | zero => simp at hu; subst hu; exact ⟨_, rfl, fun c _ => by simp [Enc]⟩
+      | succ i => simpa using hr i u (by simpa using hu)
     case bytes sl =>
       obtain ⟨ws, h', ha, hlen, hr⟩ := alloc_rel rest (h ++ [.bytes (sl.val.map (·.val))]) grest
       refine ⟨.ref h.length :: ws, [.bytes (sl.val.map (·.val))] ++ h',
@@ -825,6 +891,10 @@ theorem okTy_tyOf (c : Ctx) (v : AValue) (w : Value) (g : Good v) (e : Enc c v w
   case byte x => subst e; simp [okTy, tyOf]; have := x.hBounds; simp at this; omega
   case boolean => subst e; simp [okTy, tyOf]
   case bytes => obtain ⟨a, rfl, ha, -⟩ := e; simp [okTy, tyOf, ha, g]
+  case long x =>
+    subst e; simp only [okTy, tyOf, u64Max]
+    have := x.hBounds; simp at this
+    exact decide_eq_true (by omega)
 
 theorem allOk_of (c : Ctx) : ∀ (args : List AValue) (ws : List Value), ws.length = args.length →
     (∀ v ∈ args, Good v) → (∀ (i : Nat) v, args[i]? = some v → ∃ w, ws[i]? = some w ∧ Enc c v w) →

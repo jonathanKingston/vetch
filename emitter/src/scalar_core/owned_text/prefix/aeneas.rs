@@ -87,9 +87,92 @@ fn project(source: &l::Source, selected: &[l::Id]) -> Result<Value> {
     Ok(json!({"roles":roles,"sites":sites}))
 }
 
+// A standalone replace with moved arguments can omit Copy entirely. Use
+// the direct-only checker from the LLBC text boundary. Its witness never
+// authorizes a copy, an indirect call, or a general-purpose pattern plan.
+fn direct(source: &l::Source, selected: &[l::Id]) -> Result<Value> {
+    let text = Intrinsics::identify(source)?;
+    let mut method = None;
+    let mut sites = Vec::new();
+    let mut owners = std::collections::BTreeSet::new();
+    for &owner in selected {
+        let f = source
+            .translated
+            .fun_decls
+            .get(owner)
+            .and_then(Option::as_ref)
+            .filter(|f| f.def_id == owner)
+            .ok_or(REFUSE)?;
+        let Some(body) = f.body.get("Structured") else {
+            continue;
+        };
+        let steps = body["body"]["statements"].as_array().ok_or(REFUSE)?;
+        for step in steps {
+            let Some(call) = step.pointer("/kind/Call/call") else {
+                continue;
+            };
+            let Some(id) = call
+                .pointer("/func/Regular/kind/Fun")
+                .and_then(Value::as_u64)
+            else {
+                continue;
+            };
+            let id = usize::try_from(id).map_err(|_| REFUSE)?;
+            if !text.patterns.contains_key(&id) {
+                continue;
+            }
+            let raw = &call["func"]["Regular"];
+            let target: l::FunctionRef = serde_json::from_value(raw.clone()).map_err(|_| REFUSE)?;
+            direct_replace(
+                source,
+                &target,
+                text.str_view.ok_or(REFUSE)?,
+                text.string.ok_or(REFUSE)?,
+                body["bound_body_regions"].as_u64().ok_or(REFUSE)?,
+            )?;
+            let moved = call["args"].as_array().ok_or(REFUSE)?;
+            if !selected.contains(&id)
+                || method.is_some_and(|prior| prior != id)
+                || !owners.insert(owner)
+                || !f.item_meta.is_local
+                || *raw != json!({"kind":{"Fun":id},"generics":target.generics})
+                || moved.len() != 3
+                || !moved.iter().all(|arg| {
+                    arg.as_object().is_some_and(|map| {
+                        map.len() == 1 && arg.pointer("/Move/kind/Local").is_some_and(Value::is_u64)
+                    })
+                })
+            {
+                return Err(REFUSE.into());
+            }
+            let moved_ids = moved
+                .iter()
+                .map(|arg| arg["Move"]["kind"]["Local"].as_u64().ok_or(REFUSE))
+                .collect::<std::result::Result<std::collections::BTreeSet<_>, _>>()?;
+            if moved_ids.len() != 3 {
+                return Err(REFUSE.into());
+            }
+            method = Some(id);
+            sites.push(json!({"owner":owner,"call":raw}));
+        }
+    }
+    let id = method.ok_or(REFUSE)?;
+    Ok(json!({"roles":{"replace":id},"sites":sites}))
+}
+
 #[test]
 #[ignore = "requires selected original Charon, not the projected declarations"]
 fn exact_borrowed_patterns() {
+    check_patterns(project, false);
+}
+
+#[test]
+#[ignore = "requires original Charon with a direct borrowed replacement"]
+fn exact_borrowed_replace() {
+    check_patterns(direct, true);
+}
+
+fn check_patterns(project: fn(&l::Source, &[l::Id]) -> Result<Value>, check_moves: bool) {
     let raw = fs::read(env::var_os("AENEAS_NAMED_INPUT").unwrap()).unwrap();
     let document: Value = serde_json::from_slice(&raw).unwrap();
     let source: l::Source = serde_json::from_slice(&raw).unwrap();
@@ -106,6 +189,25 @@ fn exact_borrowed_patterns() {
     let checked = project(&source, &selected).unwrap();
     let sites = checked["sites"].as_array().unwrap();
     let id = sites[0]["owner"].as_u64().unwrap() as usize;
+    if check_moves {
+        for duplicate in [false, true] {
+            let mut forgery: l::Source = serde_json::from_slice(&raw).unwrap();
+            let body = &mut forgery.translated.fun_decls[id].as_mut().unwrap().body;
+            let step = body["Structured"]["body"]["statements"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|s| s.pointer("/kind/Call/call/func/Regular") == Some(&sites[0]["call"]))
+                .unwrap();
+            let args = &mut step["kind"]["Call"]["call"]["args"];
+            args[1] = if duplicate {
+                args[0].clone()
+            } else {
+                json!({"Copy":args[1]["Move"]})
+            };
+            assert_eq!(direct(&forgery, &selected).unwrap_err(), REFUSE);
+        }
+    }
     let mut forged = source;
     forged.translated.fun_decls[id].as_mut().unwrap().body["Structured"]["bound_body_regions"] =
         json!(0);

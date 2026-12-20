@@ -85,8 +85,11 @@ function encode(v, depth = 8) {
   if (v === undefined) return { t: 'undef' };
   if (v === null) return { t: 'null' };
   if (typeof v === 'number') {
+    // Integers past 2^53 compare by their exact value (as the runner prints them).
+    if (Number.isInteger(v) && !Number.isSafeInteger(v)) return { t: 'num', v: 'big:' + BigInt(v) };
     return Number.isInteger(v) && !Object.is(v, -0) ? { t: 'num', v } : { t: 'non-integer', v: String(v) };
   }
+  if (typeof v === 'bigint') return { t: 'bigint', v: String(v) };
   if (typeof v === 'boolean') return { t: 'bool', v };
   if (typeof v === 'string') return { t: 'str', v };
   if (v instanceof Uint8Array) return { t: 'bytes', v: [...v] };
@@ -475,6 +478,8 @@ function generateCase() {
 
 const wrap = body => `function $f(a) {\n${body}\n}\nexport { $f as entry };\n`;
 const REJECTED = [
+  ['unmodeled method', wrap('return a.toWellFormed();')],
+  ['well-formedness with argument', wrap('return a.isWellFormed(1);')],
   ['return followed by a line break', wrap('  return\n  1;')],
   ['throw followed by a line break', wrap('  throw\n  new Error("x");')],
   ['missing semicolon', wrap('  let x = 1\n  return x;')],
@@ -486,12 +491,19 @@ const REJECTED = [
   ['fractional exponent', wrap('  return 1.5e3;')],
   ['exponent past 2^53', wrap('  return 1e16;')],
   ['legacy octal', wrap('  return 010;')],
-  ['BigInt', wrap('  return 1n;')],
+  ['hex BigInt', wrap('  return 0x1n;')],
+  ['BigInt with a leading zero', wrap('  return 01n;')],
+  ['BigInt fraction', wrap('  return 1.5n;')],
   ['inexact numeral', wrap('  return 9007199254740993;')],
   ['empty hex', wrap('  return 0x;')],
   ['string escape', wrap('  return "a\\n";')],
   ['single quotes', wrap("  return 'a';")],
-  ['unary minus', wrap('  return -1;')],
+  ['negative zero', wrap('  return -0;')],
+  ['unary minus on a name', wrap('  return -a;')],
+  ['unary minus on a parenthesis', wrap('  return -(1);')],
+  ['Object.is with positive zero', wrap('  return Object.is(a, 0);')],
+  ['Object.is of an expression', wrap('  return Object.is(a.length, -0);')],
+  ['string plus a fraction', wrap('  return "" + 1.5;')],
   ['increment', wrap('  let x = 1;\n  x++;\n  return x;')],
   ['optional chaining', wrap('  return a?.b;')],
   ['nullish coalescing', wrap('  return a ?? 1;')],
@@ -522,6 +534,14 @@ const REJECTED = [
   ['duplicate computed key', wrap('  return { a: 1, ["a"]: 2 };')],
   ['computed __proto__ key', wrap('  return { ["__proto__"]: 1 };')],
   ['dynamic key', wrap('  return { [a]: 1 };')],
+  ['shadowed Array', wrap('  const Array = 1; return Array.isArray(a);')],
+  ['shadowed Object', wrap('  const Object = 1; return Object.hasOwn(a, "x");')],
+  ['array guard with extra argument', wrap('  return Array.isArray(a, a);')],
+  ['computed own check', wrap('  return Object["hasOwn"](a, "x");')],
+  ['nonliteral own key', wrap('  return Object.hasOwn(a, a);')],
+  ['missing own key', wrap('  return Object.hasOwn(a);')],
+  ['own check with extra argument', wrap('  return Object.hasOwn(a, "x", 0);')],
+  ['numeric record key', wrap('  return { ["0"]: true, length: 1 };')],
   ['array hole', wrap('  return [1,,2];')],
   ['array trailing comma', wrap('  return [1,];')],
   ['negative subscript', wrap('  return a[-1];')],
@@ -554,7 +574,10 @@ function runSpec(batch) {
   const input = batch.map(c => JSON.stringify(c)).join('\n') + '\n';
   const result = spawnSync(runner[0], runner.slice(1), { input, encoding: 'utf8', maxBuffer: 1 << 28 });
   checkLean(result, 'JsCore runner');
-  const lines = result.stdout.trim().split('\n').map(l => JSON.parse(l));
+  // Keep the runner's exact digits for integers past 2^53, so rounding is compared exactly.
+  const exactNumbers = (k, v, context) =>
+    typeof v === 'number' && Number.isInteger(v) && !Number.isSafeInteger(v) ? 'big:' + context.source : v;
+  const lines = result.stdout.trim().split('\n').map(l => JSON.parse(l, exactNumbers));
   assert.equal(lines.length, batch.length, 'spec runner answered every case');
   lines.forEach(checkAnswer);
   return lines;
@@ -632,6 +655,14 @@ function bitwiseGrid() {
 // The dense subset has no allowance for stuck executions. Check identities
 // through writes, the order of element evaluation, and literal byte indexing.
 const dense = [
+  'const r = { ["x"]: void 0, ["y"]: false }; return [Object.hasOwn(r, "x"), Object.hasOwn(r, "y"), Object.hasOwn(r, "z"), Object.hasOwn(r, "toString")];',
+  'const r = { ["x"]: true, length: 1 }; return [Array.isArray(r), Array.isArray(a), Array.isArray([a]), Array.isArray(null), Array.isArray(1)];',
+  'const b = [void 0, false]; return [Object.hasOwn(b, "0"), Object.hasOwn(b, "01"), Object.hasOwn(b, "1"), Object.hasOwn(b, "2"), Object.hasOwn(b, "length")];',
+  'return [Object.hasOwn(a, "0"), Object.hasOwn(a, "1"), Object.hasOwn(a, "2"), Object.hasOwn(a, "-0"), Object.hasOwn(a, "00"), Object.hasOwn(a, "length")];',
+  'return [Object.hasOwn(0n, "valueOf"), Object.hasOwn(18446744073709551615n, "0"), Array.isArray(1n)];',
+  'return [Object.hasOwn(1, "valueOf"), Object.hasOwn(false, "x"), Array.isArray(void 0), Array.isArray("text")];',
+  'const b = [1]; return [b[0], Array.isArray(put(b)), b[0]];',
+  'const b = [null]; return [Object.hasOwn(b, "0"), b[0] !== null && Object.hasOwn(b[0], "x")];',
   'const b = [a[0], a[1]]; const c = b; c[1] = 4; return b;',
   'const b = [1]; const c = [b[0]]; c[0] = 8; return [b, c, b === c];',
   'const b = [1, 2]; const c = [b, b]; c[0][1] = 7; return c[1][1];',
@@ -651,15 +682,31 @@ const dense = [
   'return [a[0] % 4, a[1] % 6, 7 % 7, 0 % 3, 4294967295 % 256, 1 + 9 % 4, 9 % 4 + 1, 17 % 9 % 5];',
   'return [a.length % 2 === 0, a[0] % 256 === a[0]];',
   'return [a[0] * 3, a[1] * a[0], 7 * 0, 2 * 3 + 1, 1 + 2 * 3, 4294967295 * 2097152];',
+  'return [4294967295 * 4294967295, 9007199254740991 * 9007199254740991, 4294967295 * 2097153, 3 * 3002399751580331, 9007199254740992 * 3];',
+  'return [4294967295 * 4294967295 > 4294967295, 65536 * 65536 > 4294967295, 65535 * 65537 > 4294967295, (0 - 3) * 5, (0 - 2) * 4503599627370496];',
   'return [Math.floor(a[0] / 2), Math.floor(a[1] / a[0]), Math.floor(7 / 7), Math.floor(0 / 3), Math.floor(4294967295 / 4294967295)];',
   'return [a[0] & 4, a[1] | 9, a[0] ^ a[1], 1 & 2 | 4 ^ 6, 7 ^ 2 & 3, (6 | 1) === 7, (5 & 1) === 1];',
   'return [(1 | 2) === 3, 1 + 2 >>> 1, 8 >>> 1 + 1, 3 < 8 >>> 1, 6 >>> 1 >>> 1, (a[0] & 255) === a[0]];',
   'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1]];',
+  // Negative number literals and the i32 guard's Object.is(v, -0).
+  'return [-1, 2 - -1, -2147483648, -5 * 3, (-5) * 3, -4294967295 + 1, -1 < 0, a[0] - -1, -0x80000000, -9007199254740991];',
+  'const x = a[0]; const y = 0 - 1; const z = -2147483648; return [Object.is(x, -0), Object.is(y, -0), Object.is(z, -0), Object.is(a, -0)];',
+  // String concatenation with strings and safe integers (Number::toString).
+  'return ["" + 5, "" + -3, "a" + "b", -7 + "", "x" + a[0], a[1] + "y", "" + 9007199254740992, "" + -9007199254740992, "" + 0, "" + (0 - 0)];',
+  'return ["" + 2147483647, "" + -2147483648, "" + 4294967295, ("" + a[0]) + a[1], "" + a[0] + a[1], a[0] + a[1] + ""];',
   ...bitwiseGrid(),
 ].map(body => ({
   modules: [['main.mjs', 'function put(b) { b[0] = 3; return void 0; }\n' + wrap(body)]],
   entry: 'main.mjs', export: 'entry', args: [{ t: 'bytes', v: [5, 6] }], fuel: 1000,
 }));
+
+// JsCore strings are Unicode scalar sequences. Run other input types through
+// the same short-circuit check. Calling the method on them would get stuck.
+for (const args of [[], ...['', 'A\0b', 'e\u0301', '中', '🙂'].map(v => [{t: 'str', v}]),
+  [{t: 'bool', v: true}], [{t: 'num', v: 1}], [{t: 'null'}], [{t: 'bytes', v: [65]}]]) {
+  dense.push({modules: [['main.mjs', wrap('return typeof a === "string" && a.isWellFormed();')]],
+    entry: 'main.mjs', export: 'entry', args, fuel: 1000});
+}
 
 // 2. Shipped modules on random inputs.
 const shipped = [];

@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as folder:
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", fixture, "-namespace", "Fixture"])
     model = fixture / "Counter.lean"
     # Synthetic refusal fixtures supplement the freshly extracted Rust fixtures.
-    model.write_text(model.read_text() + '\nnamespace Refusal\ndef bound (a : Aeneas.Std.U32) : Aeneas.Std.Result Aeneas.Std.U32 := do\n a * 2#u32\ndef wide (a : Aeneas.Std.U64) : Aeneas.Std.Result Aeneas.Std.U64 := .ok a\ndef paired (a b : Aeneas.Std.U32) : Aeneas.Std.Result Aeneas.Std.U32 :=\n match a, b with\n | 0#uscalar, 1#uscalar => .ok 2#u32\n | _, _ => .ok 3#u32\nend Refusal\ndef p0 (a : Aeneas.Std.U32) : Aeneas.Std.Result Aeneas.Std.U32 := .ok a\n')
+    model.write_text(model.read_text() + '\nnamespace Refusal\ndef bound (a : Aeneas.Std.U32) : Aeneas.Std.Result Aeneas.Std.U32 := do\n let _ ← (Aeneas.Std.Result.div : Aeneas.Std.Result Aeneas.Std.U32)\n .ok a\ndef wide (a : Aeneas.Std.U128) : Aeneas.Std.Result Aeneas.Std.U128 := .ok a\ndef paired (a b : Aeneas.Std.U32) : Aeneas.Std.Result Aeneas.Std.U32 :=\n match a, b with\n | 0#uscalar, 1#uscalar => .ok 2#u32\n | _, _ => .ok 3#u32\nend Refusal\ndef p0 (a : Aeneas.Std.U32) : Aeneas.Std.Result Aeneas.Std.U32 := .ok a\n')
     env = dict(os.environ, LEAN_PATH=str(fixture) + os.pathsep + os.environ["LEAN_PATH"])
     run(["lean", "-DwarningAsError=true", f"--root={fixture}", "-o", fixture / "Counter.olean", model], env=env)
     declarations=[]
@@ -128,7 +128,7 @@ with tempfile.TemporaryDirectory() as folder:
     run(["node", root / "tools/aeneas_completion.mjs", "--single", proof], env=env)
     rejected_exports = [
         ("Refusal.bound", {"kind": "unsupported-functional-effect"}),
-        ("Refusal.wide", {"kind": "unsupported-nominal-u64"}),
+        ("Refusal.wide", {"kind": "unsupported-nominal-u128"}),
         ("Refusal.paired", {"kind": "unsupported-matcher-shape"}),
         ("Fixture.missing", {"kind": "unknown-constant", "declaration": "Fixture.missing"}),
     ]

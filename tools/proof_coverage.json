@@ -1,5 +1,5 @@
 {
-  "certified_percent": 41.5,
+  "certified_percent": 58.3,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -16,12 +16,8 @@
     ],
     "tools/bit_ops.rs": [
       "and_i32",
-      "div_u32",
-      "even",
-      "mul_u32",
       "not_i32",
       "or_i32",
-      "rem_u32",
       "shl_i32",
       "shr_by_i32",
       "shr_i32",
@@ -35,10 +31,8 @@
     ],
     "tools/closures.rs": [
       "bumped",
-      "captured",
       "chained",
       "chained_closure",
-      "direct",
       "fallback",
       "filtered",
       "flag",
@@ -82,10 +76,7 @@
     "tools/generics.rs": [
       "make_pair",
       "pick_i32",
-      "repeated",
-      "swapped_flag",
-      "swapped_left",
-      "tiles"
+      "repeated"
     ],
     "tools/guard_order.rs": [
       "guard_order",
@@ -103,21 +94,13 @@
       "weighted"
     ],
     "tools/llbc_fieldless_enum_fixture.rs": [
-      "accepts_filter",
-      "borrowed_owned",
-      "code",
-      "owned_free",
-      "owned_method"
+      "accepts_filter"
     ],
     "tools/payload_enum.rs": [
       "event",
       "pair",
-      "perimeter",
-      "reshape",
       "score",
-      "shape",
-      "tag",
-      "tagged_size"
+      "tag"
     ],
     "tools/ranges.rs": [
       "count_inclusive",
@@ -165,10 +148,6 @@
       "sub_i32",
       "u32_to_f64",
       "u32_to_i32"
-    ],
-    "tools/try_from_enum.rs": [
-      "classify",
-      "remapped"
     ],
     "tools/unwrap.rs": [
       "check_unwrap",

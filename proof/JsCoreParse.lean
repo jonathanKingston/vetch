@@ -33,6 +33,8 @@ inductive Tok where
   | num (n : Nat)
   | str (s : String)
   | punct (s : String)
+  /-- A decimal BigInt literal such as `255n`. -/
+  | big (n : Nat)
   deriving DecidableEq, Repr
 
 structure Token where
@@ -99,37 +101,79 @@ def lexNumber (cs : List Char) : Option (Nat × List Char) := do
   | [] => pure ()
   if value > maxLiteral then none else pure (value, rest)
 
-def lex : Nat → List Char → Bool → Array Token → Option (Array Token)
+/-- A decimal BigInt literal (`0n`, `255n`): canonical digits, then `n`, then
+no identifier character. -/
+def lexBigInt (cs : List Char) : Option (Nat × List Char) :=
+  let (ds, rest) := takeWhile' isDigit cs
+  if ds.isEmpty || (ds.length > 1 && ds.head? == some '0') then none else
+  match rest with
+  | 'n' :: rest' => match rest' with
+    | c :: _ => if identRest c || c == '.' then none else some (decimalValue ds, rest')
+    | [] => some (decimalValue ds, rest')
+  | _ => none
+
+private def lexWith {α : Type} (push : α → Token → α) : Nat → List Char → Bool → α → Option α
   | 0, _, _, _ => none
   | _ + 1, [], _, out => some out
   | fuel + 1, c :: rest, nl, out =>
-    if c == ' ' || c == '\t' then lex fuel rest nl out
-    else if c == '\n' then lex fuel rest true out
+    if c == ' ' || c == '\t' then lexWith push fuel rest nl out
+    else if c == '\n' then lexWith push fuel rest true out
     else if c == '/' then
       match rest with
-      | '/' :: rest => lex fuel (skipLine rest) nl out
-      | _ => lex fuel rest false (out.push ⟨.punct "/", nl⟩)
+      | '/' :: rest => lexWith push fuel (skipLine rest) nl out
+      | _ => lexWith push fuel rest false (push out ⟨.punct "/", nl⟩)
     else if identStart c then
       let (word, rest') := takeWhile' identRest (c :: rest)
-      lex fuel rest' false (out.push ⟨.ident (String.ofList word), nl⟩)
-    else if isDigit c then do
-      let (n, rest') ← lexNumber (c :: rest)
-      lex fuel rest' false (out.push ⟨.num n, nl⟩)
+      lexWith push fuel rest' false (push out ⟨.ident (String.ofList word), nl⟩)
+    else if isDigit c then
+      match lexBigInt (c :: rest) with
+      | some (n, rest') => lexWith push fuel rest' false (push out ⟨.big n, nl⟩)
+      | none => do
+        let (n, rest') ← lexNumber (c :: rest)
+        lexWith push fuel rest' false (push out ⟨.num n, nl⟩)
     else if c == '"' then
       let (body, rest') := takeWhile' (fun c => c != '"' && c != '\\' && c != '\n' && c != '\r') rest
       match rest' with
-      | '"' :: rest' => lex fuel rest' false (out.push ⟨.str (String.ofList body), nl⟩)
+      | '"' :: rest' => lexWith push fuel rest' false (push out ⟨.str (String.ofList body), nl⟩)
       | _ => none
     else
       let three := String.ofList (c :: rest.take 2)
       let two := String.ofList (c :: rest.take 1)
-      if puncts3.contains three then lex fuel (rest.drop 2) false (out.push ⟨.punct three, nl⟩)
-      else if puncts2.contains two then lex fuel (rest.drop 1) false (out.push ⟨.punct two, nl⟩)
-      else if puncts1.contains c then lex fuel rest false (out.push ⟨.punct (String.singleton c), nl⟩)
+      if puncts3.contains three then lexWith push fuel (rest.drop 2) false (push out ⟨.punct three, nl⟩)
+      else if puncts2.contains two then lexWith push fuel (rest.drop 1) false (push out ⟨.punct two, nl⟩)
+      else if puncts1.contains c then lexWith push fuel rest false (push out ⟨.punct (String.singleton c), nl⟩)
       else none
 
+-- Expose the original forward-array lexer as a reference for all inputs.
+def lex : Nat → List Char → Bool → Array Token → Option (Array Token) :=
+  lexWith Array.push
+
+private theorem lexWith_map {α β : Type} (add : α → Token → α) (insert : β → Token → β)
+    (f : α → β) (step : ∀ a t, f (add a t) = insert (f a) t)
+    (fuel : Nat) (cs : List Char) (nl : Bool) (out : α) :
+    (lexWith add fuel cs nl out).map f = lexWith insert fuel cs nl (f out) := by
+  induction fuel generalizing cs nl out with
+  | zero => rfl
+  | succ fuel ih =>
+    cases cs with
+    | nil => rfl
+    | cons c rest =>
+      simp only [lexWith]
+      repeat' first | rw [ih, step] | exact ih .. | rfl | split
+      cases lexNumber (c :: rest) <;> simp [ih, step]
+
+/-- Kernel reduction of Array.push traverses the accumulated tokens each time.
+Collect them in reverse and reverse once, preserving every newline flag. -/
 def tokenizeChars (cs : List Char) : Option (List Token) :=
-  (·.toList) <$> lex (cs.length + 1) cs true #[]
+  List.reverse <$> lexWith (fun ts t => t :: ts) (cs.length + 1) cs true []
+
+theorem tokenizeChars_eq_array (cs : List Char) :
+    tokenizeChars cs = (·.toList) <$> lex (cs.length + 1) cs true #[] := by
+  have h := lexWith_map Array.push (fun ts t => t :: ts)
+    (fun a => a.toList.reverse) (by intro a t; simp) (cs.length + 1) cs true #[]
+  unfold tokenizeChars lex
+  rw [show ([] : List Token) = (#[] : Array Token).toList.reverse from rfl, ← h]
+  cases e : lexWith Array.push (cs.length + 1) cs true #[] <;> simp [e]
 
 def tokenize (text : String) : Option (List Token) := tokenizeChars text.toList
 
@@ -143,7 +187,7 @@ def reserved : List String :=
     "with", "yield", "let", "static", "implements", "interface", "package",
     "private", "protected", "public", "await", "async", "of", "as", "from", "get",
     "set", "eval", "arguments", "undefined", "NaN", "Infinity", "Number",
-    "Uint8Array", "Error", "TypeError", "RangeError", "Object", "globalThis", "Math",
+    "Uint8Array", "Array", "Error", "TypeError", "RangeError", "Object", "globalThis", "Math",
     "__proto__", "constructor", "prototype"]
 
 abbrev Tokens := List Token
@@ -183,6 +227,7 @@ def ctor : String → Option Ctor
 def literal : Tokens → Option (Lit × Tokens)
   | ⟨.num n, _⟩ :: rest => some (.num n, rest)
   | ⟨.str s, _⟩ :: rest => some (.str s, rest)
+  | ⟨.big n, _⟩ :: rest => some (.big n, rest)
   | _ => none
 
 /-- A computed property may only spell a name we already accept as a plain key. -/
@@ -369,6 +414,10 @@ def unary : Nat → Tokens → Option (Expr × Tokens)
   | 0, _ => none
   -- Do not run suffixes on this result: `void 0[i]` is not `(void 0)[i]`.
   | _ + 1, ⟨.ident "void", _⟩ :: ⟨.num 0, _⟩ :: rest => some (.undef, rest)
+  -- `-` before a non-zero number literal is that negative number (no
+  -- suffixes either: `-1[0]` is `-(1[0])`). `-0` is a double JsCore does not model.
+  | _ + 1, ⟨.punct "-", _⟩ :: ⟨.num n, _⟩ :: rest =>
+      if n = 0 then none else some (.lit (.num (-(n : Int))), rest)
   | f + 1, ts =>
       match punct "!" ts, word "typeof" ts with
       | some ts, _ => do let (e, ts) ← unary f ts; return (.not e, ts)
@@ -381,9 +430,14 @@ def suffixes : Nat → Expr → Tokens → Option (Expr × Tokens)
   | 0, _, _ => none
   | f + 1, e, ts =>
       match punct "." ts, punct "[" ts with
+      | some (⟨.ident "isWellFormed", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.punct ")", _⟩ :: rest), _ =>
+          suffixes f (.isWellFormed e) rest
       | some ts, _ => do let (k, ts) ← name ts; suffixes f (.field e k) ts
       | _, some ts => do
           let (i, ts) ← expr f ts
+          -- A negative index names no slot we model: refuse it, as before
+          -- negative literals were read.
+          if i matches .lit (.num (.negSucc _)) then none else
           let ts ← punct "]" ts
           suffixes f (subscript e i) ts
       | none, none => some (e, ts)
@@ -394,6 +448,7 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
     match ts with
     | ⟨.num n, _⟩ :: rest => some (.lit (.num n), rest)
     | ⟨.str s, _⟩ :: rest => some (.lit (.str s), rest)
+    | ⟨.big n, _⟩ :: rest => some (.lit (.big n), rest)
     | ⟨.punct "(", _⟩ :: rest => do
         let (e, rest) ← expr f rest
         let rest ← punct ")" rest
@@ -409,6 +464,27 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
     | ⟨.ident "false", _⟩ :: rest => some (.bool false, rest)
     | ⟨.ident "null", _⟩ :: rest => some (.null, rest)
     | ⟨.ident "undefined", _⟩ :: rest => some (.undef, rest)
+    | ⟨.ident "Array", _⟩ :: rest => do
+        let rest ← punct "." rest
+        let rest ← word "isArray" rest
+        let rest ← punct "(" rest
+        let (e, rest) ← expr f rest
+        let rest ← punct ")" rest
+        return (.isArray e, rest)
+    -- `Object.is(x, -0)` on a variable: no value JsCore models is `-0`, and
+    -- `x !== x` reads `x` the same way and is false for every modelled value.
+    | ⟨.ident "Object", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "is", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.ident x, _⟩ ::
+        ⟨.punct ",", _⟩ :: ⟨.punct "-", _⟩ :: ⟨.num 0, _⟩ :: ⟨.punct ")", _⟩ :: rest =>
+        if reserved.contains x then none else some (.bin .strictNe (.var x) (.var x), rest)
+    | ⟨.ident "Object", _⟩ :: rest => do
+        let rest ← punct "." rest
+        let rest ← word "hasOwn" rest
+        let rest ← punct "(" rest
+        let (e, rest) ← expr f rest
+        let rest ← punct "," rest
+        let ⟨.str key, _⟩ :: rest := rest | none
+        let rest ← punct ")" rest
+        return (.hasOwn e key, rest)
     -- `Math.floor(a / b)` only: `/` is parsed nowhere else.
     | ⟨.ident "Math", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "floor", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
         let (a, rest) ← unary f rest

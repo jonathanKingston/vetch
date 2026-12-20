@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import certify_aeneas_units as units
 import ci_areas
+import test_browser_guards_mutants as guards
 import test_counter_validation as counter
 import validate
 import verify
@@ -21,10 +24,318 @@ import verify_compact_scanner
 from validation_timing import Timings
 
 
+class AeneasUnitTests(unittest.TestCase):
+    def test_generic_default_edits_skip_only_unchanged_or_known_equivalent_edits(self):
+        source = "v1 = $add(v2, 1); if (v3) { v4 = 7; } v5 = (v3 ? v6 : v6);"
+        for fn in ("sides_total", "swapped_left", "swapped_flag"):
+            edits = dict(units.default_edits("DefaultGenerics", fn, source))
+            self.assertEqual(set(edits), {"condition negated", "literal changed"})
+        for group, fn in (("DefaultGenerics", "pick_u32"), ("Other", "swapped_left")):
+            edits = dict(units.default_edits(group, fn, source.replace(": v6", ": v7")))
+            self.assertIn("checked add dropped", edits)
+            self.assertIn("chosen arms swapped", edits)
+            self.assertTrue(all(edit != source.replace(": v6", ": v7") for edit in edits.values()))
+
+    def test_dispatch_requires_both_the_equivalent_and_active_edits(self):
+        text = "const $slot = 0xffffffff;"
+        self.assertEqual(units.equivalent_dispatch_edit(text), "const $slot = 0xfffffffe;")
+        self.assertEqual(re.sub(*units.DISPATCH_ACTIVE, text), "const $slot = 0x8;")
+        for other in ("", text + text, "const $first = 0x7;" + text):
+            with self.assertRaisesRegex(AssertionError, "one Completed discriminant"):
+                units.equivalent_dispatch_edit(other)
+
+    def test_generic_field_and_sum_mutations_preserve_distinct_formals(self):
+        for value, other in (("$a", "$b"), ("$b", "$a")):
+            text = "function $x_block($a, $b) {\n  return " + value + ";\n}"
+            changed = re.sub(*units.MUTATIONS["returned field swapped"], text, count=1)
+            self.assertEqual(changed, text.replace("return " + value, "return " + other))
+        helper = "function $x_checkedAddU32($a, $b) { return $a + $b; }\n"
+        call = "const $v = $x_checkedAddU32($a, $b);"
+        changed = re.sub(*units.MUTATIONS["sum operand changed"], helper + call, count=1)
+        self.assertEqual(changed, helper + "const $v = $x_checkedAddU32($a, 17);")
+
+    def test_nested_loop_edits_are_required(self):
+        source = "v4 = $gt(v5, 0); if (v4) { v11 = $add(v10, 1); v12 = $sub(v6, 1); }"
+        edits = dict(units.default_edits("DefaultLoops", "nested", source))
+        for name, before, after in [
+            ("loop bound", "$gt(v5, 0)", "$gt(v5, 1)"),
+            ("step changed", "$sub(v6, 1)", "$sub(v6, 2)"),
+            ("checked add dropped", "$add(v10, 1)", "v10"),
+            ("condition negated", "if (v4)", "if (!v4)"),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(edits[name], source.replace(before, after))
+                with self.assertRaisesRegex(AssertionError, name):
+                    units.default_edits("DefaultLoops", "nested", source.replace(before, ""))
+
+    def test_u8_arithmetic_requires_both_steps_in_compositions(self):
+        bound = "if (value > 255) throw new Error"
+        sub = "v4 = $sub(v2, v1);"
+        for fn, text in [("add_u8", bound), ("sub_u8", sub), ("spread_u8", bound + sub)]:
+            edits = dict(units.default_edits("U8Ops", fn, text))
+            for name, before, after in [("u8 add bound widened", bound, bound.replace("255", "256")),
+                                        ("u8 subtraction made addition", sub, sub.replace("$sub", "$add"))]:
+                if before in text:
+                    with self.subTest(fn=fn, name=name):
+                        self.assertEqual(edits[name], text.replace(before, after))
+                        with self.assertRaisesRegex(AssertionError, name):
+                            units.default_edits("U8Ops", fn, text.replace(before, ""))
+
+    def test_iterator_mutations_change_calls_and_require_their_targets(self):
+        helpers = ("function $u32_div(left, right) { return Math.floor(left / right); }\n"
+                   "function $u32_rem(left, right) { return left % right; }\n")
+        body = "v1 = 0; if (v2) { v3 = $u32_rem(v4, 2); }"
+        division = "v5 = $u32_div(v6, 2);"
+        source = helpers + body + division
+        for fn, program in [("classify", source), ("halves", source + "v0 = v2; return v0;\n}"),
+                            ("parity_code", helpers + body)]:
+            with self.subTest(fn=fn):
+                edits = dict(units.default_edits("Iterators", fn, program))
+                self.assertEqual(edits["remainder made division"], program.replace("$u32_rem(v4", "$u32_div(v4"))
+                if fn == "parity_code":
+                    self.assertNotIn("division made remainder", edits)
+                else:
+                    self.assertEqual(edits["division made remainder"], program.replace("$u32_div(v6", "$u32_rem(v6"))
+                    with self.assertRaisesRegex(AssertionError, "division made remainder"):
+                        units.default_edits("Iterators", fn, program.replace(division, ""))
+                with self.assertRaisesRegex(AssertionError, "remainder made division"):
+                    units.default_edits("Iterators", fn, program.replace("$u32_rem(v4", "$u32_div(v4"))
+
+    def test_driver_must_certify_the_selected_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            marker = "Aeneas exports certified: 1 (flip); not certified: 0.\n"
+            for status, text in [(1, marker), (-9, marker), (0, marker.replace("flip", "other")),
+                                 (0, marker)]:
+                with self.subTest(status=status, text=text), patch.object(
+                        units, "run", return_value=subprocess.CompletedProcess([], status, text, "")):
+                    with self.assertRaisesRegex(AssertionError, "certificate generation failed"):
+                        units.driver(out, {}, out, "flip", out / "flip.mjs")
+
+    def test_default_mutation_certifies_fresh_imports_and_preserves_positive_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            js, runtime, proof = out / "flip.mjs", out / "scalar.mjs", out / "Gflip.lean"
+            js.write_text("original")
+            runtime.write_bytes(b"runtime\n")
+            proof.write_text("positive")
+
+            def fake_run(cmd, env, check):
+                self.assertFalse(check)
+                if "--run" in cmd:
+                    self.assertIn("--direct-kernel", cmd)
+                    spec, edited, include, scalar, copy, scalar_include = cmd[-6:]
+                    self.assertEqual((spec, include, scalar, scalar_include),
+                                     ("flip.mjs", "flip.mjs", "./scalar.mjs", "scalar.mjs"))
+                    self.assertNotEqual(edited.parent, out)
+                    self.assertEqual(edited.read_text(), "changed")
+                    self.assertEqual(copy, edited.with_name("scalar.mjs"))
+                    self.assertEqual(copy.read_bytes(), runtime.read_bytes())
+                    edited.with_name(proof.name).write_text(
+                        "theorem e0_flip_checks : AeneasJsCoreCheck.chkTop tab\n"
+                        "    args = true := by\n  decide_closed_kernel\n")
+                    return subprocess.CompletedProcess(cmd, 0, "Aeneas exports certified: 1 (flip); not certified: 0.\n", "")
+                cert = cmd[-1]
+                self.assertNotEqual(cert.parent, out)
+                message = (f"{cert}:3:2: error: (kernel) application type mismatch\n"
+                           "  id (Eq.refl true)\nargument has type\n  true = true\n"
+                           "but function has type\n  decide (AeneasJsCoreCheck.chkTop tab args = true) = true\n")
+                return subprocess.CompletedProcess(cmd, 1, message, "")
+
+            args = (out, {}, out, "edit", "flip", js, "original", "changed", [("./scalar.mjs", runtime)])
+            with patch.object(units, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
+                units.refuted(*args)
+            with patch.object(units, "run", return_value=subprocess.CompletedProcess([], -9, "", "")):
+                with self.assertRaisesRegex(AssertionError, "certificate generation failed"):
+                    units.refuted(*args)
+            self.assertEqual(js.read_text(), "original")
+            self.assertEqual(runtime.read_bytes(), b"runtime\n")
+            self.assertEqual(proof.read_text(), "positive")
+            self.assertEqual(set(out.iterdir()), {js, runtime, proof})
+
+    def test_add_mutation_changes_the_call_and_keeps_the_helper(self):
+        helper = "function $s0_checkedAddU32($x, $y) { return $x + $y; }\n"
+        call = "const $z = $s0_checkedAddU32($a, $b);"
+        pattern, replacement = units.MUTATIONS["sum operand changed"]
+        self.assertEqual(re.sub(pattern, replacement, helper + call, count=1),
+                         helper + "const $z = $s0_checkedAddU32($a, 17);")
+
+    def test_duplicate_formal_needs_exact_parser_failure_and_no_certificate(self):
+        diagnostic = "Aeneas translation validation rejected the JavaScript modules: they do not parse as JsCore.\n"
+        text = ("function $s0_checkedAddU32($x, $y) { return $x + $y; }\n"
+                "const $z = $s0_checkedAddU32($a, $b);")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            js = out / "add.mjs"
+            js.write_text(text)
+
+            def check(rc, stdout="", stderr=diagnostic, partial=False):
+                def invoke(root, env, folder, fn, edited, imports):
+                    self.assertEqual(imports, [])
+                    self.assertNotEqual(edited.parent, out)
+                    self.assertEqual(edited.read_text(), text.replace("$x, $y", "$x, $x"))
+                    cert = edited.with_name("Gadd.lean")
+                    if partial:
+                        cert.write_text("partial")
+                    return subprocess.CompletedProcess([], rc, stdout, stderr), cert
+                with patch.object(units, "invoke_driver", side_effect=invoke), redirect_stdout(io.StringIO()):
+                    units.reject_duplicate_formal(out, {}, out, "add", js, text)
+
+            check(1)
+            for args in [(0,), (-9,), (124,), (1, "", "parse error"), (1, "noise"),
+                         (1, "", diagnostic + "out of memory"), (1, "", diagnostic, True)]:
+                with self.subTest(args=args), self.assertRaises(AssertionError):
+                    check(*args)
+            self.assertEqual(list(out.iterdir()), [js])
+            self.assertEqual(js.read_text(), text)
+
+    def test_record_guard_refutation_can_wrap_before_sym_export(self):
+        # A dropped field guard can refute both claims. Lean wraps the
+        # symbolic export after Tree.canon for the longer record type.
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "Gdifference.lean"
+            cert.write_text("theorem e0_difference_computes :\n"
+                            "    stmt := by\n  decide_closed_kernel\n"
+                            "theorem e0_difference_checks : AeneasJsCoreCheck.chkTop tab\n"
+                            "    args = true := by\n  decide_closed_kernel\n")
+            prefix = ("2: error: (kernel) application type mismatch\n"
+                      "  id (Eq.refl true)\nargument has type\n  true = true\n"
+                      "but function has type\n  decide\n        (")
+            computes = (f"{cert}:3:{prefix}Option.map Tree.canon\n"
+                        '            (symExport 1000 program "difference.mjs" "difference" '
+                        '[Ty.obj [("w", FTy.u32), ("h", FTy.u32)]]) = some e0_difference_tree.canon) = true\n')
+            checks = f"{cert}:6:{prefix}AeneasJsCoreCheck.chkTop tab args = true) = true\n"
+
+            def check(text):
+                result = subprocess.CompletedProcess([], 1, text, "")
+                units.require_kernel_refusal(result, cert, "argument guard dropped")
+
+            check(computes + checks)
+            check(computes.replace("canon\n            ", "canon "))
+            for bad in (computes.replace("symExport", "symExportOther"),
+                        computes.replace("Tree.canon", "Tree.other"),
+                        computes.replace("canon\n", "canon\nunexpected\n"),
+                        computes.replace(":3:2:", ":6:2:"), computes + "out of memory\n"):
+                with self.subTest(message=bad), self.assertRaises(AssertionError):
+                    check(bad + checks)
+
+    def test_only_translation_failures_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "Gflip.lean"
+            cert.write_text("theorem e0_flip_checks : AeneasJsCoreCheck.chkTop tab\n"
+                            "    args = true := by\n  decide_closed_kernel\n")
+            error = (f"{cert}:3:2: error: (kernel) application type mismatch\n"
+                     "  id (Eq.refl true)\nargument has type\n  true = true\n"
+                     "but function has type\n  decide (AeneasJsCoreCheck.chkTop tab args = true) = true\n")
+            def check(code, message, stderr=""):
+                units.require_kernel_refusal(subprocess.CompletedProcess([], code, message, stderr),
+                                             cert, "flip")
+            check(1, error)
+            with self.assertRaises(AssertionError):
+                check(1, error, "excessive memory consumption detected at 'interpreter'")
+            for code, message in [
+                (0, error), (-9, error), (124, error), (1, error + "out of memory"),
+                (1, error.replace("chkTop", "chkT")), (1, error.replace("chkTop", "chkTopExtra")),
+                (1, error.replace("chkTop", "other")), (1, error.replace("Eq.refl true", "Eq.refl false")),
+                (1, error.replace("AeneasJsCoreCheck.chkTop", "Option.map Tree.canon (symExport)")),
+                (1, error.replace(":3:2:", ":1:2:")), (1, error.replace("Gflip", "Other")),
+                (1, error + f"{cert}:5:2: error: unrelated\n"),
+            ]:
+                with self.subTest(code=code, message=message), self.assertRaises(AssertionError):
+                    check(code, message)
+
+    def test_only_the_selected_record_claim_can_reject_a_mutation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "Gsum.lean"
+            cert.write_text("theorem e0_sum_record :\n    e0_sum_valid = true := by\n  decide_closed_kernel\n")
+            error = (f"{cert}:3:2: error: (kernel) application type mismatch\n"
+                     "  id (Eq.refl true)\nargument has type\n  true = true\nbut function has type\n"
+                     "  decide (e0_sum_valid = true) = true → decide (e0_sum_valid = true) = true\n")
+
+            def check(status, text, name="sum"):
+                result = subprocess.CompletedProcess([], status, text, "")
+                units.require_kernel_refusal(result, cert, "wrong field", field=name)
+
+            check(1, error)
+            for status, text, name in [
+                    (1, error.replace("e0_sum_valid", "e0_other_valid", 1), "sum"),
+                    (1, error.replace("true = true", "false = true"), "sum"),
+                    (0, error, "sum"), (-9, error, "sum"), (124, error, "sum"),
+                    (1, error, "offset"), (1, error + "out of memory", "sum"),
+                    (1, error.replace("e0_sum_valid", "e0_offset_valid"), "sum"),
+                    (1, error.replace(":3:2:", ":2:2:"), "sum"),
+                    (1, error + f"{cert}:6:2: error: unknown constant\n", "sum")]:
+                with self.subTest(status=status, text=text, name=name), self.assertRaises(AssertionError):
+                    check(status, text, name)
+
+    def test_text_move_requires_refutation_of_the_selected_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "Gkeep.lean"
+            cert.write_text("theorem e0_keep_move : (JsCore.TextMove.check\n"
+                            '    program "keep.mjs" "keep").isSome = true := by\n  decide +kernel\n')
+            error = (f"{cert}:3:2: error: Tactic `decide` proved that the proposition\n"
+                     '  (TextMove.check program "keep.mjs" "keep").isSome = true\nis false\n')
+
+            def check(status, text, name="keep"):
+                result = subprocess.CompletedProcess([], status, text, "")
+                units.require_kernel_refusal(result, cert, "missing guard", move=name)
+
+            check(1, error)
+            for status, text, name in [(0, error, "keep"), (-9, error, "keep"), (124, error, "keep"),
+                                       (1, error, "other"), (1, error, None),
+                                       (1, error.replace("keep.mjs", "other.mjs"), "keep"),
+                                       (1, error.replace("is false", "is true"), "keep"),
+                                       (1, error + "(kernel) excessive memory consumption detected", "keep"),
+                                       (1, error + f"{cert}:1:2: error: unrelated", "keep")]:
+                with self.subTest(status=status, text=text, name=name), self.assertRaises(AssertionError):
+                    check(status, text, name)
+
+    def test_missing_slice_guard_requires_the_guard_claim(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cert = Path(tmp) / "Ghead.lean"
+            cert.write_text("theorem e0_head_guard : AeneasJsCoreCheck.guardedLiteral\n"
+                            "    e0_head_tree 0 = true := by\n  decide +kernel\n")
+            error = (f"{cert}:3:2: error: Tactic `decide` proved that the proposition\n"
+                     "  AeneasJsCoreCheck.guardedLiteral e0_head_tree 0 = true\nis false\n")
+
+            def check(status, text, guard="head"):
+                result = subprocess.CompletedProcess([], status, text, "")
+                units.require_kernel_refusal(result, cert, "missing guard", guard=guard, require_guard=True)
+
+            check(1, error)
+            for status, text, name in [(0, error, "head"), (-9, error, "head"), (124, error, "head"),
+                                       (1, error, "wrong"), (1, error, None),
+                                       (1, error + "out of memory", "head"),
+                                       (1, error.replace("guardedLiteral", "chkT"), "head")]:
+                with self.subTest(status=status, text=text, name=name), self.assertRaises(AssertionError):
+                    check(status, text, name)
+
+
+class GuardMutationTests(unittest.TestCase):
+    def test_only_completed_guard_disagreement_counts(self):
+        marker = "GUARD_MODEL_MISMATCH\n"
+        result = subprocess.CompletedProcess
+        self.assertTrue(guards.caught(result([], 3, marker, ""), "mutant"))
+        self.assertFalse(guards.caught(result([], 0, "", ""), "survivor"))
+        for status, out, err in [
+            (1, "", "lean check-guards failed"), (1, "", "SyntaxError"), (124, marker, ""),
+            (-9, marker, ""), (137, "", "out of memory"), (3, "", ""),
+            (3, marker, "unexpected error"), (3, marker + marker, ""),
+        ]:
+            with self.subTest(status=status, out=out, err=err), self.assertRaisesRegex(
+                    SystemExit, "guard comparison failed for mutant"):
+                guards.caught(result([], status, out, err), "mutant")
+
+
 class CounterSchedulingTests(unittest.TestCase):
-    def test_core_mutations_run_once_in_order_with_original_files(self):
-        labels = [*counter.BUILDS["core"]["changes"], "trailing", "duplicate"]
-        self.assertEqual(len(labels), 13)
+    def test_serial_mutations_run_once_in_order_with_original_files(self):
+        for build, count in (("core", 13), ("llbc", 16)):
+            with self.subTest(build=build):
+                self.check_serial_mutations(build, count)
+
+    def check_serial_mutations(self, build, count):
+        labels = [*counter.BUILDS[build]["changes"], "trailing", "duplicate"]
+        self.assertEqual(len(labels), count)
         mutations = {name: object() for name in labels}
         seen = []
 
@@ -34,8 +345,14 @@ class CounterSchedulingTests(unittest.TestCase):
             return "parser" if name == "duplicate" else "kernel"
 
         with patch.object(counter, "ThreadPoolExecutor", wraps=counter.ThreadPoolExecutor) as pool:
-            with redirect_stdout(io.StringIO()):
-                outcomes = counter.run_mutations("core", mutations, check)
+            log = io.StringIO()
+            with redirect_stdout(log):
+                outcomes = counter.run_mutations(build, mutations, check)
+        lines = [line for label in labels for line in (
+            f"{build} mutation {label}: start",
+            f"{build} mutation {label}: rejected by {outcomes[label]}",
+        )]
+        self.assertEqual(log.getvalue().splitlines(), lines)
         pool.assert_called_once_with(max_workers=1)
         self.assertEqual(seen, labels)
         self.assertEqual(list(outcomes), labels)
@@ -49,14 +366,14 @@ class CounterSchedulingTests(unittest.TestCase):
             def interrupted(name, files):
                 raise error
 
-            log = io.StringIO()
-            with self.subTest(error=error), redirect_stdout(log), self.assertRaises(type(error)):
-                counter.run_mutations("core", {"bound": {}}, interrupted)
-            self.assertIn("bound: start", log.getvalue())
-            self.assertNotIn("rejected", log.getvalue())
+            for build in ("core", "llbc"):
+                log = io.StringIO()
+                with self.subTest(build=build, error=error), redirect_stdout(log), self.assertRaises(type(error)):
+                    counter.run_mutations(build, {"bound": {}}, interrupted)
+                self.assertEqual(log.getvalue(), f"{build} mutation bound: start\n")
 
     def test_other_builds_keep_their_worker_limits(self):
-        for build, workers in (("llbc", 3), ("aeneas", 3), ("scanner", 1), ("shared-llbc", 1)):
+        for build, workers in (("aeneas", 3), ("scanner", 1), ("shared-llbc", 1)):
             with self.subTest(build=build), patch.object(
                     counter, "ThreadPoolExecutor", wraps=counter.ThreadPoolExecutor) as pool:
                 self.assertEqual(counter.run_mutations(build, {"a": 1, "b": 2},
@@ -164,6 +481,21 @@ class TimingTests(unittest.TestCase):
             self.assertFalse(Path(marker).exists())
             self.assertEqual(json.loads(profile.read_text())["status"], "failed")
 
+    def test_heartbeat_stops_before_finish_and_preserves_exit(self):
+        script = str(validate.ROOT / "tools/validation_timing.py")
+        result = subprocess.run(
+            [sys.executable, script, "--", sys.executable, "-c",
+             "import time; time.sleep(2.1); print('child finished'); raise SystemExit(7)"],
+            env=dict(os.environ, VETCH_VERIFY_HEARTBEAT_SECONDS="1"),
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 7)
+        lines = result.stdout.splitlines()
+        self.assertIn("[validation] running", lines[1])
+        self.assertIn("elapsed", lines[1])
+        self.assertIn("child finished", lines[2:-1])
+        self.assertTrue(lines[-1].startswith("[validation] failed command:"))
+
     @unittest.skipUnless(os.name == "posix", "Unix signal identity")
     def test_command_wrapper_preserves_signal_identity(self):
         import signal
@@ -270,7 +602,7 @@ class FocusedTests(unittest.TestCase):
 
     def test_full_gate_keeps_all_integration_checks(self):
         events = []
-        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_collections", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_generics", "verify_scanner", "verify_compact_scanner",
+        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_u8_ops", "verify_u64_ops", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_collections", "verify_integer_to_string", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_generics", "verify_scanner", "verify_compact_scanner",
                    "verify_typed_host", "verify_host_callbacks", "verify_numeric_enum", "verify_try_from_enum",
                    "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart", "verify_certify_crate", "verify_explicit_units", "verify_browser", "verify_shared_counter_browser",
                    "verify_dom_examples", "verify_shared_todo_browser",
@@ -296,6 +628,7 @@ class FocusedTests(unittest.TestCase):
             fixture = llbc_call.args[2]
             [build] = [call for call in run.call_args_list if call.args[0][:2] == ["bash", "tools/build.sh"]]
             build_env = build.kwargs["env"]
+            self.assertEqual(build_env.get("JS_BACKEND"), os.environ.get("JS_BACKEND"))
             aeneas_browser = aeneas_call.args[2]
             self.assertEqual(aeneas_call.args[3], "aeneas")
             self.assertEqual(aeneas_browser.parent.parent, root / "target/browser-fixtures/todo-shared-aeneas")
@@ -377,6 +710,51 @@ class FocusedTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "stop"):
                     verify.main()
             self.assertEqual(json.loads(report.read_text())["records"][-1]["status"], "failed")
+
+
+class BenchmarkSelectionTests(unittest.TestCase):
+    def test_legacy_row_is_independent_of_installed_counter(self):
+        for mode in ("default", "counter", "shared"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                dist, inputs = root / "dist", root / "inputs"
+                baseline = inputs / "benchmark-default"
+                revised = root / "revised"
+                for folder in (dist, baseline, revised / "dist"):
+                    folder.mkdir(parents=True)
+                (baseline / "selected-backend").write_text(mode)
+                (inputs / "scanner-unit-llbc.mjs").write_text("shared scanner")
+                (revised / "dist/todo-app.mjs").write_text("shared Todo")
+                for name in ("todo-app", "counter", "scalar", "scalar-add", "scanner"):
+                    for folder in (baseline, dist):
+                        (folder / f"{name}.mjs").write_text(name)
+                for suffix in ("mjs", "d.mts"):
+                    (dist / f"counter-shared-llbc.{suffix}").write_text("shared " + suffix)
+                if mode != "default":
+                    (dist / "default").mkdir()
+                    for name in ("counter.mjs", "scalar.mjs"):
+                        (dist / "default" / name).write_bytes((dist / name).read_bytes())
+                    for suffix in ("mjs", "d.mts"):
+                        (dist / f"counter.{suffix}").write_text("shared " + suffix)
+                if mode == "shared":
+                    (dist / "todo-app.mjs").rename(dist / "default/todo-app.mjs")
+                    (dist / "todo-app.mjs").write_text("shared Todo")
+                with patch.object(verify, "ROOT", root), patch.object(subprocess, "run") as run, \
+                        patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                    verify.benchmark_backends("chrome", False, revised, inputs)
+                    bench = root / "target/bench"
+                    for name in ("counter", "todo-app", "scanner"):
+                        self.assertEqual((bench / "default" / f"{name}.mjs").read_text(), name)
+                    self.assertEqual((bench / "shared/scanner.mjs").read_text(), "shared scanner")
+                    self.assertEqual((bench / "shared/counter.mjs").read_text(), "shared mjs")
+                    if mode != "default":
+                        (dist / "counter.d.mts").write_text("legacy")
+                        with self.assertRaisesRegex(SystemExit, "Installed counter"):
+                            verify.benchmark_backends("chrome", False, revised, inputs)
+                    (baseline / "counter.mjs").write_text("wrong")
+                    with self.assertRaisesRegex(SystemExit, "Changed JS_BACKEND"):
+                        verify.benchmark_backends("chrome", False, revised, inputs)
+                    run.assert_called_once()
 
 
 class SharedCounterTests(unittest.TestCase):
