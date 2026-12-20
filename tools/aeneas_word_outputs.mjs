@@ -4,7 +4,7 @@ import {join, resolve} from 'node:path';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {absent, hash, load, matchPair, moduleAt, pair, read, refusal, root, save} from './cli_parity/checks.mjs';
-import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
+import {mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import * as cases from './aeneas_word_outputs_cases.mjs';
 
@@ -56,9 +56,9 @@ if (!pick) {
   requireClosedCompletion(kernel('coherent', save(join(dir, 'Bytes.lean'), coherent)),
     coherent, 'coherent payload mutation', 1, 'callee-only');
   const changed = save(join(dir, 'Changed.lean'), wrong);
-  falseClaim(kernel('forged', changed), 'changed payload operand', changed, 'source_eq0');
+  f.checkFalseClaim('forged', 'changed payload operand', changed, 'source_eq0');
   const stale = save(join(dir, 'Stale.lean'), proof);
-  falseClaim(kernel('stale', stale), 'stale payload bytes', stale, 'json_matches');
+  f.checkFalseClaim('stale', 'stale payload bytes', stale, 'json_matches');
 }
 
 const selection = {roots, exports:[{name,function:0}], boundary:'checked_rust_scalars', source_artifacts:artifacts};

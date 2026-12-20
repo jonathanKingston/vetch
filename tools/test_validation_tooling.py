@@ -481,6 +481,21 @@ class TimingTests(unittest.TestCase):
             self.assertFalse(Path(marker).exists())
             self.assertEqual(json.loads(profile.read_text())["status"], "failed")
 
+    def test_heartbeat_stops_before_finish_and_preserves_exit(self):
+        script = str(validate.ROOT / "tools/validation_timing.py")
+        result = subprocess.run(
+            [sys.executable, script, "--", sys.executable, "-c",
+             "import time; time.sleep(2.1); print('child finished'); raise SystemExit(7)"],
+            env=dict(os.environ, VETCH_VERIFY_HEARTBEAT_SECONDS="1"),
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 7)
+        lines = result.stdout.splitlines()
+        self.assertIn("[validation] running", lines[1])
+        self.assertIn("elapsed", lines[1])
+        self.assertIn("child finished", lines[2:-1])
+        self.assertTrue(lines[-1].startswith("[validation] failed command:"))
+
     @unittest.skipUnless(os.name == "posix", "Unix signal identity")
     def test_command_wrapper_preserves_signal_identity(self):
         import signal
