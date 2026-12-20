@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -37,4 +38,54 @@ test('refusal checks both actual destinations for relative and absolute stems', 
         'unsupported shape', marker, stem, suffixes), /terminated by a signal/);
     }
   }
+});
+
+test('only a checked expected rejection is summarized and preserved', {skip: process.platform === 'win32'}, t => {
+  const out = mkdtempSync(join(tmpdir(), 'aeneas-progress-'));
+  t.after(() => rmSync(out, {recursive: true, force: true}));
+  mkdirSync(join(out, 'backends/lean/.lake/packages'), {recursive: true});
+  const log = join(out, 'expected.log');
+  const lean = join(out, 'stub-lean');
+  const path = join(out, 'Wrong.lean');
+  const tool = new URL('./aeneas_functional_fixture.mjs', import.meta.url).href;
+  writeFileSync(path, 'theorem source_eq0 : False := by\n  rfl\n');
+  writeFileSync(lean, `#!/bin/sh
+for source do :; done
+printf '%s:2:3: error: Tactic \`rfl\` failed: equality lhs\\n' "$source"
+echo "full diagnostic" >&2
+case "$MODE" in
+  accepted) exit 0 ;;
+  signal) kill -TERM $$ ;;
+esac
+exit 1
+`, {mode: 0o755});
+  const run = (mode, obligation, pretty = true) => spawnSync(process.execPath, ['--input-type=module', '-e',
+    `import {functionalFixture} from ${JSON.stringify(tool)};
+     const fixture = functionalFixture({root:process.env.OUT, stage:process.env.OUT, bundle:process.env.OUT,
+         out:process.env.OUT, lean:process.env.LEAN, integrated:true});
+     fixture.checkFalseClaim('attempt', 'changed fixture', process.env.SOURCE, process.env.OBLIGATION);`], {
+    env: {...process.env, OUT: out, LEAN: lean, SOURCE: path, MODE: mode, OBLIGATION: obligation,
+      VETCH_EXPECTED_REJECTIONS_LOG: pretty ? log : ''},
+    encoding: 'utf8',
+  });
+  const expected = run('refused', 'source_eq0');
+  assert.equal(expected.status, 0, expected.stderr);
+  assert.equal(expected.stdout, '[validation] expected Lean rejection passed: changed fixture (source_eq0)\n');
+  assert.equal(expected.stderr, '');
+  const evidence = readFileSync(log, 'utf8');
+  assert(evidence.includes(readFileSync(join(out, 'attempt.stdout'), 'utf8')));
+  assert(evidence.includes(readFileSync(join(out, 'attempt.stderr'), 'utf8')));
+  for (const [mode, obligation] of [['refused', 'json_matches'], ['accepted', 'source_eq0'], ['signal', 'source_eq0']]) {
+    const result = run(mode, obligation);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /error: Tactic/);
+    assert.match(result.stderr, /full diagnostic/);
+    assert.doesNotMatch(result.stdout, /expected Lean rejection passed/);
+    assert.equal(readFileSync(log, 'utf8'), evidence);
+  }
+  const ordinary = run('refused', 'source_eq0', false);
+  assert.equal(ordinary.status, 0, ordinary.stderr);
+  assert.match(ordinary.stdout, /error: Tactic/);
+  assert.match(ordinary.stderr, /full diagnostic/);
+  assert.equal(readFileSync(log, 'utf8'), evidence);
 });

@@ -1053,5 +1053,11 @@ async function controls({key,file,doc,cert,original,policy,manifest,invoke,env,k
  }finally{writeFileSync(doc,original)}
  checked('restored',cert);
 }
-for(const key of Object.keys(groups))await group(key);
+const groupKeys=Object.keys(groups);
+for(const [index,key] of groupKeys.entries()){
+ const start=performance.now();
+ console.log(`[validation] live-index: ${index}/${groupKeys.length} groups complete; running ${key}`);
+ await group(key);
+ console.log(`[validation] live-index: ${index+1}/${groupKeys.length} groups complete; ${key} passed in ${((performance.now()-start)/1000).toFixed(1)}s`);
+}
 report.complete=true;checkpoint();
