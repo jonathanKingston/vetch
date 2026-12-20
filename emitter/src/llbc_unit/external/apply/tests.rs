@@ -252,7 +252,12 @@ pub(in crate::llbc_unit::external) fn revised_observer() {
             .fun_decls
             .iter()
             .flatten()
-            .find(|f| f.item_meta.name.last().and_then(l::PathPart::ident) == Some(name))
+            // Free functions only: js-dom merges into the same crate and has
+            // methods such as `CanvasRenderingContext2d::save`.
+            .find(|f| {
+                f.item_meta.name.last().and_then(l::PathPart::ident) == Some(name)
+                    && f.item_meta.name.iter().all(|part| part.ident().is_some())
+            })
             .unwrap()
             .def_id
     };

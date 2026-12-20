@@ -1,0 +1,100 @@
+import @Module@
+import AeneasDrainLayout
+import AeneasSourceTarget
+import AeneasLiveCopy
+
+-- Pure equations describe the original functional loop, including the
+-- actual Vec.push, cast, index and checked increment. The live observation
+-- schedule is checked independently against the same Charon declaration.
+set_option Aeneas.customDoElab false
+
+namespace SnapshotArtifact
+open Aeneas.Std
+
+private abbrev Rows := alloc.vec.Vec @Saved@
+private abbrev State := Rows × U32
+private abbrev Exit := U32 × Rows
+
+def step (owner : @Model@) (rows : Rows) (i : U32) : Result (ControlFlow State Exit) := do
+  let guard ← lift (UScalar.cast .Usize i)
+  if guard < alloc.vec.Vec.len owner.@Items@ then
+    let atIndex ← lift (UScalar.cast .Usize i)
+    let row ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice @Row@) owner.@Items@ atIndex
+    let bytes ← AeneasBorrowedText.borrowOwned row.@Text@
+    let text ← AeneasBorrowedText.toOwned bytes
+    let appended ← alloc.vec.Vec.push rows (@Saved@.mk row.@Key@ row.@Done@ text)
+    let next ← i + 1#u32
+    .ok (.cont (appended, next))
+  else .ok (.done (owner.@Next@, rows))
+
+theorem source_step (owner : @Model@) (rows : Rows) (i : U32) :
+    @Root@_loop.body owner rows i = step owner rows i := by
+  rw [@Root@_loop.body.eq_def]
+  rfl
+
+theorem source_loop (owner : @Model@) (rows : Rows) (i : U32) :
+    @Root@_loop owner rows i =
+      loop (fun (s : State) => step owner s.1 s.2) (rows, i) := by
+  rw [@Root@_loop.eq_def]
+  have bodies :
+      (fun (s : State) => @Root@_loop.body owner s.1 s.2) =
+      (fun s => step owner s.1 s.2) :=
+    funext fun s => source_step owner s.1 s.2
+  change loop (fun (s : State) => @Root@_loop.body owner s.1 s.2) (rows, i) = _
+  rw [bodies]
+
+theorem source_version : @Version@ = .ok (@Number@#u32) := by
+  rw [@Version@.eq_def]
+
+theorem source_eq (owner : @Model@) :
+    @Root@ owner =
+      Aeneas.Std.bind (loop (fun (s : State) => step owner s.1 s.2) (alloc.vec.Vec.new @Saved@, 0#u32))
+        (Aeneas.Std.uncurry fun next rows =>
+          .ok (@Output@.mk (@Number@#u32) next rows)) := by
+  rw [@Root@.eq_def, source_loop, source_version]
+  simp only [bind_ok]
+
+theorem full_width (i : U32) : (UScalar.cast .Usize i).val = i.val := by
+  scalar_tac
+
+theorem before_index (model : @Model@) (rows : Rows) (i : U32)
+    (outside : model.@Items@.val.length ≤ i.val) :
+    @Root@_loop.body model rows i = .ok (.done (model.@Next@, rows)) := by
+  have guard : ¬ UScalar.cast .Usize i < alloc.vec.Vec.len model.@Items@ := by
+    change ¬ (UScalar.cast .Usize i).val < (alloc.vec.Vec.len model.@Items@).val
+    rw [full_width, alloc.vec.Vec.len_val]
+    exact Nat.not_lt.mpr outside
+  rw [source_step]
+  simp only [step, lift, bind_tc_eq, bind_ok, ite_eq_right guard]
+
+open Lean Elab Command in
+run_cmd do
+  let roles ← liftTermElabM <| do
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@ ``@Root@_loop
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@ ``@Version@
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@_loop ``@Root@_loop.body
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@_loop.body ``@Namespace@.alloc.string.String.as_str
+    AeneasLiveCopy.checkCall `@Module@ ``@Root@_loop.body
+      ``@Namespace@.alloc.string.String.Insts.CoreConvertFromShared0Str.from
+    let model ← AeneasDrainLayout.encodeRecord ``@Model@
+    let result ← AeneasDrainLayout.encodeRecord ``@Output@
+    let fields := #[← AeneasLiveCopy.field ``@Row@ `@Key@, ← AeneasLiveCopy.field ``@Row@ `@Done@,
+      ← AeneasLiveCopy.field ``@Row@ `@Text@]
+    return Json.mkObj [("format", toJson "aeneas-live-copy-v1"), ("declaration", toJson "@Root@"),
+      ("body", toJson "@Root@_loop.body"), ("version", toJson "@Version@"),
+      ("value", toJson (@Number@ : Nat)), ("model", model), ("result", result),
+      ("items", toJson (← AeneasLiveCopy.field ``@Model@ `@Items@)),
+      ("next", toJson (← AeneasLiveCopy.field ``@Model@ `@Next@)), ("fields", toJson fields)]
+  let header ← liftIO <| AeneasSourceTarget.load "@Module@" "header.json" "@Module@.llbc" "@Module@.lean"
+  let document := "{\"live_copy\":" ++ roles.compress ++
+    ",\"source_target\":" ++ AeneasSourceTarget.encode header ++ "}\n"
+  elabCommand (← `(def $(mkIdent `document) : String := $(quote document)))
+
+#print axioms source_step
+#print axioms source_loop
+#print axioms source_version
+#print axioms source_eq
+#print axioms full_width
+#print axioms before_index
+
+end SnapshotArtifact

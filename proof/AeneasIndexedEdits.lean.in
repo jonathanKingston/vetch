@@ -1,0 +1,138 @@
+import @Module@
+import AeneasCapturedIndex
+import AeneasSourceTarget
+
+set_option Aeneas.customDoElab false
+
+namespace IndexedArtifact
+open Aeneas.Std
+
+private abbrev Items := alloc.vec.Vec @Row@
+private abbrev Changed := ControlFlow U32 (Bool × Items)
+private abbrev Cleared := ControlFlow (@Model@ × Bool × U32) (Items × Bool)
+
+private def readItem (owner : @Model@) (index : Usize) : Result @Row@ :=
+  alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice @Row@) owner.@Items@ index
+
+theorem remove_binding (items : Items) (index : Usize) :
+    @Namespace@.alloc.vec.Vec.remove alloc.alloc.Global items index =
+      AeneasVectorRemove.removeOwned items index := by rfl
+
+def changeStep (owner : @Model@) (wanted : U32) (erase : Bool) (cursor : U32) :
+    Result Changed :=
+  let i := UScalar.cast .Usize cursor
+  if i < owner.@Items@.len then
+    Aeneas.Std.bind (readItem owner i) fun found =>
+      if found.@Key@ = wanted then
+        if erase then
+          Aeneas.Std.bind (AeneasVectorRemove.removeOwned owner.@Items@ i)
+            (Aeneas.Std.uncurry fun _ rest => .ok (.done (true, rest)))
+        else
+          Aeneas.Std.bind (readItem owner i) fun observed =>
+            Aeneas.Std.bind (readItem owner i) fun target =>
+              .ok (.done (true, owner.@Items@.set i { target with @Flag@ := !observed.@Flag@ }))
+      else Aeneas.Std.bind (cursor + 1#u32) fun next => .ok (.cont next)
+  else .ok (.done (false, owner.@Items@))
+
+def clearStep (owner : @Model@) (changed : Bool) (cursor : U32) :
+    Result Cleared :=
+  let i := UScalar.cast .Usize cursor
+  if i < owner.@Items@.len then
+    Aeneas.Std.bind (readItem owner i) fun found =>
+      if found.@Flag@ then
+        Aeneas.Std.bind (AeneasVectorRemove.removeOwned owner.@Items@ i)
+          (Aeneas.Std.uncurry fun _ rest => .ok (.cont ({ @Items@ := rest }, true, cursor)))
+      else Aeneas.Std.bind (cursor + 1#u32) fun next => .ok (.cont (owner, changed, next))
+  else .ok (.done (owner.@Items@, changed))
+
+private theorem negated (b : Bool) : decide (¬ b = true) = !b := by
+  cases b <;> rfl
+
+theorem change_step (owner : @Model@) (wanted : U32) (erase : Bool) (cursor : U32) :
+    @Change@_loop.body owner wanted erase cursor = changeStep owner wanted erase cursor := by
+  rw [@Change@_loop.body.eq_def]
+  simp only [changeStep, readItem, lift, bind_ok, remove_binding,
+    AeneasCapturedIndex.eliminate_closure, negated]
+
+theorem clear_step (owner : @Model@) (changed : Bool) (cursor : U32) :
+    @Clear@_loop.body owner changed cursor = clearStep owner changed cursor := by
+  rw [@Clear@_loop.body.eq_def]
+  simp only [clearStep, readItem, lift, bind_ok, remove_binding]
+
+theorem change_loop (owner : @Model@) (wanted : U32) (erase : Bool) (cursor : U32) :
+    @Change@_loop owner wanted erase cursor = loop (changeStep owner wanted erase) cursor := by
+  rw [@Change@_loop.eq_def, ← funext (change_step owner wanted erase)]
+
+private def clearLoop (owner : @Model@) (changed : Bool) (cursor : U32) :=
+  loop (fun (m, dirty, i) => clearStep m dirty i) (owner, changed, cursor)
+
+theorem clear_loop (owner : @Model@) (changed : Bool) (cursor : U32) :
+    @Clear@_loop owner changed cursor = clearLoop owner changed cursor := by
+  rw [@Clear@_loop.eq_def]
+  unfold clearLoop
+  have steps :
+      (fun (s : @Model@ × Bool × U32) => @Clear@_loop.body s.1 s.2.1 s.2.2) =
+      (fun s => clearStep s.1 s.2.1 s.2.2) :=
+    funext fun s => clear_step s.1 s.2.1 s.2.2
+  change loop (fun s => @Clear@_loop.body s.1 s.2.1 s.2.2) (owner, changed, cursor) = _
+  rw [steps]
+
+def change (owner : @Model@) (wanted : U32) (erase : Bool) : Result (Bool × @Model@) :=
+  Aeneas.Std.bind (loop (changeStep owner wanted erase) 0#u32)
+    (Aeneas.Std.uncurry fun found items => .ok (found, { @Items@ := items }))
+
+theorem change_eq (owner : @Model@) (wanted : U32) (erase : Bool) :
+    @Change@ owner wanted erase = change owner wanted erase := by
+  rw [@Change@.eq_def, change_loop]
+  rfl
+
+theorem remove_eq (owner : @Model@) (wanted : U32) :
+    @Remove@ owner wanted = change owner wanted true := by
+  rw [@Remove@.eq_def, change_eq]
+
+theorem toggle_eq (owner : @Model@) (wanted : U32) :
+    @Toggle@ owner wanted = change owner wanted false := by
+  rw [@Toggle@.eq_def, change_eq]
+
+theorem clear_eq (owner : @Model@) :
+    @Clear@ owner =
+      Aeneas.Std.bind (clearLoop owner false 0#u32)
+        (Aeneas.Std.uncurry fun items dirty => .ok (dirty, { @Items@ := items })) := by
+  rw [@Clear@.eq_def, clear_loop]
+
+theorem full_width (cursor : U32) : (UScalar.cast .Usize cursor).val = cursor.val := by
+  scalar_tac
+
+theorem before_index (owner : @Model@) (wanted cursor : U32) (erase changed : Bool)
+    (outside : owner.@Items@.val.length ≤ cursor.val) :
+    changeStep owner wanted erase cursor = .ok (.done (false, owner.@Items@)) ∧
+      clearStep owner changed cursor = .ok (.done (owner.@Items@, changed)) := by
+  have guard : ¬ UScalar.cast .Usize cursor < owner.@Items@.len := by
+    change ¬ (UScalar.cast .Usize cursor).val < owner.@Items@.len.val
+    rw [full_width, alloc.vec.Vec.len_val]
+    exact Nat.not_lt.mpr outside
+  simp [changeStep, clearStep, guard]
+
+open Lean Elab Command in
+run_cmd do
+  let header ← liftIO <| AeneasSourceTarget.load "@Module@" "header.json" "@Module@.llbc" "@Module@.lean"
+  -- The pristine module and linked copy share a namespace. The other
+  -- certificate checks the exact role file against the original module.
+  let roles ← liftIO <| IO.FS.readFile "roles.json"
+  let exact := "{\"indexed_updates\":" ++ roles ++
+    ",\"source_target\":" ++ AeneasSourceTarget.encode header ++ "}\n"
+  elabCommand (← `(def $(mkIdent `document) : String := $(quote exact)))
+
+#print axioms remove_binding
+#print axioms change_step
+#print axioms clear_step
+#print axioms change_loop
+#print axioms clear_loop
+#print axioms change_eq
+#print axioms remove_eq
+#print axioms toggle_eq
+#print axioms clear_eq
+#print axioms full_width
+#print axioms before_index
+
+end IndexedArtifact

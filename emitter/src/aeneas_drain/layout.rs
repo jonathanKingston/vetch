@@ -58,9 +58,15 @@ pub struct LayoutTables<'a> {
 
 impl Owned {
     pub(crate) fn new(root: &Shape) -> Result<Self, String> {
+        Self::from_roots(&[root])
+    }
+
+    pub(crate) fn from_roots(roots: &[&Shape]) -> Result<Self, String> {
         let mut layouts = Self::default();
         let mut pending = VecDeque::new();
-        let _ = layouts.intern(root, &mut pending)?;
+        for root in roots {
+            let _ = layouts.intern(root, &mut pending)?;
+        }
         // Number sibling declarations in source field order before expanding
         // their nested schemas. This is derived entirely from the Aeneas graph.
         while let Some((id, fields)) = pending.pop_front() {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import ts from 'typescript';
+import ts from 'typescript-legacy-parser';
 
 export function example(t,seed) {
   if(ts.isParenthesizedTypeNode(t)) return example(t.type,seed);
