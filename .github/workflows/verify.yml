@@ -4,7 +4,7 @@ name: Verify compiler
 # stacked PRs and drafts too), every push to main and manual dispatch:
 # - "Quick checks" (~7 min): Rust lints and tests, Std-only Lean models and
 #   tooling unit tests, for fast feedback.
-# - "Pinned Linux verification" (~2 h full gate): starts once quick checks
+# - "Pinned Linux verification" (full gate): starts once quick checks
 #   pass. Docs-only changes skip both tiers.
 # - "Proof area (...)": a pull request whose changes all belong to proof areas
 #   has its dependency closure checked with pinned Lean before using the area
@@ -215,6 +215,8 @@ jobs:
 
   verify:
     name: Pinned Linux verification
+    outputs:
+      stores: ${{ steps.stores.outputs.digest }}
     needs: [changes, quick]
     # Docs-only changes skip this expensive job. The separate merge verdict
     # checks the classification and both job conclusions explicitly.
@@ -332,24 +334,31 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_validation_tooling.py' -v
 
       - name: Run the complete verification suite
+        id: stores
         shell: bash
         env:
           VETCH_AENEAS_FIXTURE_WORKERS: ${{ (github.event_name != 'workflow_dispatch' || inputs.parallel_aeneas_fixtures) && '2' || '1' }}
           # The certificate mutation tests and fixture certificates run in
           # "Pinned Linux certificates" on a second runner.
           VETCH_BUILD_SHARD: main
-          # The TodoMVC demo app's Aeneas proof (~18 min) runs on pushes to main
-          # and manual runs, not on pull requests (see CI.md, "CI tiers").
-          AENEAS_TODO: ${{ github.event_name != 'pull_request' && '--aeneas-todo' || '' }}
+          VETCH_VERIFY_HEARTBEAT_SECONDS: '60'
+          VETCH_EXPECTED_REJECTIONS_LOG: ${{ runner.temp }}/expected-lean-rejections.log
+          VETCH_STORE_RECEIPT: ${{ runner.temp }}/main-stores.sha256
+          # Authors may include the optional demo in an already full PR run.
+          # Only the literal flag or the empty string enters the shell.
+          AENEAS_TODO: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.body, '<!-- verify-aeneas-todo -->')) && '--aeneas-todo' || '' }}
         run: |
           source "$RUNNER_TEMP/compiler-toolchains/env.sh"
           export LLBC_ORIGINAL_TODO_REPO="$GITHUB_WORKSPACE/target/original-todo-repo"
-          export VETCH_AENEAS_FIXTURE_MANIFEST="$RUNNER_TEMP/aeneas-fixture-manifest.json"
           export VALIDATION_PROFILE_JSONL="$RUNNER_TEMP/certificate-timings.jsonl"
           python3 tools/verify.py --aeneas-dir "$AENEAS_DIR" \
             --chrome "$CHROME" --chrome-no-sandbox ${AENEAS_TODO:+"$AENEAS_TODO"} \
             --timings-json "$RUNNER_TEMP/validation-timings.json" \
             2>&1 | tee "$RUNNER_TEMP/compiler-verification.log"
+          test -s "$VETCH_STORE_RECEIPT"
+          digest=$(cat "$VETCH_STORE_RECEIPT")
+          [[ $digest =~ ^[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Check generated proof artifacts are reproducible
         run: |
@@ -362,8 +371,8 @@ jobs:
         with:
           name: compiler-verification-log
           path: |
-            ${{ runner.temp }}/aeneas-fixture-manifest.json
             ${{ runner.temp }}/compiler-verification.log
+            ${{ runner.temp }}/expected-lean-rejections.log
             ${{ runner.temp }}/validation-timings.json
             ${{ runner.temp }}/certificate-timings.jsonl
             target/retirement-*/report.json
@@ -419,8 +428,170 @@ jobs:
             target/retirement-*/compact/replay/*.stderr
             target/retirement-*/counter-browser.json
             target/retirement-*/counter-browser/result.json
+            target/browser-fixtures/aeneas-records/products/cast-report.json
+            target/browser-fixtures/aeneas-owned-literals/report.json
+            target/browser-fixtures/aeneas-owned-literals/comparison.json
+            target/browser-fixtures/aeneas-promoted-choices/report.json
+            target/browser-fixtures/aeneas-promoted-choices/comparison.json
+            target/browser-fixtures/aeneas-field-arithmetic/report.json
+            target/browser-fixtures/aeneas-field-arithmetic/comparison.json
+            target/browser-fixtures/aeneas-field-paths/report.json
+            target/browser-fixtures/aeneas-field-paths/comparison.json
+            target/browser-fixtures/aeneas-finite-vector/report.json
+            target/browser-fixtures/aeneas-finite-vector/comparison.json
+            target/browser-fixtures/aeneas-owned-projection/report.json
+            target/browser-fixtures/aeneas-owned-projection/comparison.json
+            target/browser-fixtures/aeneas-vector-module/report.json
+            target/browser-fixtures/aeneas-vector-module/comparison.json
+            target/browser-fixtures/aeneas-consumed/report.json
+            target/browser-fixtures/aeneas-consumed/comparison.json
+            target/browser-fixtures/aeneas-word-bits/report.json
+            target/browser-fixtures/aeneas-word-bits/comparison.json
+            target/browser-fixtures/aeneas-wrapping-words/report.json
+            target/browser-fixtures/aeneas-wrapping-words/comparison.json
+            target/browser-fixtures/aeneas-checked-words/report.json
+            target/browser-fixtures/aeneas-checked-words/comparison.json
+            target/browser-fixtures/aeneas-checked-chain/report.json
+            target/browser-fixtures/aeneas-checked-chain/comparison.json
+            target/browser-fixtures/aeneas-checked-returns/report.json
+            target/browser-fixtures/aeneas-checked-returns/comparison.json
+            target/browser-fixtures/aeneas-negation/report.json
+            target/browser-fixtures/aeneas-negation/comparison.json
+            target/browser-fixtures/aeneas-copy-choices/report.json
+            target/browser-fixtures/aeneas-copy-choices/comparison.json
+            target/browser-fixtures/aeneas-signed-matches/report.json
+            target/browser-fixtures/aeneas-signed-matches/comparison.json
+            target/browser-fixtures/aeneas-wrapping-neg/report.json
+            target/browser-fixtures/aeneas-wrapping-neg/comparison.json
+            target/browser-fixtures/aeneas-checked-neg/report.json
+            target/browser-fixtures/aeneas-checked-neg/comparison.json
+            target/browser-fixtures/aeneas-companion-shift/report.json
+            target/browser-fixtures/aeneas-companion-shift/comparison.json
+            target/browser-fixtures/aeneas-companion-uns/report.json
+            target/browser-fixtures/aeneas-companion-uns/comparison.json
+            target/browser-fixtures/aeneas-companion-neg/report.json
+            target/browser-fixtures/aeneas-companion-neg/comparison.json
+            target/browser-fixtures/aeneas-companion-is_empty/report.json
+            target/browser-fixtures/aeneas-companion-is_empty/comparison.json
+            target/browser-fixtures/aeneas-companion-source/report.json
+            target/browser-fixtures/aeneas-companion-source/comparison.json
+            target/browser-fixtures/aeneas-companion-flag/report.json
+            target/browser-fixtures/aeneas-companion-flag/comparison.json
+            target/browser-fixtures/aeneas-companion-check/report.json
+            target/browser-fixtures/aeneas-companion-check/comparison.json
+            target/browser-fixtures/aeneas-companion-take/report.json
+            target/browser-fixtures/aeneas-companion-take/comparison.json
+            target/browser-fixtures/aeneas-companion-drop_item/report.json
+            target/browser-fixtures/aeneas-companion-drop_item/comparison.json
+            target/browser-fixtures/aeneas-companion-toggle/report.json
+            target/browser-fixtures/aeneas-companion-toggle/comparison.json
+            target/browser-fixtures/aeneas-option-inputs/report.json
+            target/browser-fixtures/aeneas-option-inputs/comparison.json
+            target/browser-fixtures/aeneas-nested-options/report.json
+            target/browser-fixtures/aeneas-nested-options/comparison.json
+            target/browser-fixtures/aeneas-option-arithmetic/report.json
+            target/browser-fixtures/aeneas-option-arithmetic/comparison.json
+            target/browser-fixtures/aeneas-enum-results/report.json
+            target/browser-fixtures/aeneas-enum-results/comparison.json
+            target/browser-fixtures/aeneas-direct-results/report.json
+            target/browser-fixtures/aeneas-direct-results/comparison.json
+            target/browser-fixtures/aeneas-scalar-results/report.json
+            target/browser-fixtures/aeneas-tagged-results/report.json
+            target/browser-fixtures/aeneas-scalar-results/comparison.json
+            target/browser-fixtures/aeneas-tagged-results/comparison.json
+            target/browser-fixtures/aeneas-word-outputs/report.json
+            target/browser-fixtures/aeneas-word-outputs/comparison.json
+            target/browser-fixtures/aeneas-pick-outputs/report.json
+            target/browser-fixtures/aeneas-pick-outputs/comparison.json
+            target/browser-fixtures/aeneas-tagged-reads/report.json
+            target/browser-fixtures/aeneas-tagged-reads/comparison.json
+            target/browser-fixtures/aeneas-direct-reads/report.json
+            target/browser-fixtures/aeneas-direct-reads/comparison.json
+            target/browser-fixtures/aeneas-mapped-reads/report.json
+            target/browser-fixtures/aeneas-mapped-reads/comparison.json
+            target/browser-fixtures/aeneas-paired-reads/report.json
+            target/browser-fixtures/aeneas-paired-reads/comparison.json
+            target/browser-fixtures/aeneas-copy-projections/report.json
+            target/browser-fixtures/aeneas-instances/report.json
+            target/browser-fixtures/aeneas-generic-module/report.json
+            target/browser-fixtures/aeneas-selected-loops/report.json
+            target/browser-fixtures/aeneas-copy-projections/comparison.json
+            target/browser-fixtures/aeneas-instances/comparison.json
+            target/browser-fixtures/aeneas-generic-module/comparison.json
+            target/browser-fixtures/aeneas-selected-loops/comparison.json
+            target/browser-fixtures/aeneas-enum-helpers/report.json
+            target/browser-fixtures/aeneas-enum-helpers/comparison.json
+            target/browser-fixtures/aeneas-option-field-sums/report.json
+            target/browser-fixtures/aeneas-option-field-sums/comparison.json
+            target/browser-fixtures/aeneas-word-methods/report.json
+            target/browser-fixtures/aeneas-word-methods/comparison.json
+            target/browser-fixtures/aeneas-companion-fun/report.json
+            target/browser-fixtures/aeneas-companion-fun/comparison.json
+            target/browser-fixtures/aeneas-sections/report.json
+            target/browser-fixtures/aeneas-sections/comparison.json
+            target/browser-fixtures/aeneas-mixed-reads/report.json
+            target/browser-fixtures/aeneas-mixed-reads/comparison.json
+            target/browser-fixtures/aeneas-mixed-result-reads/report.json
+            target/browser-fixtures/aeneas-mixed-text-reads/report.json
+            target/browser-fixtures/aeneas-mixed-borrowed-writes/report.json
+            target/browser-fixtures/aeneas-payload-records/report.json
+            target/browser-fixtures/aeneas-payload-observers/report.json
+            target/browser-fixtures/aeneas-signed-copy-records/report.json
+            target/browser-fixtures/aeneas-mixed-result-reads/comparison.json
+            target/browser-fixtures/aeneas-mixed-text-reads/comparison.json
+            target/browser-fixtures/aeneas-mixed-borrowed-writes/comparison.json
+            target/browser-fixtures/aeneas-payload-records/comparison.json
+            target/browser-fixtures/aeneas-nested-outputs/report.json
+            target/browser-fixtures/aeneas-nested-outputs/comparison.json
+            target/browser-fixtures/aeneas-nested-reads/report.json
+            target/browser-fixtures/aeneas-nested-reads/comparison.json
+            target/browser-fixtures/aeneas-payload-module/report.json
+            target/browser-fixtures/aeneas-payload-module/comparison.json
+            target/browser-fixtures/aeneas-scalar-dispatch/report.json
+            target/browser-fixtures/aeneas-boolean-map/report.json
+            target/browser-fixtures/aeneas-indexed-edits/report.json
+            target/browser-fixtures/aeneas-live-copy/report.json
+            target/browser-fixtures/aeneas-live-selection/report.json
+            target/browser-fixtures/aeneas-live-selection-second/report.json
+            target/browser-fixtures/aeneas-scalar-dispatch/comparison.json
+            target/browser-fixtures/aeneas-boolean-map/comparison.json
+            target/browser-fixtures/aeneas-indexed-edits/comparison.json
+            target/browser-fixtures/aeneas-live-copy/comparison.json
+            target/browser-fixtures/aeneas-live-selection/comparison.json
+            target/browser-fixtures/aeneas-live-selection-second/comparison.json
+            target/browser-fixtures/aeneas-payload-observers/comparison.json
+            target/browser-fixtures/aeneas-signed-copy-records/comparison.json
+            target/browser-fixtures/aeneas-field-stores/report.json
+            target/browser-fixtures/aeneas-field-stores/comparison.json
+            target/browser-fixtures/aeneas-records/unit_results/report.json
+            target/browser-fixtures/aeneas-records/unit_results/comparison.json
+            target/browser-fixtures/aeneas-records/choices/report.json
+            target/browser-fixtures/aeneas-records/updates/report.json
+            target/browser-fixtures/aeneas-records/updates/comparison.json
+            target/browser-fixtures/aeneas-records/signed-updates/report.json
+            target/browser-fixtures/aeneas-records/signed-updates/comparison.json
+            target/browser-fixtures/aeneas-records/text-updates/report.json
+            target/browser-fixtures/aeneas-records/text-updates/comparison.json
+            target/browser-fixtures/aeneas-records/pairs/report.json
+            target/browser-fixtures/aeneas-records/pairs/comparison.json
+            target/browser-fixtures/aeneas-records/fields/report.json
+            target/browser-fixtures/aeneas-records/fields/comparison.json
             target/browser-fixtures/aeneas-records/fresh/report.json
             target/browser-fixtures/aeneas-records/text/report.json
+            target/browser-fixtures/aeneas-records/live-index/report.json
+            target/retirement-*/aeneas-bounded-bytes/checked.json
+            target/retirement-*/aeneas-bounded-bytes/report.json
+            target/retirement-*/aeneas-bounded-bytes/*/report.json
+            target/browser-fixtures/aeneas-records/presence/report.json
+            target/browser-fixtures/aeneas-records/static-text/report.json
+            target/browser-fixtures/aeneas-records/fresh-records/report.json
+            target/browser-fixtures/aeneas-records/guarded-rem/report.json
+            target/browser-fixtures/aeneas-records/checked-rem/report.json
+            target/browser-fixtures/aeneas-records/live-index/comparison.json
+            target/browser-fixtures/aeneas-text-moves/report.json
+            target/browser-fixtures/aeneas-text-moves/comparison.json
+            target/browser-fixtures/aeneas-text-projections/report.json
+            target/browser-fixtures/aeneas-text-projections/comparison.json
             target/bench/report.json
             target/bench/report.md
             target/browser-fixtures/todo-shared-llbc/revised-*/build.json
@@ -442,6 +613,8 @@ jobs:
 
   certs:
     name: Pinned Linux certificates
+    outputs:
+      stores: ${{ steps.stores.outputs.digest }}
     needs: [changes, quick]
     # The certificate half of the full gate (VETCH_BUILD_SHARD=certs in
     # tools/build.sh): runs beside "Pinned Linux verification" whenever it runs.
@@ -541,22 +714,31 @@ jobs:
           python3 tools/prepare_proof.py "$AENEAS_DIR"
 
       - name: Build and check the certificate shard
+        id: stores
         shell: bash
         env:
           VETCH_AENEAS_FIXTURE_WORKERS: ${{ (github.event_name != 'workflow_dispatch' || inputs.parallel_aeneas_fixtures) && '2' || '1' }}
           VETCH_BUILD_SHARD: certs
+          VETCH_STORE_RECEIPT: ${{ runner.temp }}/certs-stores.sha256
         run: |
           source "$RUNNER_TEMP/compiler-toolchains/env.sh"
           export LLBC_ORIGINAL_TODO_REPO="$GITHUB_WORKSPACE/target/original-todo-repo"
           export VETCH_AENEAS_FIXTURE_MANIFEST="$RUNNER_TEMP/aeneas-fixture-manifest.json"
           bash tools/build.sh "$AENEAS_DIR" 2>&1 | tee "$RUNNER_TEMP/certificate-shard.log"
+          test -s "$VETCH_AENEAS_FIXTURE_MANIFEST"
+          test -s "$VETCH_STORE_RECEIPT"
+          digest=$(cat "$VETCH_STORE_RECEIPT")
+          [[ $digest =~ ^[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Preserve certificate shard log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: certificate-shard-log
-          path: ${{ runner.temp }}/certificate-shard.log
+          path: |
+            ${{ runner.temp }}/certificate-shard.log
+            ${{ runner.temp }}/aeneas-fixture-manifest.json
           if-no-files-found: ignore
           retention-days: 7
 
@@ -580,6 +762,8 @@ jobs:
           QUICK: ${{ needs.quick.result }}
           PINNED: ${{ needs.verify.result }}
           CERTS: ${{ needs.certs.result }}
+          STORE_READS: ${{ needs.verify.outputs.stores }}
+          STORE_CERTS: ${{ needs.certs.outputs.stores }}
           ROUTE: ${{ needs.quick.outputs.route }}
           AREA_RESULT: ${{ needs.areas.result }}
-        run: bash tools/ci_merge_gate.sh "$CLASSIFIED" "$CODE" "$FULL" "$QUICK" "$PINNED" "$ROUTE" "$AREA_RESULT" "$CERTS"
+        run: bash tools/ci_merge_gate.sh "$CLASSIFIED" "$CODE" "$FULL" "$QUICK" "$PINNED" "$ROUTE" "$AREA_RESULT" "$CERTS" "$STORE_READS" "$STORE_CERTS"

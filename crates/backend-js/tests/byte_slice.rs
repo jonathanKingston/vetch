@@ -267,6 +267,80 @@ fn public_slice_results_and_aggregate_literals_do_not_gain_admission() {
 }
 
 #[test]
+fn literal_byte_guard_reads_live_length_and_requires_the_exact_widening() {
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let make = |index| {
+            let f = function(
+                vec![Type::ByteSlice, t()],
+                Type::UInt(UInt::U8),
+                vec![
+                    instruction(
+                        2,
+                        Operation::Literal(Value::UInt {
+                            ty: UInt::U32,
+                            value: 1,
+                        }),
+                    ),
+                    instruction(
+                        3,
+                        Operation::Cast {
+                            value: v(2),
+                            target: UInt::Usize,
+                        },
+                    ),
+                    instruction(4, Operation::ByteSliceGet { slice: v(0), index }),
+                ],
+                4,
+            );
+            let unit = CompilationUnit::validate(
+                vec![f],
+                vec![Export {
+                    name: "read".into(),
+                    function: FunctionId(0),
+                }],
+                Boundary::CheckedRustScalars,
+                profile,
+            )
+            .unwrap();
+            backend_js::lower_unit(&unit).unwrap()
+        };
+        let literal = make(v(3));
+        assert_eq!(
+            literal.source().contains("byteIndex"),
+            !cfg!(feature = "compact-control")
+        );
+        run(
+            literal.source(),
+            r#"
+            const failure = new Error('cut');
+            for (const [length, cut] of [[2, 0], [1, 0], [0, 0], [2, 1], [2, 2], [2, 3]]) {
+                const trace = [];
+                const view = new Proxy(new Uint8Array(2), {get(_, name) {
+                    trace.push(name);
+                    if (trace.length === cut) throw failure;
+                    return name === 'length' ? (trace.length === 1 ? 0 : length) : 88;
+                }});
+                if (cut) assert.throws(() => m.read(view, 0), e => e === failure);
+                else if (length <= 1) assert.throws(() => m.read(view, 0), e => e.message === 'Rust panic');
+                else assert.equal(m.read(view, 0), 88);
+                assert.deepEqual(trace, ['length','length','1'].slice(0, cut || (length <= 1 ? 2 : 3)));
+            }
+            "#,
+        );
+        // An adjacent literal belonging to another SSA value proves nothing.
+        let dynamic = make(v(1));
+        assert!(dynamic.source().contains("byteIndex"));
+        run(
+            dynamic.source(),
+            r#"
+            assert.equal(m.read(Uint8Array.of(7, 11), 0), 7);
+            assert.throws(() => m.read(Uint8Array.of(7, 11), 2), e => e.message === 'Rust panic');
+            "#,
+        );
+    }
+}
+
+#[test]
 fn byte_read_bounds_and_checked_rhs_keep_source_error_order() {
     for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
         let get = instruction(
@@ -349,5 +423,171 @@ fn byte_read_bounds_and_checked_rhs_keep_source_error_order() {
           reads=0;assert.throws(()=>m.overflowFirst(view,0),e=>e.constructor===Error&&e.message==='Rust panic');assert.equal(reads,1);
         "#,
         );
+    }
+}
+
+fn bounded_unit(fs: Vec<Function>, width: PointerWidth) -> CompilationUnit {
+    CompilationUnit::validate(
+        fs,
+        vec![Export {
+            name: "look".into(),
+            function: FunctionId(0),
+        }],
+        Boundary::CheckedRustScalars,
+        width,
+    )
+    .unwrap()
+}
+
+#[test]
+fn bounded_byte_offsets_check_every_private_argument_and_both_widths() {
+    let word = Type::UInt(UInt::U32);
+    let byte = Type::UInt(UInt::U8);
+    let getter = function(
+        vec![Type::ByteSlice, word],
+        byte,
+        vec![
+            instruction(
+                2,
+                Operation::Cast {
+                    value: v(1),
+                    target: UInt::Usize,
+                },
+            ),
+            instruction(
+                3,
+                Operation::ByteSliceGet {
+                    slice: v(0),
+                    index: v(2),
+                },
+            ),
+        ],
+        3,
+    );
+    let caller = |arg| {
+        function(
+            vec![Type::ByteSlice, word],
+            byte,
+            vec![
+                instruction(
+                    2,
+                    Operation::Cast {
+                        value: v(1),
+                        target: UInt::Usize,
+                    },
+                ),
+                instruction(
+                    3,
+                    Operation::ByteSliceGet {
+                        slice: v(0),
+                        index: v(2),
+                    },
+                ),
+                // A getter can return something other than a byte. Widening the
+                // result is not a trusted u32 origin for a later read.
+                instruction(
+                    4,
+                    Operation::Cast {
+                        value: v(3),
+                        target: UInt::U32,
+                    },
+                ),
+                instruction(
+                    5,
+                    Operation::Call {
+                        function: FunctionId(1),
+                        arguments: vec![v(0), arg],
+                    },
+                ),
+            ],
+            5,
+        )
+    };
+    for width in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        for reuse_guard in [true, false] {
+            let read = |fs| {
+                backend_js::lower_unit_with_byte_reads(
+                    &bounded_unit(fs, width),
+                    backend_js::ByteReads::BoundedWords { reuse_guard },
+                )
+            };
+            read(vec![caller(v(1)), getter.clone()]).unwrap();
+            assert!(matches!(
+                read(vec![caller(v(4)), getter.clone()]),
+                Err(backend_js::LoweringError::UnsupportedSignature)
+            ));
+        }
+    }
+}
+
+#[test]
+fn every_incoming_offset_must_be_a_word_even_on_a_back_edge() {
+    let bytes = Type::ByteSlice;
+    let word = Type::UInt(UInt::U32);
+    let byte = Type::UInt(UInt::U8);
+    let loop_block = |back| Function {
+        parameters: vec![bytes, word, Type::Bool],
+        result: byte,
+        blocks: vec![
+            Block {
+                parameters: vec![(v(0), bytes), (v(1), word), (v(2), Type::Bool)],
+                instructions: vec![instruction(
+                    3,
+                    Operation::Cast {
+                        value: v(1),
+                        target: UInt::Usize,
+                    },
+                )],
+                terminator: Terminator::Jump(Edge {
+                    target: BlockId(1),
+                    arguments: vec![v(0), v(3), v(2)],
+                }),
+            },
+            Block {
+                parameters: vec![(v(4), bytes), (v(5), t()), (v(6), Type::Bool)],
+                instructions: vec![
+                    instruction(7, Operation::ByteSliceLength(v(4))),
+                    instruction(8, Operation::Copy(back)),
+                    instruction(
+                        9,
+                        Operation::ByteSliceGet {
+                            slice: v(4),
+                            index: v(5),
+                        },
+                    ),
+                ],
+                terminator: Terminator::Branch {
+                    condition: v(6),
+                    yes: Edge {
+                        target: BlockId(1),
+                        arguments: vec![v(4), v(8), v(6)],
+                    },
+                    no: Edge {
+                        target: BlockId(2),
+                        arguments: vec![v(9)],
+                    },
+                },
+            },
+            Block {
+                parameters: vec![(v(10), byte)],
+                instructions: vec![],
+                terminator: Terminator::Return(v(10)),
+            },
+        ],
+    };
+    for width in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        for reuse_guard in [false, true] {
+            let read = |back| {
+                backend_js::lower_unit_with_byte_reads(
+                    &bounded_unit(vec![loop_block(back)], width),
+                    backend_js::ByteReads::BoundedWords { reuse_guard },
+                )
+            };
+            read(v(5)).unwrap();
+            assert!(matches!(
+                read(v(7)),
+                Err(backend_js::LoweringError::UnsupportedSignature)
+            ));
+        }
     }
 }

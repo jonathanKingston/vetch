@@ -1,5 +1,5 @@
 {
-  "certified_percent": 39.7,
+  "certified_percent": 54.0,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -76,10 +76,7 @@
     "tools/generics.rs": [
       "make_pair",
       "pick_i32",
-      "repeated",
-      "swapped_flag",
-      "swapped_left",
-      "tiles"
+      "repeated"
     ],
     "tools/guard_order.rs": [
       "guard_order",
@@ -97,21 +94,13 @@
       "weighted"
     ],
     "tools/llbc_fieldless_enum_fixture.rs": [
-      "accepts_filter",
-      "borrowed_owned",
-      "code",
-      "owned_free",
-      "owned_method"
+      "accepts_filter"
     ],
     "tools/payload_enum.rs": [
       "event",
       "pair",
-      "perimeter",
-      "reshape",
       "score",
-      "shape",
-      "tag",
-      "tagged_size"
+      "tag"
     ],
     "tools/ranges.rs": [
       "count_inclusive",
@@ -189,10 +178,6 @@
       "owned_len",
       "piece_count",
       "words"
-    ],
-    "tools/try_from_enum.rs": [
-      "classify",
-      "remapped"
     ],
     "tools/unwrap.rs": [
       "check_unwrap",

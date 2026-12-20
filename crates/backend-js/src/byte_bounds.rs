@@ -243,6 +243,93 @@ impl<'a> BoundsReuse<'a> {
             block = incoming.block;
         }
     }
+    // The functional importer splits each bind onto an edge. Match the
+    // initial loop test, indexed read and checked increment only. The same
+    // receiver and index must still be established by the normal proof.
+    pub(crate) fn for_word_get(
+        &self,
+        block: usize,
+        pos: usize,
+        slice: ValueId,
+        index: ValueId,
+    ) -> bool {
+        self.leading_read(block, pos, index) == Some(true) && self.for_get(block, pos, slice, index)
+    }
+
+    fn leading_read(&self, block: usize, pos: usize, index: ValueId) -> Option<bool> {
+        use core_ir::{Arithmetic, Overflow};
+        let blocks = &self.function.ir().blocks;
+        let single = |b: usize| match self.incoming[b].as_slice() {
+            [incoming] if b != 0 && incoming.block < b => Some(incoming),
+            _ => None,
+        };
+        let jump = |b| {
+            let source = single(b)?;
+            matches!(blocks[source.block].terminator, Terminator::Jump(_)).then_some(source)
+        };
+        let origin = |b: usize, v: ValueId| {
+            let position = blocks[b].parameters.iter().position(|(p, _)| *p == v)?;
+            Some(single(b)?.edge.arguments[position])
+        };
+        let read = &blocks[block];
+        let Terminator::Jump(next) = &read.terminator else {
+            return None;
+        };
+        let [one, add] = blocks[next.target.0].instructions.as_slice() else {
+            return None;
+        };
+        let Operation::Binary {
+            ty: UInt::U32,
+            op: Arithmetic::Add,
+            overflow: Overflow::Checked,
+            left,
+            right,
+        } = add.operation
+        else {
+            return None;
+        };
+        if pos != 0
+            || read.instructions.len() != 1
+            || right != one.result
+            || !matches!(
+                one.operation,
+                Operation::Literal(Value::UInt {
+                    ty: UInt::U32,
+                    value: 1
+                })
+            )
+        {
+            return None;
+        }
+        let offset_block = jump(block)?.block;
+        let [cast] = blocks[offset_block].instructions.as_slice() else {
+            return None;
+        };
+        let Operation::Cast {
+            value,
+            target: UInt::Usize,
+        } = cast.operation
+        else {
+            return None;
+        };
+        if origin(block, index)? != cast.result
+            || origin(block, origin(next.target.0, left)?)? != value
+        {
+            return None;
+        }
+        let branch = single(offset_block)?;
+        let test = &blocks[branch.block];
+        let length = jump(branch.block)?.block;
+        let header = jump(length)?.block;
+        Some(
+            branch.is_true
+                && matches!(test.instructions.as_slice(), [cmp] if matches!(cmp.operation, Operation::Compare {op: Comparison::Less, ..}))
+                && matches!(blocks[length].instructions.as_slice(), [len] if matches!(len.operation, Operation::ByteSliceLength(_)))
+                && matches!(blocks[header].instructions.as_slice(), [cast] if matches!(cast.operation, Operation::Cast{target: UInt::Usize,..}))
+                && self.incoming[header].iter().any(|pred| pred.block >= block),
+        )
+    }
+
     pub(crate) fn for_get(
         &self,
         mut block: usize,

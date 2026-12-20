@@ -6,10 +6,14 @@ see [the roadmap](ROADMAP.md) and [shared-backend conformance](emitter/SHARED-CO
 ## What compiles
 
 This describes the default profile and gives representative examples, not an
-exhaustive compatibility matrix. In the default profile, exported functions take and return `u32`, `i32`, `f64` or `bool`.
+exhaustive compatibility matrix. In the default profile, exported functions take and return `u32`, `u8`, `u64`, `i32`, `f64` or `bool`
+(a `u8` argument outside 0 through 255 throws `RangeError`). Checked `u8` `+`, `-`, `*`, `/` and `%` panic
+like Rust. A `u64` crosses the boundary as a BigInt, as with wasm-bindgen (anything else, including a
+Number, throws `RangeError`); `u64` comparisons and checked `+` and `-` work, and other `u64`
+arithmetic is refused.
 They can also return local records and `Result`. Inside the crate you can use:
 
-- Boolean logic including `!`, ordering comparisons on `u8`/`u32`/`usize`,
+- Boolean logic including `!`, ordering comparisons on `u8`/`u32`/`u64`/`usize`,
   `if`/`else`, `while` loops with `break` and `continue`, integer `match`,
   local enums (fieldless, or with payloads) and `Result`.
 - `for` loops over `a..b` and `a..=b` on `u32`/`i32`/`usize`, their `.rev()`
@@ -56,6 +60,14 @@ vectors. That subset refuses trait implementations other
 than enum `TryFrom`/`Clone`, `.unwrap()` on `Result`, and `&mut String`
 parameters.
 
+**Definition maps (experimental).** With `"owned_collections": true`, the
+default JavaScript emitter handles standard `BTreeMap<String, u32>`
+construction, `contains_key`, `len`, and `insert`. A returned map is an opaque
+token scoped to its emitting module. An export can take one borrowed token;
+it cannot consume one by value. Nested maps, callbacks and operations that
+observe sorted order are outside this subset. Native/JavaScript comparisons
+cover this path; the map operations do not yet have Lean certificates.
+
 For [byte vectors](examples/byte-vectors), `Vec<u8>` crosses as an ordinary
 array of integers from 0 through 255. A borrowed `&[u8]` still takes a
 `Uint8Array`. Run the example with the same bundle as the quickstart.
@@ -76,8 +88,8 @@ most likely to hit:
 | Iterator chains outside the supported shapes | `foreign Rust call …` and similar | `while i < n { …; i += 1 }` |
 | `total += x` with `x: &u32` | `unsupported rvalue: Ref` | `total += *x` |
 | `Option` of a record, `String` or `Vec` | `only local fieldless #[repr(u32)] enums are supported` | Return a local enum |
-| `u8`/`u64`/`usize` public parameters | `public inputs must be u32, i32, f64 or bool` | Pass `u32` |
-| `format!`, `to_string` on numbers, `parse`, `split` with a `char` or closure pattern, `Vec<String>` methods beyond the list above | `unknown variant \`Char\``, `foreign Rust call …` | Work on `&str` with the listed methods |
+| `usize` public parameters | `public inputs must be u32, i32, f64 or bool` | Pass `u32` |
+| `format!`, `parse`, `split` with a `char` or closure pattern, `Vec<String>` methods beyond the list above | `unknown variant \`Char\``, `foreign Rust call …` | Work on `&str` with the listed methods |
 | A `&mut String` parameter | `unsupported write place` | Return the new `String` |
 | Other std methods (`unwrap_err`, …), or a named `fn` passed to `Option::map` | `foreign Rust call "NAME"`, `function pointers need a checked callback state` | `match` explicitly, or wrap the `fn` in a closure |
 | Unsupported non-scalar `const` items or tuple shapes | `const items must be u8, u32, usize, i32, f64 or bool`, `only non-generic named records…` | Inline the value, use a struct |

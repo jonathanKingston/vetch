@@ -14,8 +14,14 @@ namespace JsCore.Scalar
 open JsCore
 
 def u32Max : Int := 4294967295
+def u64Max : Int := 18446744073709551615
 
 /-! ## Scalar trees -/
+
+/-- The scalar types an object argument's fields may have. -/
+inductive FTy where
+  | u32 | bool | u8
+  deriving DecidableEq, Repr
 
 inductive Ty where
   | u32 | bool
@@ -27,7 +33,32 @@ inductive Ty where
   | i32
   /-- An integer of magnitude below `2^34`: a sum or difference of 32-bit integers. -/
   | wide
+  /-- A plain object (Rust struct) whose fields `key` hold values of these types. -/
+  | obj (fields : List (Name × FTy))
+  /-- An object for a payload enum: `$tag` names one of these variants, and the
+  object has that variant's fields. -/
+  | pay (variants : List (Name × List (Name × FTy)))
+  /-- A BigInt from 0 to `2^64 - 1` (Rust's `u64`). -/
+  | u64
+  /-- A string (Rust's `String`). -/
+  | text
+  /-- A token object: a key of the `WeakMap` at heap address `store`, whose
+  value is a `Map` (Rust's `&mut BTreeMap<String, u32>`). The module's
+  `$maps` record, at address `rec`, holds the store as its `u32` field. -/
+  | mapToken (rec store : Nat)
   deriving DecidableEq, Repr
+
+/-- The type a field of an object argument has. -/
+def FTy.ty : FTy → Ty
+  | .u32 => .u32
+  | .bool => .bool
+  | .u8 => .u8
+
+/-- The type a field of an object argument is read at: a `u8` is a number in `u32` range. -/
+def FTy.slotTy : FTy → Ty
+  | .u32 => .u32
+  | .bool => .bool
+  | .u8 => .u32
 
 /-- The JavaScript bitwise operators on numbers. -/
 inductive BitOp where
@@ -94,6 +125,24 @@ inductive SExpr where
   | shl (left right : SExpr)
   /-- JavaScript `left >>> right` for a count that may be non-zero. -/
   | shr (left right : SExpr)
+  /-- A string literal (a payload enum's `$tag` in a returned object). -/
+  | str (value : String)
+  /-- Field `key` of the object passed as argument `param`. -/
+  | pfield (param : Nat) (key : Name)
+  /-- Whether the `$tag` of the object passed as argument `param` is `name`. -/
+  | tagIs (param : Nat) (name : Name)
+  /-- A BigInt literal (a `u64` constant). -/
+  | big (value : Nat)
+  /-- JavaScript `left + right` where an operand is a string: concatenation,
+  converting an integral Number operand to its decimal text. -/
+  | concat (left right : SExpr)
+  /-- Whether the `Map` of the token argument `param` (in the `WeakMap` at
+  `store`), after the writes `writes` (pairs of locals: key, value), has `key`. -/
+  | mapHas (store param : Nat) (writes : List (Nat × Nat)) (key : SExpr)
+  /-- That map's value for `key` (a `u32` number), or `undefined`. -/
+  | mapGet (store param : Nat) (writes : List (Nat × Nat)) (key : SExpr)
+  /-- That map's `size`, when it is at most `u32::MAX`. -/
+  | mapSize (store param : Nat) (writes : List (Nat × Nat))
   deriving DecidableEq, Repr
 
 inductive Cond where
@@ -139,6 +188,9 @@ inductive Tree where
   | let_ (e : SExpr) (body : Tree)
   /-- Return a fresh record whose fields may be fresh records. -/
   | obj (fields : RFields)
+  /-- `body`'s result, where the map of token argument `param` (in the
+  `WeakMap` at `store`) has had the writes `writes`. -/
+  | wrote (store param : Nat) (writes : List (Nat × Nat)) (body : Tree)
   deriving DecidableEq, Repr
 
 /-! ## Tree semantics -/
@@ -149,7 +201,17 @@ def hasTy : Value → Ty → Prop
   | .num n, .u8 => 0 ≤ n ∧ n ≤ 255
   | .num n, .i32 => -2147483648 ≤ n ∧ n < 2147483648
   | .num n, .wide => -17179869184 < n ∧ n < 17179869184
+  | .big n, .u64 => 0 ≤ n ∧ n ≤ u64Max
+  | .str _, .text => True
   | _, _ => False
+
+/-- Field `k` of the object passed as argument `i`. -/
+def fieldOf (c : Ctx) (i : Nat) (k : Name) : Option Value :=
+  match c.args[i]? with
+  | some (.ref a) => match c.heap[a]? with
+    | some (.record fs) => fs.lookup k
+    | _ => none
+  | _ => none
 
 /-- The contents of the byte array passed as argument `i`. -/
 def bytesOf (c : Ctx) (i : Nat) : Option (List Nat) :=
@@ -159,13 +221,42 @@ def bytesOf (c : Ctx) (i : Nat) : Option (List Nat) :=
     | _ => none
   | _ => none
 
+/-- The address of the `Map` that the `WeakMap` at `store` holds for argument `i`. -/
+def mapRef (c : Ctx) (store i : Nat) : Option Nat :=
+  match c.args[i]?, c.heap[store]? with
+  | some (.ref t), some (.weakMap es) => match es.lookup t with
+    | some (.ref m) => some m
+    | _ => none
+  | _, _ => none
+
+/-- The entries of the `Map` that the `WeakMap` at `store` holds for argument `i`. -/
+def mapEntries (c : Ctx) (store i : Nat) : Option (List (Value × Value)) :=
+  match mapRef c store i with
+  | some m => match c.heap[m]? with
+    | some (.map en) => some en
+    | _ => none
+  | none => none
+
+/-- Entries after `Map.prototype.set` with each (key, value) pair of locals, in order. -/
+def applyWrites (locals : List Value) (en : List (Value × Value)) : List (Nat × Nat) → Option (List (Value × Value))
+  | [] => some en
+  | (k, v) :: rest => do applyWrites locals (setEntry en (← locals[k]?) (← locals[v]?)) rest
+
+/-- The map of argument `i` after `w`. -/
+def mapAfter (c : Ctx) (locals : List Value) (store i : Nat) (w : List (Nat × Nat)) :
+    Option (List (Value × Value)) := do
+  applyWrites locals (← mapEntries c store i) w
+
 def compareNum (op : Int → Int → Bool) : Option Value → Option Value → Option Value
   | some (.num x), some (.num y) => some (.bool (op x y))
+  | some (.big x), some (.big y) => some (.bool (op x y))
   | _, _ => none
 
 def equalValues (same : Bool) : Option Value → Option Value → Option Value
   | some (.num x), some (.num y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
   | some (.bool x), some (.bool y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
+  | some (.big x), some (.big y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
+  | some (.str x), some (.str y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
   | some .undef, some .undef => some (.bool same)
   | _, _ => none
 
@@ -214,6 +305,31 @@ def evalE (params : Ctx) (locals : List Value) : SExpr → Option Value
   | .shr a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => some (.num (toUint32 x >>> (toUint32 y % 32)))
     | _, _ => none
+  | .str s => some (.str s)
+  | .pfield i k => fieldOf params i k
+  | .tagIs i n => match fieldOf params i "$tag" with
+    | some (.str s) => some (.bool (decide (s = n)))
+    | _ => none
+  | .big n => some (.big n)
+  | .concat a b => match evalE params locals a, evalE params locals b with
+    | some x, some y => match JsCore.binary .add x y with
+      | .ok (.str s) => some (.str s)
+      | _ => none
+    | _, _ => none
+  | .mapHas s i w k => do
+    let en ← mapAfter params locals s i w
+    let kv ← evalE params locals k
+    some (.bool (en.lookup kv).isSome)
+  | .mapGet s i w k => do
+    let en ← mapAfter params locals s i w
+    let kv ← evalE params locals k
+    match en.lookup kv with
+    | some (.num x) => if 0 ≤ x ∧ x ≤ u32Max then some (.num x) else none
+    | some _ => none
+    | none => some .undef
+  | .mapSize s i w => do
+    let en ← mapAfter params locals s i w
+    if (en.length : Int) ≤ u32Max then some (.num en.length) else none
 
 def evalAll (params : Ctx) (locals : List Value) : List SExpr → Option (List Value)
   | [] => some []
@@ -251,6 +367,8 @@ inductive Outcome where
   | exit (state : List Value)
   | record (fields : List (Name × Value))
   | obj (fields : RVals)
+  /-- `result`, with the written map's entries now `entries`. -/
+  | wrote (store param : Nat) (entries : List (Value × Value)) (result : Outcome)
   deriving Repr
 
 /-- Iterate a loop body at most `fuel` times. -/
@@ -276,6 +394,11 @@ def checked (op : Op) : Option Value → Option Value → Outcome
   | some (.num x), some (.num y) =>
     if 0 ≤ x ∧ x ≤ u32Max ∧ 0 ≤ y ∧ y ≤ u32Max then
       if 0 ≤ op.apply x y ∧ op.apply x y ≤ u32Max then .ok (.num (op.apply x y)) else .panic
+    else .stuck
+  -- Checked `u64` arithmetic on BigInts.
+  | some (.big x), some (.big y) =>
+    if 0 ≤ x ∧ x ≤ u64Max ∧ 0 ≤ y ∧ y ≤ u64Max then
+      if 0 ≤ op.apply x y ∧ op.apply x y ≤ u64Max then .ok (.big (op.apply x y)) else .panic
     else .stuck
   | _, _ => .stuck
 
@@ -311,6 +434,9 @@ def evalT (params : Ctx) : List Value → Tree → Outcome
     | none => .stuck
   | locals, .obj fs => match evalRF params locals fs with
     | some v => .obj v
+    | none => .stuck
+  | locals, .wrote s i w body => match mapAfter params locals s i w with
+    | some en => .wrote s i en (evalT params locals body)
     | none => .stuck
 
 end JsCore.Scalar

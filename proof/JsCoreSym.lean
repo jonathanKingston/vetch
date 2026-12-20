@@ -70,6 +70,20 @@ def helper? (fn : Function) : Option Op :=
     else none
   | _, _ => none
 
+/-- A checked `u64` helper on BigInts:
+`const s = l op r; if (s out of range) throw ...; return s;` for `+` and `-`. -/
+def helper64? (fn : Function) : Option Op :=
+  match fn.params, fn.body with
+  | [l, r], [.decl true [(s, some (.bin bop (.var l') (.var r')))],
+      .branch (.bin cop (.var s1) (.lit (.big bound))) yes no, .ret (some (.var s2))] =>
+    if l' = l ∧ r' = r ∧ s1 = s ∧ s2 = s ∧ l ≠ r ∧ s ≠ l ∧ s ≠ r ∧ isThrow yes = true ∧
+        isEmptyElse no = true then
+      if bop = .add ∧ cop = .gt ∧ bound = 18446744073709551615 then some .add
+      else if bop = .sub ∧ cop = .lt ∧ bound = 0 then some .sub
+      else none
+    else none
+  | _, _ => none
+
 /-- An entry guard, in the shapes the emitters print. -/
 def guardTy? (fn : Function) : Option Ty :=
   match fn.params, fn.body with
@@ -86,7 +100,50 @@ def guardTy? (fn : Function) : Option Ty :=
   | [v], [.branch (.or (.not (.isBytes (.var v1)))
       (.bin .gt (.field (.var v2) "length") (.lit (.num 4294967295)))) t none] =>
     if v1 = v ∧ v2 = v ∧ isThrow t = true then some .bytes else none
+  | [v], [.branch (.or (.or (.bin .strictNe (.typeOf (.var v1)) (.lit (.str "bigint")))
+      (.bin .lt (.var v2) (.lit (.big 0)))) (.bin .gt (.var v3) (.lit (.big 18446744073709551615)))) t none] =>
+    if v1 = v ∧ v2 = v ∧ v3 = v ∧ isThrow t = true then some .u64 else none
+  -- `!Number.isInteger(v) || v < -0x80000000 || v > 0x7fffffff || Object.is(v, -0)`;
+  -- the parser reads `Object.is(v, -0)` as `v !== v`.
+  | [v], [.branch (.or (.or (.or (.not (.isInteger (.var v1))) (.bin .lt (.var v2) (.lit (.num (-2147483648)))))
+      (.bin .gt (.var v3) (.lit (.num 2147483647)))) (.bin .strictNe (.var v4) (.var v5))) t none] =>
+    if v1 = v ∧ v2 = v ∧ v3 = v ∧ v4 = v ∧ v5 = v ∧ isThrow t = true then some .i32 else none
   | _, _ => none
+
+/-- The string check the default emitter prints:
+`return typeof v === "string" && v.isWellFormed();` -/
+def textGuard? (fn : Function) : Bool :=
+  match fn.params, fn.body with
+  | [v], [.ret (some (.and (.bin .strictEq (.typeOf (.var v1)) (.lit (.str "string")))
+      (.isWellFormed (.var v2))))] => v1 = v ∧ v2 = v
+  | _, _ => false
+
+/-- The `$maps` record of the module at `path`, when its instance has one. -/
+def mapsRec? (p : Program) (path : String) : Option Nat :=
+  match p.lookup path with
+  | some m => match m.globals.lookup "$maps" with
+    | some (.ref r) => some r
+    | _ => none
+  | none => none
+
+/-- `$mapOption(old)`: `return old === undefined ? null : { value: old };` -/
+def mapOption? (fn : Function) : Bool :=
+  match fn.params, fn.body with
+  | [v], [.ret (some (.cond (.bin .strictEq (.var v1) .undef) .null (.object .record [("value", .var v2)])))] =>
+    v1 = v ∧ v2 = v
+  | _, _ => false
+
+/-- `$mapInsert(map, key, value)`: `const old = map.get(key); map.set(key, value);
+return opt(old);` where `opt` is `$mapOption`. -/
+def mapInsert? (p : Program) (path : String) (fn : Function) : Bool :=
+  match fn.params, fn.body with
+  | [m, k, v], [.decl true [(o, some (.mapCall .get (.var m1) [.var k1]))],
+      .eval (.mapCall .set (.var m2) [.var k2, .var v2]), .ret (some (.call g [.var o1]))] =>
+    decide (m1 = m ∧ k1 = k ∧ m2 = m ∧ k2 = k ∧ v2 = v ∧ o1 = o ∧ m ≠ k ∧ m ≠ v ∧ k ≠ v ∧ o ≠ m ∧ o ≠ k ∧ o ≠ v) &&
+      match resolve p (p.length + 1) path g with
+      | some (_, opt) => mapOption? opt
+      | none => false
+  | _, _ => false
 
 /-- The `u8` guard the emitters print for a parameter, which returns its
 argument: `if (Number.isInteger(v)) { if (v < 0) throw; if (v > 255) throw }
@@ -115,6 +172,12 @@ def indexGuard? : Expr → Option (Name × Int)
     | none => none
   | _ => none
 
+/-- A payload enum argument's tag test, as the emitter prints it:
+`q["$tag"] === "Variant"`. -/
+def tagTest? : Expr → Option (Name × String)
+  | .bin .strictEq (.field (.var q) "$tag") (.lit (.str name)) => some (q, name)
+  | _ => none
+
 /-! ## Symbolic state -/
 
 inductive SVal where
@@ -129,6 +192,19 @@ inductive SVal where
   | havoc
   /-- JavaScript `null`, as the emitters print for Rust's `None`. -/
   | null
+  /-- A string literal (only stored in returned objects). -/
+  | str (s : String)
+  /-- The object passed as argument `param`, with these field types. It is
+  only read, never written. -/
+  | pobj (param : Nat) (fields : List (Name × FTy))
+  /-- The payload enum object passed as argument `param`: its `$tag` names one of
+  these variants, and it has that variant's fields. A tag test refines it. -/
+  | ppay (param : Nat) (variants : List (Name × List (Name × FTy)))
+  /-- The token passed as argument `param`: a key of the `WeakMap` at `store`
+  that holds a `Map`, where the `$maps` record at `rec` names that store. -/
+  | ptoken (rec store param : Nat)
+  /-- The `Map` that the `WeakMap` at `store` holds for the token argument `param`. -/
+  | pmap (store param : Nat)
   deriving DecidableEq, Repr
 
 structure Slot where
@@ -144,8 +220,20 @@ structure SObject where
   fields : SRecord
   deriving DecidableEq, Repr
 
-/-- The objects allocated since the call began, in order. -/
-abbrev SHeap := List SObject
+/-- Writes to the `Map` that argument `param`'s token names in the `WeakMap`
+store at address `store`: (key, value) locals, in order. -/
+structure MapLog where
+  store : Nat
+  param : Nat
+  writes : List (Nat × Nat)
+  deriving DecidableEq, Repr
+
+/-- The objects allocated since the call began, in order, and the writes to
+a caller's `Map`. -/
+structure SHeap where
+  objs : List SObject
+  log : Option MapLog
+  deriving DecidableEq, Repr
 
 structure St where
   env : SEnv
@@ -185,6 +273,21 @@ def STree.graft {α β : Type} : STree α → (α → Option (STree β)) → Opt
 
 def lookupS (env : SEnv) (x : Name) : Option SVal := (env.find? (·.name == x)).map (·.value)
 
+/-- Replace the value of the slot `lookupS` reads (a refinement, not an assignment). -/
+def refineS : SEnv → Name → SVal → SEnv
+  | [], _, _ => []
+  | b :: rest, x, v => if b.name == x then { b with value := v } :: rest else b :: refineS rest x v
+
+/-- A payload enum argument where its tag is `name`: an object of that variant's fields. -/
+def tagYes (i : Nat) (vars : List (Name × List (Name × FTy))) (name : String) : SVal :=
+  match vars.lookup name with
+  | some fs => .pobj i fs
+  | none => .ppay i []
+
+/-- A payload enum argument where its tag is not `name`. -/
+def tagNo (i : Nat) (vars : List (Name × List (Name × FTy))) (name : String) : SVal :=
+  .ppay i (vars.filter (·.1 ≠ name))
+
 /-- Assign a declared, non-`const` local. -/
 def storeS : SEnv → Name → SVal → Option SEnv
   | [], _, _ => none
@@ -208,6 +311,8 @@ def litBool : SExpr → Option Bool
   -- `(x & k) >>> 0 >= m` with `k < m`: the count guard of a wrapping shift,
   -- whose count was masked to five bits just before.
   | .greaterEq (.toU32 (.bit .and _ (.lit k))) (.lit m) => if k < m then some false else none
+  -- `r[0] === k` on a payload record whose tag is known on this path.
+  | .equal (.lit x) (.lit y) => if (x : Int) ≤ u32Max ∧ (y : Int) ≤ u32Max then some (x == y) else none
   | _ => none
 
 /-- Whether a value known to be `null` or an object is `null`. -/
@@ -221,20 +326,27 @@ def _root_.JsCore.Scalar.Ty.word (t : Ty) : Prop := t = .u32 ∨ t = .i32
 
 instance (t : Ty) : Decidable t.word := inferInstanceAs (Decidable (_ ∨ _))
 
+/-- JavaScript `+` of operands of these types concatenates: one is a string and
+the other a string or a 32-bit integer (whose decimal text is joined). -/
+def _root_.JsCore.Scalar.Ty.concat (a b : Ty) : Prop :=
+  (a = .text ∧ (b = .text ∨ b.word)) ∨ (a.word ∧ b = .text)
+
+instance (a b : Ty) : Decidable (a.concat b) := by unfold JsCore.Scalar.Ty.concat; exact inferInstance
+
 def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
   | .var x => lookupS env x
-  -- A string is never read as a scalar: it may stand for anything (such as a
-  -- panic message the emitter stores before a throw).
-  | .lit (.str _) => some .havoc
   | .lit (.num n) => if 0 ≤ n ∧ n ≤ u32Max then some (.scalar (.lit n.toNat) .u32) else none
+  | .lit (.big n) => if 0 ≤ n ∧ n ≤ u64Max then some (.scalar (.big n.toNat) .u64) else none
   | .bool b => some (.scalar (.boolean b) .bool)
   | .undef => some .undef
   | .null => some .null
+  | .lit (.str s) => some (.str s)
   | .field o k => match pureE env sh o with
-    | some (.ref a) => match sh[a]? with
+    | some (.ref a) => match sh.objs[a]? with
       | some r => r.fields.lookup k
       | none => none
     | some (.bytes i) => if k = "length" then some (.scalar (.byteLen i) .u32) else none
+    | some (.pobj i fs) => (fs.lookup k).map fun t => .scalar (.pfield i k) t.slotTy
     | _ => none
   | .not a => match pureE env sh a with
     | some (.scalar s .bool) => some (.scalar (.not s) .bool)
@@ -244,10 +356,10 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       match op with
       | .strictEq => if ta = tb then some (.scalar (.equal sa sb) .bool) else none
       | .strictNe => if ta = tb then some (.scalar (.different sa sb) .bool) else none
-      | .lt => if ta = .u32 ∧ tb = .u32 then some (.scalar (.less sa sb) .bool) else none
-      | .gt => if ta = .u32 ∧ tb = .u32 then some (.scalar (.greater sa sb) .bool) else none
-      | .le => if ta = .u32 ∧ tb = .u32 then some (.scalar (.lessEq sa sb) .bool) else none
-      | .ge => if ta = .u32 ∧ tb = .u32 then some (.scalar (.greaterEq sa sb) .bool) else none
+      | .lt => if (ta = .u32 ∧ tb = .u32) ∨ (ta = .u64 ∧ tb = .u64) then some (.scalar (.less sa sb) .bool) else none
+      | .gt => if (ta = .u32 ∧ tb = .u32) ∨ (ta = .u64 ∧ tb = .u64) then some (.scalar (.greater sa sb) .bool) else none
+      | .le => if (ta = .u32 ∧ tb = .u32) ∨ (ta = .u64 ∧ tb = .u64) then some (.scalar (.lessEq sa sb) .bool) else none
+      | .ge => if (ta = .u32 ∧ tb = .u32) ∨ (ta = .u64 ∧ tb = .u64) then some (.scalar (.greaterEq sa sb) .bool) else none
       -- Only by a positive literal, so the remainder is defined.
       | .rem => match sb with
         | .lit m => if ta = .u32 ∧ tb = .u32 ∧ 0 < m then some (.scalar (.rem sa sb) .u32) else none
@@ -262,9 +374,15 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
         | _ => if ta.word ∧ tb = .u32 then some (.scalar (.shr sa sb) .u32) else none
       | .shl => if ta.word ∧ tb = .u32 then some (.scalar (.shl sa sb) .i32) else none
       -- Exact sums and differences of 32-bit integers (wrapping arithmetic).
-      | .add => if ta.word ∧ tb.word then some (.scalar (.sum .add sa sb) .wide) else none
+      | .add => if ta.word ∧ tb.word then some (.scalar (.sum .add sa sb) .wide)
+        else if ta.concat tb then some (.scalar (.concat sa sb) .text) else none
       | .sub => if ta.word ∧ tb.word then some (.scalar (.sum .sub sa sb) .wide) else none
       | .mul => none
+    -- `"..." + x`: a string literal joined with a string or a 32-bit integer.
+    | some (.str sa), some (.scalar sb tb) =>
+      if op = .add ∧ Ty.concat .text tb then some (.scalar (.concat (.str sa) sb) .text) else none
+    | some (.scalar sa ta), some (.str sb) =>
+      if op = .add ∧ ta.concat .text then some (.scalar (.concat sa (.str sb)) .text) else none
     -- `x === null` where `x` is known to be `null` or an object.
     | some x, some .null => match op, nullTest x with
       | .strictEq, some b => some (.scalar (.boolean b) .bool)
@@ -284,6 +402,24 @@ def pureList (env : SEnv) (sh : SHeap) : List Expr → Option (List SVal)
 def paramSlots : List Name → List SVal → SEnv
   | p :: ps, v :: vs => ⟨p, false, v⟩ :: paramSlots ps vs
   | _, _ => []
+
+/-- The writes logged so far to the `Map` of token argument `i` in the store
+at `s`: none when the code wrote to another map. -/
+def logWrites (sh : SHeap) (s i : Nat) : Option (List (Nat × Nat)) :=
+  match sh.log with
+  | none => some []
+  | some l => if l.store = s ∧ l.param = i then some l.writes else none
+
+/-- `$maps.u32.get(t)` for a token `t`, or a local holding such a `Map`: the
+store and the token's argument. -/
+def mapRefOf (p : Program) (path : String) (env : SEnv) (sh : SHeap) : Expr → Option (Nat × Nat)
+  | .mapCall .get (.field (.global "$maps") "u32") [tok] => match pureE env sh tok with
+    | some (.ptoken r s i) => if mapsRec? p path = some r then some (s, i) else none
+    | _ => none
+  | .var x => match lookupS env x with
+    | some (.pmap s i) => some (s, i)
+    | _ => none
+  | _ => none
 
 /-- A value and the heap and local count after computing it. -/
 abbrev VOut := SVal × SHeap × Nat
@@ -321,6 +457,7 @@ def switchChain (run : Nat → Option (STree Out)) (s : SExpr) (dflt : Option (S
     else none
   | j, (none, _) :: rest => switchChain run s dflt (j + 1) rest
   | _, (some (.str _), _) :: _ => none
+  | _, (some (.big _), _) :: _ => none
 
 /-! ## Loops -/
 
@@ -428,19 +565,24 @@ def SExpr.below (b : Nat) : SExpr → Bool
   | .lit _ => true
   | .boolean _ => true
   | .less x y | .greater x y | .lessEq x y | .greaterEq x y | .equal x y | .different x y | .plus x y
-  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y =>
+  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y | .concat x y =>
     SExpr.below b x && SExpr.below b y
   | .not x | .toU32 x => SExpr.below b x
   | .byteLen _ => true
   | .byteAt _ x => SExpr.below b x
-  | .null | .undef => true
+  | .null | .undef | .str _ | .pfield _ _ | .tagIs _ _ | .big _ => true
+  | .mapHas _ _ w x | .mapGet _ _ w x => w.all (fun (k, v) => decide (k < b) && decide (v < b)) && SExpr.below b x
+  | .mapSize _ _ w => w.all fun (k, v) => decide (k < b) && decide (v < b)
 
 def SVal.below (b : Nat) : SVal → Bool
   | .scalar s _ => SExpr.below b s
   | _ => true
 
+def MapLog.below (b : Nat) (l : MapLog) : Bool :=
+  l.writes.all fun (k, v) => decide (k < b) && decide (v < b)
+
 def SHeap.below (b : Nat) (sh : SHeap) : Bool :=
-  sh.all fun o => o.fields.all fun (_, v) => SVal.below b v
+  (sh.objs.all fun o => o.fields.all fun (_, v) => SVal.below b v) && (sh.log.all (MapLog.below b))
 
 /-- The first `return` a symbolic tree reaches, if any. -/
 def firstRet : STree Out → Option (SVal × SHeap)
@@ -541,10 +683,22 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
     match resolve p (p.length + 1) path g with
     | none => none
     | some (path', fn) =>
-      match helper? fn, args with
-      | some op, [.scalar a .u32, .scalar b .u32] =>
+      match helper? fn, helper64? fn, args with
+      | some op, _, [.scalar a .u32, .scalar b .u32] =>
         some (.bind op a b (.leaf (.scalar (.local n) .u32, sh, n + 1)))
-      | _, _ => match guardTy? fn, args with
+      | _, some op, [.scalar a .u64, .scalar b .u64] =>
+        some (.bind op a b (.leaf (.scalar (.local n) .u64, sh, n + 1)))
+      | _, _, [.pmap s i, .scalar key .text, .scalar val .u32] =>
+        if mapInsert? p path' fn = true then do
+          let w ← logWrites sh s i
+          let log : MapLog := ⟨s, i, w ++ [(n, n + 1)]⟩
+          return .let_ key (.let_ val (.branch (.mapHas s i w (.local n))
+            (.let_ (.mapGet s i w (.local n))
+              (.leaf (.ref sh.objs.length,
+                ⟨sh.objs ++ [⟨.record, [("value", .scalar (.local (n + 2)) .u32)]⟩], some log⟩, n + 3)))
+            (.leaf (.null, { sh with log := some log }, n + 2))))
+        else none
+      | _, _, _ => match guardTy? fn, args with
         | some t, [.scalar _ t'] => if t = t' then some (.leaf (.undef, sh, n)) else none
         | _, _ =>
           if fn.params.length = args.length then do
@@ -565,12 +719,12 @@ def symRhs : Nat → Program → String → St → Expr → Option (STree VOut)
         t.graft fun (vs, sh, n) => symCall k p path sh n g vs
     | .object kind fields =>
       match pureFields st.env st.heap fields with
-      | some r => some (.leaf (.ref st.heap.length, st.heap ++ [⟨kind, r⟩], st.n))
+      | some r => some (.leaf (.ref st.heap.objs.length, { st.heap with objs := st.heap.objs ++ [⟨kind, r⟩] }, st.n))
       | none => do
         -- Fields that call functions (a nested record's conversion), left to right.
         let t ← symArgs (symRhs k p path) st.env st.heap st.n (fields.map (·.2))
         t.graft fun (vs, sh, n) =>
-          some (.leaf (.ref sh.length, sh ++ [⟨kind, (fields.map (·.1)).zip vs⟩], n))
+          some (.leaf (.ref sh.objs.length, { sh with objs := sh.objs ++ [⟨kind, (fields.map (·.1)).zip vs⟩] }, n))
     | .index o i => do
       let .bytes j ← pureE st.env st.heap o | none
       let .scalar s .u32 ← pureE st.env st.heap i | none
@@ -579,6 +733,22 @@ def symRhs : Nat → Program → String → St → Expr → Option (STree VOut)
     | .cond c y n => do
       let .scalar s .bool ← pureE st.env st.heap c | none
       return .branch s (← symRhs k p path st y) (← symRhs k p path st n)
+    -- `$maps.u32.get(t)`: the token's `Map`.
+    | .mapCall .get (.field (.global "$maps") "u32") [tok] => do
+      let (s, i) ← mapRefOf p path st.env st.heap (.mapCall .get (.field (.global "$maps") "u32") [tok])
+      return .leaf (.pmap s i, st.heap, st.n)
+    -- `m.has(key)` for a string key.
+    | .mapCall .has m [key] => do
+      let (s, i) ← mapRefOf p path st.env st.heap m
+      let w ← logWrites st.heap s i
+      let .scalar kx .text ← pureE st.env st.heap key | none
+      return .leaf (.scalar (.mapHas s i w kx) .bool, st.heap, st.n)
+    -- `m.size`, bound as a `u32` (stuck past `u32::MAX`).
+    | .field m "size" => match mapRefOf p path st.env st.heap m with
+      | some (s, i) => do
+        let w ← logWrites st.heap s i
+        return .let_ (.mapSize s i w) (.leaf (.scalar (.local st.n) .u32, st.heap, st.n + 1))
+      | none => do return .leaf (← pureE st.env st.heap (.field m "size"), st.heap, st.n)
     | e => do return .leaf (← pureE st.env st.heap e, st.heap, st.n)
 
 def symDecl : Nat → Program → String → Bool → St → List (Name × Option Expr) → Option (STree Out)
@@ -608,11 +778,11 @@ def symStmt : Nat → Program → String → St → Stmt → Option (STree Out)
       return .let_ (.plus a b) (.leaf (.next ⟨env, st.heap, st.n + 1⟩))
     | .assign (.field o key) .set e => do
       let .ref a ← pureE st.env st.heap o | none
-      let r ← st.heap[a]?
+      let r ← st.heap.objs[a]?
       let v ← pureE st.env st.heap e
       if r.kind = .record ∨ (r.fields.lookup key).isSome = true then
         let updated := { r with fields := setFieldS r.fields key v }
-        return .leaf (.next { st with heap := st.heap.set a updated })
+        return .leaf (.next { st with heap := { st.heap with objs := st.heap.objs.set a updated } })
       else none
     | .eval e => do
       let t ← symRhs k p path st e
@@ -628,11 +798,22 @@ def symStmt : Nat → Program → String → St → Stmt → Option (STree Out)
           return .branch (.greaterEq s (.lit b.toNat)) .panic (.leaf (.next st))
         else none
       | none, some v => do
-        let .scalar _ _ ← lookupS st.env v | none
+        let .scalar _ t ← lookupS st.env v | none
+        if t = .u64 then none else
         match no with
         | some no => symStmt k p path st no
         | none => some (.leaf (.next st))
-      | none, none => do
+      | none, none => match tagTest? c with
+      | some (q, name) => do
+        -- A payload enum argument: the yes side has the variant's fields, the
+        -- no side one variant fewer (none left: unreachable for typed arguments).
+        let .ppay i vars ← lookupS st.env q | none
+        let y ← symStmt k p path ⟨refineS st.env q (tagYes i vars name), st.heap, st.n⟩ yes
+        let n ← match no with
+          | some no => symStmt k p path ⟨refineS st.env q (tagNo i vars name), st.heap, st.n⟩ no
+          | none => some (.leaf (.next ⟨refineS st.env q (tagNo i vars name), st.heap, st.n⟩))
+        return .branch (.tagIs i name) y n
+      | none => do
         let .scalar s .bool ← pureE st.env st.heap c | none
         match litBool s with
         | some true => symStmt k p path st yes
@@ -686,11 +867,28 @@ end
 
 /-! ## Entry -/
 
+/-- An object parameter `q` is checked field by field, in order:
+`checkU32(q["w"]); checkBool(q["flag"]);`. A field of another type, a missing
+field or a non-object makes the field's guard throw. -/
+def fieldGuards (p : Program) (path : String) (q : Name) :
+    List (Name × FTy) → List Stmt → Option (List Stmt)
+  | [], rest => some rest
+  | (k, t) :: fs, .eval (.call g [.field (.var q') k']) :: rest =>
+    match resolve p (p.length + 1) path g with
+    | some (_, fn) =>
+      if q' = q ∧ k' = k ∧ t ≠ .u8 ∧ guardTy? fn = some t.ty then fieldGuards p path q fs rest else none
+    | none => none
+  | _, _ => none
+
 /-- Every parameter is checked by its guard, in order. `seen` holds the names
 already bound (the parameters, and locals the guards declared). -/
 def checkGuards (p : Program) (path : String) (seen : List Name) :
     List Name → List Ty → List Stmt → Option (List Stmt)
   | [], [], rest => some rest
+  | q :: qs, .obj fs :: ts, rest => do
+    checkGuards p path seen qs ts (← fieldGuards p path q fs rest)
+  -- A payload enum argument is checked where the body tests its tag.
+  | _ :: qs, .pay _ :: ts, rest => checkGuards p path seen qs ts rest
   | q :: qs, t :: ts, .eval (.call g [.var q']) :: rest =>
     match resolve p (p.length + 1) path g with
     | some (_, fn) => if q' = q ∧ guardTy? fn = some t then checkGuards p path seen qs ts rest else none
@@ -703,6 +901,16 @@ def checkGuards (p : Program) (path : String) (seen : List Name) :
         (.decl true [(x, some (.var q))] :: ·) <$> checkGuards p path (x :: seen) qs ts rest
       else none
     | none => none
+  -- `if (!$text(q)) throw ...`
+  | q :: qs, .text :: ts, .branch (.not (.call g [.var q'])) yes none :: rest =>
+    match resolve p (p.length + 1) path g with
+    | some (_, fn) =>
+      if q' = q ∧ textGuard? fn = true ∧ isThrow yes = true then checkGuards p path seen qs ts rest else none
+    | none => none
+  -- `if (!$maps.u32.has(q)) throw ...`
+  | q :: qs, .mapToken r _ :: ts,
+      .branch (.not (.mapCall .has (.field (.global "$maps") "u32") [.var q'])) yes none :: rest =>
+    if q' = q ∧ mapsRec? p path = some r ∧ isThrow yes = true then checkGuards p path seen qs ts rest else none
   | q :: qs, t :: ts, s :: rest =>
     if guardTy? ⟨"", [q], [s]⟩ = some t then checkGuards p path seen qs ts rest else none
   | _, _, _ => none
@@ -711,12 +919,16 @@ def initialSlots : Nat → List Name → List Ty → SEnv
   | i, q :: qs, .bytes :: ts => ⟨q, false, .bytes i⟩ :: initialSlots (i + 1) qs ts
   -- A `u8` is a number in `u32` range.
   | i, q :: qs, .u8 :: ts => ⟨q, false, .scalar (.param i) .u32⟩ :: initialSlots (i + 1) qs ts
+  | i, q :: qs, .obj fs :: ts => ⟨q, false, .pobj i fs⟩ :: initialSlots (i + 1) qs ts
+  | i, q :: qs, .pay vs :: ts => ⟨q, false, .ppay i vs⟩ :: initialSlots (i + 1) qs ts
+  | i, q :: qs, .mapToken r s :: ts => ⟨q, false, .ptoken r s i⟩ :: initialSlots (i + 1) qs ts
   | i, q :: qs, t :: ts => ⟨q, false, .scalar (.param i) t⟩ :: initialSlots (i + 1) qs ts
   | _, _, _ => []
 
 def scalarFields : SRecord → Option (List (Name × SExpr))
   | [] => some []
   | (k, .scalar s _) :: rest => do return (k, s) :: (← scalarFields rest)
+  | (k, .str t) :: rest => do return (k, .str t) :: (← scalarFields rest)
   | _ => none
 
 /-- A record's fields as returned values: scalars, or records of such. The
@@ -727,22 +939,32 @@ def objFields (sh : SHeap) : Nat → SRecord → Option RFields
   | d + 1, (k, .scalar s _) :: rest => do return .cons k (.val s) (← objFields sh d rest)
   -- `None` in a returned record (Core's packed `Result` slots) is `null`.
   | d + 1, (k, .null) :: rest => do return .cons k (.val .null) (← objFields sh d rest)
-  | d + 1, (k, .ref b) :: rest => match sh[b]? with
+  | d + 1, (k, .str t) :: rest => do return .cons k (.val (.str t)) (← objFields sh d rest)
+  | d + 1, (k, .ref b) :: rest => match sh.objs[b]? with
     | some ⟨.record, fs⟩ => do return .cons k (.obj (← objFields sh d fs)) (← objFields sh d rest)
     | _ => none
   | _, _ => none
 
 /-- A finished body returns a scalar, `null` or a fresh record of scalars
 (or of records). -/
-def finishLeaf : Out → Option Tree
+def finishRet : Out → Option Tree
   | .ret (.scalar s _) _ _ => some (.ret s)
   | .ret .null _ _ => some (.ret .null)
   | .ret .undef _ _ => some (.ret .undef)
-  | .ret (.ref a) sh _ => match sh[a]? with
+  | .ret (.ref a) sh _ => match sh.objs[a]? with
     | some ⟨.record, fs⟩ => match scalarFields fs with
       | some sf => some (.record sf)
       | none => .obj <$> objFields sh 1000 fs
     | _ => none
+  | _ => none
+
+/-- `finishRet`, and with the writes to a caller's `Map`, if any. -/
+def finishLeaf (o : Out) : Option Tree := do
+  let t ← finishRet o
+  match o with
+  | .ret _ sh _ => match sh.log with
+    | none => some t
+    | some l => some (.wrote l.store l.param l.writes t)
   | _ => none
 
 def finishTree : STree Out → Option Tree := finishWith finishLeaf
@@ -755,7 +977,7 @@ def symExport (k : Nat) (p : Program) (path : String) (exported : Name) (tys : L
   let fn ← m.function? localName
   if fn.params.length = tys.length ∧ distinct fn.params = true then
     let rest ← checkGuards p path fn.params fn.params tys fn.body
-    let t ← symList k p path ⟨initialSlots 0 fn.params tys, [], 0⟩ rest
+    let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ rest
     finishTree t
   else none
 
@@ -778,6 +1000,7 @@ def _root_.JsCore.Scalar.SExpr.canon : SExpr → SExpr
   | .sum op a b => .sum op a.canon b.canon
   | .shl a b => .shl a.canon b.canon
   | .shr a b => .shr a.canon b.canon
+  | .concat a b => .concat a.canon b.canon
   | .byteAt i a => .byteAt i a.canon
   | e => e
 
@@ -796,6 +1019,75 @@ def _root_.JsCore.Scalar.Tree.canonAt : Nat → Tree → Tree
   | n, .let_ e body => .let_ e.canon (canonAt (n + 1) body)
   | _, t => t
 
+/-- Local `k` once local `n` is read as local `i` and the locals above `n` move down one. -/
+def _root_.JsCore.Scalar.SExpr.unbindIdx (n i k : Nat) : Nat :=
+  if k = n then i else if n < k then k - 1 else k
+
+/-- A map write log with local `n` unbound. -/
+def _root_.JsCore.Scalar.SExpr.unbindWrites (n i : Nat) (w : List (Nat × Nat)) : List (Nat × Nat) :=
+  w.map fun (k, v) => (JsCore.Scalar.SExpr.unbindIdx n i k, JsCore.Scalar.SExpr.unbindIdx n i v)
+
+/-- `e` with local `n` read as local `i` (an earlier local holding the same value)
+and the locals above `n` moved down one: local `n` is no longer bound. -/
+def _root_.JsCore.Scalar.SExpr.unbind (n i : Nat) : SExpr → SExpr
+  | .local k => if k = n then .local i else if n < k then .local (k - 1) else .local k
+  | .mapHas s q w a => .mapHas s q (JsCore.Scalar.SExpr.unbindWrites n i w) (a.unbind n i)
+  | .mapGet s q w a => .mapGet s q (JsCore.Scalar.SExpr.unbindWrites n i w) (a.unbind n i)
+  | .mapSize s q w => .mapSize s q (JsCore.Scalar.SExpr.unbindWrites n i w)
+  | .less a b => .less (a.unbind n i) (b.unbind n i)
+  | .greater a b => .greater (a.unbind n i) (b.unbind n i)
+  | .lessEq a b => .lessEq (a.unbind n i) (b.unbind n i)
+  | .greaterEq a b => .greaterEq (a.unbind n i) (b.unbind n i)
+  | .equal a b => .equal (a.unbind n i) (b.unbind n i)
+  | .different a b => .different (a.unbind n i) (b.unbind n i)
+  | .not a => .not (a.unbind n i)
+  | .plus a b => .plus (a.unbind n i) (b.unbind n i)
+  | .byteAt p a => .byteAt p (a.unbind n i)
+  | .rem a b => .rem (a.unbind n i) (b.unbind n i)
+  | .bit op a b => .bit op (a.unbind n i) (b.unbind n i)
+  | .toU32 a => .toU32 (a.unbind n i)
+  | .sum op a b => .sum op (a.unbind n i) (b.unbind n i)
+  | .shl a b => .shl (a.unbind n i) (b.unbind n i)
+  | .shr a b => .shr (a.unbind n i) (b.unbind n i)
+  | .concat a b => .concat (a.unbind n i) (b.unbind n i)
+  | e => e
+
+/-- A tree with local `n` unbound (`SExpr.unbind`); none for loops and records. -/
+def _root_.JsCore.Scalar.Tree.unbind (n i : Nat) : Tree → Option Tree
+  | .ret e => some (.ret (e.unbind n i))
+  | .arith op a b => some (.arith op (a.unbind n i) (b.unbind n i))
+  | .branch c y f => match unbind n i y, unbind n i f with
+    | some y', some f' => some (.branch (.atom (c.expr.unbind n i)) y' f')
+    | _, _ => none
+  | .bind op a b body => (unbind n i body).map (.bind op (a.unbind n i) (b.unbind n i))
+  | .let_ e body => (unbind n i body).map (.let_ (e.unbind n i))
+  | .panic => some .panic
+  | _ => none
+
+/-- The local bound earlier by the same checked operation, if any. -/
+def _root_.JsCore.Scalar.Tree.cseFind (op : Op) (a b : SExpr) : List (Op × SExpr × SExpr × Nat) → Option Nat
+  | [] => none
+  | (o, x, y, i) :: rest => if o = op ∧ x = a ∧ y = b then some i else cseFind op a b rest
+
+/-- A checked operation repeated on the same operands (the emitter calls a pure
+helper twice where Aeneas binds its result once) reuses the earlier local: the
+first run succeeded, so the second has the same value. `av` lists the
+operations bound above, `n` the number of locals, `f` bounds the passes. -/
+def _root_.JsCore.Scalar.Tree.cseAt : Nat → Nat → List (Op × SExpr × SExpr × Nat) → Tree → Tree
+  | 0, _, _, t => t
+  | f + 1, n, av, .bind op a b body =>
+    match JsCore.Scalar.Tree.cseFind op a b av with
+    | some i => match body.unbind n i with
+      | some body' => cseAt f n av body'
+      | none => .bind op a b (cseAt f (n + 1) ((op, a, b, n) :: av) body)
+    | none => .bind op a b (cseAt f (n + 1) ((op, a, b, n) :: av) body)
+  | f + 1, n, av, .branch c y no => .branch c (cseAt f n av y) (cseAt f n av no)
+  | f + 1, n, av, .let_ e body => .let_ e (cseAt f (n + 1) av body)
+  | _ + 1, _, _, t => t
+
 def _root_.JsCore.Scalar.Tree.canon (t : Tree) : Tree := t.canonAt 0
+
+/-- Repeated checked operations reuse their first local (`cseAt`). -/
+def _root_.JsCore.Scalar.Tree.reuse (t : Tree) : Tree := t.cseAt 100000 0 []
 
 end JsCore.Sym

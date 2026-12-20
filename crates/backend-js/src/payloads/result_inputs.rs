@@ -152,6 +152,7 @@ fn packed_call(
             f,
             body,
             Some(FunctionLinks {
+                inline_forward: false,
                 entries: &entries,
                 entry: &entries[i],
             }),
