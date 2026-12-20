@@ -5,7 +5,12 @@ to request repeated observations of tagged arguments. Call `emit()` and
 `declarations()` on the same returned `LiveUnit`. The Rust example
 `live_payload_check` is a test driver. The existing
 [owned API and command](SHARED-PAYLOADS.md) retain single capture.
-The production command, default dispatch and bindings are unchanged.
+The production command and bindings are unchanged. The flagless
+`scalar-unit-emit llbc` command selects this route when the scalar admission
+refuses an unhosted module whose selected roots use local payload enums, tuples
+or `Result`. `tools/verify_shared_payloads.mjs` requires its bytes to equal
+this driver's for every module, root and mutation it checks. A module both
+routes refuse still reports the scalar refusal.
 
 ## Which observations matter
 

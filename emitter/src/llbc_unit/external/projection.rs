@@ -1,6 +1,6 @@
 //! Readonly projections have a live input and return owned values or a
 //! checked scalar. No dense array or stable getter assumption.
-use super::{Effects, RO, RecordContext, Result, l, view};
+use super::{Effects, RO, RecordContext, Result, l};
 use crate::{
     external_core::snapshot,
     scalar_core::{
@@ -82,11 +82,7 @@ impl<'a> Projection<'a> {
                 w.roles().version_value,
                 effects,
             )),
-            Self::Select(w) => view::owned(
-                &view::Layout::from_source(w, records)?,
-                records.ids[&w.roles().output_type],
-                effects,
-            ),
+            Self::Select(w) => w.lower_owned(records, effects),
         }
     }
 }

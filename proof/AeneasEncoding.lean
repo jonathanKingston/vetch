@@ -48,6 +48,15 @@ theorem encodeExpr_byteSliceLength_bytes (slice : ScalarExpr) :
 theorem encode_byteSliceGet_bytes (slice index : ScalarExpr) :
     encode (.byteSliceGet slice index) = "[\"byte_slice_get\"," ++ encodeExpr slice ++ "," ++ encodeExpr index ++ "]" := rfl
 
+theorem encode_byteArith_bytes (op : ByteOp) (a b : ScalarExpr) :
+    encode (.byteArith op a b) = "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+
+theorem encode_longArith_bytes (op : LongOp) (a b : ScalarExpr) :
+    encode (.longArith op a b) = "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+
+theorem encodeExpr_longCmp_bytes (op : LongCmp) (a b : ScalarExpr) :
+    encodeExpr (.longCmp op a b) = "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+
 theorem encodeExpr_not_bytes (a : ScalarExpr) :
     encodeExpr (.not a) = "[\"not\"," ++ encodeExpr a ++ "]" := rfl
 theorem encodeExpr_optionalRecordSome_bytes (id : Nat) (fields : List OptionalField) (value : ScalarExpr) :
@@ -148,9 +157,49 @@ theorem encodeExpr_some_bytes (value : ScalarExpr) :
     encodeExpr (.some value) = "[\"some\"," ++ encodeExpr value ++ "]" := rfl
 theorem encode_matchOption_bytes (subject : ScalarExpr) (no yes : Tree) :
     encode (.matchOption subject no yes) = "[\"match_option\"," ++ encodeExpr subject ++ "," ++ encode no ++ "," ++ encode yes ++ "]" := rfl
+theorem encodeExpr_word_bytes (op : WordOp) (a b : ScalarExpr) :
+    encodeExpr (.word op a b) =
+      "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encodeExpr_checked_bytes (op : CheckedOp) (a b : ScalarExpr) :
+    encodeExpr (.checked op a b) =
+      "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encodeExpr_wrap_bytes (op : WrapOp) (a b : ScalarExpr) :
+    encodeExpr (.wrap op a b) =
+      "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encodeExpr_complement_bytes (a : ScalarExpr) :
+    encodeExpr (.complement a) = "[\"bit_not\"," ++ encodeExpr a ++ "]" := rfl
+
+theorem encodeExpr_resultOk_bytes (err : Scalar) (value : ScalarExpr) :
+    encodeExpr (.resultOk err value) = "[\"result_ok\"," ++ encodeScalar err ++ "," ++ encodeExpr value ++ "]" := rfl
+theorem encodeExpr_resultErr_bytes (ok : Scalar) (value : ScalarExpr) :
+    encodeExpr (.resultErr ok value) = "[\"result_err\"," ++ encodeScalar ok ++ "," ++ encodeExpr value ++ "]" := rfl
+theorem encode_matchResult_bytes (subject : ScalarExpr) (ok err : Tree) :
+    encode (.matchResult subject ok err) = "[\"match_result\"," ++ encodeExpr subject ++ "," ++ encode ok ++ "," ++ encode err ++ "]" := rfl
 theorem encode_ret_bytes (e : ScalarExpr) : encode (.ret e) = "[\"ret\"," ++ encodeExpr e ++ "]" := rfl
+theorem encode_arithmetic_bytes (op : ProductOp) (a b : ScalarExpr) :
+    encode (.arithmetic op a b) =
+      "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+
+#print axioms encode_arithmetic_bytes
+
+theorem encode_negate_bytes (a : ScalarExpr) :
+    encode (.negate a) = "[\"negate\"," ++ encodeExpr a ++ "]" := rfl
+
+#print axioms encode_negate_bytes
+
+theorem encode_shift_bytes (op : ShiftOp) (a b : ScalarExpr) :
+    encode (.shift op a b) =
+      "[\"" ++ op.tag ++ "\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+
+#print axioms encode_shift_bytes
+
 theorem encode_add_bytes (a b : ScalarExpr) : encode (.add a b) = "[\"add\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encode_signedRem_bytes (a b : ScalarExpr) : encode (.signedRem a b) = "[\"signed_rem\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encode_trySignedRem_bytes (a b : ScalarExpr) : encode (.trySignedRem a b) = "[\"try_signed_rem\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
 theorem encode_sub_bytes (a b : ScalarExpr) : encode (.sub a b) = "[\"sub\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encode_div_bytes (a b : ScalarExpr) : encode (.div a b) = "[\"div\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encode_rem_bytes (a b : ScalarExpr) : encode (.rem a b) = "[\"rem\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
+theorem encode_mul_bytes (a b : ScalarExpr) : encode (.mul a b) = "[\"mul\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
 theorem encode_matchEnum_bytes (id : Nat) (subject : ScalarExpr) (arms : List (Nat × Tree)) :
     encode (.matchEnum id subject arms) =
       "[\"match_enum\"," ++ toString id ++ "," ++ encodeExpr subject ++ ",[" ++ encodeEnumArms arms ++ "]]" := rfl
@@ -192,16 +241,35 @@ theorem encodeStep_matchOptionalRecord_bytes (id : Nat) (fields : List OptionalF
 theorem encodeStep_bind_bytes (ty : Scalar) (value : Tree) (body : LoopStep) :
     encodeStep (.bind ty value body) = "[\"bind\"," ++ encodeScalar ty ++ "," ++ encode value ++ "," ++ encodeStep body ++ "]" := rfl
 
+theorem encode_wordArrayGet_bytes (values : List ScalarExpr) (index : ScalarExpr) :
+    encode (.wordArrayGet values index) = "[\"word_array_get\",[" ++
+      String.intercalate "," (values.map encodeExpr) ++ "]," ++ encodeExpr index ++ "]" := rfl
+
+#print axioms encode_wordArrayGet_bytes
+
 theorem encode_vectorIndex_bytes (element : VectorElement) (vector index : ScalarExpr) :
     encode (.vectorIndex element vector index) = "[\"vector_index\"," ++ encodeVectorElement element ++
       "," ++ encodeExpr vector ++ "," ++ encodeExpr index ++ "]" := rfl
+
+theorem encode_vectorRemoveFront_bytes (element : VectorElement) (productId : Nat) (vector : ScalarExpr) :
+    encode (.vectorRemoveFront element productId vector) =
+      "[\"vector_remove_front\"," ++ encodeVectorElement element ++ "," ++ toString productId ++
+        "," ++ encodeExpr vector ++ "]" := rfl
+
+#print axioms encode_vectorRemoveFront_bytes
 
 theorem encode_vectorAppend_bytes (element : VectorElement) (vector value : ScalarExpr) :
     encode (.vectorAppend element vector value) = "[\"vector_append\"," ++ encodeVectorElement element ++
       "," ++ encodeExpr vector ++ "," ++ encodeExpr value ++ "]" := rfl
 
+theorem encode_replace_bytes (needle : String) (n : needle.toByteArray.size ≤ Aeneas.Std.U32.max)
+    (value : String) (v : value.toByteArray.size ≤ Aeneas.Std.U32.max) (operand : ScalarExpr) :
+    encode (.text (.replace needle n value v) operand) =
+      "[\"str_replace\"," ++ encodeExpr (.strLiteral needle n) ++ "," ++
+        encodeExpr (.strLiteral value v) ++ "," ++ encodeExpr operand ++ "]" := rfl
+
 theorem encode_text_bytes (op : TextOp) (operand : ScalarExpr) :
-    encode (.text op operand) = "[\"" ++ op.tag ++ "\"," ++ encodeExpr operand ++ "]" := rfl
+    encode (.text op operand) = op.prefix ++ encodeExpr operand ++ "]" := rfl
 
 theorem encodeCondition_atom_bytes (e : ScalarExpr) : encodeCondition (.atom e) = encodeExpr e := rfl
 theorem encodeCondition_less_bytes (a b : ScalarExpr) : encodeCondition (.less a b) = "[\"less\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
@@ -217,6 +285,9 @@ theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.gre
 #print axioms encode_ret_bytes
 #print axioms encode_add_bytes
 #print axioms encode_sub_bytes
+#print axioms encode_div_bytes
+#print axioms encode_rem_bytes
+#print axioms encode_mul_bytes
 #print axioms encode_bind_bytes
 #print axioms encode_branch_bytes
 #print axioms encode_call_bytes
@@ -228,11 +299,21 @@ theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.gre
 #print axioms encodeExpr_less_bytes
 #print axioms encodeExpr_greater_bytes
 #print axioms encodeExpr_not_bytes
+#print axioms encode_byteArith_bytes
+#print axioms encode_longArith_bytes
+#print axioms encodeExpr_longCmp_bytes
 #print axioms encodeExpr_field_bytes
 #print axioms encodeExpr_record_bytes
 #print axioms encodeExpr_none_bytes
 #print axioms encodeExpr_some_bytes
 #print axioms encode_matchOption_bytes
+#print axioms encodeExpr_word_bytes
+#print axioms encodeExpr_checked_bytes
+#print axioms encodeExpr_wrap_bytes
+#print axioms encodeExpr_complement_bytes
+#print axioms encodeExpr_resultOk_bytes
+#print axioms encodeExpr_resultErr_bytes
+#print axioms encode_matchResult_bytes
 end AeneasScalar
 
 /- Change only the term representation of string literals. The conversion
@@ -240,10 +321,18 @@ checks definitional equality, so the original String proposition, including its
 include_str target, remains the proposition checked by the kernel. -/
 namespace AeneasByteProof
 open Lean Meta Elab Tactic
-private def literalChars : TacticM Unit := do
+private def literalChars (rhsOnly : Bool) : TacticM Unit := do
   let goal ← getMainGoal
   let large ← IO.mkRef false
-  let normalized ← transform (← goal.getType) (pre := fun expression => do
+  -- Before the encoder rewrites, expand only the included bytes. Changing
+  -- strings on the left (in particular, paths and hashes in source headers)
+  -- can prevent the checked header lemma from matching syntactically.
+  -- The final pass still converts all remaining string literals.
+  let original ← goal.getType
+  if rhsOnly && !original.isAppOfArity ``Eq 3 then
+    throwError "expected a string equality"
+  let subject := if rhsOnly then original.appArg! else original
+  let normalized ← transform subject (pre := fun expression => do
     -- A prior prepare step may already have converted the document.
     -- Its character list is the desired representation. Do not walk
     -- those thousands of constructors again when finishing the proof.
@@ -254,6 +343,7 @@ private def literalChars : TacticM Unit := do
       let chars ← mkListLit (mkConst ``Char) (text.toList.map toExpr)
       return .done (mkApp (mkConst ``String.ofList) chars)
     | _ => return .continue)
+  let normalized := if rhsOnly then mkApp original.appFn! normalized else normalized
   if !(← large.get) then
     replaceMainGoal [← goal.change normalized]
     return
@@ -269,7 +359,7 @@ private def literalChars : TacticM Unit := do
   | .ok false => throwError "mismatched literal conversion"
   | .error ex => throwKernelException ex
 private def finishString : TacticM Unit := do
-  literalChars
+  literalChars false
   evalTactic (← `(tactic| apply String.toList_inj.mp))
   -- Right-associate the chunks so the kernel doesn't reduce the growing prefix
   -- again at every append when checking the final list equality.
@@ -278,11 +368,18 @@ private def finishString : TacticM Unit := do
   for goal in ← getGoals do
     goal.withContext do goal.refl
   setGoals []
-elab "byte_string_prepare" : tactic => literalChars
+elab "byte_string_prepare" : tactic => literalChars true
 elab "byte_string_finish" : tactic => finishString
 elab "byte_node" rule:ident "[" children:ident,* "]" : tactic => do
   evalTactic (← `(tactic| conv_lhs => rw [$rule:ident]))
   unless (← getGoals).isEmpty do
     evalTactic (← `(tactic| conv_lhs => try simp only [List.map, AeneasScalar.encodeScalar, $[$children:ident],*]))
   unless (← getGoals).isEmpty do finishString
+
+-- Keep the encoder's literal arguments in the syntactic form used by
+-- generated byte lemmas until those lemmas have been applied.
+example : ("key" ++ "hash") = "keyhash" := by
+  byte_string_prepare
+  conv_lhs => guard_target =ₛ ("key" ++ "hash")
+  byte_string_finish
 end AeneasByteProof
