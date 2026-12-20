@@ -242,7 +242,9 @@ fn reject_forged_writer() {
         .iter()
         .position(|f| {
             f.as_ref().is_some_and(|d| {
+                // TodoMVC's free `save`, not js-dom's `CanvasRenderingContext2d::save`.
                 d.item_meta.name.last().and_then(l::PathPart::ident) == Some("save")
+                    && d.item_meta.name.iter().all(|part| part.ident().is_some())
             })
         })
         .unwrap();

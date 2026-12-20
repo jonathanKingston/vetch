@@ -2,7 +2,20 @@
 <meta charset="utf-8">
 <title>Aeneas records through shared Core</title>
 <p id="result">RUNNING</p>
+<span hidden id="count"></span>
+<script type="importmap">{"imports":{"d3-format":"../node_modules/d3-format/src/index.js"}}</script>
 <script type="module">
+import {check as checkTextMove} from '../tools/aeneas_text_moves_cases.mjs';
+import * as promoted from '../tools/aeneas_promoted_choices_cases.mjs';
+import * as owned from '../tools/aeneas_owned_literals_cases.mjs';
+import * as finiteVector from '../tools/aeneas_finite_vector_cases.mjs';
+import * as fields from '../tools/aeneas_field_arithmetic_cases.mjs';
+import * as stores from '../tools/aeneas_field_stores_cases.mjs';
+import {check as checkReplacement} from '../tools/aeneas_literal_replacement_cases.mjs';
+import {check as checkTextView, checkOffset as checkViewOffset} from '../tools/aeneas_text_projections_cases.mjs';
+import {checkRemainder} from '../tools/aeneas_guarded_rem_checks.mjs';
+import {checkFreshRecord} from '../tools/aeneas_fresh_record_checks.mjs';
+import {checkStaticText} from '../tools/aeneas_static_text_checks.mjs';
 import * as aeneas from '../target/browser-fixtures/aeneas-records/aeneas.mjs';
 import * as llbc from '../target/browser-fixtures/aeneas-records/llbc.mjs';
 import {checkRecords} from '../tools/aeneas_record_checks.mjs';
@@ -10,7 +23,57 @@ import * as live from '../target/browser-fixtures/aeneas-records/products/live.m
 import * as legacy from '../target/browser-fixtures/aeneas-records/products/legacy.mjs';
 import * as signed from '../target/browser-fixtures/aeneas-records/products/signed.mjs';
 import * as oldSigned from '../target/browser-fixtures/aeneas-records/products/old-signed.mjs';
-import {checkLiveProducts, checkSignedProducts} from '../tools/aeneas_live_product_checks.mjs';
+import * as cast from '../target/browser-fixtures/aeneas-records/products/word.mjs';
+import * as oldCast from '../target/browser-fixtures/aeneas-records/products/old-word.mjs';
+import {checkLiveProducts, checkSignedProducts, checkSignedCast} from '../tools/aeneas_live_product_checks.mjs';
+import * as ints from '../target/browser-fixtures/aeneas-records/choices/signed.mjs';
+import * as oldInts from '../target/browser-fixtures/aeneas-records/choices/signed-old.mjs';
+import * as text from '../target/browser-fixtures/aeneas-records/choices/text.mjs';
+import * as oldText from '../target/browser-fixtures/aeneas-records/choices/text-old.mjs';
+import {pairRoles,checkPair} from '../tools/aeneas_pair_checks.mjs';
+import * as pairReference from '../target/browser-fixtures/aeneas-records/pairs/reference.mjs';
+import * as pairLLBC from '../target/browser-fixtures/aeneas-records/pairs/llbc.mjs';
+import * as transfer from '../target/browser-fixtures/aeneas-records/pairs/transfer/aeneas.mjs';
+import * as advance from '../target/browser-fixtures/aeneas-records/pairs/advance/aeneas.mjs';
+import * as originalStore from '../target/browser-fixtures/aeneas-records/signed-updates/reference.mjs';
+import * as llbcStore from '../target/browser-fixtures/aeneas-records/signed-updates/llbc.mjs';
+import * as aeneasStore from '../target/browser-fixtures/aeneas-records/signed-updates/aeneas.mjs';
+import * as originalTextStore from '../target/browser-fixtures/aeneas-records/text-updates/reference.mjs';
+import * as llbcTextStore from '../target/browser-fixtures/aeneas-records/text-updates/llbc.mjs';
+import * as aeneasTextStore from '../target/browser-fixtures/aeneas-records/text-updates/aeneas.mjs';
+import {checkTextStore,checkSignedStore,checkUpdates} from '../tools/aeneas_record_update_checks.mjs';
+import * as originalUpdates from '../target/browser-fixtures/aeneas-records/updates/reference.mjs';
+import * as llbcUpdates from '../target/browser-fixtures/aeneas-records/updates/llbc.mjs';
+import * as aeneasUpdates from '../target/browser-fixtures/aeneas-records/updates/aeneas.mjs';
+import {checkInputs} from '../tools/aeneas_result_input_checks.mjs';
+import {malformedWords} from '../tools/aeneas_unit_result_checks.mjs';
+import * as oldMatch from '../target/browser-fixtures/aeneas-records/result_inputs/reference.mjs';
+import * as llbcMatch from '../target/browser-fixtures/aeneas-records/result_inputs/packaged.mjs';
+import * as functionalMatch from '../target/browser-fixtures/aeneas-records/result_inputs/aeneas.mjs';
+import * as oldFlip from '../target/browser-fixtures/aeneas-records/returned_results/reference.mjs';
+import * as llbcFlip from '../target/browser-fixtures/aeneas-records/returned_results/packaged.mjs';
+import * as functionalFlip from '../target/browser-fixtures/aeneas-records/returned_results/aeneas.mjs';
+import * as oldUnitArms from '../target/browser-fixtures/aeneas-records/unit_results/reference.mjs';
+import * as llbcUnitArms from '../target/browser-fixtures/aeneas-records/unit_results/packaged.mjs';
+import * as functionalUnitArms from '../target/browser-fixtures/aeneas-records/unit_results/aeneas.mjs';
+import * as oldSignedArms from '../target/browser-fixtures/aeneas-records/signed_results/reference.mjs';
+import * as llbcSignedArms from '../target/browser-fixtures/aeneas-records/signed_results/packaged.mjs';
+import * as functionalSignedArms from '../target/browser-fixtures/aeneas-records/signed_results/aeneas.mjs';
+import * as oldTextResults from '../target/browser-fixtures/aeneas-records/text_result_flow/reference.mjs';
+import * as llbcTextResults from '../target/browser-fixtures/aeneas-records/text_result_flow/packaged.mjs';
+import * as functionalTextResults from '../target/browser-fixtures/aeneas-records/text_result_flow/aeneas.mjs';
+import * as oldRecordArms from '../target/browser-fixtures/aeneas-records/result_records/reference.mjs';
+import * as llbcRecordArms from '../target/browser-fixtures/aeneas-records/result_records/packaged.mjs';
+import * as functionalRecordArms from '../target/browser-fixtures/aeneas-records/result_records/aeneas.mjs';
+import {checkOptionResults} from '../tools/aeneas_option_result_checks.mjs';
+import * as oldResults from '../target/browser-fixtures/aeneas-records/results/reference.mjs';
+import * as llbcResults from '../target/browser-fixtures/aeneas-records/results/packaged.mjs';
+import * as functionalResults from '../target/browser-fixtures/aeneas-records/results/aeneas.mjs';
+import {checkOptionFields} from '../tools/aeneas_option_field_checks.mjs';
+import * as originalFields from '../target/browser-fixtures/aeneas-records/fields/reference.mjs';
+import * as packagedFields from '../target/browser-fixtures/aeneas-records/fields/packaged.mjs';
+import * as aeneasFields from '../target/browser-fixtures/aeneas-records/fields/aeneas.mjs';
+import {checkChoices,checkTextPresence,checkOptionalQuery,checkHostedValues} from '../tools/aeneas_option_value_checks.mjs';
 import * as fresh from '../target/browser-fixtures/aeneas-records/fresh/vector.mjs';
 import * as appendLlbc from '../target/browser-fixtures/aeneas-records/fresh/append-llbc.mjs';
 import * as words from '../target/browser-fixtures/aeneas-records/fresh/words.mjs';
@@ -26,7 +89,117 @@ try {
   checkRecords(aeneas,llbc);
   checkLiveProducts(legacy,live);
   checkSignedProducts(oldSigned,signed);
-  document.querySelector('#result').textContent = 'AENEAS RECORDS PASS';
+  checkSignedCast(oldCast,cast);
+  checkUpdates(originalUpdates,llbcUpdates,aeneasUpdates);
+  checkSignedStore(originalStore,llbcStore,aeneasStore);
+  checkTextStore(originalTextStore,llbcTextStore,aeneasTextStore);
+  for(const role of pairRoles)checkPair(role,pairReference,pairLLBC,{transfer,advance}[role.name]);
+  for(const api of [originalFields,packagedFields,aeneasFields])checkOptionFields(api);
+  for(const api of [llbcUnitArms,functionalUnitArms])checkInputs('unit_results',oldUnitArms,api);
+  malformedWords(oldUnitArms, 'reference');
+  for (const api of [llbcUnitArms, functionalUnitArms]) malformedWords(api, 'shared');
+  for(const api of [llbcSignedArms,functionalSignedArms])checkInputs('signed_results',oldSignedArms,api);
+  for(const api of [llbcTextResults,functionalTextResults])checkInputs('text_result_flow',oldTextResults,api);
+  for(const api of [llbcRecordArms,functionalRecordArms])checkInputs('result_records',oldRecordArms,api);
+  for(const api of [llbcResults,functionalResults])checkOptionResults(oldResults,api);
+  for(const api of [llbcMatch,functionalMatch])checkInputs('result_inputs',oldMatch,api);
+  for(const api of [llbcFlip,functionalFlip])checkInputs('returned_results',oldFlip,api);
+  checkChoices(ints,text);
+  checkChoices(oldInts,oldText);
+  for(const name of ['legacy','readable','ordinary','compact'])
+    checkTextPresence(await import('../target/browser-fixtures/aeneas-records/presence/'+name+'.mjs'));
+  const queryPlatform = await import('../target/browser-fixtures/aeneas-records/presence/typed-host-platform.mjs');
+  for(const name of ['legacy','readable','ordinary','compact'])
+    checkOptionalQuery(await import('../target/browser-fixtures/aeneas-records/presence/query-'+name+'.mjs'),queryPlatform);
+  for(const name of ['legacy','readable','ordinary','compact'])
+    checkHostedValues(await import('../target/browser-fixtures/aeneas-records/presence/all-'+name+'.mjs'),queryPlatform);
+  for (const name of ['legacy','llbc','ordinary','compact'])
+    checkStaticText(await import('../target/browser-fixtures/aeneas-records/static-text/dist/'+name+'.mjs'),document.getElementById('count'));
+  for (const name of ['legacy','selected','llbc','ordinary','compact'])
+    checkFreshRecord((await import('../target/browser-fixtures/aeneas-records/fresh-records/'+name+'.mjs')).select);
+  for (const name of ['legacy','owned','llbc','ordinary','compact'])
+    checkRemainder((await import('../target/browser-fixtures/aeneas-records/guarded-rem/'+name+'.mjs')).mod_signed);
+  for (const name of ['legacy','owned','llbc','ordinary','compact'])
+    checkRemainder((await import('../target/browser-fixtures/aeneas-records/checked-rem/'+name+'.mjs')).checked_rem_i32,true);
+  const replacements = new URL('../target/browser-fixtures/aeneas-text-replacement/', import.meta.url);
+  const replacementRows = await (await fetch(new URL('rows.stdout', replacements))).text();
+  for (const name of ['reference', 'llbc', 'aeneas'])
+    checkReplacement(await import(new URL(name + '.mjs', replacements)), replacementRows);
+  const views = new URL('../target/browser-fixtures/aeneas-text-projections/', import.meta.url);
+  const viewRows = await (await fetch(new URL('rows.stdout', views))).text();
+  for (const name of ['reference', 'llbc', 'aeneas'])
+    checkTextView(await import(new URL(name + '.mjs', views)), viewRows);
+  for (const name of ['reference', 'llbc', 'aeneas'])
+    for (const root of ['pass', 'norm'])
+      checkViewOffset(await import(new URL(root + '/' + name + '.mjs', views)), root, viewRows);
+  for (const [dir, test] of [
+    ['aeneas-promoted-choices', promoted], ['aeneas-owned-literals', owned],
+    ['aeneas-finite-vector', finiteVector],
+  ]) {
+    const path = new URL('../target/browser-fixtures/' + dir + '/', import.meta.url);
+    const rows = await (await fetch(new URL('rows.stdout', path))).text();
+    for (const name of ['reference', 'llbc', 'aeneas']) {
+      const counts = test.check(await import(new URL(name + '.mjs', path)), rows);
+      const complete = test === promoted
+        ? counts.valid === 2 && counts.malformed === 9
+        : test === finiteVector ? counts.valid === 4 && counts.invalid === 11
+        : counts.valid === 4 && counts.histories === 1;
+      if (!complete) throw Error('incomplete literal replay ' + dir);
+    }
+  }
+  for (const [directory, test, valid, invalid, histories, cuts] of [
+    ['aeneas-field-paths', await import('../tools/aeneas_field_paths_cases.mjs'), 105, 21, 6, 194],
+    ['aeneas-owned-projection', await import('../tools/aeneas_owned_projection_cases.mjs'), 12, 17, 3, 82],
+    ['aeneas-vector-module', await import('../tools/aeneas_vector_module_cases.mjs'), 40, 17, 8, 52],
+    ['aeneas-consumed', await import('../tools/aeneas_consumed_cases.mjs'), 12, 10, 1, 6],
+  ]) {
+    const base = new URL('../target/browser-fixtures/' + directory + '/', import.meta.url);
+    const rows = await (await fetch(new URL('rows.stdout', base))).text();
+    for (const name of ['reference', 'llbc', 'aeneas']) {
+      const api = await import(new URL(name + '.mjs', base));
+      const counts = test.check(api, rows);
+      if (directory === 'aeneas-owned-projection') {
+        test.lateInvalid(api, name === 'reference');
+        const {sibling} = counts;
+        if (sibling.valid !== 12 || sibling.invalid !== 10 || sibling.histories !== 1 || sibling.cuts !== 6)
+          throw Error('incomplete sibling release replay ' + name);
+      }
+      if (directory === 'aeneas-vector-module') {
+        test.lateInvalid(api, name === 'reference');
+        if (counts.panics !== 8) throw Error('incomplete vector panic replay ' + name);
+      }
+      if (counts.valid !== valid || counts.invalid !== invalid ||
+          counts.histories !== histories || counts.cuts !== cuts)
+        throw Error('incomplete record replay ' + directory + ' ' + name);
+    }
+  }
+  const arithmetic = new URL('../target/browser-fixtures/aeneas-field-arithmetic/', import.meta.url);
+  const arithmeticRows = await (await fetch(new URL('rows.stdout', arithmetic))).text();
+  for (const name of ['reference', 'llbc', 'aeneas']) {
+    const api = await import(new URL(name + '.mjs', arithmetic));
+    const counts = fields.check(api, arithmeticRows);
+    if (counts.valid !== 105 || counts.invalid !== 34 || counts.histories !== 5 || counts.cuts !== 65)
+      throw Error('incomplete live field arithmetic replay');
+    fields.lateInvalid(api, name === 'reference');
+  }
+  const writes = new URL('../target/browser-fixtures/aeneas-field-stores/', import.meta.url);
+  const writeRows = await (await fetch(new URL('rows.stdout', writes))).text();
+  for (const name of ['reference', 'llbc', 'aeneas']) {
+    const api = await import(new URL(name + '.mjs', writes));
+    const counts = stores.check(api, writeRows);
+    if (counts.valid !== 132 || counts.invalid !== 39 || counts.histories !== 7 || counts.cuts !== 79)
+      throw Error('incomplete live field store replay');
+    stores.lateInvalid(api, name === 'reference');
+    for (const fn of ['fresh', 'ignore', 'identity']) {
+      const pure = await import(new URL(fn + '-' + name + '.mjs', writes));
+      if (stores.byValue(pure, fn) !== (fn === 'fresh' ? 10 : 8)) throw Error('by-value trace ' + fn);
+    }
+  }
+  const moves = new URL('../target/browser-fixtures/aeneas-text-moves/', import.meta.url);
+  const textRows = await (await fetch(new URL('rows.stdout', moves))).text();
+  for (const name of ['reference', 'llbc', 'aeneas'])
+    checkTextMove(await import(new URL(name + '.mjs', moves)), textRows);
+  document.querySelector('#result').textContent = 'AENEAS RECORDS PASS AND FIELD PATHS AND OWNED DROPS PASS';
 } catch(error) {
   document.querySelector('#result').textContent = String(error.stack || error);
 }

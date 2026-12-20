@@ -14,8 +14,10 @@ The opt-in `compact-control` profile closes the speed gap: it writes loops
 and joins as structured `while` and labelled blocks, so the scanner matches
 the default emitter and TodoMVC's add and toggle steps are as fast or faster.
 Startup and route changes stay about 10–15% slower. TodoMVC is still 1.32×
-larger after minifying and gzip. The production
-default stays on the default emitter until the size gap closes. See
+larger after minifying and gzip. The no-flag build selects the shared
+counter only. Production TodoMVC and the scanner still use the legacy
+emitter. The legacy benchmark row reads retained legacy bytes, not the
+installed counter. See
 [ROADMAP.md](ROADMAP.md).
 
 ## Results

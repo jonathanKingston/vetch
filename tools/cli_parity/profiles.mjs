@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
-import ts from 'typescript';
+// TypeScript 7 has no compatible public JavaScript compiler API.
+import ts from 'typescript-legacy-parser';
 import {checkGuardOrder} from '../guard_order_cases.mjs';
 import {scannerCases, observeScanner, checkScannerBoundary, checkScannerChangingLength} from '../scanner_unit_cases.mjs';
 import {profiles, roots, reviewed, usage} from './cases.mjs';

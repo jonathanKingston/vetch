@@ -1,8 +1,6 @@
 //! Direct u32 store through a sequence of live product projections.
 //! The value is copied first. Never reuse a guard observation as a child.
-use super::{
-    Effects, RecordContext, Result, U32, c, consumed_source, external_core, host, l, params,
-};
+use super::{Effects, Result, U32, c, consumed_source, external_core, host, l, params};
 use crate::scalar_core::{dispatch_prefix::nominals, readonly_host_leaf};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -12,7 +10,7 @@ const FIELD: &str = "invalid nested store projection";
 
 pub(in crate::llbc_unit) struct Plan {
     pub(super) record: l::Id,
-    path: Vec<usize>,
+    pub(super) path: Vec<usize>,
 }
 
 pub(in crate::llbc_unit) fn candidate(d: &l::Declaration, sig: &l::Signature) -> bool {
@@ -107,7 +105,7 @@ pub(in crate::llbc_unit) fn check(source: &l::Source, d: &l::Declaration) -> Res
 pub(super) fn lower(
     plan: &Plan,
     root: c::RecordId,
-    records: &RecordContext<'_>,
+    records: &[c::RecordLayout],
     effects: &mut Effects<'_>,
 ) -> Result<c::Function> {
     let parameters = vec![external_core::drain_root_type(root), U32];
@@ -118,7 +116,6 @@ pub(super) fn lower(
     let access = c::RecordAccess::ReadWrite;
     for &field in path {
         let c::Type::Record(child) = records
-            .layouts
             .get(record.0)
             .and_then(|r| r.fields.get(field))
             .ok_or(FIELD)?
