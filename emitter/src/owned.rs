@@ -9,6 +9,7 @@ pub(super) enum OwnedType {
     F64,
     Bool,
     Text,
+    TextMap,
     NumericEnum(Vec<u32>),
     List(Box<Self>),
     Option(Box<Self>),
@@ -28,6 +29,7 @@ impl OwnedType {
             Self::Byte | Self::Number | Self::I32 | Self::F64 => "number".into(),
             Self::Bool => "boolean".into(),
             Self::Text => "string".into(),
+            Self::TextMap => "{ readonly [$mapKind]: \"u32\" }".into(),
             Self::NumericEnum(tags) => tags
                 .iter()
                 .map(u32::to_string)
@@ -60,6 +62,9 @@ impl OwnedType {
             Self::F64 => "f64".into(),
             Self::Bool => "bool".into(),
             Self::Text => "text".into(),
+            Self::TextMap => {
+                return Err("opaque maps cannot cross the checked host boundary".into());
+            }
             Self::NumericEnum(_) => {
                 return Err("numeric enums cannot cross the checked host boundary".into());
             }
@@ -90,6 +95,16 @@ impl OwnedType {
         }
     }
 
+    pub(super) fn uses_list_helper(&self) -> bool {
+        match self {
+            Self::List(_) => true,
+            Self::Option(item) => item.uses_list_helper(),
+            Self::Result(ok, err) => ok.uses_list_helper() || err.uses_list_helper(),
+            Self::Record(_, fields) => fields.iter().any(|(_, field)| field.uses_list_helper()),
+            _ => false,
+        }
+    }
+
     pub(super) fn predicate(&self, value: &str, depth: usize) -> String {
         match self {
             Self::Byte => {
@@ -104,6 +119,7 @@ impl OwnedType {
             Self::F64 => format!("typeof {value} === \"number\""),
             Self::Bool => format!("typeof {value} === \"boolean\""),
             Self::Text => format!("$text({value})"),
+            Self::TextMap => format!("$maps.u32.has({value})"),
             Self::NumericEnum(tags) => {
                 let matches = tags
                     .iter()
@@ -224,7 +240,7 @@ impl Module {
             }))
     }
 
-    fn option_item(&self, adt: &Adt) -> Option<Untagged<Type>> {
+    pub(super) fn option_item(&self, adt: &Adt) -> Option<Untagged<Type>> {
         let [item] = adt.generics.get("types")?.as_slice() else {
             return None;
         };
@@ -236,6 +252,12 @@ impl Module {
     }
 
     pub(super) fn owned_type(&self, ty: &Type) -> Result<OwnedType> {
+        // Only top-level tokens. No nested map aliases in public records or lists.
+        if let Type::Adt(adt) = ty
+            && self.text_map(adt).is_some()
+        {
+            return Ok(OwnedType::TextMap);
+        }
         self.owned_type_at(ty, 8)
     }
 
@@ -336,7 +358,7 @@ impl Module {
     pub(super) fn owned_reference(&self, ty: &Type) -> bool {
         matches!(
             self.owned_type(ty),
-            Ok(OwnedType::List(_) | OwnedType::Record(..))
+            Ok(OwnedType::List(_) | OwnedType::Record(..) | OwnedType::TextMap)
         )
     }
 
@@ -345,6 +367,9 @@ impl Module {
             && self.owned_reference(base.get())
         {
             return self.owned_type(base.get());
+        }
+        if matches!(ty, Type::Adt(adt) if self.text_map(adt).is_some()) {
+            return Err("public map parameters must be borrowed".into());
         }
         // A shared `&[T]` of scalars reads the caller's array like `&Vec<T>`.
         if let Type::Ref(_, base, Mutability::Shared) = ty
@@ -388,6 +413,9 @@ impl FunctionEmitter<'_> {
         args: &[String],
         dest: &Type,
     ) -> Result<Option<String>> {
+        if let Some(code) = self.map_call(meta, name, operands, args, dest) {
+            return Ok(Some(code));
+        }
         let module = self.module;
         let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
             return Ok(None);
@@ -440,7 +468,7 @@ impl FunctionEmitter<'_> {
                             module.collection_item(dest, 8).is_ok_and(|ty| ty == item)
                         }) =>
             {
-                self.emission.helpers.insert(Helper::Text);
+                self.emission.helpers.insert(Helper::Remove);
                 format!("$remove({}, {})", args[0], args[1])
             }
             (Some("alloc"), Some("string"), "from", [text])
@@ -547,7 +575,7 @@ impl FunctionEmitter<'_> {
             (Some("core"), Some("str"), "len", [text])
                 if borrowed_str(text.ty()) && dest.unsigned("Usize") =>
             {
-                self.emission.helpers.insert(Helper::Text);
+                self.emission.helpers.insert(Helper::Utf8);
                 format!("$utf8.encode({}).length", args[0])
             }
             // A `&str` pattern: both strings are well formed, so the UTF-16
