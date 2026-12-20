@@ -1,6 +1,8 @@
 // Test-only mutations of generated certificates. Keep every byte witness in sync
 // so a source-forgery test cannot pass because an incidental encoding chunk broke.
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {requireKernelFalseClaim, requireLeanRejection} from './lean_rejection.mjs';
 export function mutateCertificate(certificate, termFrom, termTo, jsonFrom, jsonTo) {
   assert(typeof termFrom==='string'&&termFrom.length>0&&termFrom!==termTo,'Noop IR mutation');
   assert(typeof jsonFrom==='string'&&jsonFrom.length>0&&jsonFrom!==jsonTo,'Noop byte mutation');
@@ -64,4 +66,33 @@ export function mutateProgramCertificate(certificate,index,termFrom,termTo,jsonF
   for(let i=sections.length-1;i>=0;i--)result=result.slice(0,sections[i].start)+mutated[i]+result.slice(sections[i].end);
   assert.notEqual(result,certificate,'Program certificate was not changed');
   return result;
+}
+
+// A changed conditional can fail under an implication instead of a
+// top-level reflexivity goal. Require the exact requested disagreement
+// at the first source theorem, with an intact final byte ledger.
+export function falseBranch(outcome, path, label, goal) {
+  const failure = requireLeanRejection(outcome, label);
+  const lines = readFileSync(path, 'utf8').split('\n');
+  const start = lines.findIndex(line => line.startsWith('theorem source_eq0 '));
+  const line = lines.findIndex((s, i) => i > start && s.startsWith('  scalar_finish ')) + 1;
+  assert(start >= 0 && line > start && line <= lines.indexOf('#print axioms source_eq0'));
+  assert.deepEqual(failure.split('\n').filter(s => s.includes('error:')), [
+    path + ':' + line + ':2: error: Tactic `apply` failed: could not unify the type of the term',
+  ]);
+  assert.match(failure, goal);
+  assert.match(failure, /^'AeneasCallsArtifact\.json_matches' depends on axioms: \[[^\]]+\]$/m);
+  assert.deepEqual(failure.split('\n').filter(s => s.includes('sorryAx')).map(s => s.split("'")[1]),
+    ['AeneasCallsArtifact.source_eq0']);
+}
+
+export function falseClaim(outcome,label,path,obligation) {
+ const diagnostic=requireKernelFalseClaim(outcome,label);
+ const errors=[...diagnostic.matchAll(/^(.+?\.lean):(\d+):\d+: error(?:\([^)]*\))?: /gm)];
+ assert.equal(errors.length,1,label);
+ const [,source,line]=errors[0];
+ assert.equal(source,path);
+ const preceding=readFileSync(path,'utf8').split('\n').slice(0,Number(line)).join('\n');
+ const claims=[...preceding.matchAll(/^theorem (\w+)\b/gm)];
+ assert.equal(claims.at(-1)[1],obligation,label);
 }

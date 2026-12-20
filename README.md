@@ -18,6 +18,12 @@ import { play } from "./out/quickstart.mjs";
 play(3, 10); // 60
 ```
 
+## Browser build selection
+
+The no-flag build selects the shared emitter for the counter only. TodoMVC
+and the scanner still use the legacy emitter. Set `JS_BACKEND=default` and
+rebuild with the same pinned bundle to restore the legacy counter.
+
 ## What is checked
 
 Lean checks parts of the compiler and selected generated programs, including

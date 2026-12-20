@@ -22,16 +22,28 @@ Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time
 Run with the build's oleans and the Aeneas library on LEAN_PATH.
 """
 from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 from time import monotonic
+
+from test_validation import require_rejection
 
 # name, Rust source, crate, Aeneas namespace, exports that must certify[, extra exporter flags]
 FIXTURES = [
+    ("Sections", "tools/aeneas_sections.rs", "sections", "SectionsSource",
+     ["flip", "one", "put", "difference"]),
+    ("Stores", "tools/aeneas_field_stores.rs", "stores", "StoresSource",
+     ["put", "reload", "exchange", "reverse", "flip", "copy_tag", "fresh", "ignore", "identity", "plus"]),
+    ("Paths", "tools/aeneas_field_paths.rs", "paths", "PathsSource",
+     ["choose", "plus", "nested", "from_right"]),
+    ("Fields", "tools/aeneas_field_arithmetic.rs", "fields", "FieldsSource",
+     ["difference", "plus", "across", "offset", "sum"]),
     ("Loops", "tools/aeneas_loop_fixture.rs", "loop_proof_source", "LoopProof",
      ["rotate", "flip", "classify", "record", "calls", "captured", "nested", "guarded", "snapshot"]),
     ("Options", "tools/llbc_optional_scalar_fixture.rs", "optional_scalar_fixture", "OptionSource",
@@ -55,14 +67,23 @@ FIXTURES = [
       "byte_less_equal", "byte_greater", "byte_greater_equal", "call_narrow", "snapshot"]),
     ("Nested", "tools/aeneas_nested_record_fixture.rs", "aeneas_nested_record_fixture", "NestedSource",
      ["pair", "choose"]),
-    # Field-less enum matches are exported only on request (--scalar-enum-match).
+    # Field-less enum matches are exported only on request (--scalar-enum-match), as are
+    # `e as u32` and helpers taking an enum (`OwnedAction::discriminant`, `borrowed`).
     ("EnumMatches", "tools/llbc_fieldless_enum_fixture.rs", "fieldless_enum_fixture", "EnumSource",
-     ["dispatch"], ["--scalar-enum-match"]),
+     ["dispatch", "code", "owned_method", "owned_free", "borrowed_owned"], ["--scalar-enum-match"]),
     ("Closures", "tools/aeneas_closure_fixture.rs", "aeneas_closure_fixture", "ClosureSource",
      ["direct", "captured", "chained", "picked"]),
     ("Iterators", "tools/iterators.rs", "iterators", "IteratorsSource", ["classify", "halves", "parity_code"]),
     ("Results", "tools/aeneas_result_fixture.rs", "aeneas_result_fixture", "ResultSource",
      ["or_zero", "code", "either"]),
+    # `TryFrom<u32>` for a field-less enum: a `Result<Enum, ()>` matched in the caller.
+    ("TryFrom", "tools/try_from_enum.rs", "try_from_enum", "TryFromSource",
+     ["classify", "remapped"], ["--scalar-enum-match"]),
+    # Payload enums inside a function, lowered to tagged records (`tag` + one slot per field),
+    # taken and returned at the boundary as the default emitter's `{ $tag: "Variant", field: value }`.
+    # `pair` (two payload arguments, nine dispatch arms) exhausts the kernel's memory for now.
+    ("PayloadEnum", "tools/payload_enum.rs", "payload_enum", "PayloadSource",
+     ["tagged_size", "shape", "perimeter", "reshape"], ["--scalar-enum-match"]),
     ("Try", "tools/aeneas_try_fixture.rs", "aeneas_try_fixture", "TrySource",
      ["sum_or", "sum_code", "is_zero"]),
     ("Unwrap", "tools/unwrap.rs", "unwrap", "UnwrapSource",
@@ -79,9 +100,15 @@ FIXTURES = [
     # through the default emitter).
     ("CompareNotU8", "tools/compare_not.rs", "compare_not", "CompareNotSource",
      ["le_u8", "lt_u8"]),
+    ("Moves", "tools/aeneas_text_moves.rs", "moves", "MoveSource", ["keep", "plus", "minus"]),
+    ("Bytes", "tools/aeneas_literal_bytes.rs", "bytes", "ByteSource",
+     ["bytes_head", "second", "large", "at_max", "table_const", "table_arg"]),
     ("U8Ops", "tools/u8_ops.rs", "u8_ops", "U8OpsSource",
      ["id_u8", "widen_u8", "narrow_u32", "less_u8", "at_most_u8", "same_u8", "larger_u8",
-      "add_u8", "sub_u8", "spread_u8"]),
+      "add_u8", "sub_u8", "spread_u8", "mul_u8", "div_u8", "rem_u8"]),
+    ("U64Ops", "tools/u64_ops.rs", "u64_ops", "U64OpsSource",
+     ["id_u64", "less_u64", "at_most_u64", "same_u64", "larger_u64", "add_u64", "sub_u64", "spread_u64",
+      "add_literal_u64"]),
     ("Generics", "tools/generics.rs", "generics", "GenericsModel",
      ["pick_u32", "pick_bool", "sides_total", "square_total", "rect_total", "mixed", "scores", "chosen_total",
       "swapped_left", "swapped_flag", "tiles"],
@@ -98,24 +125,29 @@ FIXTURES = [
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource", ["direct", "captured"]),
+    # Record parameters cross the boundary as objects of their named fields; the
+    # emitter guards each field and copies it into the internal record.
+    ("RecordParams", "tools/record_params.rs", "record_params", "RecordParamsSource",
+     ["difference", "wider", "admitted", "grown", "borrowed"]),
+    # `to_string` of a u32 or i32 through the standard Display, against JavaScript `"" + x`.
+    ("IntegerToString", "tools/integer_to_string.rs", "integer_to_string", "IntegerToStringSource",
+     ["unsigned_decimal", "signed_decimal"], ["--decimal-text"]),
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
 DEFAULT_EMITTER = {"DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
-                   "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops"}
-
-# Default-emitter exports whose edits are not run: refuting a false claim about
-# nested loops, or about two chained u8 steps, makes the kernel exhaust memory
-# (rotate and calls cover loop edits; add_u8 and sub_u8 cover the u8 steps).
-NO_MUTATIONS = {"nested", "spread_u8"}
+                   "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
 PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls"}
 
+# Both closed claims use the same kernel proof, with no elaborator retry.
+# Only a mismatch at the expected decidable proposition is a refusal.
 KERNEL_REJECTION = re.compile(
-    r"Tactic `decide` proved that the proposition\s+(Option\.map Tree\.canon \(symExport|AeneasJsCoreCheck\.chkT)"
-    r"|\(kernel\) application type mismatch.*?decide\s*\((Option\.map Tree\.canon|AeneasJsCoreCheck\.chkT)", re.S)
+    r"^\s*\(kernel\) application type mismatch\s+id \(Eq\.refl true\)\s+"
+    r"argument has type\s+true = true\s+but function has type\s+"
+    r"decide\s*\((Option\.map Tree\.canon(?: |\r?\n[ \t]+)\(symExport|AeneasJsCoreCheck\.chkTopK?)\b")
 
 # label: (pattern, replacement); applied once, to the first match, where the pattern matches.
 MUTATIONS = {
@@ -123,6 +155,8 @@ MUTATIONS = {
     "loop bound": (r"> 0\b", "> 1"),
     "assigned state": (r"(\$\w+ = )(\d+);(\s*continue)", lambda m: f"{m.group(1)}{int(m.group(2)) + 1};{m.group(3)}"),
     "result order": (r"\[(\$\w+), (\$\w+)\];\n(\s*)return", r"[\2, \1];\n\3return"),
+    "hex constant changed": (r"(const \$\w+ = )(0x[0-9a-f]+);",
+                             lambda m: f"{m.group(1)}{hex(int(m.group(2), 16) ^ 1)};"),
     "constant changed": (r"(const \$\w+ = )(\d+);", lambda m: f"{m.group(1)}{int(m.group(2)) + 1};"),
     "state updates swapped": (r"(\$\w+) = (\$\w+);\n(\s*)(\$\w+) = (\$\w+);\n(\s*)continue",
                               r"\1 = \5;\n\3\4 = \2;\n\6continue"),
@@ -136,10 +170,33 @@ MUTATIONS = {
     "nested field renamed": (r'\["before"\]:', '["first"]:'),
     "nested fields swapped": (r"(\$\w+_record)\[0\]\),\n", r"\1[1]),\n"),
     "enum arm result": (r"= 71;", "= 72;"),
+    # `OwnedAction::End` / `Filter::Completed` is `u32::MAX`.
+    "enum discriminant changed": (r"(const \$\w+ = )0xffffffff;", r"\g<1>0xfffffffe;"),
+    # The nested helper's assert!: `99` is the rejected code.
+    "assert code": (r"= 99;", "= 98;"),
     "result arm flipped": (r"\[true, ", "[false, "),
     "result test inverted": (r"if \((!?)(\$\w+)\[0\]\)", lambda m: f"if ({'' if m.group(1) else '!'}{m.group(2)}[0])"),
     "result payload slot": (r"(\$\w+)\[1\];", r"\1[0];"),
+    # `Rect { w, h }` reads slots 2 and 3; read the `Circle` slot instead of `w`.
+    "payload slot moved": (r"(\$\w+_argument)\[2\];(\s*const \$\w+ = \$\w+_argument\[3\];)", r"\1[1];\2"),
+    # The `Empty` arm compares the tag with 1 (`Rect`) before falling through.
+    "payload tag changed": (r"(const \$\w+ = )1;(\s*const \$\w+ = \$\w+ === \$\w+;)", r"\g<1>2;\2"),
+    # At the boundary: the variant name, a field name, the slot a field shows and the tag tested.
+    "boundary variant renamed": (r'\["\$tag"\]: "Rect"', '["$tag"]: "Rectangle"'),
+    "boundary field renamed": (r'\["w"\]:', '["width"]:'),
+    "boundary slot moved": (r'(\["w"\]: \$\w+)\[2\]', r"\1[3]"),
+    "boundary tag test": (r"(\$\w+_record\[0\] === )1\)", r"\g<1>2)"),
     "packed key renamed": (r'\["ok"\]:', '["okay"]:'),
+    # Record parameters: the fields copied in the wrong order, a field left unguarded,
+    # and a guard reading a property the record does not have.
+    "argument fields swapped": (r'\[(\$\w+)\["w"\], \1\["h"\]\]', r'[\1["h"], \1["w"]]'),
+    "argument guard dropped": (r'\$\w+_checkU32\(\$\w+\["h"\]\);\n\s*', ''),
+    "argument key renamed": (r'(_check\w+\(\$\w+)\["count"\]\)', r'\1["total"])'),
+    # Payload enum parameters: a variant tested under the wrong name, a variant
+    # passed with another variant's tag, and two fields copied into each other's slots.
+    "argument variant renamed": (r'(\["\$tag"\] === )"Rect"', r'\1"Rectangle"'),
+    "argument tag changed": (r'(return \$\w+_kernel\(\[\n\s*)1,', r'\g<1>2,'),
+    "argument slots swapped": (r'(\$\w+_argument)\["w"\],(\s*)(\$\w+_argument)\["h"\]', r'\3["h"],\2\1["w"]'),
     "exponent literal": (r"= (\d)e(\d+);", lambda m: f"= {m.group(1)}e{int(m.group(2)) + 1};"),
     "try residual made ok": (r"(const \$\w+ = )\[false, (\$\w+_argument)\];", r"\1[true, \2];"),
     "bitwise and made or": (r"& (\$\w+)\) >>> 0", r"| \1) >>> 0"),
@@ -158,20 +215,50 @@ MUTATIONS = {
         "<=": "<", ">=": ">", "===": "!==", "!==": "===", "<": "<=", ">": ">="}[m.group(2)] + m.group(3)),
     "branch arms swapped": (r"return (\$\w+);\n(\s*)\} else \{\n(\s*)return (\$\w+);",
                             r"return \4;\n\2} else {\n\3return \1;"),
-    "trait instances swapped": (r"(\$\w+_kernel)\((\$\w+)\);\n(\s*const \$\w+ = )(\$\w+_kernel)\((\$\w+)\);",
-                                r"\4(\2);\n\3\1(\5);"),
+    # A default method can call the same instance twice before the
+    # other receiver is used. Swap distinct callees and keep each argument
+    # in place. Intervening straight-line bindings must survive unchanged.
+    "trait instances swapped": (
+        r"(\$\w+_kernel)\((\$\w+)\);"
+        r"((?:\n[ \t]+const \$\w+ = [^;{}\n]+;)*?\n[ \t]+const \$\w+ = )"
+        r"(?!\1\()(\$\w+_kernel)\((?!\2\))(\$\w+)\);", r"\4(\2);\3\1(\5);",
+    ),
     "returned field swapped": (r"(function \$\w+_block\((\$\w+), (\$\w+)\) \{\n\s*return )\$\w+;",
                                lambda m: m.group(1) + (m.group(2) if m.group(0).endswith(m.group(3) + ";") else m.group(3)) + ";"),
-    "sum operand repeated": (r"checkedAddU32\((\$\w+), (\$\w+)\)", r"checkedAddU32(\1, \1)"),
+    # Match the call, never the formal parameters. Both inputs can denote
+    # the same value (e.g. sides_total adds 4 and 4), so change the operand.
+    "sum operand changed": (r"(= \$\w+_checkedAddU32\(\$\w+, )\$\w+\)", r"\g<1>17)"),
 }
 
 
 # Edits that keep the module's meaning, so the kernel rightly accepts them.
 EQUIVALENT = {
+    # These return no record: the renamed `Size` result converter is never called.
+    ("RecordParams", "difference", "boundary field renamed"),
+    ("RecordParams", "wider", "boundary field renamed"),
+    ("RecordParams", "borrowed", "boundary field renamed"),
+    # These return a number: the edited `Shape` result converter is never called.
+    *((("PayloadEnum", fn, label) for fn in ("perimeter",) for label in
+       ("boundary variant renamed", "boundary field renamed", "boundary slot moved", "boundary tag test"))),
+    # `Rect { w, h }` is read as `w + h` (and reshaped to `Circle(w + h)`): swapping the fields changes nothing.
+    ("PayloadEnum", "perimeter", "argument slots swapped"),
+    ("PayloadEnum", "reshape", "argument slots swapped"),
+    # `reshape` returns `Rect { w: r, h: r }`: both slots hold the same value.
+    ("PayloadEnum", "reshape", "boundary slot moved"),
+    # Wrong payload enum arguments are not claimed to be refused (only scalar and
+    # byte-slice parameters have a refusal theorem), so a dropped field guard keeps every claim.
+    *((("PayloadEnum", fn, "argument guard dropped") for fn in ("perimeter", "reshape"))),
     # Both fields of `Snapshot` hold the argument, so swapping them changes nothing.
     ("Unsigned", "snapshot", "result order"),
     # `flag` returns Ok(true) or Err(false): each payload equals its tag.
     ("Results", "either", "result payload slot"),
+    # `classify` and `remapped` never read the `Err` payload (a unit), so which slot it copies changes nothing.
+    ("TryFrom", "classify", "result payload slot"),
+    # The unit returned by `check_rejection` is discarded by its caller.
+    ("TryFrom", "remapped", "unit made a number"),
+    ("TryFrom", "remapped", "result payload slot"),
+    # `dispatch` sends `Completed` to its last arm, which any value but 0 and 8 also reaches.
+    ("EnumMatches", "dispatch", "enum discriminant changed"),
     # The first payload read is the unused Err payload before the panic.
     ("Unwrap", "parse_expect", "result payload slot"),
     # A wrapping shift masks its count to five bits, so its `>= 32` guard never
@@ -190,6 +277,8 @@ EQUIVALENT = {
 # The default emitter's spellings: checked helpers from scalar.mjs and numbered locals.
 # Helper edits skip the module's own `function $u32_*` definitions and change call sites.
 DEFAULT_MUTATIONS = {
+    "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
+    "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
     "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),
@@ -210,7 +299,242 @@ DEFAULT_MUTATIONS = {
     "u8 cast narrowed": (r"% 256\)", "% 255)"),
     "u8 add bound widened": (r"if \(value > 255\) throw new Error", "if (value > 256) throw new Error"),
     "u8 subtraction made addition": (r"\$sub\(", "$add("),
+    "u8 product bound widened": (r"if \(product > 255\) throw new Error", "if (product > 256) throw new Error"),
+    "u64 guard widened": (r"value > 18446744073709551615n\)", "value > 18446744073709551616n)"),
+    "u64 sum bound widened": (r"if \(sum > 18446744073709551615n\)", "if (sum > 18446744073709551616n)"),
+    "u64 difference bound moved": (r"if \(difference < 0n\)", "if (difference < 1n)"),
+    "u64 sum made difference": (r"(?<!function )\$u64_add\(", "$u64_sub("),
+    "u64 relation flipped": (r"= \((v\d+) <(=?) (v\d+)\);", r"= (\1 >\2 \3);"),
+    "u64 literal changed": (r"(\$u64_\w+\(\w+, )(\d+)n\)", lambda m: f"{m.group(1)}{int(m.group(2)) + 1}n)"),
 }
+
+
+def default_edits(name, fn, text):
+    edits = {}
+    for label, (pattern, replacement) in DEFAULT_MUTATIONS.items():
+        edited, count = re.subn(pattern, replacement, text, count=1)
+        if count and edited != text and (name, fn, label) not in EQUIVALENT:
+            edits[label] = edited
+    if (name, fn) == ("DefaultLoops", "nested"):
+        missing = {"loop bound", "step changed", "checked add dropped", "condition negated"} - edits.keys()
+        if missing:
+            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+    if name == "U8Ops" and fn in {"add_u8", "sub_u8", "spread_u8"}:
+        required = set()
+        if fn != "sub_u8":
+            required.add("u8 add bound widened")
+        if fn != "add_u8":
+            required.add("u8 subtraction made addition")
+        if missing := required - edits.keys():
+            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+    if name == "IntegerToString":
+        if missing := {"decimal conversion dropped", "decimal text prefixed"} - edits.keys():
+            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+    if name == "Iterators":
+        required = {"literal changed", "condition negated", "remainder made division", "divisor changed"}
+        if fn in {"classify", "halves"}:
+            required.add("division made remainder")
+        if fn == "halves":
+            required.add("returned a constant")
+        if missing := required - edits.keys():
+            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+    return edits.items()
+
+
+# These fixtures require the original target header as well as the exact
+# LLBC and Lean text. RunAeneasScalar checks the platform width itself.
+BYTE_SOURCES = {"tools/aeneas_literal_bytes.rs"}
+TEXT_MOVES = {("tools/aeneas_text_moves.rs", "keep")}
+
+# The scalar-only companion uses the general symbolic executor. Every
+# record export additionally needs matching original field order and access.
+FIELD_READS = {("tools/aeneas_field_arithmetic.rs", fn)
+               for fn in ("difference", "sum", "offset", "across")}
+FIELD_MUTATIONS = {
+    "rejects zero": (r"(\$\w+_number >= )0\b", r"\g<1>1"),
+    "wrong field": (r'(\$\w+_observed = \$\w+_receiver\[")([xy])("\];)',
+                    lambda m: m[1] + ("y" if m[2] == "x" else "x") + m[3]),
+    "wrong operator": (r"(\$\w+_left )([+-])( \$\w+_right;)",
+                       lambda m: m[1] + ("-" if m[2] == "+" else "+") + m[3]),
+}
+
+# Swapping the reads in sum preserves ordinary integer addition but changes
+# the order in which an aliased input, an accessor or a throw is observed.
+TWO_READ_MUTATIONS = {
+    **FIELD_MUTATIONS,
+    "operands read in reverse": (
+        r"(const \$\w+_value = )(\$\w+_observe\(\$\w+_argument\))"
+        r"(;\s*const \$\w+_value = )(\$\w+_observe\(\$\w+_argument\));", r"\1\4\3\2;"),
+}
+# The original Charon place distinguishes the two exchange orders and
+# separates writes from the two functions that return the same pure terms.
+STORE_SOURCE = "tools/aeneas_field_stores.rs"
+STORES = {(STORE_SOURCE, fn) for fn in ("put", "reload", "exchange", "reverse", "flip", "copy_tag")}
+RETURNS = {(STORE_SOURCE, fn) for fn in ("fresh", "ignore", "identity")}
+PATHS = {("tools/aeneas_field_paths.rs", fn) for fn in ("choose", "nested", "from_right")}
+SECTION_SOURCE = "tools/aeneas_sections.rs"
+SECTION_READS = {(SECTION_SOURCE, fn) for fn in ("one", "difference")}
+STORES |= {(SECTION_SOURCE, fn) for fn in ("flip", "put")}
+SHARED_RECORDS = SECTION_READS | {(STORE_SOURCE, "copy_tag"), ("tools/aeneas_field_arithmetic.rs", "across")}
+RECORDS = FIELD_READS | SECTION_READS | STORES | RETURNS | PATHS
+TARGET64_SOURCES = BYTE_SOURCES | {source for source, _ in TEXT_MOVES | RECORDS}
+
+
+def record_edits(source, fn):
+    if (source, fn) in SECTION_READS:
+        return {
+            **TWO_READ_MUTATIONS,
+            "wrong field": (r'(_observed = \$\w+_receiver\[")tag("\];)', r'\1active\2'),
+            "Boolean guard changed": (r'(typeof \$\w+_product\["active"\] === )"boolean"', r'\1"number"'),
+        }
+    if (source, fn) in PATHS:
+        edits = {key: FIELD_MUTATIONS[key] for key in ("wrong field", "rejects zero")}
+        if fn == "choose":
+            edits["wrong selector type"] = (r'(typeof \$\w+ !== )"boolean"', r'\1"number"')
+            edits["inverted branch"] = (r'if \((\$\w+_argument)\)', r'if (!\1)')
+            edits["sibling observer substituted"] = (
+                r'(= )(\$\w+_observe)(\(\$\w+_argument\);[\s\S]+?= )(\$\w+_observe)(\(\$\w+_argument\);)',
+                r'\1\4\3\2\5')
+            edits["wrong observer receiver"] = (r'(_observe\()\$\w+_argument(\);)', r'\g<1>0\2')
+        else:
+            edits["wrong operator"] = FIELD_MUTATIONS["wrong operator"]
+            edits["wrong parent"] = (r'(_observed = \$\w+_receiver\[")([ab])("\];)',
+                                     lambda m: m[1] + ("b" if m[2] == "a" else "a") + m[3])
+            edits["weakened child guard"] = (r'(Object.hasOwn\(\$\w+_product\["a"\], )"y"', r'\1"x"')
+        return edits
+    if (source, fn) in FIELD_READS:
+        return FIELD_MUTATIONS if fn == "offset" else TWO_READ_MUTATIONS
+    edits = {"null test flipped": MUTATIONS["null test flipped"]}
+    if (source, fn) in STORES:
+        if source == SECTION_SOURCE:
+            edits["Boolean guard changed"] = (r'(typeof \$\w+_argument\["active"\] === )"boolean"', r'\1"number"')
+        edits["wrong store destination"] = (
+            r'(\$\w+_argument\[")(\w+)("\] = )', r'\1other\3')
+        if fn == "reload":
+            edits["read sibling after store"] = (r'(_observed = \$\w+_argument\[")x("\])', r'\1y\2')
+        elif fn == "flip":
+            edits["negation flipped"] = MUTATIONS["negation flipped"]
+        elif fn in ("exchange", "reverse"):
+            edits["writes reordered"] = (
+                r'(\$\w+_argument\["[xy]"\] = \$\w+_value;)(\s*const \$\w+ = void 0;\s*)'
+                r'(\$\w+_argument\["[xy]"\] = \$\w+_value;)', r'\3\2\1')
+        elif fn == "copy_tag":
+            edits["source field changed"] = (r'(_observed = \$\w+_argument\[")tag("\])', r'\1active\2')
+        else:
+            edits["unit made a number"] = MUTATIONS["unit made a number"]
+    elif fn == "fresh":
+        edits["fresh fields swapped"] = (r'(\["x"\]: \$\w+\[)0(\])', r'\g<1>1\2')
+    elif fn == "identity":
+        edits["lost receiver"] = (
+            r'(function \$\w+_kernel\(\$\w+\) \{\s*return )\$\w+;', r'\g<1>null;')
+    elif fn == "ignore":
+        edits["returned receiver"] = (
+            r'(function \$\w+_kernel\()(\$\w+)(, \$\w+\) \{\s*return )\$\w+;', r'\1\2\3\2;')
+    else:
+        raise AssertionError(f"no record mutation inventory for {source}/{fn}")
+    return edits
+
+
+PRIVATE_TABLES = {("tools/aeneas_literal_bytes.rs", fn) for fn in ("table_const", "table_arg")}
+
+
+def target64(out, name, llbc):
+    module = out / f"{name}.lean"
+    raw, source = llbc.read_bytes(), module.read_bytes()
+    target, = json.loads(raw)["translated"]["target_information"]
+    if target["value"]["target_pointer_size"] != 8:
+        raise AssertionError("bound fixture requires a 64-bit Charon target")
+    header = out / "target.json"
+    header.write_text(json.dumps({
+        "version": 1, "module_name": name, "target_key": target["key"],
+        "pointer_bytes": 8, "lean_pointer_bits": 64,
+        "llbc_bytes": len(raw), "llbc_sha256": sha256(raw).hexdigest(),
+        "lean_bytes": len(source), "lean_sha256": sha256(source).hexdigest()}))
+    return ["--source-target64", header, llbc, module], {
+        "source_artifacts": {"module_name": name, "llbc": raw.decode(), "lean_module": source.decode()}}
+
+
+# These tests target the independent out-of-bounds theorem. Require an
+# actual refutation at the guard claim even when the in-bounds checker passes.
+BYTE_MUTATIONS = {
+    "missing length guard": (
+        r"if \(\$\w+ >= \$\w+\.length\) \{\s*throw new Error\(\"Rust panic\"\);\s*\} else \{\}", ""),
+    "different read index": (r"(\$\w+)\[\$\w+\];", r"\1[2];"),
+    "different dynamic index": (r"(const \$\w+ = \$\w+)\[\$\w+\];",
+                                r"const $changedIndex = 2;\n\t\1[$changedIndex];"),
+    "off by one": (r"(\$\w+) >= (\$\w+\.length)", r"\1 > \2"),
+}
+GUARD_REJECTION = re.compile(
+    r"Tactic `decide` proved that the proposition\s+AeneasJsCoreCheck\.guardedLiteral"
+    r"|\(kernel\) application type mismatch.*?decide\s*\(AeneasJsCoreCheck\.guardedLiteral", re.S)
+
+
+# A private table read only observes the selected element. Editing the
+# first constant, for example, can be invisible. Change the actual slot
+# and substitute a different table element in the result instead.
+TABLE_MUTATIONS = {
+    "wrong slot": (r"(\$\w+)\[[12]\];", r"\1[0];"),
+    "wrong element": (r"(\[\s*)(\$\w+)(,\s*)\$\w+(,\s*)\$\w+(\s*\];)", r"\1\2\3\2\4\2\5"),
+}
+
+
+# These edits keep the input parseable. A refusal must be at the
+# resolved wrapper/worker claim, never a stale byte or syntax error.
+TEXT_MUTATIONS = {
+    "well-formedness skipped": (r"[\w$]+\.isWellFormed\(\)", "true"),
+    "wrong type guard": (r'=== "string"', '=== "boolean"'),
+    "wrong argument": (r"(return [\w$]+\()[\w$]+(\);)", r'\1""\2'),
+    "wrong return": (r"return [\w$]+;", 'return "";'),
+    "recursive redirect": (r"(function ([\w$]+)\([\w$]+\) \{\s*if \(!\(typeof [^}]+\} else \{\}\s*return )[\w$]+\(",
+                           r"\1\2("),
+}
+
+
+def payload_views(llbc, unit):
+    """The payload enums a unit's root takes or returns, shown as the Rust enum the LLBC
+    declares: variants in declaration order with their field names (`_0`, … when positional)."""
+    enums = {}
+    for decl in json.loads(llbc.read_text())["translated"]["type_decls"]:
+        if decl and isinstance(decl.get("kind"), dict) and "Enum" in decl["kind"]:
+            short = decl["item_meta"]["name"][-1]["Ident"][0]
+            enums[short] = [[v["name"], [f.get("name") or f"_{i}" for i, f in enumerate(v["fields"])]]
+                            for v in decl["kind"]["Enum"]]
+    views = []
+    document = json.loads(unit.read_text())
+    # Only the root's parameters and result cross the boundary.
+    root = document["functions"][0]
+    shown = [root["result"], *root["parameters"]]
+    for index, record in enumerate(document.get("records", [])):
+        if {"record": index} not in shown:
+            continue
+        variants = enums.get(record["name"].split(".")[-1])
+        slots = [f"{v}_{i}" for v, keys in variants or [] for i in range(len(keys))]
+        if variants and [f["name"] for f in record["fields"]] == ["tag", *slots]:
+            views.append({"record": index, "variants": variants})
+    return views
+
+
+# The pinned Aeneas release leaves the blanket `ToString::to_string` opaque. Link
+# exactly that declaration to the decimal model in proof/AeneasDecimal.lean; the
+# exporter then reads only applications at the model's `u32`/`i32` instances.
+DECIMAL_AXIOM = ('@[rust_fun "alloc::string::{alloc::string::ToString<@T>}::to_string"]\n'
+                 "axiom alloc.string.ToString.Blanket.to_string\n"
+                 "  {T : Type _} (corefmtDisplayInst : core.fmt.Display T) : T → Result String\n")
+DECIMAL_DEF = ('@[rust_fun "alloc::string::{alloc::string::ToString<@T>}::to_string"]\n'
+               "def alloc.string.ToString.Blanket.to_string\n"
+               "  {T : Type} [AeneasDecimal.Render T] (corefmtDisplayInst : core.fmt.Display T) :\n"
+               "    T → Result String :=\n"
+               "  AeneasDecimal.toString corefmtDisplayInst\n")
+
+
+def bind_decimal(text):
+    """Link the generated blanket `to_string`, if it is used, to `AeneasDecimal`."""
+    if "alloc.string.ToString.Blanket.to_string" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(DECIMAL_AXIOM) != 1 or text.count(header) != 1 or text.count("axiom alloc.string.ToString") != 1:
+        raise AssertionError("unexpected opaque to_string declaration")
+    return text.replace(DECIMAL_AXIOM, DECIMAL_DEF).replace(header, header + "public import AeneasDecimal\n")
 
 
 def run(cmd, env=None, check=True):
@@ -220,21 +544,103 @@ def run(cmd, env=None, check=True):
     return result
 
 
-def driver(root, env, out, fn, js, extra=()):
-    """Write the certificate for export `fn` of module `js`, which imports the modules in `extra`."""
-    certificate = out / f"G{fn}.lean"
+def invoke_driver(root, env, out, fn, js, extra=()):
+    """Run the certificate generator on a fresh path and retain both streams."""
+    certificate = js.with_name(f"G{fn}.lean")
+    if certificate.exists():
+        raise AssertionError(f"certificate already exists: {certificate}")
     modules = [js.name, js, js.name]
     for spec, file in extra:
         modules += [spec, file, file.name]
-    result = run(["lean", "-DwarningAsError=true", "--run", root / "proof/ValidateAeneasJsMain.lean", f"G{fn}",
+    result = run(["lean", "-DwarningAsError=true", "--run", root / "proof/ValidateAeneasJsMain.lean",
+                  "--direct-kernel", f"G{fn}",
                   certificate, f"{fn}Artifact", out / f"{fn}Artifact.lean", out / f"{fn}.json",
                   out / f"{fn}.manifest.json", js.name, *modules], env, check=False)
     return result, certificate
 
 
+def driver(root, env, out, fn, js, extra=()):
+    result, certificate = invoke_driver(root, env, out, fn, js, extra)
+    expected = f"Aeneas exports certified: 1 ({fn}); not certified: 0.\n"
+    if (result.returncode != 0 or result.stderr or result.stdout != expected
+            or not certificate.is_file()):
+        raise AssertionError(f"{fn} certificate generation failed (exit {result.returncode})\n"
+                             f"{result.stdout}{result.stderr}")
+    return certificate
+
+
+def reject_duplicate_formal(root, env, out, fn, js, text):
+    """Keep the original malformed helper as a parser control, outside the kernel inventory."""
+    bad, count = re.subn(r"(function \$\w+_checkedAddU32\()(\$\w+), \$\w+\)", r"\1\2, \2)", text)
+    if count != 1 or bad == text:
+        raise AssertionError(f"{fn}: expected one checked-add helper declaration")
+    reject_malformed(root, env, out, fn, js, bad, "duplicate formal")
+
+
+def reject_malformed(root, env, out, fn, js, bad, label, extra=()):
+    with tempfile.TemporaryDirectory(dir=out) as scratch:
+        edited = Path(scratch) / js.name
+        edited.write_text(bad)
+        result, certificate = invoke_driver(root, env, out, fn, edited, copy_imports(edited, extra))
+        diagnostic = "Aeneas translation validation rejected the JavaScript modules: they do not parse as JsCore."
+        require_rejection(result, f"{fn} {label}", diagnostic)
+        if result.stdout or result.stderr != diagnostic + "\n" or os.path.lexists(certificate):
+            raise AssertionError(f"{fn}: unexpected parser output or partial certificate")
+    print(f"  {fn}: {label} rejected by parser", flush=True)
+
+
 def kernel(env, out, certificate):
     return run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
                 certificate], env, check=False)
+
+
+def require_kernel_refusal(checked, certificate, label, *, guard=None, require_guard=False, move=None, field=None):
+    diagnostic = require_rejection(checked, label)
+    # Require the exact symbolic execution, translation or byte guard proof.
+    # A parser, import or exact-byte error is not a refuted translation.
+    lines = certificate.read_text().splitlines()
+    failures = list(re.finditer(r"^(.+?\.lean):(\d+):\d+: error:", diagnostic, re.M))
+    if not failures or diagnostic.count("error:") != len(failures):
+        raise AssertionError(f"{label}: unexpected certificate errors\n{diagnostic}")
+    guard_refused = False
+    for i, failure in enumerate(failures):
+        number = int(failure[2])
+        end = failures[i + 1].start() if i + 1 < len(failures) else len(diagnostic)
+        if Path(failure[1]).resolve() != certificate.resolve() or not 3 <= number <= len(lines):
+            raise AssertionError(f"{label}: unexpected proof failure site\n{diagnostic}")
+        tactic = lines[number - 1].strip()
+        theorem = lines[number - 3]
+        message = diagnostic[failure.end():end]
+        if field is not None:
+            prop = f"e0_{field}_valid = true"
+            expected = ("(kernel) application type mismatch id (Eq.refl true) "
+                        "argument has type true = true but function has type "
+                        f"decide ({prop}) = true → decide ({prop}) = true")
+            if (tactic != "decide_closed_kernel" or theorem != f"theorem e0_{field}_record :"
+                    or lines[number - 2] != f"    {prop} := by"
+                    or not " ".join(message.split()).startswith(expected)):
+                raise AssertionError(f"{label}: expected a refuted record boundary check\n{diagnostic}")
+            continue
+        if move is not None:
+            prop = f'(TextMove.check program "{move}.mjs" "{move}").isSome = true'
+            if (tactic != "decide +kernel" or theorem != f"theorem e0_{move}_move : (JsCore.TextMove.check"
+                    or lines[number - 2] != f'    program "{move}.mjs" "{move}").isSome = true := by'
+                    or not " ".join(message.split()).startswith(
+                        f"Tactic `decide` proved that the proposition {prop} is false")):
+                raise AssertionError(f"{label}: expected a refuted String move claim\n{diagnostic}")
+            continue
+        if (tactic == "decide +kernel" and guard is not None
+                and theorem == f"theorem e0_{guard}_guard : AeneasJsCoreCheck.guardedLiteral"
+                and GUARD_REJECTION.search(message)):
+            guard_refused = True
+            continue
+        claim = re.fullmatch(r"theorem e0_\w+_(computes|checks) :.*", theorem)
+        mismatch = KERNEL_REJECTION.match(message)
+        if (tactic != "decide_closed_kernel" or not claim or not mismatch
+                or (claim[1] == "computes") != mismatch[1].startswith("Option.map")):
+            raise AssertionError(f"{label}: expected a kernel refutation of the translation\n{diagnostic}")
+    if require_guard and not guard_refused:
+        raise AssertionError(f"{label}: guard disagreement was not proved")
 
 
 def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports, flags=(), start_from=None):
@@ -249,42 +655,97 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          f"--dest-file={llbc}", "--", f"--crate-name={crate}", "--crate-type=lib", "--edition=2024",
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
+    generated = out / f"{name}.lean"
+    generated.write_text(bind_decimal(generated.read_text()))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
+    target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:
+        move = (source, fn) in TEXT_MOVES
+        bound = source in BYTE_SOURCES or move or (source, fn) in RECORDS
         unit, artifact = out / f"{fn}.json", out / f"{fn}Artifact.lean"
         run(["lean", "-DwarningAsError=true", "--run", root / "proof/RunAeneasScalar.lean", name,
-             f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *flags], env)
+             f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *flags,
+             *(target_flags if bound else [])], env)
         run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
              "-o", out / f"{fn}Artifact.olean", artifact], env)
-        (out / f"{fn}.manifest.json").write_text(json.dumps({
-            "roots": [f"{namespace}.{fn}"], "exports": [{"name": fn, "function": 0}],
-            "boundary": "checked_rust_scalars"}))
+        manifest = {"roots": [f"{namespace}.{fn}"], "exports": [{"name": fn, "function": 0}],
+                    "boundary": "checked_rust_text" if move else "checked_rust_scalars",
+                    **(bindings if bound else {})}
+        views = payload_views(llbc, unit)
+        if views:
+            manifest["payload_views"] = views
+        (out / f"{fn}.manifest.json").write_text(json.dumps(manifest))
     return llbc, env
 
 
-def certify(root, env, out, label, fn, js, extra=()):
-    result, certificate = driver(root, env, out, fn, js, extra)
-    if result.returncode != 0 or f"certified: 1 ({fn})" not in result.stdout:
-        raise AssertionError(f"{label} was not certified\n{result.stdout}\n{result.stderr}")
+def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False):
+    certificate = driver(root, env, out, fn, js, extra)
     checked = kernel(env, out, certificate)
     if checked.returncode != 0:
-        raise AssertionError(f"{label} certificate failed\n{checked.stdout[-3000:]}")
+        raise AssertionError(f"{label} certificate failed (exit {checked.returncode})\n"
+                             f"{checked.stdout}{checked.stderr}")
+    if (move or field) and (checked.stderr or "sorryAx" in checked.stdout or any(
+            f"'G{fn}.e0_{fn}_{claim}' depends on axioms:" not in checked.stdout
+            for claim in (("agrees", "rejects", "shared") if shared else ("agrees", "rejects")))):
+        raise AssertionError(f"{label}: incomplete source-bound boundary proof")
+    if literal and f"'G{fn}.e0_{fn}_short' depends on axioms:" not in checked.stdout:
+        raise AssertionError(f"{label}: short-slice proof missing")
     print(f"{label}: certified", flush=True)
 
 
-def refuted(root, env, out, label, fn, js, text, mutated, extra=()):
+def copy_imports(edited, extra):
+    imports = []
+    for spec, runtime in extra:
+        copy = edited.with_name(runtime.name)
+        copy.write_bytes(runtime.read_bytes())
+        imports.append((spec, copy))
+    return imports
+
+
+def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False):
     """The kernel must refute the certificate of the edited module."""
-    js.write_text(mutated)
-    try:
-        result, certificate = driver(root, env, out, fn, js, extra)
-        if result.returncode == 0:
-            checked = kernel(env, out, certificate)
-            if checked.returncode == 0 or not KERNEL_REJECTION.search(checked.stdout + checked.stderr):
-                raise AssertionError(f"{fn} mutation {label} was not refused by the kernel\n"
-                                     f"{checked.stdout[-3000:]}")
-    finally:
-        js.write_text(text)
+    if mutated == text:
+        raise AssertionError(f"{fn} mutation {label} left the bytes unchanged")
+    # include_str resolves each module relative to the certificate. Give
+    # mutations their own complete byte set and leave positive files intact.
+    with tempfile.TemporaryDirectory(dir=out) as scratch:
+        edited = Path(scratch) / js.name
+        edited.write_text(mutated)
+        certificate = driver(root, env, out, fn, edited, copy_imports(edited, extra))
+        checked = kernel(env, edited.parent, certificate)
+        require_kernel_refusal(checked, certificate, f"{fn} mutation {label}",
+                               guard=fn if literal else None, require_guard=label in BYTE_MUTATIONS,
+                               move=fn if move else None, field=fn if field else None)
     print(f"  {fn}: {label}: refused", flush=True)
+
+
+# All and Completed both return 23. Only Active (8) returns 71.
+DISPATCH_ACTIVE = (MUTATIONS["enum discriminant changed"][0], r"\g<1>0x8;")
+
+
+def equivalent_dispatch_edit(text):
+    """Require both historical edits to produce the same control in the Filter fixture."""
+    pattern, replacement = MUTATIONS["enum discriminant changed"]
+    same, count = re.subn(pattern, replacement, text)
+    previous = re.sub(*MUTATIONS["hex constant changed"], text, count=1)
+    if count != 1 or previous != same or same == text:
+        raise AssertionError("dispatch: expected one Completed discriminant as the first hex constant")
+    return same
+
+
+def certify_dispatch_control(root, env, out, js, text):
+    same = equivalent_dispatch_edit(text)
+    with tempfile.TemporaryDirectory(dir=out) as scratch:
+        edited = Path(scratch) / js.name
+        edited.write_text(same)
+        certificate = driver(root, env, out, "dispatch", edited)
+        checked = kernel(env, edited.parent, certificate)
+        if (checked.returncode != 0 or checked.stderr or "sorryAx" in checked.stdout or any(
+                f"'Gdispatch.e0_dispatch_{claim}' depends on axioms:" not in checked.stdout
+                for claim in ("agrees", "rejects"))):
+            raise AssertionError(f"dispatch equivalent tag failed (exit {checked.returncode})\n"
+                                 f"{checked.stdout}{checked.stderr}")
+    print("  dispatch: equivalent low-bit edit preserved both claims", flush=True)
 
 
 def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, rust_env, fixture):
@@ -294,16 +755,42 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
         out = out_root / name
         _, env = prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports, *flags)
         for fn in exports:
+            table = (source, fn) in PRIVATE_TABLES
+            literal = source in BYTE_SOURCES and not table
+            move = (source, fn) in TEXT_MOVES
+            field = (source, fn) in RECORDS
+            store = (source, fn) in STORES
             js = out / f"{fn}.mjs"
-            run([emitter, "aeneas", out / f"{fn}.json", out / f"{fn}.manifest.json", js])
-            certify(root, env, out, f"{name}.{fn}", fn, js)
+            run([emitter, "aeneas", out / f"{fn}.json", out / f"{fn}.manifest.json", js,
+                 *(["--text-values"] if move else []), *(["--live-record-updates" if store else "--live-products"] if field else [])])
+            certify(root, env, out, f"{name}.{fn}", fn, js, literal=literal, move=move,
+                    field=field, shared=(source, fn) in SHARED_RECORDS)
             certified.append(fn)
             text = js.read_text()
-            for label, (pattern, replacement) in MUTATIONS.items():
+            if "checkedAddU32(" in text:
+                reject_duplicate_formal(root, env, out, fn, js, text)
+                if not re.search(MUTATIONS["sum operand changed"][0], text):
+                    raise AssertionError(f"{fn}: missing checked-add call mutation")
+            mutations = {**MUTATIONS, **BYTE_MUTATIONS} if literal else MUTATIONS
+            if table:
+                mutations = TABLE_MUTATIONS
+            if move:
+                mutations = TEXT_MUTATIONS
+            if field:
+                mutations = record_edits(source, fn)
+            if (name, fn) == ("EnumMatches", "dispatch"):
+                certify_dispatch_control(root, env, out, js, text)
+                mutations = {**mutations, "hex constant changed": DISPATCH_ACTIVE}
+            for label, (pattern, replacement) in mutations.items():
                 mutated, count = re.subn(pattern, replacement, text, count=1)
-                if count == 0 or mutated == text or (name, fn, label) in EQUIVALENT:
+                if count == 0:
+                    if (table or move or field or label in BYTE_MUTATIONS or
+                            (name == "GenericDispatch" and label == "trait instances swapped")):
+                        raise AssertionError(f"{name}.{fn}: missing mutation target for {label}")
                     continue
-                refuted(root, env, out, label, fn, js, text, mutated)
+                if (name, fn, label) in EQUIVALENT:
+                    continue
+                refuted(root, env, out, label, fn, js, text, mutated, literal=literal, move=move, field=field)
                 refused.append([fn, label])
     else:
         if name not in PER_EXPORT_AENEAS:
@@ -329,10 +816,14 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
             certify(root, env, out, f"{name}.{fn} (default emitter)", fn, js, extra)
             certified.append(fn)
             text = js.read_text()
-            for label, (pattern, replacement) in ({} if fn in NO_MUTATIONS else DEFAULT_MUTATIONS).items():
-                mutated, count = re.subn(pattern, replacement, text, count=1)
-                if count == 0 or mutated == text or (name, fn, label) in EQUIVALENT:
-                    continue
+            if name == "Iterators":
+                # Retain the historical malformed module as a separate parser control.
+                declaration = "function $u32_div("
+                if text.count(declaration) != 1 or text.count("function $u32_rem(") != 1:
+                    raise AssertionError(f"{fn}: expected both unsigned helpers")
+                bad = text.replace(declaration, "function $u32_rem(")
+                reject_malformed(root, env, out, fn, js, bad, "duplicate helper", extra)
+            for label, mutated in default_edits(name, fn, text):
                 refuted(root, env, out, label, fn, js, text, mutated, extra)
                 refused.append([fn, label])
     return {"fixture": name, "exports": certified, "mutations": refused}

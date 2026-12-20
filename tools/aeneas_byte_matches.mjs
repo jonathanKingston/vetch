@@ -43,12 +43,12 @@ def dead_range (gate : Bool) (value : U8) : Result U32 := do
     match value with
     | 256#uscalar => ok 7#u32
     | _ => ok 13#u32
-def dead_mul (gate : Bool) (value : U8) : Result U32 := do
+def dead_shift (gate : Bool) (value : U8) : Result U32 := do
   if gate then ok 0#u32 else
-    let _ ← value * value
+    let _ ← value <<< value
     ok 1#u32
-def unused_mul (value : U8) : Result U32 := do
-  let _ ← value * value
+def unused_shift (value : U8) : Result U32 := do
+  let _ ← value <<< value
   ok 1#u32
 def wide (value : U16) : Result U16 := ok value
 end ByteMatchMalformed
@@ -88,7 +88,7 @@ run_meta Lean.logInfo "BYTE MATCH MALFORMED INPUT MODULE COMPLETE"
   writeFileSync(cert,wrong);requireKernelFalseClaim(invoke('wrong-decoder','lean',[...flags,cert]),'Well-typed byte decoder discards actual input');
  }finally{writeFileSync(doc,json);writeFileSync(cert,proof);}
  for(const name of['unsupported_add','unsupported_usize']){const dir=join(out,name);mkdirSync(dir);const j=join(dir,'refused.json'),c=join(dir,'Refused.lean');runUnsignedRefusal(name,[j,c],()=>invoke(name,'lean',exportArgs('ByteMatches','ByteMatchSource.'+name,j,c)));}
- for(const name of['dead_mul','unused_mul','wide']){const j=join(out,name+'.json'),c=join(out,name+'.lean');requireAbsent([j,c],name+' before');requireAeneasExporterRejection(invoke(name,'lean',exportArgs('Malformed','ByteMatchMalformed.'+name,j,c)),name,name==='wide'?{kind:'erased-nominal',declaration:'Aeneas.Std.U16'}:{kind:'checked-multiplication-u32'});requireAbsent([j,c],name+' after');}
+ for(const name of['dead_shift','unused_shift','wide']){const j=join(out,name+'.json'),c=join(out,name+'.lean');requireAbsent([j,c],name+' before');requireAeneasExporterRejection(invoke(name,'lean',exportArgs('Malformed','ByteMatchMalformed.'+name,j,c)),name,name==='wide'?{kind:'erased-nominal',declaration:'Aeneas.Std.U16'}:{kind:'shift-u32'});requireAbsent([j,c],name+' after');}
  const manifest=join(out,'manifest.json');writeFileSync(manifest,JSON.stringify({roots:names.map(n=>'ByteMatchSource.'+n),exports:names.map((name,functionId)=>({name,function:functionId})),boundary:'checked_rust_scalars'}));
  const emitter=join(root,'target/emitter/debug/scalar-unit-emit'),checker=join(root,'target/emitter/debug/scalar-unit-check'),moduleFile=join(out,'aeneas.mjs');report.binaryHashes=Object.fromEntries([emitter,checker].map(p=>[basename(p),h(p)]));
  run('emit',emitter,['aeneas',doc,manifest,moduleFile]);const module=await import(pathToFileURL(moduleFile));const native=join(out,'native');run('compile-native','rustc',['--edition=2024','-C','overflow-checks=on',join(root,'tools/aeneas_byte_matches_native.rs'),'-o',native],rustEnv);

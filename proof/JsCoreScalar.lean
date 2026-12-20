@@ -14,8 +14,14 @@ namespace JsCore.Scalar
 open JsCore
 
 def u32Max : Int := 4294967295
+def u64Max : Int := 18446744073709551615
 
 /-! ## Scalar trees -/
+
+/-- The scalar types an object argument's fields may have. -/
+inductive FTy where
+  | u32 | bool | u8
+  deriving DecidableEq, Repr
 
 inductive Ty where
   | u32 | bool
@@ -27,7 +33,28 @@ inductive Ty where
   | i32
   /-- An integer of magnitude below `2^34`: a sum or difference of 32-bit integers. -/
   | wide
+  /-- A plain object (Rust struct) whose fields `key` hold values of these types. -/
+  | obj (fields : List (Name × FTy))
+  /-- An object for a payload enum: `$tag` names one of these variants, and the
+  object has that variant's fields. -/
+  | pay (variants : List (Name × List (Name × FTy)))
+  /-- A BigInt from 0 to `2^64 - 1` (Rust's `u64`). -/
+  | u64
+  /-- A string (Rust's `String`). -/
+  | text
   deriving DecidableEq, Repr
+
+/-- The type a field of an object argument has. -/
+def FTy.ty : FTy → Ty
+  | .u32 => .u32
+  | .bool => .bool
+  | .u8 => .u8
+
+/-- The type a field of an object argument is read at: a `u8` is a number in `u32` range. -/
+def FTy.slotTy : FTy → Ty
+  | .u32 => .u32
+  | .bool => .bool
+  | .u8 => .u32
 
 /-- The JavaScript bitwise operators on numbers. -/
 inductive BitOp where
@@ -94,6 +121,17 @@ inductive SExpr where
   | shl (left right : SExpr)
   /-- JavaScript `left >>> right` for a count that may be non-zero. -/
   | shr (left right : SExpr)
+  /-- A string literal (a payload enum's `$tag` in a returned object). -/
+  | str (value : String)
+  /-- Field `key` of the object passed as argument `param`. -/
+  | pfield (param : Nat) (key : Name)
+  /-- Whether the `$tag` of the object passed as argument `param` is `name`. -/
+  | tagIs (param : Nat) (name : Name)
+  /-- A BigInt literal (a `u64` constant). -/
+  | big (value : Nat)
+  /-- JavaScript `left + right` where an operand is a string: concatenation,
+  converting an integral Number operand to its decimal text. -/
+  | concat (left right : SExpr)
   deriving DecidableEq, Repr
 
 inductive Cond where
@@ -149,7 +187,17 @@ def hasTy : Value → Ty → Prop
   | .num n, .u8 => 0 ≤ n ∧ n ≤ 255
   | .num n, .i32 => -2147483648 ≤ n ∧ n < 2147483648
   | .num n, .wide => -17179869184 < n ∧ n < 17179869184
+  | .big n, .u64 => 0 ≤ n ∧ n ≤ u64Max
+  | .str _, .text => True
   | _, _ => False
+
+/-- Field `k` of the object passed as argument `i`. -/
+def fieldOf (c : Ctx) (i : Nat) (k : Name) : Option Value :=
+  match c.args[i]? with
+  | some (.ref a) => match c.heap[a]? with
+    | some (.record fs) => fs.lookup k
+    | _ => none
+  | _ => none
 
 /-- The contents of the byte array passed as argument `i`. -/
 def bytesOf (c : Ctx) (i : Nat) : Option (List Nat) :=
@@ -161,11 +209,14 @@ def bytesOf (c : Ctx) (i : Nat) : Option (List Nat) :=
 
 def compareNum (op : Int → Int → Bool) : Option Value → Option Value → Option Value
   | some (.num x), some (.num y) => some (.bool (op x y))
+  | some (.big x), some (.big y) => some (.bool (op x y))
   | _, _ => none
 
 def equalValues (same : Bool) : Option Value → Option Value → Option Value
   | some (.num x), some (.num y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
   | some (.bool x), some (.bool y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
+  | some (.big x), some (.big y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
+  | some (.str x), some (.str y) => some (.bool (if same then decide (x = y) else decide (x ≠ y)))
   | some .undef, some .undef => some (.bool same)
   | _, _ => none
 
@@ -213,6 +264,17 @@ def evalE (params : Ctx) (locals : List Value) : SExpr → Option Value
     | _, _ => none
   | .shr a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => some (.num (toUint32 x >>> (toUint32 y % 32)))
+    | _, _ => none
+  | .str s => some (.str s)
+  | .pfield i k => fieldOf params i k
+  | .tagIs i n => match fieldOf params i "$tag" with
+    | some (.str s) => some (.bool (decide (s = n)))
+    | _ => none
+  | .big n => some (.big n)
+  | .concat a b => match evalE params locals a, evalE params locals b with
+    | some x, some y => match JsCore.binary .add x y with
+      | .ok (.str s) => some (.str s)
+      | _ => none
     | _, _ => none
 
 def evalAll (params : Ctx) (locals : List Value) : List SExpr → Option (List Value)
@@ -276,6 +338,11 @@ def checked (op : Op) : Option Value → Option Value → Outcome
   | some (.num x), some (.num y) =>
     if 0 ≤ x ∧ x ≤ u32Max ∧ 0 ≤ y ∧ y ≤ u32Max then
       if 0 ≤ op.apply x y ∧ op.apply x y ≤ u32Max then .ok (.num (op.apply x y)) else .panic
+    else .stuck
+  -- Checked `u64` arithmetic on BigInts.
+  | some (.big x), some (.big y) =>
+    if 0 ≤ x ∧ x ≤ u64Max ∧ 0 ≤ y ∧ y ≤ u64Max then
+      if 0 ≤ op.apply x y ∧ op.apply x y ≤ u64Max then .ok (.big (op.apply x y)) else .panic
     else .stuck
   | _, _ => .stuck
 

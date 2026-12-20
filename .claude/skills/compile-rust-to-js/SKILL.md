@@ -12,18 +12,11 @@ is the human version of this skill.
 
 ## 1. Check the toolchain
 
-From the repository root:
-
-- `rustup toolchain list` must include `nightly-2026-11-25` (with `rustc-dev`,
-  `rust-src`, `llvm-tools`). It must match `rust-toolchain.toml`.
-- `lean --version` must report 4.36.0. With elan, run it from the repository
-  root so `lean-toolchain` applies.
-- An Aeneas release bundle unpacked somewhere, usually `../aeneas-bundle`.
-  `../aeneas-bundle/charon toolchain-version` must print the same nightly.
-  The download URL is in `README.md` and `tools/setup_ci.sh`.
-
-If something is missing, install it with the commands in README step 1. Don't
-use another nightly or Charon: the LLBC format changes between versions.
+Follow the [quickstart setup](../../../docs/quickstart.md) for this checkout.
+Before generating certificates on a PR, run the
+[certificate preflight](../../../docs/ci.md#certificate-preflight) from the
+repository root. Stop on a mismatch and report the expected and actual
+inputs. Keep the intended target and lockfiles intact, even on a cache miss.
 
 ## 2. Compile
 

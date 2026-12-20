@@ -99,7 +99,7 @@ not proved. The scanner text they produce is translation validated instead: a
 Lean certificate parses the shipped module and proves its loop computes the
 scanner's byte-level state machine (see [translation validation](translation-validation.md)). Their syntactic preconditions,
 stable typed-array contract and differential/order regression checks are described
-in SCANNER.md. The same scanner LLBC still feeds both direct JavaScript emission
+in [scanner.md](scanner.md). The same scanner LLBC still feeds both direct JavaScript emission
 and Aeneas; ScannerBounds.lean and all existing proof checks remain unchanged.
 
 The compact emitter uses a leading `offset < chunk.length` guard for the

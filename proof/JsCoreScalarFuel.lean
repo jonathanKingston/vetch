@@ -16,7 +16,7 @@ def Outcome.stuck? : Outcome → Bool
 
 theorem evalE_fuel (ps : Ctx) (g : Nat) (ls : List Value) (e : SExpr) :
     evalE { ps with fuel := g } ls e = evalE ps ls e := by
-  induction e <;> simp_all [evalE, bytesOf]
+  induction e <;> simp_all [evalE, bytesOf, fieldOf]
 
 theorem evalAll_fuel (ps : Ctx) (g : Nat) (ls : List Value) :
     ∀ es, evalAll { ps with fuel := g } ls es = evalAll ps ls es

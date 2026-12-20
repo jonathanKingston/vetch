@@ -42,7 +42,7 @@ export function checkComparison(run, cases, shipped) {
   assert.deepEqual(Object.keys(record).sort(), ['first', 'rejected', 'seed', 'tally']);
   const { seed, rejected, tally, first } = record;
   assert.equal(seed, 11);
-  assert.equal(rejected, 61, 'syntax refusal set incomplete');
+  assert.equal(rejected, 63, 'syntax refusal set incomplete');
   const sizes = { dense: 18, shipped, generated: cases };
   assert.deepEqual(Object.keys(tally).sort(), Object.keys(sizes).filter(name => sizes[name]).sort());
   let mismatches = 0;

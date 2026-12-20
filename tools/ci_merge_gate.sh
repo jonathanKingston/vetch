@@ -19,6 +19,12 @@ case "${2-}:${3-}:${4-}:${5-}:${6-}:${7-}" in
         echo "Merge gate passed: documentation-only change, both tiers skipped."
         ;;
     true:true:success:success:full:skipped)
+        # Require a fresh comparison from both jobs, including all declarations.
+        if ! [[ ${9-} =~ ^[0-9a-f]{64}$ && ${9-} == "${10-}" ]]; then
+            echo "Stores module and declaration receipts are missing, invalid or different." >&2
+            exit 1
+        fi
+        echo "Stores JS and declarations matched across jobs ($9)."
         echo "Merge gate passed: both verification tiers succeeded."
         ;;
     true:true:success:skipped:browser-proofs:success)

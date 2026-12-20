@@ -7,9 +7,12 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 
 pub mod aeneas_live;
+mod bounded_bytes;
+pub use bounded_bytes::compile_bounded_bytes;
 mod mixed;
 pub use mixed::emit_mixed;
 pub mod named_callbacks;
+mod offsets;
 pub mod payloads;
 mod record_input;
 pub use record_input::{RecordInput, record_root};
@@ -18,6 +21,8 @@ mod returned_text;
 mod string_arguments;
 pub mod word_vectors;
 pub use returned_text::compile_returned_text;
+pub use string_arguments::results::compile_aeneas_text_results;
+pub(crate) use string_arguments::results::{ErrorInput as TextResultError, Plan as TextResultPlan};
 pub use string_arguments::{compile_string_arguments, results::compile_string_results};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +47,65 @@ struct Manifest {
     boundary: BoundarySpec,
     #[serde(default, deserialize_with = "source_artifacts")]
     source_artifacts: Option<aeneas_core::SourceArtifacts>,
+    /// Records that stand for Rust payload enums, shown at the export
+    /// boundary as `{ $tag: "Variant", field: value }` (the default emitter's
+    /// wire shape). Variants are listed in declaration order with their field
+    /// names (`_0`, `_1`, … for tuple variants); variant `V`'s field `i` is the
+    /// record field named `V_i`.
+    #[serde(default)]
+    payload_views: Vec<PayloadViewSpec>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PayloadViewSpec {
+    record: usize,
+    variants: Vec<(String, Vec<String>)>,
+}
+fn payload_key(name: &str) -> bool {
+    let mut chars = name.chars();
+    name != "__proto__"
+        && chars
+            .next()
+            .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+fn payload_views(
+    program: &Program,
+    specs: Vec<PayloadViewSpec>,
+) -> Result<Vec<(core_ir::RecordId, core_ir::PayloadView)>, String> {
+    specs
+        .into_iter()
+        .map(|spec| {
+            let layout = program
+                .records
+                .get(spec.record)
+                .ok_or("unknown payload view record")?;
+            let mut variants = vec![];
+            for (variant, keys) in spec.variants {
+                if !payload_key(&variant) || variants.iter().any(|(v, _)| v == &variant) {
+                    return Err("unsupported payload variant name".to_owned());
+                }
+                let mut fields: Vec<(String, usize)> = vec![];
+                for (i, key) in keys.into_iter().enumerate() {
+                    let slot_name = format!("{variant}_{i}");
+                    let slot = layout
+                        .fields
+                        .iter()
+                        .position(|f| f.name == slot_name)
+                        .ok_or("payload view field has no record slot")?;
+                    if !payload_key(&key) || fields.iter().any(|(k, _)| k == &key) {
+                        return Err("unsupported payload field name".to_owned());
+                    }
+                    fields.push((key, slot));
+                }
+                variants.push((variant, fields));
+            }
+            Ok((
+                core_ir::RecordId(spec.record),
+                core_ir::PayloadView { variants },
+            ))
+        })
+        .collect()
 }
 fn source_artifacts<'de, D>(
     deserializer: D,
@@ -108,10 +172,11 @@ pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<Compilat
         return Err("checked Option inputs require LLBC".into());
     }
     let (program, profile) = match frontend {
-        "aeneas" => (
-            aeneas_core::lower_program(input, &manifest.roots)?,
-            aeneas_core::source_profile(input, manifest.source_artifacts.as_ref())?,
-        ),
+        "aeneas" => aeneas_core::lower_with_profile(
+            input,
+            &manifest.roots,
+            manifest.source_artifacts.as_ref(),
+        )?,
         "llbc" => {
             let (source, profile) = checked_llbc(input, &manifest)?;
             let source = crate::llbc_specialization::prepare(source, input, &manifest.roots)?;
@@ -191,20 +256,276 @@ fn close_aeneas_results(
         BoundarySpec::Text => Boundary::CheckedRustText,
         BoundarySpec::Options => Boundary::CheckedRustOptions,
     };
-    validate_program(program, profile, boundary, exports, vec![], None)
+    let views = payload_views(&program, manifest.payload_views)?;
+    let unit = validate_program(program, profile, boundary, exports, vec![], None)?;
+    if views.is_empty() {
+        Ok(unit)
+    } else {
+        unit.with_payload_views(views)
+    }
 }
 
 pub(crate) use string_arguments::project_choice;
+
+/// Pure scalar Option results and optional text discriminants. Only the checked
+/// Option boundary admits an optional String argument.
+pub fn compile_option_values(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    let manifest = checked_manifest(manifest)?;
+    let (text, boundary) = match manifest.boundary {
+        BoundarySpec::Options => (false, Boundary::CheckedRustOptions),
+        BoundarySpec::Text => (true, Boundary::CheckedRustStrings),
+        BoundarySpec::Scalars => return Err("expected checked options or checked text".into()),
+    };
+    if manifest.source_artifacts.is_some()
+        || manifest.exports.len() != manifest.roots.len()
+        || manifest
+            .exports
+            .iter()
+            .enumerate()
+            .any(|(i, export)| export.function != i)
+    {
+        return Err("expected ordered scalar Option roots".into());
+    }
+    let program = aeneas_core::lower_option_values(input, &manifest.roots, text)?;
+    close_at_boundary(
+        program,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        vec![],
+        None,
+        boundary,
+    )
+}
+
+/// Paired input only. The public Rust trap is not implied by the
+/// unguarded Aeneas source equation at i32::MIN % -1.
+pub fn compile_guarded_remainder(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    let manifest = checked_manifest(manifest)?;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars)
+        || manifest.exports.len() != 1
+        || manifest.exports[0].function != 0
+    {
+        return Err("signed remainder requires one checked scalar export".into());
+    }
+    let files = manifest
+        .source_artifacts
+        .as_ref()
+        .ok_or("signed remainder requires source_artifacts")?;
+    let program = aeneas_core::lower_guarded_remainder(input, &manifest.roots, files)?;
+    close_program(
+        program,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        vec![],
+        None,
+    )
+}
+
+/// Paired source and direct scalar exports only. Use the LLBC lowering
+/// to check the method bodies. Only the functional program is emitted.
+pub fn compile_word_methods(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    let mut manifest = checked_manifest(manifest)?;
+    let files = manifest
+        .source_artifacts
+        .take()
+        .ok_or("word methods require source_artifacts")?;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars) || !ordered_direct(&manifest) {
+        return Err("word methods require ordered scalar exports".into());
+    }
+    let program = aeneas_core::word_methods::lower(input, &manifest.roots, &files)?;
+    close_program(
+        program,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        vec![],
+        None,
+    )
+}
+
+pub fn compile_option_inputs(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    let mut manifest = checked_manifest(manifest)?;
+    let artifacts = manifest.source_artifacts.take();
+    if !matches!(manifest.boundary, BoundarySpec::Options) || !ordered_direct(&manifest) {
+        return Err("expected ordered public Option inputs".into());
+    }
+    let roots = payloads::result_roots(&manifest.roots)?;
+    let (source, program, plans) =
+        aeneas_core::option_inputs::lower(input, &manifest.roots, artifacts.as_ref())?;
+    for root in &roots {
+        let original = word_vectors::public_root(&source, root)
+            .map_err(|_| "expected a closed public Option input root")?;
+        aeneas_core::option_inputs::authenticate(&source, original)?;
+    }
+    let profile = core_ir::PointerWidth::Bits64;
+    let (witness, capabilities, _) = llbc_unit::lower_options(&source, &roots, profile, &[])?;
+    if !capabilities.is_empty() {
+        return Err("unexpected public Option host".into());
+    }
+    aeneas_core::option_inputs::check(&plans, witness)?;
+    close_program(program, profile, manifest, vec![], None)
+}
+
+/// The selected boundary determines whether checked results can escape.
+pub fn compile_checked_words(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    let manifest = checked_manifest(manifest)?;
+    if !ordered_direct(&manifest) {
+        return Err("checked word operations require ordered roots".into());
+    }
+    let program = match manifest.boundary {
+        BoundarySpec::Scalars => aeneas_core::checked_words::lower(input, &manifest.roots)?,
+        BoundarySpec::Options => aeneas_core::checked_words::lower_returns(input, &manifest.roots)?,
+        BoundarySpec::Text => return Err("expected a scalar or Option word boundary".into()),
+    };
+    close_program(
+        program,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        vec![],
+        None,
+    )
+}
+
+/// Scalar observations of a private fieldless enum conversion.
+pub fn compile_enum_results(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    direct_scalars(
+        input,
+        manifest,
+        "enum Result observers",
+        aeneas_core::enum_results::lower,
+    )
+}
+
+/// Fixed-width operations and bounded ordered word computations.
+pub fn compile_word_bits(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    direct_scalars(
+        input,
+        manifest,
+        "word bit operations",
+        aeneas_core::lower_word_bits,
+    )
+}
+
+/// Closed fixed-width signed casts, with source and byte proofs checked separately.
+pub fn compile_signed_casts(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    direct_scalars(
+        input,
+        manifest,
+        "signed casts",
+        aeneas_core::lower_signed_casts,
+    )
+}
+
+/// Closed generic functions with private record receivers and a signed Copy result.
+pub fn compile_generic_module(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    direct_scalars(
+        input,
+        manifest,
+        "generic modules",
+        aeneas_core::generic_module::lower,
+    )
+}
+
+/// Explicit opt-in for a fresh record built from two signed parameters.
+pub fn compile_signed_copy_record(
+    input: &[u8],
+    manifest: &[u8],
+) -> Result<CompilationUnit, String> {
+    direct_scalars(
+        input,
+        manifest,
+        "signed Copy records",
+        aeneas_core::lower_signed_copy_record,
+    )
+}
+
+fn ordered_direct(manifest: &Manifest) -> bool {
+    manifest.source_artifacts.is_none()
+        && manifest.exports.len() == manifest.roots.len()
+        && manifest
+            .exports
+            .iter()
+            .enumerate()
+            .all(|(i, export)| export.function == i)
+}
+
+fn direct_scalars(
+    input: &[u8],
+    manifest: &[u8],
+    label: &str,
+    lower: impl FnOnce(&[u8], &[String]) -> Result<Program, String>,
+) -> Result<CompilationUnit, String> {
+    let manifest = checked_manifest(manifest)?;
+    if !ordered_direct(&manifest) || !matches!(manifest.boundary, BoundarySpec::Scalars) {
+        return Err(format!(
+            "{label} require ordered roots with a checked scalar boundary"
+        ));
+    }
+    let program = lower(input, &manifest.roots)?;
+    close_program(
+        program,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        vec![],
+        None,
+    )
+}
+
+/// Independent borrowed text and Boolean vector exports share one source
+/// binding. Only the validated text program gets the Rust string boundary.
+pub fn emit_mixed_text_reads(input: &[u8], spec: &[u8]) -> Result<(String, String), String> {
+    const ORDER: &str = "expected ordered independent text and vector exports";
+    let mut manifest = checked_manifest(spec)?;
+    if !matches!(manifest.boundary, BoundarySpec::Text) {
+        return Err(ORDER.into());
+    }
+    payloads::result_roots(&manifest.roots)?;
+    let mut views =
+        aeneas_core::mixed_text_reads(input, &manifest.roots, manifest.source_artifacts.as_ref())?;
+    let (order, indexed) = word_vectors::split_reads(
+        &views.source,
+        &mut manifest,
+        &views.indices,
+        views.reads,
+        ORDER,
+    )?;
+    string_arguments::verify(&views.source, &manifest, &mut views.text)?;
+    let profile = core_ir::PointerWidth::Bits64;
+    let text = close_at_boundary(
+        views.text,
+        profile,
+        manifest,
+        vec![],
+        None,
+        Boundary::CheckedRustStrings,
+    )?;
+    let output = backend_js::ClosedModule::new(profile)
+        .with_unit(&text)
+        .and_then(|m| m.with_vectors(&indexed.0))
+        .and_then(|m| m.finish(&order))
+        .map_err(|e| e.to_string())?;
+    let mut declarations = crate::declarations::emit(&text)?;
+    declarations.push_str(&indexed.declarations()?);
+    Ok((output.source().to_owned(), declarations))
+}
 
 /// Functional text values with the original public string diagnostics.
 /// Source correspondence is checked separately by the Lean certificates.
 pub fn compile_text_values(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
     let manifest = checked_manifest(manifest)?;
-    if manifest.source_artifacts.is_some() || !matches!(manifest.boundary, BoundarySpec::Text) {
+    if !matches!(manifest.boundary, BoundarySpec::Text) {
         return Err("text values require a plain checked text boundary".into());
     }
-    let program = aeneas_core::lower_text_values(input, &manifest.roots)?;
-    let profile = aeneas_core::source_profile(input, None)?;
+    let (program, profile) = if let Some(artifacts) = manifest.source_artifacts.as_ref() {
+        let (mut program, source) =
+            aeneas_core::bound_text_values(input, &manifest.roots, artifacts)?;
+        string_arguments::verify(&source, &manifest, &mut program)?;
+        (program, core_ir::PointerWidth::Bits64)
+    } else {
+        (
+            aeneas_core::lower_text_values(input, &manifest.roots)?,
+            aeneas_core::source_profile(input, None)?,
+        )
+    };
     close_at_boundary(
         program,
         profile,
@@ -212,6 +533,30 @@ pub fn compile_text_values(input: &[u8], manifest: &[u8]) -> Result<CompilationU
         vec![],
         None,
         Boundary::CheckedRustStrings,
+    )
+}
+
+/// Fresh records with an internal optional owner. Source and functional
+/// byte certificates are checked separately against the same artifacts.
+pub fn compile_fresh_records(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    let manifest = checked_manifest(manifest)?;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars)
+        || manifest.exports.len() != 1
+        || manifest.exports[0].function != 0
+    {
+        return Err("fresh records require one checked scalar export".into());
+    }
+    let artifacts = manifest
+        .source_artifacts
+        .as_ref()
+        .ok_or("fresh records require source_artifacts")?;
+    let program = aeneas_core::lower_fresh_records(input, &manifest.roots, artifacts)?;
+    close_program(
+        program,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        vec![],
+        None,
     )
 }
 
@@ -246,6 +591,100 @@ pub fn compile_fresh_aeneas(input: &[u8], manifest: &[u8]) -> Result<Compilation
     let program = aeneas_core::lower_fresh_vectors(input, &manifest.roots)?;
     let profile = aeneas_core::source_profile(input, None)?;
     close_program(program, profile, manifest, vec![], None)
+}
+
+/// Check the erased static text and import obligations against the
+/// original Charon source before emitting the functional bodies.
+pub fn compile_static_text_host(
+    input: &[u8],
+    manifest: &[u8],
+    authorized: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(manifest)?;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars)
+        || manifest.exports.len() != manifest.roots.len()
+        || manifest
+            .exports
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.function != i)
+    {
+        return Err("expected ordered scalar roots for the static text host".into());
+    }
+    let artifacts = manifest
+        .source_artifacts
+        .as_ref()
+        .ok_or("static text requires source_artifacts")?;
+    let linked = aeneas_core::lower_static_text(input, &manifest.roots, artifacts, authorized)?;
+    Ok((
+        close_program(
+            linked.program,
+            core_ir::PointerWidth::Bits64,
+            manifest,
+            linked.capabilities,
+            None,
+        )?,
+        linked.targets,
+    ))
+}
+
+/// One protected lookup can wrap a checked host reply without observing it.
+pub fn compile_optional_query(
+    input: &[u8],
+    manifest: &[u8],
+    authorized: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    compile_value_hosts(input, manifest, authorized, aeneas_core::HostProfile::Query)
+}
+
+/// Ordered scalar calls can build fresh vectors. No live collection or
+/// borrowed receiver crosses this interface.
+pub fn compile_hosted_values(
+    input: &[u8],
+    manifest: &[u8],
+    authorized: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    compile_value_hosts(
+        input,
+        manifest,
+        authorized,
+        aeneas_core::HostProfile::Ordered,
+    )
+}
+
+fn compile_value_hosts(
+    input: &[u8],
+    manifest: &[u8],
+    authorized: &[u8],
+    profile: aeneas_core::HostProfile,
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(manifest)?;
+    if !matches!(manifest.boundary, BoundarySpec::Options)
+        || manifest.exports.len() != manifest.roots.len()
+        || manifest
+            .exports
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.function != i)
+    {
+        return Err("expected ordered optional query roots".into());
+    }
+    let artifacts = manifest
+        .source_artifacts
+        .as_ref()
+        .ok_or("optional query requires source_artifacts")?;
+    let linked =
+        aeneas_core::lower_hosted_values(input, &manifest.roots, artifacts, authorized, profile)?;
+    Ok((
+        close_program(
+            linked.program,
+            core_ir::PointerWidth::Bits64,
+            manifest,
+            linked.capabilities,
+            None,
+        )?,
+        linked.targets,
+    ))
 }
 
 /// Link Aeneas's typed opaque calls using the pinned original source
@@ -388,6 +827,199 @@ fn compile_hosted(
     Ok((unit, targets))
 }
 
+/// The returned product is a pure state witness. Only an independently
+/// checked mutable Rust borrow can promote it to an external write.
+pub fn compile_record_updates(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    record_updates(input, spec, false)
+}
+
+/// Expose only the named terminal projections checked against both sources.
+pub fn compile_owned_projections(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(spec)?;
+    if !matches!(manifest.boundary, BoundarySpec::Text)
+        || manifest.exports.len() != manifest.roots.len()
+        || manifest.exports.iter().enumerate().any(|(i, e)| {
+            e.function != i
+                || manifest.roots[i].rsplit_once('.').map(|(_, name)| name) != Some(e.name.as_str())
+        })
+    {
+        return Err("expected each named projection at its original text boundary".into());
+    }
+    let updates = aeneas_core::record_updates::projections::lower(
+        input,
+        &manifest.roots,
+        manifest.source_artifacts.as_ref(),
+    )?;
+    close_updates(updates, manifest, true)
+}
+
+/// Public writes require the functional state transition and a checked
+/// source-level loan, dispatch and cleanup schedule for the same receiver.
+pub fn compile_scalar_dispatch(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(spec)?;
+    let ([root], [export]) = (manifest.roots.as_slice(), manifest.exports.as_slice()) else {
+        return Err("expected one scalar dispatch export".into());
+    };
+    let names = payloads::result_roots(&manifest.roots)?;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars)
+        || export.function != 0
+        || export.name != names[0]
+    {
+        return Err("expected the original scalar dispatch export".into());
+    }
+    let updates = aeneas_core::record_updates::dispatch::lower(
+        input,
+        root,
+        manifest.source_artifacts.as_ref(),
+    )?;
+    close_updates(updates, manifest, false)
+}
+
+/// An owned functional writeback needs the original live Rust borrow schedule.
+pub fn compile_boolean_map(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(spec)?;
+    let ([root], [export]) = (manifest.roots.as_slice(), manifest.exports.as_slice()) else {
+        return Err("expected one Boolean traversal export".into());
+    };
+    let names = payloads::result_roots(&manifest.roots)?;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars)
+        || export.function != 0
+        || export.name != names[0]
+    {
+        return Err("expected the original Boolean traversal export".into());
+    }
+    let updates = aeneas_core::record_updates::boolean_map::lower(
+        input,
+        root,
+        manifest.source_artifacts.as_ref(),
+    )?;
+    close_updates(updates, manifest, false)
+}
+
+/// An indexed edit needs the actual Rust call graph as well as the
+/// first-order equations checked against the linked functional source.
+pub fn compile_indexed_updates(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(spec)?;
+    let names = payloads::result_roots(&manifest.roots)?;
+    if !matches!(manifest.boundary, BoundarySpec::Text)
+        || !(1..=3).contains(&names.len())
+        || manifest.exports.len() != names.len()
+        || manifest
+            .exports
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.function != i || e.name != names[i])
+    {
+        return Err("expected original named indexed update exports".into());
+    }
+    let updates = aeneas_core::record_updates::indexed::lower(
+        input,
+        &manifest.roots,
+        manifest.source_artifacts.as_ref(),
+    )?;
+    close_updates(updates, manifest, true)
+}
+
+/// A readonly borrow yielding a fresh snapshot. Its live reads require
+/// the original source witness as well as the functional copy equations.
+pub fn compile_live_copy(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(spec)?;
+    let ([root], [export]) = (manifest.roots.as_slice(), manifest.exports.as_slice()) else {
+        return Err("expected one live copy export".into());
+    };
+    let names = payloads::result_roots(&manifest.roots)?;
+    if !matches!(manifest.boundary, BoundarySpec::Text)
+        || export.function != 0
+        || export.name != names[0]
+    {
+        return Err("expected the original named live copy at the text boundary".into());
+    }
+    let updates = aeneas_core::record_updates::live_copy::lower(
+        input,
+        root,
+        manifest.source_artifacts.as_ref(),
+    )?;
+    close_updates(updates, manifest, true)
+}
+
+pub fn compile_pair_updates(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    record_updates(input, spec, true)
+}
+
+fn record_updates(
+    input: &[u8],
+    spec: &[u8],
+    paired: bool,
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let manifest = checked_manifest(spec)?;
+    let text = matches!(manifest.boundary, BoundarySpec::Text);
+    if matches!(manifest.boundary, BoundarySpec::Options)
+        || manifest.exports.len() != manifest.roots.len()
+        || manifest
+            .exports
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.function != i)
+    {
+        return Err("expected one scalar-boundary export per mutable product root".into());
+    }
+    let updates = aeneas_core::record_updates::lower(
+        input,
+        &manifest.roots,
+        manifest.source_artifacts.as_ref(),
+        text,
+        paired,
+    )?;
+    close_updates(updates, manifest, text)
+}
+
+fn close_updates(
+    (program, capabilities, abi): aeneas_core::record_updates::CheckedUpdates,
+    manifest: Manifest,
+    text: bool,
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let unit = close_at_boundary(
+        program,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        capabilities,
+        Some(abi.clone()),
+        if text {
+            Boundary::CheckedRustStrings
+        } else {
+            Boundary::CheckedRustScalars
+        },
+    )?;
+    Ok((
+        unit,
+        HostTargets {
+            external: Some(abi),
+            ..HostTargets::default()
+        },
+    ))
+}
+
 fn checked_manifest(bytes: &[u8]) -> Result<Manifest, String> {
     let manifest: Manifest =
         serde_json::from_slice(bytes).map_err(|e| format!("unit manifest: {e}"))?;
@@ -400,6 +1032,35 @@ fn checked_manifest(bytes: &[u8]) -> Result<Manifest, String> {
         return Err("duplicate/empty selected root".into());
     }
     Ok(manifest)
+}
+
+// Partitions rebuild each section's record table and public layout.
+// A view indexed in the outer table cannot be silently dropped or reused.
+fn partition_manifest(bytes: &[u8]) -> Result<Manifest, String> {
+    let manifest = checked_manifest(bytes)?;
+    if !manifest.payload_views.is_empty() {
+        return Err("partitioned Aeneas units cannot carry scalar payload views".into());
+    }
+    Ok(manifest)
+}
+
+#[test]
+fn partitioned_units_refuse_outer_payload_views() {
+    let selection =
+        br#"{"roots":["Fixture.first","Fixture.second"],"boundary":"checked_rust_scalars",
+        "exports":[{"name":"first","function":0},{"name":"second","function":1}],
+        "payload_views":[{"record":0,"variants":[["First",["value"]],["Second",[]]]}]}"#;
+    assert_eq!(checked_manifest(selection).unwrap().payload_views.len(), 1);
+    for emit in [
+        payloads::emit_mixed_products,
+        record_options::emit_aeneas,
+        word_vectors::emit_group,
+    ] {
+        assert_eq!(
+            emit(b"[]", selection).unwrap_err(),
+            "partitioned Aeneas units cannot carry scalar payload views"
+        );
+    }
 }
 
 fn checked_llbc(
@@ -462,7 +1123,13 @@ fn close_at_boundary(
             function: FunctionId(e.function),
         })
         .collect();
-    validate_program(program, profile, boundary, exports, capabilities, external)
+    let views = payload_views(&program, manifest.payload_views)?;
+    let unit = validate_program(program, profile, boundary, exports, capabilities, external)?;
+    if views.is_empty() {
+        Ok(unit)
+    } else {
+        unit.with_payload_views(views)
+    }
 }
 
 fn validate_program(

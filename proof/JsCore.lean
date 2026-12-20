@@ -13,8 +13,8 @@ and `const`, assignment (`=`, `+=`, `-=`) to locals and object fields, `if`,
 labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
 `return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
 `Uint8Array` length and indexing,
-`+`, `-`, `%`, `&`, `|`, `^`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
-`Number.isInteger`, `Number(x)` on numbers, `instanceof Uint8Array` and `new Error(...)`.
+`+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
+`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
 
@@ -27,6 +27,10 @@ particular:
   stuck rather than rounded. `-0`, `NaN`, fractions and infinities cannot arise.
 * Operators never coerce: `<` needs two numbers, `!` and conditions need a
   Boolean, a property read needs an own property. Anything else is stuck.
+* String values represent Unicode scalar sequences. On those receivers the
+  intrinsic `String.prototype.isWellFormed` returns true. A lone surrogate
+  is outside the domain. We assume the intrinsic is unmodified, and leave
+  a method call on a non-string receiver stuck.
 * Locals may not shadow one another, so block scoping is the prefix of the
   local list that existed when the block started.
 * The globals `undefined`, `Number`, `Uint8Array`, `Error`, `TypeError` and
@@ -53,6 +57,8 @@ inductive Ctor where
 inductive Lit where
   | num (n : Int)
   | str (s : String)
+  /-- A BigInt literal such as `255n`. -/
+  | big (n : Int)
   deriving DecidableEq, Repr
 
 inductive BinOp where
@@ -95,6 +101,9 @@ inductive Expr where
   | or (left right : Expr)
   /-- `Number(arg)`: only a number argument is modeled (it is returned as is). -/
   | toNumber (arg : Expr)
+  | isWellFormed (receiver : Expr)
+  | isArray (arg : Expr)
+  | hasOwn (arg : Expr) (key : Name)
   /-- `test ? yes : no`: only a Boolean test is modeled. -/
   | cond (test yes no : Expr)
   /-- `Math.floor(left / right)`, the only use of `/` modeled: for a
@@ -158,6 +167,8 @@ inductive Value where
   | undef
   | null
   | ref (address : Nat)
+  /-- A BigInt. -/
+  | big (n : Int)
   deriving DecidableEq, Repr
 
 inductive Obj where
@@ -219,6 +230,7 @@ def roundDouble (n : Int) : Int :=
 def Lit.value : Lit → Value
   | .num n => .num n
   | .str s => .str s
+  | .big n => .big n
 
 def lookup (ls : Locals) (n : Name) : Except Fault Value :=
   match ls.find? (·.name == n) with
@@ -291,12 +303,35 @@ def typeName : Value → String
   | .undef => "undefined"
   | .null => "object"
   | .ref _ => "object"
+  | .big _ => "bigint"
 
 def isBytesValue (h : Heap) : Value → Bool
   | .ref a => match h[a]? with
     | some (.bytes _) => true
     | _ => false
   | _ => false
+
+/-- Only ordinary arrays are arrays. Typed arrays are distinct. -/
+def arrayValue (h : Heap) : Value → Bool
+  | .ref a => match h[a]? with
+    | some (.dense _) => true
+    | _ => false
+  | _ => false
+
+/-- Own data properties of modeled objects, without consulting the prototype.
+    Avoid claiming properties of a boxed string or an error object. -/
+def ownValue (h : Heap) (v : Value) (key : Name) : Except Fault Bool :=
+  match v with
+  | .ref a => match h[a]? with
+    | some (.record fields) => .ok (fields.lookup key).isSome
+    | some (.dense fields) => .ok (key == "length" || (fields.lookup key).isSome)
+    | some (.bytes contents) =>
+        let i := decimalValue key.toList
+        .ok (toString i == key && decide (i < contents.length))
+    | _ => .error .stuck
+  | .null | .undef => .error .thrown
+  | .num _ | .bool _ | .big _ => .ok false
+  | .str _ => .error .stuck
 
 /-- ToUint32 of an integer: its residue modulo `2^32`. -/
 def toUint32 (n : Int) : Nat := (n % 4294967296).toNat
@@ -309,6 +344,12 @@ the result is the signed 32-bit integer of the combined bit patterns.
 Working on the unsigned patterns gives the same bits. -/
 def bitwise (f : Nat → Nat → Nat) (x y : Int) : Value :=
   .num (ofInt32Bits (f (toUint32 x) (toUint32 y) % 4294967296))
+
+/-- Number::toString of a safe integer (at most `2^53` in magnitude): its
+decimal digits, after `-` when negative. Past `2^53` JavaScript prints the
+shortest digits that read back as the double, which may differ. -/
+def intDecimal (n : Int) : String :=
+  if n < 0 then "-" ++ toString n.natAbs else toString n.natAbs
 
 def binary : BinOp → Value → Value → Except Fault Value
   | .add, .num x, .num y => exact (x + y)
@@ -334,6 +375,19 @@ def binary : BinOp → Value → Value → Except Fault Value
     if x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 ∧ ¬ (x * y = 0 ∧ (x < 0 ∨ y < 0)) then
       .ok (.num (roundDouble (x * y)))
     else .error .stuck
+  -- BigInt arithmetic is exact; comparisons of two BigInts compare their values.
+  | .add, .big x, .big y => .ok (.big (x + y))
+  | .sub, .big x, .big y => .ok (.big (x - y))
+  | .mul, .big x, .big y => .ok (.big (x * y))
+  | .lt, .big x, .big y => .ok (.bool (decide (x < y)))
+  | .gt, .big x, .big y => .ok (.bool (decide (x > y)))
+  | .le, .big x, .big y => .ok (.bool (decide (x ≤ y)))
+  | .ge, .big x, .big y => .ok (.bool (decide (x ≥ y)))
+  -- `+` with a string operand concatenates; an integral Number operand is
+  -- converted by Number::toString, modelled for safe integers only.
+  | .add, .str x, .str y => .ok (.str (x ++ y))
+  | .add, .str x, .num n => if n.natAbs ≤ 9007199254740992 then .ok (.str (x ++ intDecimal n)) else .error .stuck
+  | .add, .num n, .str y => if n.natAbs ≤ 9007199254740992 then .ok (.str (intDecimal n ++ y)) else .error .stuck
   | _, _, _ => .error .stuck
 
 def combine : AssignOp → Value → Value → Except Fault Value
@@ -442,6 +496,17 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         match v with
         | .num n => return (.num n, h)
         | _ => .error .stuck
+    | .isWellFormed a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .str _ => return (.bool true, h)
+        | _ => .error .stuck
+    | .isArray a => do
+        let (v, h) ← evalExpr f p path ls h a
+        return (.bool (arrayValue h v), h)
+    | .hasOwn a key => do
+        let (v, h) ← evalExpr f p path ls h a
+        return (.bool (← ownValue h v key), h)
     | .cond c y n => do
         let (v, h) ← evalExpr f p path ls h c
         match v with
@@ -586,6 +651,8 @@ inductive Input where
   | null
   | bytes (contents : List Nat)
   | record (fields : List (Name × Input))
+  /-- A BigInt (a Rust `u64`). -/
+  | big (n : Int)
   deriving Repr
 
 mutual
@@ -596,6 +663,7 @@ def allocate : Heap → Input → Value × Heap
   | h, .undef => (.undef, h)
   | h, .null => (.null, h)
   | h, .bytes cs => (.ref h.length, h ++ [.bytes cs])
+  | h, .big n => (.big n, h)
   | h, .record fields =>
       let (vs, h) := allocateFields h fields
       (.ref h.length, h ++ [.record vs])
