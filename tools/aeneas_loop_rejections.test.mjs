@@ -479,7 +479,7 @@ test('combined Option captures bind current model and positive source bytes',()=
  for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(format.models[model].compiledSha256,/^[0-9a-f]{64}$/);
  const parse=JSON.parse(readCapture('parse-text-loop-replay'));
  const formatLink=hash(readCapture('format-text-loop-replay'));
- assert.equal(formatLink,'8eb667f333e7ac6e49ad81a7855e36f01dc4b0606c8265bdffc727cab164ab44');
+ assert.equal(formatLink,'e0ce10c8f15d52df1a961ba06c74da952a4132d9daabad3c36126b6c3097582c');
  // Adding Tree.parseOr leaves both adapter refusals byte-identical to the
  // u64-values receipt again (re-captured). AeneasUnsigned's source is
  // unchanged; its olean changes with AeneasScalar's.
