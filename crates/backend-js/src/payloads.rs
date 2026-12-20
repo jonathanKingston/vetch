@@ -337,6 +337,7 @@ pub(super) fn section(
             f,
             &mut decls,
             Some(FunctionLinks {
+                inline_forward: false,
                 entries: &entries,
                 entry: &entries[i],
             }),

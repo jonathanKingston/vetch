@@ -31,6 +31,25 @@ elab "scalar_finish" "[" decls:ident,* "]" : tactic => do
         unless remaining.isEmpty do throwError "unresolved scalar equivalence"
   setGoals []
 
+/- `scalar_finish` for sources that call `Ord::min`/`max`/`clamp`: the library tests the same
+order with other operands than the tree, so after simplification both sides are split and each
+case is closed by arithmetic. Proof construction only; the kernel checks every case. -/
+elab "scalar_order_finish" "[" decls:ident,* "]" : tactic => do
+  evalTactic (← `(tactic| simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch]))
+  for goal in ← getGoals do
+    goal.withContext do
+      try goal.refl
+      catch _ =>
+        setGoals [goal]
+        try
+          evalTactic (← `(tactic| split_ifs <;> first | rfl | (exfalso; omega) | (simp_all; omega) |
+            (apply congrArg (fun x : Aeneas.Std.U32 => Aeneas.Std.Result.ok (AeneasScalar.Value.uint x))
+             apply Aeneas.Std.UScalar.eq_of_val_eq
+             omega)))
+        catch _ => throwError "unresolved scalar equivalence"
+        unless (← getGoals).isEmpty do throwError "unresolved scalar equivalence"
+  setGoals []
+
 /- Source matches on an option returned by a call are split only after both
 sides bind the same source computation. Each case is closed by the same
 simplification; proof construction only, every resulting term is kernel checked. -/
@@ -46,6 +65,94 @@ elab "scalar_option_finish" "[" decls:ident,* "]" : tactic => do
       catch _ =>
         let remaining ← goal.apply (mkConst ``Iff.rfl)
         unless remaining.isEmpty do throwError "unresolved scalar option equivalence"
+  setGoals []
+
+/- Source matches on a result returned by a call, split the same way: each
+shared source bind whose value is a `Result` is split into `Ok` and `Err`;
+other binds are passed through. Proof construction only; the kernel checks
+every resulting term. -/
+elab "scalar_result_finish" "[" decls:ident,* "]" : tactic => do
+  evalTactic (← `(tactic| simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch]))
+  evalTactic (← `(tactic| all_goals repeat (
+    refine congrArg (Aeneas.Std.bind _) (funext fun resultValue => ?_)
+    first
+      | (cases resultValue using Aeneas.Std.core.result.Result.casesOn <;>
+          try simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch])
+      | try simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch])))
+  for goal in ← getGoals do
+    goal.withContext do
+      try goal.refl
+      catch _ =>
+        let remaining ← goal.apply (mkConst ``Iff.rfl)
+        unless remaining.isEmpty do throwError "unresolved scalar result equivalence"
+  setGoals []
+
+namespace AeneasScalar
+/-- Two closed u32 literals are equal exactly when their numerals are. -/
+theorem u32_literal_bv_eq (a b : Nat) (ha : a < 2^Aeneas.Std.UScalarTy.U32.numBits)
+    (hb : b < 2^Aeneas.Std.UScalarTy.U32.numBits) :
+    Aeneas.Std.U32.bv (Aeneas.Std.U32.ofNatCore a ha) = Aeneas.Std.U32.bv (Aeneas.Std.U32.ofNatCore b hb) ↔ a = b := by
+  constructor
+  · intro h
+    exact (congrArg BitVec.toNat h : _)
+  · rintro rfl; rfl
+#print axioms u32_literal_bv_eq
+
+mutual
+/-- Two scalar or record values are the same. Other values never compare
+equal here, which only makes a decoder that uses this stricter. -/
+def sameValue : Value → Value → Bool
+  | .uint a, .uint b => decide (a = b)
+  | .byte a, .byte b => decide (a = b)
+  | .boolean a, .boolean b => decide (a = b)
+  | .record i xs, .record j ys => decide (i = j) && sameValues xs ys
+  | _, _ => false
+def sameValues : List Value → List Value → Bool
+  | [], [] => true
+  | x :: xs, y :: ys => sameValue x y && sameValues xs ys
+  | _, _ => false
+end
+
+mutual
+theorem sameValue_eq : ∀ (a b : Value), sameValue a b = true → a = b
+  | .record i xs, b, h => by
+    cases b with
+    | record j ys =>
+      simp only [sameValue, Bool.and_eq_true, decide_eq_true_eq] at h
+      rw [h.1, sameValues_eq xs ys h.2]
+    | _ => simp [sameValue] at h
+  | .uint _, b, h | .byte _, b, h | .boolean _, b, h => by
+    cases b <;> simp [sameValue] at h ⊢; exact h
+  | .unit _, _, h | .usize _, _, h | .bytes _, _, h | .str _, _, h | .string _, _, h | .vector .., _, h
+  | .enumeration .., _, h | .optionalU32 _, _, h | .optionalRecord .., _, h | .enumResult .., _, h
+  | .optNone, _, h | .optSome _, _, h | .signed _, _, h | .resOk _, _, h | .resErr _, _, h => by
+    simp [sameValue] at h
+theorem sameValues_eq : ∀ (xs ys : List Value), sameValues xs ys = true → xs = ys
+  | [], [], _ => rfl
+  | x :: xs, y :: ys, h => by
+    simp only [sameValues, Bool.and_eq_true] at h
+    rw [sameValue_eq x y h.1, sameValues_eq xs ys h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [sameValues] at h
+end
+#print axioms sameValue_eq
+end AeneasScalar
+
+/- Payload enums are lowered to tagged records. Each listed inductive held by a
+parameter is split by constructor first; each shared source bind is then split
+the same way. Proof construction only; the kernel checks every resulting term. -/
+elab "scalar_payload_finish" "[" types:term,* "]" "[" decls:ident,* "]" : tactic => do
+  evalTactic (← `(tactic| try casesm* $[$types:term],*))
+  evalTactic (← `(tactic| all_goals simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch]))
+  evalTactic (← `(tactic| all_goals repeat (
+    refine congrArg (Aeneas.Std.bind _) (funext fun payloadValue => ?_)
+    (try casesm* $[$types:term],*) <;>
+      try simp [$[$decls:ident],*, AeneasPredicate.or_branch, AeneasPredicate.and_branch, AeneasPredicate.bool_false_branch])))
+  for goal in ← getGoals do
+    goal.withContext do
+      try goal.refl
+      catch _ =>
+        let remaining ← goal.apply (mkConst ``Iff.rfl)
+        unless remaining.isEmpty do throwError "unresolved scalar payload equivalence"
   setGoals []
 
 /- Discover auxiliary names from the elaborated declaration rather than baking

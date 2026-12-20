@@ -1,1 +1,5 @@
-{}
+{
+  "Window::fetch_text_with_str": [
+    "name"
+  ]
+}

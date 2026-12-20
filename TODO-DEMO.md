@@ -130,8 +130,9 @@ Listener generation resolves the `EventTarget.addEventListener` and
 `Window`, as web-sys's `add_event_listener_with_callback` and
 `remove_event_listener_with_callback`. Timer generation resolves
 `setTimeout`/`clearTimeout` and `requestAnimationFrame`/`cancelAnimationFrame`
-on `Window`. Timer handles are `u32` until js-dom has signed integers, where
-web-sys uses `i32`.
+on `Window`. Timer handles and delays are `i32`, as in web-sys. Like
+web-sys, `Window::local_storage()` reads `Window.localStorage`; the free
+`local_storage()` function remains for existing callers.
 
 A `Function` names one Rust handler for the life of the application, so
 asking twice for the same handler gives the same function and removal finds
@@ -140,6 +141,64 @@ callback with the application state. The host records the listeners, timers
 and frames that are still registered, and stopping the application removes or
 cancels them. Rust callbacks are named functions. Closure literals are refused
 by the emitter, even when they capture nothing.
+
+Fetch generation resolves `Window.fetch` (from the pinned `fetch.idl`) and
+`Response.text` as `Window::fetch_text_with_str(&self, input: &str, callback:
+&Function)`. js-dom has no `Promise` yet, so where web-sys's
+`fetch_with_str` returns one, js-dom takes the callback a `.then` would: a
+`fetch_function(handler)` from `callbacks!`, where `handler` is a named
+`fn(&mut State, Result<String, DomError>)`. A response body reaches Rust as
+`Ok`, including for an HTTP error status, as with `fetch`. A rejection, such
+as a network `TypeError` or an `AbortError`, reaches Rust as `Err` with the
+error's name. Stopping the application aborts pending requests, and their
+callbacks never run. The emitted callback checks the `{ ok }` or
+`{ err: { name } }` value it receives, as an export checks its arguments.
+[`examples/fetch-dom`](examples/fetch-dom) is a small app that uses it, and
+`tools/verify_dom_examples.py` runs it in Chromium. The differing name is
+tracked in `tools/websys_parity_gaps.json`.
+
+Inline style comes from the pinned `cssom.idl`, as in web-sys:
+`Element::style()` returns a `CssStyleDeclaration` handle (web-sys puts
+`style` on `HtmlElement`; js-dom has one `Element` handle), accepting HTML, SVG and MathML elements.
+Other namespaces do not expose inline style. The handle provides
+`get_property_value`, `set_property(property, value)` and `remove_property`.
+They return `Result`, as web-sys catches them; a read-only declaration throws
+`NoModificationAllowedError`.
+
+Canvas 2D comes from `html.idl`. js-dom has one `Element` handle, so the
+`HTMLCanvasElement` members sit on it: `width`/`set_width`,
+`height`/`set_height` and `get_context(context_id)`, which returns
+`Result<Option<CanvasRenderingContext2d>, DomError>` and keeps only a 2D
+context (web-sys returns an `Object` that callers `dyn_into`). The context has
+web-sys's `clear_rect`, `fill_rect`, `stroke_rect`, `begin_path`,
+`close_path`, `move_to`, `line_to`, `rect`, `arc`, `fill`, `stroke`,
+`fill_text`, `save`, `restore`, `translate`, `rotate`, `scale`,
+`set_fill_style_str`, `set_stroke_style_str`, and getters and setters for
+`line_width`, `font` and `global_alpha`. A fixed arity selects an overload
+(`fill()` over `fill(Path2D)`), and leaves out the optional arguments web-sys's
+plain forms leave out. [`examples/canvas-dom`](examples/canvas-dom) draws
+with it, and its browser page reads the pixels back.
+
+`js_dom::console` has web-sys's `log_1`, `info_1`, `warn_1`, `error_1` and
+`debug_1`. Each takes a `&str`, since js-dom has no `JsValue`.
+`Window::performance()` returns `Option<Performance>` as web-sys does, and
+`Performance::now()` returns `f64` milliseconds. Neither throws.
+[`examples/console-dom`](examples/console-dom) logs at each level and times a
+click, and its browser page checks the console lines.
+
+`Element::dataset()` returns a `DomStringMap` with web-sys's `get` (an
+`Option<String>`), `set` (a `Result`, since a name such as `a-b` is a
+SyntaxError) and `delete`. `get` sees only the element's `data-*` attributes,
+never names on the map's prototype such as `constructor`.
+[`examples/dataset-dom`](examples/dataset-dom) reads, sets and deletes them.
+
+`Event` narrows to `InputEvent`, `FocusEvent` and `SubmitEvent` with web-sys's
+`dyn_ref_input_event`, `dyn_ref_focus_event` and `dyn_ref_submit_event`, which
+share the event's handle like `dyn_ref_keyboard_event`. `InputEvent` has
+`data` (`Option<String>`), `input_type` and `is_composing`. `FocusEvent::related_target`
+and `SubmitEvent::submitter` return `Option<Element>`, keeping only an Element
+as `Event::target` does (web-sys returns `EventTarget` and `HtmlElement`).
+[`examples/events-dom`](examples/events-dom) reads each from a listener.
 
 Options dictionaries and their enums are generated from Web IDL with web-sys's
 names: `AddEventListenerOptions` (`capture`, `once`, `passive`),

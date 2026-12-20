@@ -5,12 +5,20 @@ mod boundary;
 mod conversion;
 mod flow;
 mod live;
-pub use live::{LiveUnit, compile_live, compile_live_aeneas, compile_live_products};
+pub use live::{
+    LiveUnit, compile_live, compile_live_aeneas, compile_live_products, compile_nested_reads,
+    compile_tagged_maps, compile_tagged_pairs, compile_tagged_reads, emit_group,
+    emit_mixed_products, emit_result_group,
+};
+pub mod nested_outputs;
 pub mod option_results;
 mod question;
 pub mod result_inputs;
 mod results;
+pub mod scalar_results;
 mod schema;
+pub mod tagged_results;
+pub mod word_outputs;
 
 use super::{checked_llbc, checked_manifest};
 use crate::{llbc as l, scalar_core};
@@ -21,6 +29,26 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Result<T> = std::result::Result<T, String>;
+
+pub(super) fn result_roots(roots: &[String]) -> Result<Vec<String>> {
+    const INVALID: &str = "expected a single top-level extraction namespace";
+    let mut namespace = None;
+    let mut names = Vec::with_capacity(roots.len());
+    for root in roots {
+        let (owner, name) = root.split_once('.').ok_or(INVALID)?;
+        if owner.is_empty()
+            || name.is_empty()
+            || name.contains('.')
+            || namespace.is_some_and(|prior| prior != owner)
+        {
+            return Err(INVALID.into());
+        }
+        namespace = Some(owner);
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+
 const WORD: Type = Type::UInt(c::UInt::U32);
 
 /// The unit and its public layout are deliberately inseparable. Its private
@@ -70,6 +98,23 @@ fn local_name<'a>(source: &l::Source, meta: &'a l::ItemMeta) -> Result<&'a str> 
         .last()
         .and_then(l::PathPart::ident)
         .ok_or_else(|| "missing payload name".into())
+}
+
+/// Plain (flagless) LLBC selection hint: an unhosted module whose selected
+/// roots use local payload enums, tuples or `Result` takes the checked live
+/// payload route, which keeps the existing emitter's repeated observations.
+/// Decided before lowering; a module that misses the hint keeps its ordinary
+/// admission and refusal, and a live refusal is never retried elsewhere.
+pub fn selects_plain_live(input: &[u8], manifest: &[u8]) -> Result<bool> {
+    let source: l::Source =
+        serde_json::from_slice(input).map_err(|err| format!("LLBC JSON: {err}"))?;
+    let hosted = source
+        .translated
+        .fun_decls
+        .iter()
+        .flatten()
+        .any(|d| d.item_meta.is_extern);
+    Ok(!hosted && uses_value_layout(&source, manifest)?)
 }
 
 /// Dispatch hint only. The same source and selection must subsequently

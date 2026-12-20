@@ -44,6 +44,15 @@ theorem overflow_after_store (first : Action S E Unit) (rest : UInt32 → Action
     bind first (fun _ => bind (checkedAdd panic x y) rest) s = (after, .error panic) := by
   simp [bind, ok, checkedAdd, Nat.not_lt.mpr overflow]
 
+-- On stable plain data the owned source can simplify the result to
+-- its input word. The second component of the record is untouched.
+theorem stable_reload (x old sibling : UInt32) :
+    update (S := UInt32 × UInt32) (E := E)
+      (fun n s => ((n, s.2), .ok ())) (fun s => (s, .ok s.1))
+      x (old, sibling) = ((x, sibling), .ok x) := by rfl
+
+#print axioms stable_reload
+
 theorem live_result :
     let setter : UInt32 → Action UInt32 Unit Unit := fun n _ => (n+4, .ok ())
     let getter : Action UInt32 Unit UInt32 := fun s => (s, .ok (s+4))
