@@ -1,0 +1,7 @@
+.atlas details{padding:1rem 0;border-top:1px solid #b7aa94}
+.atlas summary{cursor:pointer;font-weight:700;font-size:1.24rem}
+.atlas summary:focus-visible{outline:2px solid #744365;outline-offset:4px}
+.atlas .frames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:.75rem}
+.atlas figure{margin:0}
+.atlas svg{width:100%;display:block;background:#fff9eb;border:1px solid #ded6c0;fill:#33584a;shape-rendering:crispEdges}
+.atlas figcaption{font-size:.86rem;margin-top:.35rem}

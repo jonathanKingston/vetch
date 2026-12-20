@@ -5,7 +5,7 @@
 <nav class="vetch-site-header" aria-label="Site"><a class="vetch-site-logo" href="../" aria-label="Vetch home"><img src="../vetch-wordmark.svg" width="108" height="26" alt="Vetch"></a><div class="vetch-site-links"><a href="../#register">Demos</a><a href="../architecture/">Architecture</a><a href="https://github.com/jonathanKingston/vetch">GitHub</a></div></nav>
 <main>
 <nav class="vetch-section-links" aria-label="On this demo"><a href="../sizes/">Size register</a></nav>
-<header><p class="eyebrow">Field notes · Cellular automata</p><h1>Life, in four engines</h1><p>The same Rust rule runs this board in ordinary JavaScript, native Wasm or one bytecode program interpreted by either engine. Change engines mid-run without changing the world.</p></header>
+<header><p class="eyebrow">Field notes · Cellular automata</p><h1>Life, in four engines</h1><a href="atlas.html">Pattern atlas</a><p>The same Rust rule runs this board in ordinary JavaScript, native Wasm or one bytecode program interpreted by either engine. Change engines mid-run without changing the world.</p></header>
 <section class="instrument" aria-labelledby="board-title">
 <div class="cap"><div><p class="eyebrow" id="board-title">Finite board · no wrapping</p><p id="status" role="status">Loading engine…</p></div><label>Engine<select id="mode"><option value="js">Emitted JavaScript</option><option value="wasm">Direct Rust to Wasm</option><option value="js-vm">JavaScript bytecode VM</option><option value="wasm-vm">Wasm bytecode VM</option></select></label></div>
 <canvas id="board" tabindex="0" aria-label="Game of Life board" aria-describedby="instructions">This demo needs an HTML canvas.</canvas>
