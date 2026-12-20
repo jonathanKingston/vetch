@@ -127,6 +127,8 @@ theorem check_pair (w : Bound p path g) (s : Layout) {ls : Locals} {h : Heap}
     | some object =>
       cases object with
       | error _ => simp [supported, ha] at ok
+      | map _ => simp [supported, ha] at ok
+      | weakMap _ => simp [supported, ha] at ok
       | dense _ =>
         simp only [valid, ha]
         apply skip

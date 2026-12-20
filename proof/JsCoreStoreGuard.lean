@@ -107,6 +107,8 @@ theorem inline_check (s : Layout) (t : Tail) {v : Value} (hl : lookup ls arg = .
     | some object =>
       cases object with
       | error _ => simp [supported, ha] at ok
+      | map _ => simp [supported, ha] at ok
+      | weakMap _ => simp [supported, ha] at ok
       | dense _ =>
         simp only [accepts, ha]
         apply skip

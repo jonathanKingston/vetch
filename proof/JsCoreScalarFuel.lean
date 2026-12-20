@@ -12,11 +12,12 @@ namespace JsCore.Scalar
 
 def Outcome.stuck? : Outcome → Bool
   | .stuck => true
+  | .wrote _ _ _ o => o.stuck?
   | _ => false
 
 theorem evalE_fuel (ps : Ctx) (g : Nat) (ls : List Value) (e : SExpr) :
     evalE { ps with fuel := g } ls e = evalE ps ls e := by
-  induction e <;> simp_all [evalE, bytesOf, fieldOf]
+  induction e <;> simp_all [evalE, bytesOf, fieldOf, mapAfter, mapEntries, mapRef]
 
 theorem evalAll_fuel (ps : Ctx) (g : Nat) (ls : List Value) :
     ∀ es, evalAll { ps with fuel := g } ls es = evalAll ps ls es
@@ -53,6 +54,7 @@ theorem iterate_mono {s s' a a' : List Value → Outcome}
     | ok _ => simp [hv, Outcome.stuck?] at h
     | record _ => simp [hv, Outcome.stuck?] at h
     | obj _ => simp [hv, Outcome.stuck?] at h
+    | wrote _ _ _ _ => simp [hv, Outcome.stuck?] at h
     | dense _ => simp [hv, Outcome.stuck?] at h
     | panic => rw [hs vs (by simp [hv, Outcome.stuck?]), hv]
     | next vs' =>
@@ -98,6 +100,14 @@ theorem evalT_fuel (ps : Ctx) (g : Nat) (le : ps.fuel ≤ g) :
   | exit es => intro ls _; simp only [evalT, evalAll_fuel]
   | record fs => intro ls _; simp only [evalT, evalFieldsE_fuel]
   | obj fs => intro ls _; simp only [evalT, evalRF_fuel]
+  | wrote s i w body ih =>
+    intro ls h
+    have hm : mapAfter { ps with fuel := g } ls s i w = mapAfter ps ls s i w := by
+      simp [mapAfter, mapEntries, mapRef]
+    simp only [evalT, hm] at h ⊢
+    split at h
+    · simp only [Outcome.stuck?] at h; rw [ih ls h]
+    · simp [Outcome.stuck?] at h
   | dense fs => intro ls _; simp only [evalT, evalFieldsE_fuel]
   | fill e n => intro ls _; simp only [evalT, evalE_fuel]
   | let_ e body ih =>

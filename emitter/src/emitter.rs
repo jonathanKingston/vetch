@@ -31,6 +31,9 @@ mod payload_enum;
 #[path = "result.rs"]
 mod result;
 
+#[path = "text_map.rs"]
+mod text_map;
+
 #[path = "try_from.rs"]
 mod try_from;
 
@@ -427,11 +430,13 @@ enum Helper {
     I32List,
     Checked,
     FloatCast,
+    // Modules without an opaque map keep the original combined text block.
     TextBundle,
     Text,
     TextList,
     Utf8,
     Remove,
+    TextMap,
     Push,
     Patterns,
 }
@@ -757,6 +762,7 @@ function $f64_to_u32(value) {
   return Math.trunc(Math.min(Math.max(value, 0), 0xffffffff)) >>> 0;
 }"#
             }
+            Self::TextMap => text_map::SOURCE,
             Self::Push => "function $push(array, item) {\n  array.push(item);\n}",
             // Rust inserts an empty pattern's replacement between characters,
             // not between UTF-16 code units.
@@ -1311,10 +1317,12 @@ impl Module {
             return Err("module has no supported public functions".into());
         }
         // Text helpers print as one combined block, whose bytes the pinned
-        // legacy outputs fix, except in modules using a string feature the
-        // Lean checker certifies: those print only the parts they use.
+        // legacy outputs fix, except in map modules and modules using another
+        // string feature the Lean checker certifies: the Lean JS reader takes
+        // `$text` alone, so those print only the parts they use.
         let text_parts = [Helper::Text, Helper::TextList, Helper::Utf8, Helper::Remove];
         if !emission.split_text
+            && !emission.helpers.contains(&Helper::TextMap)
             && text_parts
                 .iter()
                 .any(|part| emission.helpers.contains(part))
@@ -1326,6 +1334,9 @@ impl Module {
         }
         if emission.helpers.contains(&Helper::Scalar) {
             emission.helpers.remove(&Helper::ScalarAddShared);
+        }
+        if emission.helpers.contains(&Helper::TextMap) {
+            declarations.insert(0, "declare const $mapKind: unique symbol;".into());
         }
         let code = emission
             .imports
@@ -3705,6 +3716,7 @@ impl<'a> FunctionEmitter<'a> {
         let mut list_guards = Vec::new();
         let typing = if export.is_some() || callback {
             let mut params = Vec::new();
+            let mut has_map_parameter = false;
             for (index, arg) in args.iter().enumerate() {
                 let local = lookup(&by_index, index + 1, "parameter")?;
                 if self.module.bindings.owned_collections
@@ -3712,6 +3724,13 @@ impl<'a> FunctionEmitter<'a> {
                     && !local.ty.get().borrowed_bytes()
                 {
                     let ty = self.module.owned_public_arg(local.ty.get())?;
+                    if matches!(ty, owned::OwnedType::TextMap) {
+                        if callback || has_map_parameter {
+                            return Err("only one borrowed opaque map is allowed on a public function; no maps in callbacks".into());
+                        }
+                        has_map_parameter = true;
+                        self.emission.helpers.insert(Helper::TextMap);
+                    }
                     // A numeric list's guard is settled once the body shows
                     // whether it sorts (see `settle_list_guards`).
                     if let owned::OwnedType::List(item) = &ty
@@ -3800,7 +3819,14 @@ impl<'a> FunctionEmitter<'a> {
             let ret = if let Some(ty) = ret.public_type() {
                 ty.to_owned()
             } else if self.module.bindings.owned_collections {
-                self.module.owned_type(ret)?.typescript()
+                let result = self.module.owned_type(ret)?;
+                if matches!(result, owned::OwnedType::TextMap) {
+                    if callback {
+                        return Err("opaque maps cannot cross a callback boundary".into());
+                    }
+                    self.emission.helpers.insert(Helper::TextMap);
+                }
+                result.typescript()
             } else if let Type::Adt(adt) = ret {
                 if self.module.is_payload_enum(adt) {
                     self.module.enum_typescript(adt)?
