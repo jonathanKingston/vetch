@@ -423,6 +423,8 @@ enum Helper {
     UnwrapOkOr,
     ParseDecimal,
     ParsedOr,
+    U32List,
+    I32List,
     Checked,
     FloatCast,
     TextBundle,
@@ -633,6 +635,33 @@ function $checked_i32_rem(left, right) {
             Self::ParsedOr => {
                 r#"function $parsed_or(result, fallback) {
   return result === undefined ? fallback : result;
+}"#
+            }
+            // Guards for a sorted `Vec<u32>` or `Vec<i32>` argument, written
+            // without closures so the Lean checker reads them
+            // (proof/JsCoreSortExport.lean).
+            Self::U32List => {
+                r#"function $u32_list(value) {
+  if (!Array.isArray(value)) return false;
+  let i = 0;
+  while (i < value.length) {
+    const item = value[i];
+    if (!(Number.isInteger(item) && item >= 0 && item <= 0xffffffff)) return false;
+    i = i + 1;
+  }
+  return true;
+}"#
+            }
+            Self::I32List => {
+                r#"function $i32_list(value) {
+  if (!Array.isArray(value)) return false;
+  let i = 0;
+  while (i < value.length) {
+    const item = value[i];
+    if (!(Number.isInteger(item) && item >= -0x80000000 && item <= 0x7fffffff && !Object.is(item, -0))) return false;
+    i = i + 1;
+  }
+  return true;
 }"#
             }
             // `Range::next` and `RangeInclusive::next` for u32 and i32
@@ -1338,6 +1367,8 @@ struct FunctionEmitter<'a> {
     /// JS strings are immutable, so the only uses are receivers of
     /// `push_str`, `+=` and `clear`, which reassign the place.
     text_targets: BTreeMap<Id, (String, String)>,
+    /// Whether the body sorts a numeric slice (`alloc::slice::sort`).
+    sorts: bool,
 }
 
 fn count_places(node: &Value, counts: &mut BTreeMap<Id, usize>, compact: bool) {
@@ -1422,6 +1453,7 @@ impl<'a> FunctionEmitter<'a> {
             unit_return: false,
             expressions: BTreeMap::new(),
             text_targets: BTreeMap::new(),
+            sorts: false,
         })
     }
 
@@ -3670,6 +3702,7 @@ impl<'a> FunctionEmitter<'a> {
             self.module.function_name(self.decl)?,
             args.join(", ")
         )];
+        let mut list_guards = Vec::new();
         let typing = if export.is_some() || callback {
             let mut params = Vec::new();
             for (index, arg) in args.iter().enumerate() {
@@ -3679,11 +3712,19 @@ impl<'a> FunctionEmitter<'a> {
                     && !local.ty.get().borrowed_bytes()
                 {
                     let ty = self.module.owned_public_arg(local.ty.get())?;
-                    if ty.uses_validation_helpers() {
-                        self.emission.helpers.insert(Helper::Text);
-                    }
-                    if ty.uses_list_helper() {
-                        self.emission.helpers.insert(Helper::TextList);
+                    // A numeric list's guard is settled once the body shows
+                    // whether it sorts (see `settle_list_guards`).
+                    if let owned::OwnedType::List(item) = &ty
+                        && matches!(**item, owned::OwnedType::Number | owned::OwnedType::I32)
+                    {
+                        list_guards.push((lines.len(), arg.clone(), **item == owned::OwnedType::I32));
+                    } else {
+                        if ty.uses_validation_helpers() {
+                            self.emission.helpers.insert(Helper::Text);
+                        }
+                        if ty.uses_list_helper() {
+                            self.emission.helpers.insert(Helper::TextList);
+                        }
                     }
                     let predicate = if self.module.bindings.compact_locals
                         && let owned::OwnedType::Record(id, _) = &ty
@@ -3793,6 +3834,7 @@ impl<'a> FunctionEmitter<'a> {
         }
         let declaration = lines.len();
         self.block(&body.body, 1, &mut lines)?;
+        self.settle_list_guards(&list_guards, &mut lines);
         let local_names: Vec<_> = by_index
             .keys()
             .filter(|&&index| {
