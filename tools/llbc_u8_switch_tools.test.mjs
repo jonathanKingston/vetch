@@ -19,8 +19,8 @@ test('live/dead mutation adapter retains 28 distinct controls and matched positi
  const original=structuredClone(source),rows=[];assert.equal(checkMutations(source,(name,data,diagnostic)=>rows.push({name,data,diagnostic})),28);assert.deepEqual(source,original);assert.equal(rows.filter(row=>row.diagnostic===undefined).length,2);assert.equal(rows.length,30);assert.equal(new Set(rows.map(row=>row.name)).size,30);
  const duplicate=structuredClone(source);duplicate.translated.fun_decls.push(structuredClone(duplicate.translated.fun_decls[0]));assert.throws(()=>checkMutations(duplicate,()=>{}));
 });
-test('mandatory hooks retain strict guards, report-last publication and separate legacy ABI refusal',()=>{
- const script=fs.readFileSync(path.join(root,'tools/verify_llbc_u8_switches.mjs'),'utf8');for(const needle of ['requireProcessSuccess(result','requireLeanRejection(result','freshRunDirectory(output)','publishProfiles(output,attempt,profiles)','unsupported owned value','sourceInputHashes','strictSwitchMutations:refusals'])assert(script.includes(needle),needle);
+test('mandatory hooks retain strict guards, report-last publication and legacy public byte ABI check',()=>{
+ const script=fs.readFileSync(path.join(root,'tools/verify_llbc_u8_switches.mjs'),'utf8');for(const needle of ['requireProcessSuccess(result','requireLeanRejection(result','freshRunDirectory(output)','publishProfiles(output,attempt,profiles)',"invoke([legacy,extracted.file,direct,oldConfig])",'sourceInputHashes','strictSwitchMutations:refusals'])assert(script.includes(needle),needle);
  assert(!script.includes('rmSync'));assert(!script.includes('requireLeanSuccess'));
  const gate=fs.readFileSync(path.join(root,'tools/verify.py'),'utf8');assert(gate.includes('verify_llbc_u8_switches(args.aeneas_dir.resolve(), native_env)'));assert(gate.includes('LLBC U8 SWITCH PASS'));
 });

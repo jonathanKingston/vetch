@@ -109,5 +109,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 The quickstart checks fixed expectations in Node. To validate your own crate,
 compare the emitted JavaScript with native Rust on the same inputs. The quickstart
-does not certify your compiled module. See [Rust support](RUST-SUPPORT.md) for
+does not certify your compiled module; add `--certify` to `compile_crate.sh` to
+have the Lean checker certify the exports it can read (see "Certifying your
+exports" in the README). Neither quickstart export is in its subset yet. See [Rust support](RUST-SUPPORT.md) for
 boundary types and common refusals, and [CI.md](CI.md) for full verification.

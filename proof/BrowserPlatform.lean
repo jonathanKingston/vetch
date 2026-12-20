@@ -71,27 +71,36 @@ function eventProperty(id, prototype, property) {
 // A Function handle names one Rust callback for the life of the application.
 // Calling the native function queues the callback, which then runs with the
 // application state and, for an event, a handle valid during that call.
-function hostFunction(handler, native) {
+// The handle keeps its kind, so a fetch callback, which takes a result, is
+// never registered as a listener or timer, nor an event or timer callback as
+// a fetch callback.
+function hostFunction(handler, kind, native) {
   const { scope } = frame;
   let id = scope.functionIds.get(handler);
   if (id === undefined) {
     id = scope.nextFunction++;
     if (id > 0xffffffff) throw new RangeError("DOM function handle exhausted");
     scope.functionIds.set(handler, id);
-    scope.functions.set(id, native(scope));
+    scope.functions.set(id, { kind, native: native(scope) });
   }
   return { raw: id };
 }
 
-const eventFunction = handler => hostFunction(handler, scope =>
-  event => scope.dispatch((app, id) => handler(app, { raw: id }), event));
-const timerFunction = handler => hostFunction(handler, scope =>
+// An event Function handle passed to setTimeout or requestAnimationFrame runs
+// with no event; its callback then gets handle 0, the null handle, not undefined.
+const eventFunction = handler => hostFunction(handler, "event", scope =>
+  event => scope.dispatch((app, id = 0) => handler(app, { raw: id }), event));
+const timerFunction = handler => hostFunction(handler, "timer", scope =>
   () => scope.dispatch(app => handler(app)));
+// The native function takes the `{ ok }` or `{ err: { name } }` result that
+// Rust receives as `Result<String, DomError>`. The Rust callback checks it.
+const fetchFunction = handler => hostFunction(handler, "fetch", scope =>
+  result => scope.dispatch(app => handler(app, result)));
 
-function callback(id) {
-  const native = frame?.scope.functions.get(id);
-  if (native === undefined) throw new TypeError("Invalid DOM function handle");
-  return native;
+function callback(id, ...kinds) {
+  const entry = frame?.scope.functions.get(id);
+  if (entry === undefined || !kinds.includes(entry.kind)) throw new TypeError("Invalid DOM function handle");
+  return entry.native;
 }
 
 const eventTarget = id => id === 0 ? window : element(id);
@@ -121,14 +130,14 @@ const captures = options => typeof options === "object" ? options.capture === tr
 
 function registerListener(id, type, listener, add, remove, options) {
   const target = eventTarget(id);
-  const native = callback(listener);
+  const native = callback(listener, "event", "timer");
   target[add](type, native, options);
   frame.scope.listeners.push({ target, type, native, remove, capture: captures(options) });
 }
 
 function removeListener(id, type, listener, remove, options) {
   const target = eventTarget(id);
-  const native = callback(listener);
+  const native = callback(listener, "event", "timer");
   target[remove](type, native, options);
   const capture = captures(options);
   const { scope } = frame;
@@ -138,7 +147,7 @@ function removeListener(id, type, listener, remove, options) {
 
 // Stopping the application also cancels its pending timers and frames.
 function schedule(id, set, clear, ...delay) {
-  const native = callback(id);
+  const native = callback(id, "event", "timer");
   const { timers } = frame.scope;
   const handle = window[set](() => {
     timers.delete(`${set}:${handle}`);
@@ -153,11 +162,42 @@ function cancel(handle, set, clear) {
   frame.scope.timers.delete(`${set}:${handle}`);
 }
 
+// Fetch a resource and read its body as text, then call the Rust callback
+// with the result. A rejection, such as a network TypeError or an
+// AbortError, reaches Rust as its error name. Stopping the application
+// aborts a pending request, and its callback never runs.
+function fetchText(input, id, fetch, text) {
+  const native = callback(id, "fetch");
+  const { timers } = frame.scope;
+  const controller = new AbortController();
+  const key = {};
+  timers.set(key, () => controller.abort());
+  const settle = result => {
+    if (timers.delete(key)) native(result);
+  };
+  let pending;
+  try {
+    pending = window[fetch](input, { signal: controller.signal });
+  } catch (error) {
+    pending = Promise.reject(error);
+  }
+  pending.then(response => response[text]()).then(
+    body => settle({ ok: body }),
+    error => settle({ err: { name: errorName(error) } }));
+}
+
+const errorName = error =>
+  error !== null && typeof error === "object" && typeof error.name === "string"
+    && error.name.isWellFormed() ? error.name : "Error";
+
 // Event subinterfaces Rust may narrow an event handle to, each with an
 // attribute whose native getter brand-checks the event. Unlike `instanceof`,
 // the brand check also accepts events made in another browser realm.
 // The interfaces are looked up on use, so this module still loads outside a browser.
-const eventBrands = { KeyboardEvent: "key", MouseEvent: "button" };
+const eventBrands = {
+  KeyboardEvent: "key", MouseEvent: "button",
+  InputEvent: "inputType", FocusEvent: "relatedTarget", SubmitEvent: "submitter",
+};
 
 function eventCast(id, name) {
   if (!Object.hasOwn(eventBrands, name)) throw new TypeError(`Unknown event interface ${name}`);
@@ -180,12 +220,34 @@ const capabilities = {
   queryRoot: id => id === 0 ? document : element(id),
   element,
   htmlElement: id => get(id, HTMLElement),
+  inlineStyleElement: id => {
+    const value = element(id);
+    if (!(value instanceof HTMLElement || value instanceof SVGElement ||
+          (typeof MathMLElement === "function" && value instanceof MathMLElement))) {
+      throw new TypeError("Element does not support inline style");
+    }
+    return value;
+  },
   input,
   tokenList: id => get(id, DOMTokenList),
   storage: id => get(id, Storage),
   nodeList: id => get(id, NodeList),
   htmlCollection: id => get(id, HTMLCollection),
   domRect: id => get(id, DOMRect),
+  styleDeclaration: id => get(id, CSSStyleDeclaration),
+  canvas: id => get(id, HTMLCanvasElement),
+  context2d: id => get(id, CanvasRenderingContext2D),
+  // getContext may return a WebGL or bitmap context; only a 2D one reaches Rust.
+  putContext2d: value => put(value instanceof CanvasRenderingContext2D ? value : null),
+  performance: id => get(id, Performance),
+  consoleCall: (member, data) => console[member](data),
+  stringMap: id => get(id, DOMStringMap),
+  // Only the map's own properties are data attributes, never its prototype's.
+  stringMapCall: (special, map, name, value) => {
+    if (special === "getter") return Object.hasOwn(map, name) ? map[name] : null;
+    if (special === "setter") { map[name] = value; return; }
+    delete map[name];
+  },
   invoke: invokeDomMethod,
   read: (receiver, member) => receiver[member],
   write: writeDomProperty,
@@ -208,6 +270,10 @@ const capabilities = {
   },
   keyboardRead: (id, member) => eventProperty(id, KeyboardEvent.prototype, member),
   mouseRead: (id, member) => eventProperty(id, MouseEvent.prototype, member),
+  eventHandleRead: (id, name, member) => {
+    if (!Object.hasOwn(eventBrands, name)) throw new TypeError(`Unknown event interface ${name}`);
+    return eventProperty(id, globalThis[name].prototype, member);
+  },
   // Narrowing keeps the event's handle, so the narrowed view shares its scope.
   eventCast,
   eventRead: (id, member) => eventProperty(id, Event.prototype, member),
@@ -220,6 +286,7 @@ const capabilities = {
   unlisten: removeListener,
   schedule,
   cancel,
+  fetchText,
   dictionary,
 };
 const generatedDom = Object.create(null);

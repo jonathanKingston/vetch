@@ -114,3 +114,24 @@ export function checkSignedProducts(legacy, candidate) {
   try { candidate.read(late()); } catch (e) { failure = e; }
   ensure(failure instanceof TypeError && failure.message === 'Invalid Rust value', 'late negative zero');
 }
+
+export function checkSignedCast(...modules) {
+  const valid=[-2147483648,-2147483647,-65537,-256,-1,0,1,255,65536,2147483647];
+  const invalid=[-2147483649,2147483648,-0,0.25,NaN,Infinity,-Infinity,1n,'-1',null,undefined,false,
+    {valueOf(){throw Error('unexpected coercion')}}];
+  for (const api of modules) {
+    for (const x of valid) {
+      const expected=x<0?x+4294967296:x;
+      if(!Object.is(api.cast(x),expected))throw Error('incorrect signed cast');
+    }
+    for (const x of invalid) {
+      try {api.cast(x)}
+      catch (e) {
+        if(e instanceof RangeError && e.message==='Expected a Rust i32')continue;
+        throw e;
+      }
+      throw Error('invalid signed argument accepted');
+    }
+  }
+  return {valid:valid.length,invalid:invalid.length};
+}

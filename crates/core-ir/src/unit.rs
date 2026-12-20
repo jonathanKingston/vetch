@@ -1,5 +1,5 @@
 //! Frontend-independent scalar module boundary. Backends own target admission.
-use crate::{EnumError, EnumLayout, RecordError, RecordLayout};
+use crate::{EnumError, EnumLayout, RecordError, RecordId, RecordLayout};
 use crate::{
     ExecutionError, ExternalAbi, ExternalAbiError, Function, Host, HostCapability,
     HostCapabilityError, PointerWidth, Signature, Type, ValidatedFunction, ValidationError, Value,
@@ -34,6 +34,14 @@ pub struct CompilationUnit {
     enums: Arc<[EnumLayout]>,
     capabilities: Vec<HostCapability>,
     external: Option<ExternalAbi>,
+    payload_views: Vec<(RecordId, PayloadView)>,
+}
+/// How a record that stands for a Rust payload enum is shown at the export
+/// boundary: field 0 is the variant's index, and variant `k` is the object
+/// `{ $tag: variants[k].0, key: record[slot], … }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayloadView {
+    pub variants: Vec<(String, Vec<(String, usize)>)>,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnitError {
@@ -353,7 +361,64 @@ impl CompilationUnit {
             enums,
             capabilities,
             external,
+            payload_views: vec![],
         })
+    }
+    /// Show these records as payload enums at the export boundary. Each view
+    /// must name a record whose field 0 is a `u32` tag and whose other fields
+    /// are scalars, each read by exactly one variant.
+    pub fn with_payload_views(
+        mut self,
+        views: Vec<(RecordId, PayloadView)>,
+    ) -> Result<Self, String> {
+        for (id, view) in &views {
+            let layout = self
+                .records
+                .get(id.0)
+                .ok_or("unknown payload view record")?;
+            if layout.fields.first().map(|f| f.ty) != Some(Type::UInt(crate::UInt::U32))
+                || view.variants.is_empty()
+                || view.variants.len() > 256
+            {
+                return Err("payload view needs a u32 tag field and 1 to 256 variants".into());
+            }
+            let mut used = vec![false; layout.fields.len()];
+            used[0] = true;
+            for (_, fields) in &view.variants {
+                for (_, slot) in fields {
+                    let Some(seen) = used.get_mut(*slot) else {
+                        return Err("payload view slot out of range".into());
+                    };
+                    if *seen
+                        || !matches!(
+                            layout.fields[*slot].ty,
+                            Type::UInt(crate::UInt::U32 | crate::UInt::U8) | Type::Bool
+                        )
+                    {
+                        return Err("payload view slots must be distinct scalars".into());
+                    }
+                    *seen = true;
+                }
+            }
+            if used.iter().any(|seen| !seen) {
+                return Err("payload view leaves a record slot unread".into());
+            }
+        }
+        if views
+            .iter()
+            .enumerate()
+            .any(|(i, (id, _))| views[..i].iter().any(|(j, _)| j == id))
+        {
+            return Err("duplicate payload view".into());
+        }
+        self.payload_views = views;
+        Ok(self)
+    }
+    pub fn payload_view(&self, id: RecordId) -> Option<&PayloadView> {
+        self.payload_views
+            .iter()
+            .find(|(r, _)| *r == id)
+            .map(|(_, v)| v)
     }
     /// All admitted members use this one explicit target pointer width.
     pub fn profile(&self) -> PointerWidth {
