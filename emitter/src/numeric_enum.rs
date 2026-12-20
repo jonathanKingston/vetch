@@ -2,6 +2,30 @@
 use super::*;
 
 impl Module {
+    /// `call`, `call_mut` or `call_once` of a closure. Its state is the
+    /// closure's captures, which `closure_capture` keeps to JS values.
+    pub(super) fn is_closure_method(&self, decl: &Declaration) -> bool {
+        let Some(Ok(source)) = decl.src.get("TraitImpl").map(decode::<TraitMethodSource>) else {
+            return false;
+        };
+        let Some(trait_decl) = self.traits.get(&source.trait_ref.id) else {
+            return false;
+        };
+        let Ok(signature): Result<Signature> = decode(&decl.signature) else {
+            return false;
+        };
+        let state = match signature.inputs.first().map(|input| input.get()) {
+            Some(Type::Ref(_, state, _)) => state.get(),
+            Some(state) => state,
+            None => return false,
+        };
+        matches!(trait_decl.item_meta.name.as_slice(), [root, ops, function, item]
+            if root.ident() == Some("core") && ops.ident() == Some("ops")
+                && function.ident() == Some("function")
+                && matches!(item.ident(), Some("Fn" | "FnMut" | "FnOnce")))
+            && matches!(state, Type::Adt(adt) if self.closure_state(adt))
+    }
+
     pub(super) fn is_enum_clone(&self, decl: &Declaration) -> bool {
         let Some(source) = decl.src.get("TraitImpl") else {
             return false;

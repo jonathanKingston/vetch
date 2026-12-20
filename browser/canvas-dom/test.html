@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>js-dom canvas verification</title>
+<p id="result">WAITING</p>
+<p id="status"></p>
+<canvas id="canvas"></canvas>
+<script type="module">
+// Runs examples/canvas-dom, compiled from Rust, against the checked DOM host,
+// then reads the pixels it drew.
+import { mount, unmount } from "./dist/canvas-dom.mjs";
+import { start, dom_canvas_get_context } from "./dist/dom-checked.mjs";
+
+const result = document.querySelector("#result");
+const canvas = document.querySelector("#canvas");
+
+function equal(actual, expected, label) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+try {
+  const stop = start(mount, unmount);
+  equal(document.querySelector("#status").textContent, "drawn, negative radius refused", "status");
+  equal([canvas.width, canvas.height], [100, 50], "size");
+  const context = canvas.getContext("2d");
+  const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data];
+  equal(pixel(5, 5), [255, 0, 0, 255], "red square");
+  equal(pixel(50, 25), [0, 0, 255, 255], "blue disc");
+  equal(pixel(30, 25), [0, 0, 0, 0], "empty");
+  equal(pixel(80, 25)[1] > 0 && pixel(80, 25)[3] > 0, true, "green line");
+  equal(context.lineWidth, 2, "line width");
+  equal(context.font, "10px sans-serif", "font");
+  stop();
+  // Outside a callback there is no handle scope, so the host refuses.
+  let refused = false;
+  try { dom_canvas_get_context(1, "2d"); } catch (error) { refused = error instanceof TypeError; }
+  equal(refused, true, "stale handle");
+  result.textContent = "CANVAS DOM PASS";
+} catch (error) {
+  result.textContent = `CANVAS DOM FAIL: ${error.message}`;
+}
+</script>
