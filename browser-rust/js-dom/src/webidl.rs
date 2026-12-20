@@ -88,6 +88,11 @@ unsafe extern "Rust" {
     safe fn dom_offset_left(node: u32) -> i32;
     safe fn dom_offset_width(node: u32) -> i32;
     safe fn dom_offset_height(node: u32) -> i32;
+    safe fn dom_input_data(event: u32) -> Option<String>;
+    safe fn dom_input_input_type(event: u32) -> String;
+    safe fn dom_input_is_composing(event: u32) -> bool;
+    safe fn dom_focus_related_target(event: u32) -> u32;
+    safe fn dom_submit_submitter(event: u32) -> u32;
     safe fn dom_key(event: u32) -> String;
     safe fn dom_code(event: u32) -> String;
     safe fn dom_repeat(event: u32) -> bool;
@@ -175,6 +180,9 @@ unsafe extern "Rust" {
     safe fn dom_storage_remove_item(storage: u32, key: &str) -> Result<(), DomError>;
     safe fn dom_keyboard_event(event: u32) -> u32;
     safe fn dom_mouse_event(event: u32) -> u32;
+    safe fn dom_input_event(event: u32) -> u32;
+    safe fn dom_focus_event(event: u32) -> u32;
+    safe fn dom_submit_event(event: u32) -> u32;
     safe fn dom_text_eq(left: &str, right: &str) -> bool;
     safe fn dom_add_event_listener(node: u32, type_: &str, listener: u32) -> Result<(), DomError>;
     safe fn dom_add_event_listener_with_options(node: u32, type_: &str, listener: u32, options_capture: u32, options_once: u32, options_passive: u32) -> Result<(), DomError>;
@@ -642,6 +650,18 @@ impl Event {
     pub fn dyn_ref_mouse_event(&self) -> Option<MouseEvent> {
         optional_mouse_event(dom_mouse_event(self.raw))
     }
+
+    pub fn dyn_ref_input_event(&self) -> Option<InputEvent> {
+        optional_input_event(dom_input_event(self.raw))
+    }
+
+    pub fn dyn_ref_focus_event(&self) -> Option<FocusEvent> {
+        optional_focus_event(dom_focus_event(self.raw))
+    }
+
+    pub fn dyn_ref_submit_event(&self) -> Option<SubmitEvent> {
+        optional_submit_event(dom_submit_event(self.raw))
+    }
 }
 
 impl Window {
@@ -1044,6 +1064,32 @@ impl DomStringMap {
 
     pub fn delete(&self, name: &str) {
         dom_dataset_delete(self.raw, name);
+    }
+}
+
+impl InputEvent {
+    pub fn data(&self) -> Option<String> {
+        dom_input_data(self.raw)
+    }
+
+    pub fn input_type(&self) -> String {
+        dom_input_input_type(self.raw)
+    }
+
+    pub fn is_composing(&self) -> bool {
+        dom_input_is_composing(self.raw)
+    }
+}
+
+impl FocusEvent {
+    pub fn related_target(&self) -> Option<Element> {
+        optional_element(dom_focus_related_target(self.raw))
+    }
+}
+
+impl SubmitEvent {
+    pub fn submitter(&self) -> Option<Element> {
+        optional_element(dom_submit_submitter(self.raw))
     }
 }
 

@@ -2221,7 +2221,7 @@ pub use external::{
 };
 
 mod unit;
-pub use unit::{Boundary, CompilationUnit, Export, FunctionId, UnitError};
+pub use unit::{Boundary, CompilationUnit, Export, FunctionId, PayloadView, UnitError};
 
 mod enums;
 pub use enums::{EnumError, EnumId, EnumLayout};

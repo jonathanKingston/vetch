@@ -96,13 +96,21 @@ pub(crate) fn check(
         view_dead,
         release_old,
         write,
-        unit,
-        retire,
-        owned_dead,
+        first,
+        second,
+        third,
         tail @ ..,
     ] = rows(scope.body)?
     else {
         return Err(SOURCE.into());
+    };
+    // In a tail expression, rustc assigns the unit return before
+    // retiring the moved String. A statement retires it before the
+    // implicit return. The write and destructor edges stay in order.
+    let (unit, retire, owned_dead) = if first["kind"].get("Drop").is_some() {
+        (third, first, second)
+    } else {
+        (first, second, third)
     };
     sites(scope.body, &mut BTreeSet::new(), &mut BTreeSet::new())?;
     marker(start, "StorageLive", 0)?;

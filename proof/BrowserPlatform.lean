@@ -194,7 +194,10 @@ const errorName = error =>
 // attribute whose native getter brand-checks the event. Unlike `instanceof`,
 // the brand check also accepts events made in another browser realm.
 // The interfaces are looked up on use, so this module still loads outside a browser.
-const eventBrands = { KeyboardEvent: "key", MouseEvent: "button" };
+const eventBrands = {
+  KeyboardEvent: "key", MouseEvent: "button",
+  InputEvent: "inputType", FocusEvent: "relatedTarget", SubmitEvent: "submitter",
+};
 
 function eventCast(id, name) {
   if (!Object.hasOwn(eventBrands, name)) throw new TypeError(`Unknown event interface ${name}`);
@@ -267,6 +270,10 @@ const capabilities = {
   },
   keyboardRead: (id, member) => eventProperty(id, KeyboardEvent.prototype, member),
   mouseRead: (id, member) => eventProperty(id, MouseEvent.prototype, member),
+  eventHandleRead: (id, name, member) => {
+    if (!Object.hasOwn(eventBrands, name)) throw new TypeError(`Unknown event interface ${name}`);
+    return eventProperty(id, globalThis[name].prototype, member);
+  },
   // Narrowing keeps the event's handle, so the narrowed view shares its scope.
   eventCast,
   eventRead: (id, member) => eventProperty(id, Event.prototype, member),

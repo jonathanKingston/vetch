@@ -10,6 +10,8 @@ pub enum Target {
     EventClosest,
     KeyboardEvent,
     MouseEvent,
+    /// A narrowed event in `EVENT_HANDLES`.
+    EventHandle(&'static str),
     Event,
     WindowLocation,
 }
@@ -21,6 +23,7 @@ impl Target {
             Self::EventClosest => "Element",
             Self::KeyboardEvent => "KeyboardEvent",
             Self::MouseEvent => "MouseEvent",
+            Self::EventHandle(name) => name,
             Self::Event => "Event",
             Self::WindowLocation => "Location",
         }
@@ -45,6 +48,7 @@ impl Target {
             Self::Direct(_) => (Scope::Element, Some("node")),
             Self::KeyboardEvent => (Scope::KeyboardEvent, Some("event")),
             Self::MouseEvent => (Scope::MouseEvent, Some("event")),
+            Self::EventHandle(name) => (Scope::EventHandle(name), Some("event")),
             _ => (Scope::Event, Some("event")),
         }
     }
@@ -80,6 +84,7 @@ impl Target {
                 member,
                 matches!(policy.result, ResultPolicy::Int32),
             )),
+            (Self::EventHandle(name), Access::Read) => Ok(Plan::EventHandleRead(name, member)),
             (Self::WindowLocation, Access::Read) => Ok(Plan::Hash(member)),
             _ => Err(format!(
                 "unsupported dispatch for {}.{member}",
@@ -162,6 +167,7 @@ pub fn resolve_event_cast(idl: &Idl<'_>, interface: &'static str) -> Result<Bind
     let result = match interface {
         "KeyboardEvent" => Rust::MaybeKeyboardEvent,
         "MouseEvent" => Rust::MaybeMouseEvent,
+        name if crate::bindings::EVENT_HANDLES.contains(&name) => Rust::MaybeEvent(interface),
         _ => return Err(format!("{interface} has no js-dom handle type")),
     };
     let name = snake_case(interface);
@@ -509,7 +515,7 @@ fn resolve_member(
             {
                 Rust::I32
             }
-            ResultPolicy::ElementTarget if matches!(native_output, Value::Optional(inner) if **inner == Value::Object("EventTarget")) => {
+            ResultPolicy::ElementTarget if matches!(native_output, Value::Optional(inner) if matches!(**inner, Value::Object("EventTarget" | "HTMLElement"))) => {
                 Rust::MaybeElement
             }
             ResultPolicy::Nullable if *native_output == Value::Object("Storage") => {
@@ -1029,6 +1035,61 @@ mod tests {
                 "accepted {after}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn input_events_narrow_and_read() -> Result<(), Box<dyn std::error::Error>> {
+        let idl = Idl::parse(&[(
+            "events.idl",
+            "interface EventTarget {};
+             interface Event {};
+             interface UIEvent : Event {};
+             interface InputEvent : UIEvent {
+               readonly attribute DOMString? data;
+               readonly attribute boolean isComposing;
+             };
+             interface FocusEvent : UIEvent {
+               readonly attribute EventTarget? relatedTarget;
+             };",
+        )])?;
+        let cast = resolve_event_cast(&idl, "InputEvent")?;
+        let data = resolve(
+            &idl,
+            Target::EventHandle("InputEvent"),
+            "data",
+            Access::Read,
+            Overrides::NONE,
+        )?;
+        let related = resolve(
+            &idl,
+            Target::EventHandle("FocusEvent"),
+            "relatedTarget",
+            Access::Read,
+            Overrides {
+                result: ResultPolicy::ElementTarget,
+                ..Overrides::NONE
+            },
+        )?;
+        let all = [vec![cast], data, related]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        let rust = bindings::rust(&all, &[]);
+        for expected in [
+            "pub fn dyn_ref_input_event(&self) -> Option<InputEvent> {\n        optional_input_event(dom_input_event(self.raw))",
+            "impl InputEvent {\n    pub fn data(&self) -> Option<String>",
+            "impl FocusEvent {\n    pub fn related_target(&self) -> Option<Element> {\n        optional_element(",
+        ] {
+            assert!(rust.contains(expected), "{rust}");
+        }
+        let javascript = javascript::generate(&idl, &all)?;
+        assert!(
+            javascript.contains(r#""InputEvent", "data""#),
+            "{javascript}"
+        );
+        // An event without a js-dom handle type is refused.
+        assert!(resolve_event_cast(&idl, "UIEvent").is_err());
         Ok(())
     }
 

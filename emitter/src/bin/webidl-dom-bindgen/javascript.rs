@@ -27,6 +27,7 @@ const CAPABILITIES: &[&str] = &[
     "performance",
     "consoleCall",
     "stringMap",
+    "eventHandleRead",
     "stringMapCall",
     "invoke",
     "read",
@@ -330,6 +331,9 @@ fn lower(
             let handle = match interface {
                 "KeyboardEvent" => Rust::MaybeKeyboardEvent,
                 "MouseEvent" => Rust::MaybeMouseEvent,
+                name if crate::bindings::EVENT_HANDLES.contains(&name) => {
+                    Rust::MaybeEvent(interface)
+                }
                 _ => return Err(format!("{interface} has no js-dom handle type")),
             };
             if binding.result != handle || binding.throws {
@@ -345,6 +349,36 @@ fn lower(
                 "keyboardRead",
                 vec![local(0), Expr::string(member)],
                 None,
+            )
+        }
+        Plan::EventHandleRead(interface, name) => {
+            let (member, lift) = if binding.result == Rust::MaybeElement {
+                // relatedTarget is an EventTarget, submitter an HTMLElement.
+                let member = read(
+                    idl,
+                    interface,
+                    name,
+                    &optional(Value::Object("EventTarget")),
+                )
+                .or_else(|_| {
+                    read(
+                        idl,
+                        interface,
+                        name,
+                        &optional(Value::Object("HTMLElement")),
+                    )
+                })?;
+                (member, Some("putElement"))
+            } else {
+                let member = read(idl, interface, name, &result_type(binding.result)?)?;
+                (member, lifter(binding.result))
+            };
+            emit(
+                caps,
+                binding,
+                "eventHandleRead",
+                vec![local(0), Expr::string(interface), Expr::string(member)],
+                lift,
             )
         }
         Plan::MouseRead(name, truncate) => {

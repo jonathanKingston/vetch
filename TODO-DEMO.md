@@ -192,6 +192,14 @@ SyntaxError) and `delete`. `get` sees only the element's `data-*` attributes,
 never names on the map's prototype such as `constructor`.
 [`examples/dataset-dom`](examples/dataset-dom) reads, sets and deletes them.
 
+`Event` narrows to `InputEvent`, `FocusEvent` and `SubmitEvent` with web-sys's
+`dyn_ref_input_event`, `dyn_ref_focus_event` and `dyn_ref_submit_event`, which
+share the event's handle like `dyn_ref_keyboard_event`. `InputEvent` has
+`data` (`Option<String>`), `input_type` and `is_composing`. `FocusEvent::related_target`
+and `SubmitEvent::submitter` return `Option<Element>`, keeping only an Element
+as `Event::target` does (web-sys returns `EventTarget` and `HtmlElement`).
+[`examples/events-dom`](examples/events-dom) reads each from a listener.
+
 Options dictionaries and their enums are generated from Web IDL with web-sys's
 names: `AddEventListenerOptions` (`capture`, `once`, `passive`),
 `EventListenerOptions` and `ScrollIntoViewOptions` with `ScrollBehavior`,

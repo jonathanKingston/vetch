@@ -666,6 +666,39 @@ pub fn bindings(idl: &Idl<'_>) -> Result<Vec<Binding>, String> {
     ] {
         select(Direct(Html), member, Read, DEFAULT)?;
     }
+    // Input, focus and submit reads, reached by `dyn_ref_input_event` and so on.
+    for (member, abi_name) in [
+        ("data", "dom_input_data"),
+        ("inputType", "dom_input_input_type"),
+        ("isComposing", "dom_input_is_composing"),
+    ] {
+        select(
+            EventHandle("InputEvent"),
+            member,
+            Read,
+            Overrides {
+                abi_name: Some(abi_name),
+                ..DEFAULT
+            },
+        )?;
+    }
+    // js-dom has no EventTarget or HTMLElement handle, so these keep only
+    // an Element, as `Event::target` does.
+    for (interface, member, abi_name) in [
+        ("FocusEvent", "relatedTarget", "dom_focus_related_target"),
+        ("SubmitEvent", "submitter", "dom_submit_submitter"),
+    ] {
+        select(
+            EventHandle(interface),
+            member,
+            Read,
+            Overrides {
+                abi_name: Some(abi_name),
+                result: ResultPolicy::ElementTarget,
+                ..DEFAULT
+            },
+        )?;
+    }
     // Key reads live on KeyboardEvent, reached from Event by `dyn_ref_keyboard_event`.
     for member in [
         "key",
@@ -1026,6 +1059,9 @@ pub fn bindings(idl: &Idl<'_>) -> Result<Vec<Binding>, String> {
 
     bindings.push(table::resolve_event_cast(idl, "KeyboardEvent")?);
     bindings.push(table::resolve_event_cast(idl, "MouseEvent")?);
+    for interface in crate::bindings::EVENT_HANDLES {
+        bindings.push(table::resolve_event_cast(idl, interface)?);
+    }
     bindings.push(Binding::new(
         "text_eq",
         None,

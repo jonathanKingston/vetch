@@ -46,8 +46,12 @@ def verify_browser(chrome, no_sandbox, profile, retirement):
             verify_cli_package.browser(chrome, flags, retirement / "cli",
                                        retirement / "cli/equivalence")
             checks = [
+                ("browser/aeneas-live-index-test.html", "LIVE VECTOR READS PASS AND LIVE VECTOR UPDATES PASS AND FIXED ARRAYS PASS AND SIGNED VECTORS PASS AND OPTIONAL VECTORS PASS AND F64 READS PASS AND FRONT REMOVALS PASS AND MUTABLE WORD REMOVAL PASS AND OWNED WORD REMOVAL PASS AND ROW PROJECTIONS PASS AND ROW APPENDS PASS AND NESTED READS PASS AND STORE RELOADS PASS AND WRAPPING FIELD WRITES PASS AND MIXED VECTOR READS AND UPDATES PASS AND OPTIONAL RECORDS PASS",
+                 "Chromium matched fixed arrays and live optional, signed, unsigned and Boolean vector operations, f64 reads, front removals, field reloads, wrapping writes, mixed vector operations and optional records across the frozen emitter, LLBC and Aeneas."),
                 ("browser/core-storage-test.html", "CORE STORAGE PASS", "Chromium passed handbuilt Core private storage, snapshots, read-only aliases and unsigned representation lanes."),
                 ("browser/core-arrays-test.html", "CORE ARRAYS PASS", "Chromium passed handbuilt Core private immutable arrays across four scalar lanes, full-width bounds and snapshot isolation."),
+                (f"browser/aeneas-bounded-bytes-test.html?run={retirement.name}", "BOUNDED VIEWS PASS",
+                 "Chromium checked byte indexing, scanner histories and getter order on both Rust widths."),
                 ("browser/scanner-unit-llbc-test.html", "SCANNER UNIT LLBC PASS", "Chromium passed the unchanged scanner through LLBC/Core/Oxc against native Rust history results and public boundary controls."),
                 ("browser/scanner-unit-llbc-test.html?frontend=aeneas", "SCANNER UNIT AENEAS PASS", "Chromium passed the unchanged scanner through Aeneas/Core/Oxc against native Rust history results and public boundary controls."),
                 ("browser/llbc-u8-switch-test.html", "LLBC U8 SWITCH PASS", "Chromium passed fresh LLBC typed byte matches, bounded loops and guarded boundaries for genuine host64/Wasm32 source profiles."),
@@ -60,7 +64,9 @@ def verify_browser(chrome, no_sandbox, profile, retirement):
                 ("browser/core-events-test.html", "CORE EVENTS PASS", "Chromium passed stable private handler identity, live state, queued dispatch and stop with the checked DOM host."),
                 ("browser/core-cycles-test.html", "CORE CYCLES PASS", "Chromium passed stack-safe cyclic Core control, simultaneous transfers, private calls and boundary checks."),
                 ("browser/empty-records-test.html", "EMPTY RECORDS PASS", "Chromium passed nominal empty records, true Unit, nested values and preserved checks."),
-                ("browser/aeneas-records-test.html", "AENEAS RECORDS PASS", "Chromium passed freshly extracted Aeneas records, nested updates and private calls."),
+                ("browser/aeneas-word-bits-test.html", "WORD BITS PASS AND LIVE COMPANIONS PASS AND MIXED READS PASS AND OPTION INPUTS PASS AND ENUM RESULTS PASS AND SCALAR RESULTS PASS AND PRODUCT SECTIONS PASS AND ENUM CONSTRUCTORS PASS AND TAGGED READS PASS AND OPTION SUMS PASS AND WORD METHODS PASS AND PAYLOAD MAPS PASS AND PAYLOAD PAIRS PASS AND COPY PROJECTIONS PASS AND ENUM HELPERS PASS AND MIXED RESULT READS PASS AND MIXED TEXT READS PASS AND BORROWED WRITES PASS AND PAYLOAD RECORDS PASS AND PAYLOAD OBSERVERS PASS AND SIGNED COPY RECORDS PASS AND SIGNED CLASSIFICATION PASS AND SIGNED OPERATIONS PASS AND WORD CASTS AND GUARDED REMAINDER PASS",
+                 "Chromium checked signed literal matches, scalar Copy choices, word operations, signed and linked negation, independent checked offsets with vector reads, live Option matches, enum conversions, record reads and edits, scalar Result returns and propagation, wrapping, checked methods, chained Option handling, mixed Result, text and vector reads, borrowed pushes and field copies, construction and observation of records containing payload enums, and public Option results against native Rust, the frozen emitter, LLBC and Aeneas."),
+                ("browser/aeneas-records-test.html", "AENEAS RECORDS PASS AND FIELD PATHS AND OWNED DROPS PASS", "Chromium passed freshly extracted Aeneas records, original promoted UTF-8 choices and fresh owned strings, nested updates, private calls, signed casts, scalar Option results and live record updates."),
                 ("browser/export-names-test.html", "EXPORT NAMES PASS", "Chromium passed reserved module exports for both shared frontends."),
                 ("browser/llbc-records-test.html", "LLBC RECORDS PASS", "Chromium passed 48 freshly extracted LLBC record/nested-update cases."),
                 ("browser/record-values-test.html", "RECORD VALUES PASS", "Chromium passed immutable record snapshots, private calls, copy isolation and panic boundaries."),
@@ -79,7 +85,9 @@ def verify_browser(chrome, no_sandbox, profile, retirement):
                                 "TEST_CHROME_NO_SANDBOX": "1" if no_sandbox else "0"},
                            check=True, timeout=90)
             for path, expected, message in checks:
-                scanner_document = path.partition("?")[0] == "browser/scanner-unit-llbc-test.html"
+                scanner_document = path.partition("?")[0] in {
+                    "browser/scanner-unit-llbc-test.html", "browser/aeneas-bounded-bytes-test.html",
+                }
                 if scanner_document:
                     # Hash/fetch/import work needs real time, not a virtual clock.
                     profile.mkdir(parents=True, exist_ok=True)
@@ -226,17 +234,30 @@ def verify_revised_todo_browser(chrome, no_sandbox, fixture, frontend="llbc"):
 
 @timed("backend size and speed comparison")
 def benchmark_backends(chrome, no_sandbox, revised, retirement):
-    """Informational: compare the shipped default-emitter modules with the
-    shared backend's checked equivalents. See BENCHMARKS.md. No thresholds."""
+    """Keep the historical JS_BACKEND=default row independent of the installed backend."""
     dist = ROOT / "dist"
-    if (dist / "default").is_dir():
-        raise SystemExit("Benchmark the default JS_BACKEND build")
+    baseline = retirement / "benchmark-default"
+    selected = (baseline / "selected-backend").read_text().strip()
+    fallback = dist / "default"
+    if selected not in ("default", "counter", "shared") or fallback.exists() != (selected != "default"):
+        raise SystemExit("Unexpected benchmark backend layout")
+    legacy = {}
+    for name in ("todo-app.mjs", "scanner.mjs", "scalar-add.mjs", "counter.mjs", "scalar.mjs"):
+        source = baseline / name
+        saved = ((selected != "default" and name in ("counter.mjs", "scalar.mjs"))
+                 or (selected == "shared" and name == "todo-app.mjs"))
+        if source.read_bytes() != ((fallback if saved else dist) / name).read_bytes():
+            raise SystemExit(f"Changed JS_BACKEND=default benchmark input: {name}")
+        legacy[name] = source
+    if selected != "default":
+        for ext in ("mjs", "d.mts"):
+            if (dist / f"counter.{ext}").read_bytes() != (dist / f"counter-shared-llbc.{ext}").read_bytes():
+                raise SystemExit(f"Installed counter.{ext} differs from the shared counter")
+    print(f"Installed JS_BACKEND={selected}. Benchmark rows: default (legacy), shared (synthetic).")
     output = ROOT / "target/bench"
     shutil.rmtree(output, ignore_errors=True)
     variants = {
-        "default": {"todo-app.mjs": dist / "todo-app.mjs", "scanner.mjs": dist / "scanner.mjs",
-                    "scalar-add.mjs": dist / "scalar-add.mjs", "counter.mjs": dist / "counter.mjs",
-                    "scalar.mjs": dist / "scalar.mjs"},
+        "default": legacy,
         "shared": {"todo-app.mjs": revised / "dist/todo-app.mjs",
                    "scanner.mjs": retirement / "scanner-unit-llbc.mjs",
                    "counter.mjs": dist / "counter-shared-llbc.mjs"},
@@ -254,7 +275,7 @@ def benchmark_backends(chrome, no_sandbox, revised, retirement):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as out:
-            out.write("## Default emitter vs shared backend\n\n" + (output / "report.md").read_text())
+            out.write("## Legacy (JS_BACKEND=default) vs synthetic shared backend\n\n" + (output / "report.md").read_text())
 
 
 def run_llbc_source_stage(bundle, native_env, script, directory, extra=(), inputs=()):
@@ -358,6 +379,33 @@ def verify_quickstart(bundle, rust_env, temp):
     run(["node", "examples/quickstart/check.mjs", quickstart])
 
 
+def verify_certify_crate(bundle, rust_env, temp):
+    """`compile_crate.sh --certify`: certified exports come from checked modules, the rest are reported."""
+    fixture = ROOT / "tools/fixtures/certify-crate"
+    output = temp / "certify-crate" / "fixture.mjs"
+    compile_crate = ["bash", "tools/compile_crate.sh", "--certify", bundle, fixture, fixture / "bindings.json", output]
+    subprocess.run(compile_crate, cwd=ROOT, env=rust_env, check=True)
+    report = json.loads(output.with_suffix(".certified").joinpath("report.json").read_text())
+    certified = sorted(entry["export"] for entry in report["certified"])
+    unverified = [entry["export"] for entry in report["unverified"]]
+    if certified != ["flip", "rotate"] or unverified != ["area"]:
+        raise SystemExit(f"Unexpected certify report: {report}")
+    facade = output.read_text()
+    for line in ['export { rotate } from "./fixture.certified/rotate.mjs";',
+                 'export { area } from "./fixture.unverified.mjs";']:
+        if line not in facade:
+            raise SystemExit(f"Certified facade lacks {line!r}:\n{facade}")
+    check = ("const m = await import(process.argv[1]);"
+             "if (m.rotate(3, 1, 2) !== 2 || m.flip(3, false) !== true || m.area(6, 7) !== 42) process.exit(1);"
+             "try { m.rotate(-1, 1, 2); process.exit(1); } catch (e) { if (!(e instanceof RangeError)) process.exit(1); }")
+    subprocess.run(["node", "--input-type=module", "-e", check, output.as_uri()], check=True)
+    required = subprocess.run(["bash", "tools/compile_crate.sh", "--certify=require", bundle, fixture,
+                               fixture / "bindings.json", output], cwd=ROOT, env=rust_env, text=True,
+                              capture_output=True)
+    if required.returncode == 0 or "some exports are unverified" not in required.stderr:
+        raise SystemExit(f"--certify=require accepted an unverified export:\n{required.stdout}\n{required.stderr}")
+
+
 def verify_shared_numeric(output, native, temp):
     run = partial(subprocess.run, cwd=ROOT, check=True)
     run(["node", "tools/verify_shared_signed_float.mjs", ROOT / "target/emitter/debug",
@@ -399,6 +447,26 @@ def verify_wrapping_checked(bundle, rust_env, temp):
     run(["node", "tools/wrapping_checked.mjs", native, output])
     run(["node", "tools/verify_shared_methods.mjs", ROOT / "target/emitter/debug",
          temp / "wrapping_checked.llbc", native, output, temp / "shared-methods"])
+
+
+@timed("u64 boundary, comparisons and arithmetic")
+def verify_u64_ops(bundle, rust_env, temp):
+    output = emit_fixture("u64_ops", bundle, rust_env, temp)
+    native = temp / "u64-ops-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/u64_ops_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/u64_ops.mjs", native, output])
+
+
+@timed("u8 boundary, comparisons and casts")
+def verify_u8_ops(bundle, rust_env, temp):
+    output = emit_fixture("u8_ops", bundle, rust_env, temp)
+    native = temp / "u8-ops-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/u8_ops_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/u8_ops.mjs", native, output])
 
 
 @timed("unsigned ordering and boolean negation")
@@ -451,6 +519,48 @@ def verify_collections(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/collections_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/collections.mjs", native, output])
+
+
+@timed("opaque string-keyed definition maps")
+def verify_text_maps(bundle, rust_env, temp):
+    bindings = temp / "text-map-bindings.json"
+    bindings.write_text('{"owned_collections":true}')
+    output = temp / "text_maps.mjs"
+    native = temp / "text-maps-native"
+    llbc = extract_fixture("text_maps", bundle, rust_env, temp)
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, output, bindings])
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/text_maps_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/text_maps.mjs", native, output])
+    for name, diagnostic in [
+        ("text_map_order", 'foreign Rust call "first_key_value"'),
+        ("text_map_value", "unsupported: unsupported owned record"),
+        ("text_map_owned_input", "public map parameters must be borrowed"),
+        ("text_map_alias", "only one borrowed opaque map is allowed"),
+    ]:
+        verify_rejection(name, diagnostic, bundle, rust_env, temp, bindings=bindings)
+
+
+@timed("integer to_string")
+def verify_integer_to_string(bundle, rust_env, temp):
+    output = emit_fixture("integer_to_string", bundle, rust_env, temp)
+    native = temp / "integer-to-string-native"
+    subprocess.run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+                    "tools/integer_to_string_native.rs", "-o", native], cwd=ROOT, check=True, env=rust_env)
+    cases = subprocess.check_output([native], text=True)
+    subprocess.run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const api = await import(pathToFileURL(process.argv[1]));
+        for (const line of readFileSync(0, "utf8").trim().split("\\n")) {
+            const [fn, input, expected] = line.split(" ");
+            assert.equal(api[fn](Number(input)), expected, line);
+        }
+        assert.throws(() => api.signed_decimal(2147483648), RangeError);
+        assert.throws(() => api.unsigned_decimal(-1), RangeError);
+    """, output], input=cases, text=True, check=True)
 
 
 @timed("closures and Option combinators")
@@ -532,12 +642,20 @@ def scanner_unit_inputs(native, unit, baseline, checker, llbc, manifest):
     if len(matches) != 1:
         raise SystemExit("Scanner baseline must import one known scalar runtime")
     runtime = baseline.parent / matches[0][1]
+    tsc = ROOT / "node_modules/typescript/bin/tsc"
+    ts_inputs = json.loads(subprocess.check_output([
+        "node", "--input-type=module", "-e",
+        "import {typescriptInputs} from './tools/typescript_inputs.mjs';"
+        "process.stdout.write(JSON.stringify(typescriptInputs(process.argv[1])))",
+        tsc,
+    ], cwd=ROOT))
     return [native, unit, unit.with_suffix(".d.mts"), baseline, runtime,
             checker, llbc, manifest, Path(shutil.which("node")).resolve(),
-            ROOT / "node_modules/typescript/bin/tsc", ROOT / "target/emitter/debug/scalar-unit-emit",
+            *map(Path, ts_inputs), ROOT / "target/emitter/debug/scalar-unit-emit",
             *[ROOT / name for name in ("src/scanner.rs", "tools/scanner_native.rs",
               "tools/scanner_unit.mjs", "tools/scanner_unit_cases.mjs", "tools/scanner_unit_freshness.mjs",
-              "tools/lean_rejection.mjs")], ROOT / "dist/scalar.mjs", ROOT / "dist/scalar-add.mjs"]
+              "tools/lean_rejection.mjs", "tools/typescript_inputs.mjs", "package-lock.json")],
+            ROOT / "dist/scalar.mjs", ROOT / "dist/scalar-add.mjs"]
 
 
 def run_scanner_unit_stage(native, unit, baseline, checker, llbc, manifest, output, run):
@@ -753,7 +871,7 @@ def verify_todo(bundle, rust_env, temp):
     json_llbc = extract_fixture("todo_json_fixture", bundle, rust_env, temp)
     for source in (llbc, json_llbc):
         run(["node", "tools/llbc_public_collections.mjs", ROOT / "target/emitter/debug/scalar-unit-emit",
-             source, ROOT / "dist/todo.mjs", native, ROOT / "node_modules/.bin/tsc"])
+             source, ROOT / "dist/todo.mjs", native, ROOT / "node_modules/typescript/bin/tsc"])
     # All currently supported local-output modes, plus the actual shipped module.
     # New output modes should extend this matrix when they land.
     modules = [("shipped", ROOT / "dist/todo.mjs")]
@@ -991,11 +1109,15 @@ def verify_all(args):
         verify_bit_ops(bundle, native_env, temp)
         verify_wrapping_checked(bundle, native_env, temp)
         verify_compare_not(bundle, native_env, temp)
+        verify_u8_ops(bundle, native_env, temp)
+        verify_u64_ops(bundle, native_env, temp)
         verify_const_items(bundle, native_env, temp)
         verify_ranges(bundle, native_env, temp)
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
+        verify_text_maps(bundle, native_env, temp)
+        verify_integer_to_string(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
@@ -1033,6 +1155,7 @@ def verify_all(args):
                 run(["cargo", "run", "--quiet", "--locked", "--manifest-path", "crates/backend-js/Cargo.toml", "--target-dir", ROOT / "target/lint", "--example", "call-fixtures", "--", case], stdout=output)
         verify_records(bundle, native_env, temp)
         verify_quickstart(bundle, native_env, temp)
+        verify_certify_crate(bundle, native_env, temp)
         # Reuse the same LLBC files, native references and runtime already checked above.
         run(["node", "tools/verify_retirement.mjs", temp, retirement,
              ROOT / "target/emitter/debug", ROOT / "node_modules/typescript/bin/tsc"])
@@ -1045,6 +1168,77 @@ def verify_all(args):
         with TIMINGS.stage("packaged CLI, production reference and scanner certificates"):
             run(["bash", "tools/cli_equivalence/verify.sh", bundle, ROOT / "target/cli-package",
                  retirement / "cli", retirement / "compact/replay"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-word-bits", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-wrapping-words", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--wrapping"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-checked-words", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--checked"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-checked-chain", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--chain"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-checked-returns", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--returns"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-negation", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--negate"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-copy-choices", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--copy-choices"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-signed-matches", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--signed-matches"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-signed-classification", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--signed-classification"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-signed-operations", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--signed-operations"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-signed-casts", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--signed-casts"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-wrapping-neg", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--wrapping-neg"])
+        run(["node", "tools/aeneas_word_bits_compare.mjs",
+             call_fixtures / "aeneas-checked-neg", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--checked-neg"])
+        run(["node", "tools/aeneas_fixed_operations_compare.mjs",
+             call_fixtures, retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js"])
+        run(["node", "tools/aeneas_record_updates_compare.mjs",
+             call_fixtures / "aeneas-records/updates", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js"])
+        run(["node", "tools/aeneas_record_updates_compare.mjs",
+             call_fixtures / "aeneas-records/signed-updates", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--signed-stores"])
+        run(["node", "tools/aeneas_record_updates_compare.mjs",
+             call_fixtures / "aeneas-records/text-updates", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", "--text-stores"])
+        run(["node", "tools/aeneas_pair_compare.mjs",
+             call_fixtures / "aeneas-records/pairs", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", retirement / "cli/inputs/scalar.mjs"])
+        run(["node", "tools/aeneas_option_fields_compare.mjs",
+             call_fixtures / "aeneas-records/fields", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js"])
+        run(["node", "tools/aeneas_option_results_compare.mjs",
+             call_fixtures / "aeneas-records/results", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js"])
+        for suite in ("result_inputs", "returned_results", "signed_results", "result_records", "text_result_flow", "unit_results"):
+            run(["node", "tools/aeneas_option_results_compare.mjs",
+                 call_fixtures / "aeneas-records" / suite, retirement / "cli/build/package",
+                 retirement / "cli/target-reference/debug/llbc-emit-js", suite])
+        for profile in ("moves", "projections", "replacement"):
+            run(["node", "tools/aeneas_text_moves_compare.mjs",
+                 call_fixtures / f"aeneas-text-{profile}", retirement / "cli/build/package",
+                 retirement / "cli/target-reference/debug/llbc-emit-js", profile])
+        run(["node", "tools/aeneas_live_index_compare.mjs",
+             call_fixtures / "aeneas-records/live-index", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js", retirement / "cli/inputs/scalar.mjs"])
         # The certified artifact must be the one exercised by the differential inventory.
         for suffix in ("mjs", "d.mts"):
             checked = ROOT / "dist" / f"counter-shared-llbc.{suffix}"

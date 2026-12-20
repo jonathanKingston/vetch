@@ -40,12 +40,21 @@ pub enum Rust {
     /// `Option<Performance>`: the window's `performance`, as web-sys returns it.
     MaybePerformance,
     DomStringMap,
+    /// `Option<InputEvent>` and the other narrowed events in `EVENT_HANDLES`.
+    MaybeEvent(&'static str),
 }
+
+/// Event subinterfaces with a js-dom handle type of the same name, beyond
+/// `KeyboardEvent` and `MouseEvent`. Each shares the event's handle.
+pub const EVENT_HANDLES: &[&str] = &["InputEvent", "FocusEvent", "SubmitEvent"];
 
 impl Rust {
     pub fn source(self) -> String {
         if let Self::Dictionary(spec) = self {
             return format!("&{}", spec.name);
+        }
+        if let Self::MaybeEvent(name) = self {
+            return format!("Option<{name}>");
         }
         match self {
             Self::Unit => "()",
@@ -64,7 +73,7 @@ impl Rust {
             Self::TokenList => "DomTokenList",
             Self::Storage => "Storage",
             Self::MaybeStorage => "Option<Storage>",
-            Self::Dictionary(_) => unreachable!("handled above"),
+            Self::Dictionary(_) | Self::MaybeEvent(_) => unreachable!("handled above"),
             Self::NodeList => "NodeList",
             Self::HtmlCollection => "HtmlCollection",
             Self::MaybeKeyboardEvent => "Option<KeyboardEvent>",
@@ -91,6 +100,7 @@ impl Rust {
             | Self::HtmlCollection
             | Self::MaybeKeyboardEvent
             | Self::MaybeMouseEvent
+            | Self::MaybeEvent(_)
             | Self::DomRect
             | Self::CssStyleDeclaration
             | Self::DomStringMap
@@ -128,6 +138,8 @@ pub enum Scope {
     WindowTarget,
     KeyboardEvent,
     MouseEvent,
+    /// Methods of a narrowed event in `EVENT_HANDLES`.
+    EventHandle(&'static str),
     TokenList,
     Storage,
     NodeList,
@@ -276,6 +288,9 @@ pub enum Plan {
     /// web-sys binds the CSSOM View coordinates. Every `i32` is read with
     /// ToInt32.
     MouseRead(&'static str, bool),
+    /// Read an attribute of a narrowed event in `EVENT_HANDLES`. An
+    /// `Option<Element>` result keeps only an Element target.
+    EventHandleRead(&'static str, &'static str),
     /// Narrow an event handle to the named Event subinterface, as web-sys
     /// `dyn_ref` does, keeping the same handle when the event is one.
     EventCast(&'static str),
@@ -407,6 +422,7 @@ impl Binding {
             | Scope::Event
             | Scope::KeyboardEvent
             | Scope::MouseEvent
+            | Scope::EventHandle(_)
             | Scope::TokenList
             | Scope::Storage
             | Scope::NodeList
@@ -471,6 +487,10 @@ impl Binding {
                 Rust::MaybeElement => Some(format!("optional_element({raw})")),
                 Rust::MaybeKeyboardEvent => Some(format!("optional_keyboard_event({raw})")),
                 Rust::MaybeMouseEvent => Some(format!("optional_mouse_event({raw})")),
+                Rust::MaybeEvent(name) => Some(format!(
+                    "optional_{}({raw})",
+                    crate::table::snake_case(name)
+                )),
                 _ => None,
             }
         };
@@ -561,7 +581,14 @@ pub fn rust(bindings: &[Binding], dictionaries: &[Dictionary<'_>]) -> String {
         ("Performance", Scope::Performance),
         ("DomStringMap", Scope::DomStringMap),
     ]
+    .into_iter()
+    .chain(
+        EVENT_HANDLES
+            .iter()
+            .map(|&name| (name, Scope::EventHandle(name))),
+    )
     .map(|(name, scope)| format!("impl {name} {{\n{}\n}}", wrappers(scope)))
+    .collect::<Vec<_>>()
     .join("\n\n");
     let console = format!(
         "/// The console namespace, as web-sys's `console` module.\npub mod console {{\n    use super::*;\n\n{}\n}}",
@@ -587,6 +614,7 @@ pub fn members(bindings: &[Binding]) -> String {
                     Scope::Window | Scope::WindowTarget => json!("Window"),
                     Scope::KeyboardEvent => json!("KeyboardEvent"),
                     Scope::MouseEvent => json!("MouseEvent"),
+                    Scope::EventHandle(name) => json!(name),
                     Scope::TokenList => json!("DomTokenList"),
                     Scope::Storage => json!("Storage"),
                     Scope::NodeList => json!("NodeList"),
