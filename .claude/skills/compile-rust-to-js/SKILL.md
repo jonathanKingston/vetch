@@ -12,18 +12,11 @@ is the human version of this skill.
 
 ## 1. Check the toolchain
 
-From the repository root:
-
-- `rustup toolchain list` must include `nightly-2026-11-25` (with `rustc-dev`,
-  `rust-src`, `llvm-tools`). It must match `rust-toolchain.toml`.
-- `lean --version` must report 4.36.0. With elan, run it from the repository
-  root so `lean-toolchain` applies.
-- An Aeneas release bundle unpacked somewhere, usually `../aeneas-bundle`.
-  `../aeneas-bundle/charon toolchain-version` must print the same nightly.
-  The download URL is in `README.md` and `tools/setup_ci.sh`.
-
-If something is missing, install it with the commands in README step 1. Don't
-use another nightly or Charon: the LLBC format changes between versions.
+Follow the [quickstart setup](../../../QUICKSTART.md) for this checkout.
+Before generating certificates on a PR, run the
+[certificate preflight](../../../CI.md#certificate-preflight) from the
+repository root. Stop on a mismatch and report the expected and actual
+inputs. Keep the intended target and lockfiles intact, even on a cache miss.
 
 ## 2. Compile
 
@@ -80,7 +73,6 @@ Rewrite these before compiling. They are rejected today:
 | `total += x` where `x: &u32` | `total += *x` |
 | `Option<T>` for a record, `String` or `Vec` `T` | A local enum such as `enum Found { Yes(Item), No }` |
 | Other std methods (`unwrap_err`, …) | An explicit `match` |
-| A closure that mutates a captured scalar (`\|x\| total += x`) | `let s = &mut state; move \|x\| s.total += x` with a local struct |
 | `opt.map(named_fn)` | `opt.map(\|v\| named_fn(v))` |
 | A non-scalar `const` (array, struct, `&str`) | The literal |
 | Tuples | A named struct |
@@ -121,8 +113,10 @@ Don't derive `Debug` or other formatting traits. Charon extracts the derived
 - When you report results, be exact about verification. Lean proves properties of
   the scalar expression language described in `EMISSION-PROOF.md`. The repository's
   counter builds and scanner carry kernel-checked certificates. **A user's own crate gets no proof
-  or certificate.** The emitter isn't verified in general. Don't call the output
-  "verified" or "proved". Say it was compiled by the default emitter and tested.
+  or certificate** unless it was compiled with `compile_crate.sh --certify`, and then only
+  the exports that run prints as `certified` (also in `OUTPUT.certified/report.json`).
+  The emitter isn't verified in general. Don't call the output "verified" or "proved"
+  beyond those certified exports. Say the rest was compiled by the default emitter and tested.
 - The shared backend (`llbc-emit-js --shared`, `scalar-unit-emit`) is opt-in and
   admits a different subset (it rejects the quickstart crate, for example). Use
   the default emitter unless asked.

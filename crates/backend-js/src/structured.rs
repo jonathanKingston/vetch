@@ -107,9 +107,11 @@ enum Operand {
 struct Loop<'a> {
     function: &'a ValidatedFunction,
     bounds: Option<BoundsReuse<'a>>,
+    word_offsets: bool,
     helpers: &'a BTreeMap<bool, Symbol>,
     header: usize,
     slots: Vec<Symbol>,
+    exit: Option<(js_tooling::Label, usize)>,
 }
 
 impl Loop<'_> {
@@ -125,6 +127,18 @@ impl Loop<'_> {
         match value {
             Operand::Literal(e) => e.clone(),
             _ => Expr::local(self.symbol(value)),
+        }
+    }
+
+    // A return computed within the iteration can depend on a checked add
+    // or a different exit path. Write the result into a dead carried slot
+    // before leaving the loop. No reads or calculations are moved.
+    fn done(&self, body: &mut Vec<Stmt>, result: Expr) {
+        if let Some((label, slot)) = &self.exit {
+            body.push(Stmt::assign(&self.slots[*slot], result));
+            body.push(Stmt::break_to(label));
+        } else {
+            body.push(Stmt::return_(result));
         }
     }
 
@@ -203,6 +217,17 @@ impl Loop<'_> {
                 }
                 Operation::ByteSliceGet { slice, index: at } => {
                     let view = self.symbol(&vars[&slice]);
+                    if self.word_offsets
+                        && !self
+                            .bounds
+                            .as_ref()
+                            .is_some_and(|b| b.for_word_get(index, pos, slice, at))
+                    {
+                        let value = m.symbol("value")?;
+                        super::byte_offsets::capture_read(m, &mut body, &value, view, read(at))?;
+                        vars.insert(instr.result, Operand::Local(value));
+                        continue;
+                    }
                     let token = m.numeric_index("byteIndex")?;
                     body.push(
                         if self
@@ -224,7 +249,7 @@ impl Loop<'_> {
             if pos + 1 == block.instructions.len() {
                 match &block.terminator {
                     Terminator::Return(v) if *v == instr.result => {
-                        body.push(Stmt::return_(expr));
+                        self.done(&mut body, expr);
                         return Ok(body);
                     }
                     Terminator::Branch { condition, yes, no }
@@ -255,18 +280,21 @@ impl Loop<'_> {
                 init.push(Stmt::mutable(slot, self.read(&arg)));
             }
             let carried = (0..self.slots.len()).map(Operand::Slot).collect();
-            init.push(Stmt::while_(
-                Expr::boolean(true),
-                self.block(m, self.header, carried)?,
-            ));
+            let body = self.block(m, self.header, carried)?;
+            if let Some((label, slot)) = &self.exit {
+                init.push(Stmt::labeled_loop(label, body));
+                init.push(Stmt::return_(Expr::local(&self.slots[*slot])));
+            } else {
+                init.push(Stmt::while_(Expr::boolean(true), body));
+            }
             Ok(init)
         };
         match &block.terminator {
-            Terminator::Return(v) => body.push(Stmt::return_(self.read(&vars[v]))),
+            Terminator::Return(v) => self.done(&mut body, self.read(&vars[v])),
             Terminator::Trap(_) => body.push(Stmt::rust_panic()),
             Terminator::Jump(e) => body.extend(edge(e)?),
             Terminator::Branch { condition, yes, no } => {
-                // Every path returns, throws or continues. Place the longer
+                // Every path returns, breaks, throws or continues. Place the longer
                 // arm after the guard. All local bindings are globally fresh.
                 let test = predicate.unwrap_or_else(|| self.read(&vars[condition]));
                 let yes = edge(yes)?;
@@ -292,6 +320,7 @@ pub(super) fn lower(
     helpers: &BTreeMap<bool, Symbol>,
     entry: &Symbol,
     bounds: Option<BoundsReuse<'_>>,
+    word_offsets: bool,
 ) -> Result<Stmt, BuildError> {
     let parameters = function
         .ir()
@@ -304,9 +333,26 @@ pub(super) fn lower(
         .iter()
         .map(|_| m.symbol("carried"))
         .collect::<Result<_, _>>()?;
+    // On functional loops the invariant parameters precede the carried
+    // locals. Only reuse a slot of the result type on a terminating edge.
+    let ir = function.ir();
+    let first = ir.parameters.len();
+    let exit = if word_offsets
+        && ir.result == Type::UInt(core_ir::UInt::U32)
+        && ir.blocks[header]
+            .parameters
+            .get(first)
+            .is_some_and(|p| p.1 == ir.result)
+    {
+        Some((m.label("done")?, first))
+    } else {
+        None
+    };
     let plan = Loop {
+        exit,
         function,
         bounds,
+        word_offsets,
         helpers,
         header,
         slots,
