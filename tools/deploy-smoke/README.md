@@ -51,8 +51,8 @@ No test follows them. The control for a deliberate user click cancels the
 navigation locally. A navigation request alone never proves user intent.
 
 The `network` command visits every static index on both mounts, checks for
-a self-only connection policy, performs the listed demo actions and switches
-engines in place, including the CSV and Markdown worker implementations.
+a connection policy that allows only the page's own origin or nothing,
+performs the listed demo actions and switches engines in place, including the CSV and Markdown worker implementations.
 Each switch observes the selected input, newly requested engine where
 applicable, and visible interaction result. It observes another 500 ms after
 the action. This is a bounded Chromium check. It makes no assumptions about
