@@ -6,7 +6,7 @@ use crate::scalar_core::{RecordContext, wire_drop::Releases};
 
 const BAD: &str = "scalar dispatch requires one checked field write per successful arm";
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Input {
     Handle,
     Literal(u32),
@@ -138,6 +138,16 @@ pub(crate) fn check(
     root: &l::Declaration,
     records: &RecordContext<'_>,
 ) -> Result<Writes> {
+    Ok(check_with_dispatch(source, root, records)?.0)
+}
+
+// A functional caller also needs the original callee identities and match sites.
+// Keep the validated prefix together with the write plan that used it.
+pub(crate) fn check_with_dispatch(
+    source: &l::Source,
+    root: &l::Declaration,
+    records: &RecordContext<'_>,
+) -> Result<(Writes, direct_arms::Dispatch)> {
     let receipt = direct_arms::check(source, root)?;
     let p = &receipt.prefix;
     let scope = Scope::parse(root, 3)?;
@@ -183,8 +193,11 @@ pub(crate) fn check(
         };
         arms.push((arm.tag, index, value));
     }
-    Ok(Writes {
-        receiver: p.record,
-        arms,
-    })
+    Ok((
+        Writes {
+            receiver: p.record,
+            arms,
+        },
+        receipt,
+    ))
 }

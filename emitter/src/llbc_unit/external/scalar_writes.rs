@@ -4,7 +4,7 @@
 use super::{Effects, U32, c, edge, external_core, host, instruction, word};
 use crate::scalar_core::dispatch_prefix::writes::{Input, Writes};
 
-pub(super) fn lower(plan: &Writes, record: c::RecordId, effects: &mut Effects<'_>) -> c::Function {
+pub(crate) fn lower(plan: &Writes, record: c::RecordId, effects: &mut Effects<'_>) -> c::Function {
     let receiver = external_core::drain_root_type(record);
     let n = plan.arms.len();
     let mut tests = Vec::with_capacity(2 * n + 1);

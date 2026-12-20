@@ -1,0 +1,17 @@
+{
+  "core": "./file-read-core.mjs",
+  "entry": "mount",
+  "exports": ["mount", "selected", "read_complete", "read_failed"],
+  "bindings": {
+    "byte_at": {"args": ["u32", "u32"], "op": {"read": {"index": [{"handle": 0}, 1]}}, "result": "word", "guarded": true},
+    "byte_length": {"args": ["u32"], "op": {"read": {"member": [{"handle": 0}, "byteLength"]}}, "result": "word", "guarded": true},
+    "find": {"args": ["&str"], "op": {"read": {"call": {"on": {"global": "document"}, "method": "querySelector", "args": [{"arg": 0}]}}}, "result": "handle", "guarded": true},
+    "input_files": {"args": ["u32"], "op": {"read": {"member": [{"handle": 0}, "files"]}}, "result": "handle", "guarded": true},
+    "item": {"args": ["u32", "u32"], "op": {"read": {"index": [{"handle": 0}, 1]}}, "result": "handle", "guarded": true},
+    "listen_for_selection": {"args": ["u32"], "op": {"listen": {"on": {"handle": 0}, "event": "change", "callback": "selected", "args": [{"arg": 0}], "once": false}}, "result": "handle", "guarded": true},
+    "read_array_buffer": {"args": ["u32"], "op": {"promise": {"value": {"call": {"on": {"handle": 0}, "method": "arrayBuffer", "args": []}}, "ok": "read_complete", "err": "read_failed", "args": [], "retain_result": true}}},
+    "release": {"args": ["u32"], "op": {"release": 0}},
+    "set_text": {"args": ["u32", "&str"], "op": {"set": {"on": {"handle": 0}, "key": "textContent", "value": {"arg": 1}}}, "guarded": true},
+    "uint8_view": {"args": ["u32"], "op": {"read": {"construct": {"target": {"global": "Uint8Array"}, "args": [{"handle": 0}]}}}, "result": "handle", "guarded": true}
+  }
+}
