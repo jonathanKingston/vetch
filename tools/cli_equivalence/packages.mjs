@@ -16,14 +16,15 @@ import {checkGuardOrder} from '../guard_order_cases.mjs';
 import {scannerCases,observeScanner,checkScannerBoundary,checkScannerChangingLength} from '../scanner_unit_cases.mjs';
 
 const command = (name,...args)=>success(run(process.execPath,[join(root,'tools',name),...args]),name).trim();
-// The pinned legacy packages predate private functions' `$f_` prefix (the
-// frozen reference printed `$rust_`). Bundle a copy with exactly that rename
-// undone so the pins still cover every other byte.
+// The strict audit's legacy packages come from the default emitter, which
+// names private functions `$f_` where the frozen reference printed `$rust_`.
+// Bundle a copy of the reference's sources with exactly that rename applied,
+// so every other byte must still match.
 function legacyBundle(dir,assets) {
   bundle(dir,assets);
   const copy=mkdtempSync(join(tmpdir(),'legacy-todo-'));
   for (const name of [...assets,'todo-dom.mjs','todo-dom.d.mts']) {
-    writeFileSync(join(copy,name),read(join(dir,name)).replaceAll('$f_','$rust_'));
+    writeFileSync(join(copy,name),read(join(dir,name)).replaceAll('$rust_','$f_'));
   }
   return bundle(copy,assets);
 }
