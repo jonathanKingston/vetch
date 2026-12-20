@@ -51,6 +51,14 @@ and `for x in &v` / `v.iter()`. That subset refuses trait implementations other
 than enum `TryFrom`/`Clone`, `.unwrap()` on `Result`, and `&mut String`
 parameters.
 
+**Definition maps (experimental).** With `"owned_collections": true`, the
+default JavaScript emitter handles standard `BTreeMap<String, u32>`
+construction, `contains_key`, `len`, and `insert`. A returned map is an opaque
+token scoped to its emitting module. An export can take one borrowed token;
+it cannot consume one by value. Nested maps, callbacks and operations that
+observe sorted order are outside this subset. Native/JavaScript comparisons
+cover this path; the map operations do not yet have Lean certificates.
+
 For [byte vectors](examples/byte-vectors), `Vec<u8>` crosses as an ordinary
 array of integers from 0 through 255. A borrowed `&[u8]` still takes a
 `Uint8Array`. Run the example with the same bundle as the quickstart.

@@ -64,6 +64,8 @@ private theorem test_run {g : Name} (w : Bound p path g) (s : Layout) {ls : Loca
     | some object =>
       cases object with
       | error _ => simp [supported, ha] at ok
+      | map _ => simp [supported, ha] at ok
+      | weakMap _ => simp [supported, ha] at ok
       | dense _ =>
         simp only [Store.accepts, ha]
         apply skip

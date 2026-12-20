@@ -436,6 +436,15 @@ def suffixes : Nat → Expr → Tokens → Option (Expr × Tokens)
           let (i, ts) ← expr f rest
           let ts ← punct ")" ts
           suffixes f (.charCodeAt e i) ts
+      | some (⟨.ident "get", _⟩ :: ⟨.punct "(", _⟩ :: rest), _ => do
+          let (args, rest) ← exprList f ")" rest
+          suffixes f (.mapCall .get e args) rest
+      | some (⟨.ident "has", _⟩ :: ⟨.punct "(", _⟩ :: rest), _ => do
+          let (args, rest) ← exprList f ")" rest
+          suffixes f (.mapCall .has e args) rest
+      | some (⟨.ident "set", _⟩ :: ⟨.punct "(", _⟩ :: rest), _ => do
+          let (args, rest) ← exprList f ")" rest
+          suffixes f (.mapCall .set e args) rest
       | some ts, _ => do let (k, ts) ← name ts; suffixes f (.field e k) ts
       | _, some ts => do
           let (i, ts) ← expr f ts
@@ -518,6 +527,10 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
         let (e, rest) ← expr f rest
         let rest ← punct ")" rest
         return (.isInteger e, rest)
+    | ⟨.ident "new", _⟩ :: ⟨.ident "Map", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.punct ")", _⟩ :: rest =>
+        some (.newMap false, rest)
+    | ⟨.ident "new", _⟩ :: ⟨.ident "WeakMap", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.punct ")", _⟩ :: rest =>
+        some (.newMap true, rest)
     | ⟨.ident "new", _⟩ :: ⟨.ident c, _⟩ :: rest => do
         let c ← ctor c
         let rest ← punct "(" rest
@@ -575,6 +588,7 @@ def target : Expr → Option Target
 
 def isCall : Expr → Bool
   | .call _ _ => true
+  | .mapCall _ _ _ => true
   | _ => false
 
 /-- `let`/`const` bindings through the `;`. -/
@@ -756,6 +770,96 @@ def function (f : Nat) (ts : Tokens) : Option (Function × Tokens) := do
   let ts ← punct "}" ts
   return (⟨n, ps, body⟩, ts)
 
+/-! Module constants: a name a module declares with a top-level `const`
+denotes that constant wherever no local of the same name is in scope, and
+`Module.wellFormed` refuses any local of that name. So every variable read
+of such a name becomes `Expr.global`. Exhausted fuel refuses the module. -/
+mutual
+def globalE (gs : List Name) : Nat → Expr → Option Expr
+  | 0, _ => none
+  | f + 1, e =>
+    match e with
+    | .var n => some (if gs.contains n then .global n else .var n)
+    | .lit _ | .bool _ | .undef | .null | .global _ | .newMap _ => some e
+    | .field o k => do return .field (← globalE gs f o) k
+    | .index o i => do return .index (← globalE gs f o) (← globalE gs f i)
+    | .object kind fields => do return .object kind (← globalFs gs f fields)
+    | .call c args => do return .call c (← globalEs gs f args)
+    | .isInteger a => do return .isInteger (← globalE gs f a)
+    | .isBytes a => do return .isBytes (← globalE gs f a)
+    | .newError c args => do return .newError c (← globalEs gs f args)
+    | .typeOf a => do return .typeOf (← globalE gs f a)
+    | .not a => do return .not (← globalE gs f a)
+    | .bin op l r => do return .bin op (← globalE gs f l) (← globalE gs f r)
+    | .and l r => do return .and (← globalE gs f l) (← globalE gs f r)
+    | .or l r => do return .or (← globalE gs f l) (← globalE gs f r)
+    | .toNumber a => do return .toNumber (← globalE gs f a)
+    | .isWellFormed a => do return .isWellFormed (← globalE gs f a)
+    | .isArray a => do return .isArray (← globalE gs f a)
+    | .hasOwn a k => do return .hasOwn (← globalE gs f a) k
+    | .cond c y n => do return .cond (← globalE gs f c) (← globalE gs f y) (← globalE gs f n)
+    | .floorDiv a b => do return .floorDiv (← globalE gs f a) (← globalE gs f b)
+    | .mapCall op r args => do return .mapCall op (← globalE gs f r) (← globalEs gs f args)
+    | .charCodeAt a i => do return .charCodeAt (← globalE gs f a) (← globalE gs f i)
+    | .arrayFill a n => do return .arrayFill (← globalE gs f a) (← globalE gs f n)
+def globalEs (gs : List Name) : Nat → List Expr → Option (List Expr)
+  | 0, _ => none
+  | _ + 1, [] => some []
+  | f + 1, e :: rest => do return (← globalE gs f e) :: (← globalEs gs f rest)
+def globalFs (gs : List Name) : Nat → List (Name × Expr) → Option (List (Name × Expr))
+  | 0, _ => none
+  | _ + 1, [] => some []
+  | f + 1, (k, e) :: rest => do return (k, ← globalE gs f e) :: (← globalFs gs f rest)
+end
+
+mutual
+def globalS (gs : List Name) : Nat → Stmt → Option Stmt
+  | 0, _ => none
+  | f + 1, s =>
+    match s with
+    | .decl c bindings => do return .decl c (← globalBs gs f bindings)
+    | .assign (.var n) op e => do return .assign (.var n) op (← globalE gs f e)
+    | .assign (.field o k) op e => do return .assign (.field (← globalE gs f o) k) op (← globalE gs f e)
+    | .eval e => do return .eval (← globalE gs f e)
+    | .block body => do return .block (← globalSs gs f body)
+    | .branch c yes no => do
+        let no ← match no with
+          | some n => some (some (← globalS gs f n))
+          | none => some none
+        return .branch (← globalE gs f c) (← globalS gs f yes) no
+    | .loop l c body => do return .loop l (← globalE gs f c) (← globalS gs f body)
+    | .switch subject clauses => do return .switch (← globalE gs f subject) (← globalCs gs f clauses)
+    | .brk l => some (.brk l)
+    | .cont l => some (.cont l)
+    | .ret none => some (.ret none)
+    | .ret (some e) => do return .ret (some (← globalE gs f e))
+    | .throw e => do return .throw (← globalE gs f e)
+    | .labeled l body => do return .labeled l (← globalS gs f body)
+def globalSs (gs : List Name) : Nat → List Stmt → Option (List Stmt)
+  | 0, _ => none
+  | _ + 1, [] => some []
+  | f + 1, s :: rest => do return (← globalS gs f s) :: (← globalSs gs f rest)
+def globalBs (gs : List Name) : Nat → List (Name × Option Expr) → Option (List (Name × Option Expr))
+  | 0, _ => none
+  | _ + 1, [] => some []
+  | f + 1, (n, none) :: rest => do return (n, none) :: (← globalBs gs f rest)
+  | f + 1, (n, some e) :: rest => do return (n, some (← globalE gs f e)) :: (← globalBs gs f rest)
+def globalCs (gs : List Name) : Nat → List (Option Lit × List Stmt) → Option (List (Option Lit × List Stmt))
+  | 0, _ => none
+  | _ + 1, [] => some []
+  | f + 1, (l, body) :: rest => do return (l, ← globalSs gs f body) :: (← globalCs gs f rest)
+end
+
+/-- Read the module's constant names as `Expr.global` in its functions and
+in later constants' initialisers. A module without constants is unchanged. -/
+def globalize (fuel : Nat) (m : Module) : Option Module :=
+  if m.consts.isEmpty then some m else do
+  let gs := m.consts.map (·.1)
+  let functions ← m.functions.mapM fun fn => do
+    return { fn with body := ← globalSs gs fuel fn.body }
+  let consts ← m.consts.mapM fun (n, e) => do return (n, ← globalE gs fuel e)
+  return { m with functions, consts }
+
 def items : Nat → Nat → Module → Tokens → Option Module
   | 0, _, _, _ => none
   | _ + 1, _, m, [] => some { m with
@@ -779,7 +883,15 @@ def items : Nat → Nat → Module → Tokens → Option Module
             let (fn, ts) ← function f ts
             items g f { m with
               functions := fn :: m.functions, exports := m.exports ++ [(fn.name, fn.name)] } ts
-    | none, none => do
+    | none, none =>
+      match ts with
+      | ⟨.ident "const", _⟩ :: ts => do
+          let (n, ts) ← name ts
+          let ts ← punct "=" ts
+          let (e, ts) ← expr f ts
+          let ts ← punct ";" ts
+          items g f { m with consts := m.consts ++ [(n, e)] } ts
+      | _ => do
         let (fn, ts) ← function f ts
         items g f { m with functions := fn :: m.functions } ts
 
@@ -788,7 +900,8 @@ directly, without decoding a `String`. -/
 def parseModuleChars (cs : List Char) : Option Module := do
   let ts ← tokenizeChars cs
   let fuel := 16 * ts.length + 64
-  items (ts.length + 1) fuel ⟨[], [], []⟩ ts
+  let m ← items (ts.length + 1) fuel ⟨[], [], [], [], []⟩ ts
+  globalize fuel m
 
 def parseModule (text : String) : Option Module := parseModuleChars text.toList
 
