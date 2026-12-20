@@ -161,7 +161,10 @@ async function verify(fixtures, inputs, bin, tsc) {
         const expected = policy===live && key==='new_model'
           ? 'external ABI requires an exported witnessed mutable record root' : 'emit';
         extra.roots[key] = await check(name,source,[key],'explicit-'+key,expected,policy);
+        // The flagless command selects the same standalone external route.
+        if (policy===live && extra.roots[key].js) assert.equal(row.roots[key].js,extra.roots[key].js,key);
       }
+      if (policy===live) assert.equal(row.whole.js,extra.whole.js,name);
       row.explicit = extra;
     }
     report.modules[name] = row;
