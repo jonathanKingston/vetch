@@ -1,0 +1,83 @@
+{
+  "sourceBase": "cad4915e1307c34c768aff0d57df3be977ce64dd",
+  "otherParent": "2eab34c26b241abe4dc1f6a22010deaeb6b59885",
+  "previousSha256": "8f5ba9ef0b6ea0b072fc9d9303e67f50d03cf08c507a2eaf18e544e9144e9bf4",
+  "wordOpsSha256": "a157d5c65d238b5f2e514db6ce5e92daef52afdc31cc11064e0fca24730457b1",
+  "kernelFlags": [
+    "-j1",
+    "-M4096",
+    "-DElab.async=false",
+    "-DwarningAsError=true"
+  ],
+  "actualSourceSha256": "73317b664a5bcc1199a790d906f8132b3522df4b1c24dccb5756aa664c6fdcc4",
+  "models": {
+    "AeneasSourceTarget": {
+      "sourceSha256": "3c6a9215ef30aa57bba206ba98a9c61e4137b2ca8b7b877d5815fa0e19ae9114",
+      "compiledSha256": "7400caedfc8b7e38e96a99a4752e6befaac9eac0fd4208881ba06a9dce81ee01"
+    },
+    "AeneasBorrowedText": {
+      "sourceSha256": "7655e8a12be758f53fbf9f96d3713e261331027358708d143656efcae57c9d7e",
+      "compiledSha256": "77adf280183fdff71f67e0bcdf634b1ca3bf1a823a8a5fa3041a217c013f67cd"
+    },
+    "AeneasScalar": {
+      "sourceSha256": "78f7d69e57c6db85f974e341c9409ebb2ea10f572d9b460e10184347c96107c8",
+      "compiledSha256": "4acd4a6fe36a96124a3fa1ff52c0306bcf1fdbdb29f7bfdb74f96df6fa15ae25"
+    },
+    "AeneasEncoding": {
+      "sourceSha256": "0b40dd378451b823f8f671a66f96dafe1a78b4a5b36ee32131e7d732c4fa7447",
+      "compiledSha256": "6daace429a14a63a8fc6c4ab35cd547524ccb7734bc2549f1bdc131daf3fe2ca"
+    },
+    "AeneasUnsigned": {
+      "sourceSha256": "e4f6972852058f2a5c37a8d9c3241f7c69713e5c3501843c8e60f88f0464a126",
+      "compiledSha256": "0f4518dd6e1d780a9815f3c27d05980f53ccbed171a783a6e5c85d7fafb55675"
+    },
+    "AeneasLoopState": {
+      "sourceSha256": "3bbe6ae9c7b5804855c2469976426348ddc908b2be96076a3fea03711cd647bd",
+      "compiledSha256": "06b7c1fc156880ead0ca31b95e55ba7388310dec087697014013f0296853f913"
+    },
+    "AeneasLoopResult": {
+      "sourceSha256": "46388e5b6bd8473eeb4f19e4365cbb04a6b408f70242de685b99302cbdc9fb02",
+      "compiledSha256": "2a897a6c28e90c78c3dbd778858615672641f4d92f3a01e120e17c045609d5f3"
+    }
+  },
+  "positives": {
+    "AeneasLoopStateTests": {
+      "status": 0,
+      "requiredLedgers": 5,
+      "sourceSha256": "cc6be743b8ccf92b536d69e178d9b7a46c23d85a251489e724fd0a9b563f1057",
+      "stdoutSha256": "b2f5e1221fcab724b1360fc27737fe29e8283133be104e6a591d4af86e1c20c6"
+    },
+    "AeneasLoopResultTests": {
+      "status": 0,
+      "requiredLedgers": 4,
+      "sourceSha256": "e2c998147130838b8f0eaed247c703999ec1fccacbc14cfa053ee32181222fd8",
+      "stdoutSha256": "8fb10024c3f7583b831e826c42dd171cafc756d0da9deb64ee971b866bbe0d2a"
+    }
+  },
+  "refusals": {
+    "swap": {
+      "inputSha256": "a91a9e6170f8c5c2fcaf14f73e2f009cb4d5291f4b772962fd402bb0b3a37659",
+      "status": 1,
+      "stdoutSha256": "52558a8e0e046f212ae9d19e8b520c7526fcb8ac17f73a9895d28641e103b848",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "unused-effect": {
+      "inputSha256": "f7a4ff42dc0943626263f7242e86f9e12e40f9d6b3acb9329ea97c02d28d7f78",
+      "status": 1,
+      "stdoutSha256": "a9629de01f45a0eb53269c083c7d441621cb9efcaafdad68cf27eb5bd476820f",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "result": {
+      "inputSha256": "8e7fd778afd9dd660e43a6b5ad6b584dd716c8493017874a060aef9ca98595da",
+      "status": 1,
+      "stdoutSha256": "56297dd8f304f592f9b707e1ae7aee5c802ddd8b8293fa103e18ebb358b95be7",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "decoder": {
+      "inputSha256": "d871f01b3332d58034d33b3edc222610b5f94c86046d97e23675d24509c1494c",
+      "status": 1,
+      "stdoutSha256": "75bf4d8751e63e53b12b80eb7f2b5359c7c0ca242dad7830a3c29fa222e39a58",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

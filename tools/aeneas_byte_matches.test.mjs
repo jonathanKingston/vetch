@@ -56,8 +56,95 @@ test('broader source cohort keeps exhaustive contexts and mandatory causal/refus
 });
 
 test('closed matcher proofs expand metadata before simplification without auxiliary-name syntax',()=>{
- const exporter=read('proof/ExportAeneasScalar.lean');assert(exporter.includes('let unfold := if entry.matchers.isEmpty then'));assert(exporter.includes('else "  scalar_expand_matchers _root_." ++ entry.callee'));
- assert(!exporter.includes('entry.matchers.map (fun n => "_root_." ++ n.toString)'));assert(exporter.includes('unfold ++ sourceProofTactic entry.tree program simps'));assert(!exporter.includes('linter.auxLemma false'));
+ const exporter=read('proof/ExportAeneasScalar.lean');assert(exporter.includes('let unfold := if entry.matchers.isEmpty then')); assert(exporter.includes("let slot := state.instances.find? (·.key == entry.callee)"));
+ assert(exporter.includes('else "  scalar_expand_matchers _root_." ++ (slot.map (·.functionName.toString)).getD entry.callee'));
+ assert(!exporter.includes('entry.matchers.map (fun n => "_root_." ++ n.toString)'));
+ assert(exporter.includes('else if liveUpdate && !scalarOffset entry then do'),
+   'a scalar companion must not inherit a push capacity premise');
+ assert(exporter.includes('let (domain, facts, room) ← if frontRemoval && !scalarOffset entry then do'),
+   'only a removal receives the vector room premise');
+ assert(exporter.includes('private def isResult : Scalar → Bool | .result .. => true | _ => false'));
+ assert(!exporter.includes('resultInputs && !scalarOffset entry'),
+   'a vector companion must not be case-split as a Result');
+ assert(exporter.includes('let wordPayloadCases := if payloadPairs then "cases p0 <;> cases p1" else "cases p0"'));
+ assert(exporter.includes(String.raw`let payloadParam := payloadReads || (payloadRecords && entry.parameters == [.record 0])
+    let calleeFinish := if nestedRead then
+        readCases ++ s!"exact (calls_lookup{index} _).trans (by rfl)\n"
+      else if payloadParam then
+        s!"{wordPayloadCases} <;> exact (calls_lookup{index} _).trans (by rfl)\n"`));
+ assert(exporter.includes(String.raw`unfold ++ facts ++
+        (if frontRemoval && !scalarOffset entry then
+          -- The pure element and remainder theorem is independent of the live Rust ABI.
+          let lemmas := String.intercalate "," (room ++ simps)
+          match entry.tree with
+          | .bind (.record 0) (.vectorRemoveFront .u32 0 (.param 0)) (.ret (.field 0 0 (.local 0))) =>
+            -- Unfold the two evaluators' definitionally equal field matches.
+            "  simpa [evalWith," ++ lemmas ++ "] using! AeneasFrontRemoval.ownedFront .u32 0 Value.uint p0\n"
+          | _ =>
+            let frontLaw := match entry.tree with
+              | .vectorRemoveFront .u32 0 (.param 0) => "AeneasFrontRemoval.front .u32 0 Value.uint p0"
+              | .vectorRemoveFront (.record 0) 1 (.param 0) => "AeneasFrontRemoval.front (.record 0) 1 encodeRecord0 p0"
+              | _ => "AeneasFrontRemoval.pushFront p0 p1 0 (by simpa only [U32.max_eq] using room0)"
+            "  simpa [" ++ lemmas ++ "] using " ++ frontLaw ++ "\n"
+        else if taggedResults && entry.result == .u32 then
+          -- The checked observer binds a Result before inspecting its error.
+          -- Case splitting on the tag first would lose the successful record.
+          let lemmas := String.intercalate "," simps
+          "  simp [" ++ String.intercalate "," ([program] ++ callRules.flatten) ++
+          ",evalCalls,evalArguments,evalExpr,AeneasScalar.encodeResult," ++
+          "Aeneas.Std.bind_assoc,Aeneas.Std.bind_ok,pure_tc_eq,bind_tc_eq]\n" ++
+          "  refine congrArg (Aeneas.Std.bind _) (funext fun v => ?_)\n" ++
+          "  cases v with\n  | Ok _ => scalar_finish [" ++ lemmas ++ "]\n" ++
+          "  | Err f => cases f <;> scalar_finish [" ++ lemmas ++ "]\n"
+        else if scalarResults && scalarTryChain entries entry then
+          "  simp [" ++ String.intercalate "," ([program] ++ callRules.flatten) ++
+          ",evalCalls,evalArguments,evalExpr,pure_tc_eq,bind_tc_eq,AeneasScalar.encodeResult," ++
+          "Aeneas.Std.bind_assoc,Aeneas.Std.bind_ok]\n" ++
+          s!"  iterate {(callees entry.tree).length}\n" ++
+          "    refine congrArg (Aeneas.Std.bind _) (funext fun v => ?_)\n" ++
+          "    cases v using Aeneas.Std.core.result.Result.casesOn <;> simp only [" ++
+          "Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch," ++
+          "Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual," ++
+          "Aeneas.Std.bind_ok," ++
+          "Aeneas.Std.bind_assoc,bind_tc_eq]\n" ++
+          "    case Err => rfl\n"
+        else if scalarResults && (scalarRecovery entries entry || nestedWordResult entries entry ||
+            convertedWordResult entries entry) then
+          "  simp [" ++ String.intercalate "," ([program] ++ callRules.flatten) ++
+          ",evalCalls,evalArguments,evalExpr," ++
+          (if convertedWordResult entries entry then "pure_tc_eq,bind_tc_eq,"
+           else "equalValues,evalCondition,Bool.beq_eq_decide_eq,pure_tc_eq,bind_tc_eq,UScalar.eq_equiv_bv_eq,") ++
+          "AeneasScalar.encodeResult," ++
+          "Aeneas.Std.bind_assoc,Aeneas.Std.bind_ok]\n" ++
+          "  refine congrArg (Aeneas.Std.bind _) (funext fun v => ?_)\n" ++
+          "  cases v <;> scalar_finish [" ++ String.intercalate "," (simps ++
+            if nestedWordResult entries entry || convertedWordResult entries entry then
+              ["Aeneas.Std.core.result.Result.Insts.CoreOpsTry.branch",
+               "Aeneas.Std.core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual"]
+            else []) ++ "]\n"
+        else if payloadRecords && entries.length == 4 && i == 0 then
+          let prepare := [program] ++ callRules.flatten ++
+            ["evalCalls","evalArguments","evalExpr","pure_tc_eq","bind_tc_eq"] ++ codecNames ++
+            ["decodePayload","Aeneas.Std.bind_assoc","Aeneas.Std.bind_ok"]
+          let lemmas := String.intercalate "," (simps ++ ["decodePayload","Aeneas.Std.bind_assoc","Aeneas.Std.bind_ok"])
+          "  simp [" ++ String.intercalate "," prepare ++ "]\n" ++
+          "  refine congrArg (Aeneas.Std.bind _) (funext fun row => ?_)\n" ++
+          "  cases h : _root_." ++ projection ++ " row <;> scalar_finish [h," ++ lemmas ++ "]\n"
+        else if nestedRead then
+          let rules := state.payloadBases.map fun id => s!"decodePayload{id}"
+          "  " ++ readCases ++ "scalar_finish [" ++ String.intercalate "," (simps ++ rules) ++ "]\n"
+        else if payloadParam then
+          "  " ++ wordPayloadCases ++ " <;> scalar_finish [" ++ String.intercalate "," (simps ++ ["decodePayload"]) ++ "]\n"
+        else if checkedWords then checkedProof entry simps
+        else if (resultInputs && entry.parameters.any isResult) ||
+            (recordOptions && entry.parameters.any isOptionalRecord) ||
+            ((textPresence || liveIndex || optionResults) && entry.parameters.any isOption) then
+          "  cases p0 <;> scalar_finish [" ++ String.intercalate "," simps ++ "]\n"
+        else if signedRem && hasOptionMatch entry.tree then
+          "  cases hr : I32.checked_rem p0 p1 <;> scalar_finish [hr,evalTryRem," ++ String.intercalate "," simps ++ "]\n"
+        else sourceProofTactic entry.tree program (room ++ simps) payloadCases ordered) ++`),
+   'expand matchers first and keep scalar offsets and vector reads independent of Result proof tactics');
+ assert(!exporter.includes('linter.auxLemma false'));
 });
 
 test('actual closed byte fixture pins the private extracted loop helper',()=>{

@@ -1,0 +1,4 @@
+{
+  "exports": { "rotate": "rotate", "flip": "flip", "area": "area" },
+  "imports": {}
+}

@@ -1,0 +1,128 @@
+"""Tests for tools/proof_coverage.py on a small throwaway git repository."""
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import proof_coverage
+
+CERTIFY = '''FIXTURES = [
+    ("Loops", "tools/loop_fixture.rs", "crate", "Ns", ["rotate"]),
+]
+'''
+
+
+class ProofCoverageTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.write("tools/verify.py", 'emit_fixture("feature", bundle)\n')
+        self.write("tools/certify_aeneas_units.py", CERTIFY)
+        self.write("tools/loop_fixture.rs", "pub fn rotate() {}\n")
+        self.write("tools/feature.rs", "pub fn old() {}\nfn private() {}\n")
+        self.write("browser-rust/js-dom/src/lib.rs", "fn dom_query(a: u32);\n")
+        self.write("proof/BrowserBoundary.lean", '⟨"dom_query", [], .u32, .generated⟩\n')
+        self.git("init", "-q")
+        self.run_tool("--write")
+        self.commit("base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        patcher = patch.object(proof_coverage, "ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+    def write(self, path, text):
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=self.root,
+                              check=True, capture_output=True, text=True).stdout
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def run_tool(self, *args, env=None):
+        err = io.StringIO()
+        with patch.object(proof_coverage, "ROOT", self.root), patch.dict("os.environ", env or {}), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = proof_coverage.main(list(args))
+        return code, err.getvalue()
+
+    def test_baseline_passes_and_measures(self):
+        self.assertEqual(self.run_tool("--base", self.base), (0, ""))
+        ledger = json.loads((self.root / "tools/proof_coverage.json").read_text())
+        self.assertEqual(ledger, {"certified_percent": 50.0, "unproved": {"tools/feature.rs": ["old"]}})
+
+    def test_new_uncertified_function_fails(self):
+        self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("`new` is not certified", err)
+
+    def test_regenerated_ledger_still_fails_against_base(self):
+        self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")
+        self.run_tool("--write")
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("`new` was added to the unproved list", err)
+        self.assertIn("certified share fell", err)
+
+    def test_new_differential_fixture_counts(self):
+        self.write("tools/extra.rs", "pub fn f() {}\n")
+        self.write("tools/extra_native.rs", "fn main() {}\n")
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("tools/extra.rs: `f` is not certified", err)
+
+    def test_certified_function_passes(self):
+        self.write("tools/loop_fixture.rs", "pub fn rotate() {}\npub fn flip() {}\n")
+        self.write("tools/certify_aeneas_units.py", CERTIFY.replace('["rotate"]', '["rotate", "flip"]'))
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("certified_percent is 50.0, measured 66.7", err)
+        self.run_tool("--write")
+        self.assertEqual(self.run_tool("--base", self.base), (0, ""))
+
+    def test_stale_entry_must_be_removed(self):
+        self.write("tools/feature.rs", "fn private() {}\n")
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("`old` no longer exists", err)
+
+    def test_unguarded_dom_host_fails(self):
+        self.write("browser-rust/js-dom/src/lib.rs", "fn dom_query(a: u32);\nfn dom_new(a: u32);\n")
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("`dom_new` has no Lean-guarded call", err)
+
+    def test_exemption_downgrades_ratchet_only(self):
+        self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")
+        self.run_tool("--write")
+        code, err = self.run_tool("--base", self.base, env={"PROOF_EXEMPT": "1"})
+        self.assertEqual(code, 0)
+        self.assertIn("warning:", err)
+
+    def test_commit_trailer_exempts(self):
+        self.write("tools/feature.rs", "pub fn old() {}\npub fn renamed() {}\n")
+        self.run_tool("--write")
+        self.commit("Add a function\n\nProof-exempt: test only")
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 0)
+        self.assertIn("Proof-exempt: test only", err)
+
+    def test_trailer_needs_a_reason(self):
+        self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")
+        self.run_tool("--write")
+        self.commit("Add a function\n\nProof-exempt:")
+        self.assertEqual(self.run_tool("--base", self.base)[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

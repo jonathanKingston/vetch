@@ -5,7 +5,9 @@ inductive Wire where
   | nat (value : Nat)
   /-- A negative integral number. Nonnegative ones are `nat`. -/
   | negative (value : Nat)
-  /-- Any other number: fractional, `-0`, `NaN` or an infinity. -/
+  /-- `-0`. A `u32` admits it as `0`, which keeps a stored `-0` intact. -/
+  | negZero
+  /-- Any other number: fractional, `NaN` or an infinity. -/
   | float (value : Float)
   | bool (value : Bool)
   | text (value : String)
@@ -20,6 +22,7 @@ abbrev U32 := Fin (2 ^ 32)
 
 def decodeU32 : Wire → Option U32
   | .nat value => if h : value < 2 ^ 32 then some ⟨value, h⟩ else none
+  | .negZero => some 0
   | _ => none
 
 /-- A signed 32-bit integer, stored as its value. -/
@@ -36,6 +39,7 @@ def decodeI32 : Wire → Option I32
 def decodeF64 : Wire → Option Float
   | .nat value => some (Float.ofNat value)
   | .negative value => some (-(Float.ofNat value))
+  | .negZero => some (-0.0)
   | .float value => some value
   | _ => none
 
