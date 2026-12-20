@@ -352,6 +352,7 @@ def textGuard := guardFn "text" [check [.isString, .wellFormed] "text"]
 def unitGuard := guardFn "unit" [check [.isUndefined] "unit"]
 def eventCallbackGuard := guardFn "eventCallback" [check [.isFunction] "callback"]
 def timerCallbackGuard := guardFn "timerCallback" [check [.isFunction] "callback"]
+def fetchCallbackGuard := guardFn "fetchCallback" [check [.isFunction] "callback"]
 def optionalTextGuard := guardFn "optionalText" [.nullable,
   check [.isRecord ["value"], .keyCount 1] "optional text", .call (.named "text") ["value"]]
 def functionHandleGuard := guardFn "functionHandle" [
@@ -365,7 +366,7 @@ def resultGuard : GuardFn := ⟨"result", true, .steps [
 
 /-- The guards for each boundary shape, before the generated record guards. -/
 def baseGuards : Table := entries [u32Guard, i32Guard, f64Guard, boolGuard, textGuard, unitGuard,
-  eventCallbackGuard, timerCallbackGuard, optionalTextGuard, functionHandleGuard, domErrorGuard,
+  eventCallbackGuard, timerCallbackGuard, fetchCallbackGuard, optionalTextGuard, functionHandleGuard, domErrorGuard,
   resultGuard]
 
 /-! ## JSON for `tools/browser_guards_diff.mjs`

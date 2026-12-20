@@ -27,6 +27,7 @@ theorem lookup_text : guards.lookup "text" = some textGuard := rfl
 theorem lookup_unit : guards.lookup "unit" = some unitGuard := rfl
 theorem lookup_eventCallback : guards.lookup "eventCallback" = some eventCallbackGuard := rfl
 theorem lookup_timerCallback : guards.lookup "timerCallback" = some timerCallbackGuard := rfl
+theorem lookup_fetchCallback : guards.lookup "fetchCallback" = some fetchCallbackGuard := rfl
 theorem lookup_optionalText : guards.lookup "optionalText" = some optionalTextGuard := rfl
 theorem lookup_functionHandle : guards.lookup "functionHandle" = some functionHandleGuard := rfl
 theorem lookup_domError : guards.lookup "domError" = some domErrorGuard := rfl
@@ -156,6 +157,9 @@ theorem eventCallback_spec : Spec eventCallbackGuard (decodeBase .eventCallback)
 
 theorem timerCallback_spec : Spec timerCallbackGuard (decodeBase .timerCallback) 0 := by
   intro param fuel v _; simp only [timerCallbackGuard]; rw [runFn_single]; prim_cases v <;> rfl
+
+theorem fetchCallback_spec : Spec fetchCallbackGuard (decodeBase .fetchCallback) 0 := by
+  intro param fuel v _; simp only [fetchCallbackGuard]; rw [runFn_single]; prim_cases v <;> rfl
 
 /-! ### Guards that call guards -/
 
@@ -535,6 +539,9 @@ theorem guard_sound (s : Shape) (h : s.guarded) (v : JsVal) :
   | timerCallback =>
     simp only [Shape.guardRun, Shape.guardName, lookup_timerCallback]
     exact timerCallback_spec _ _ _ (by decide)
+  | fetchCallback =>
+    simp only [Shape.guardRun, Shape.guardName, lookup_fetchCallback]
+    exact fetchCallback_spec _ _ _ (by decide)
   | functionHandle =>
     simp only [Shape.guardRun, Shape.guardName, lookup_functionHandle]
     exact functionHandle_spec _ _ _ (by decide)
@@ -572,6 +579,9 @@ theorem guard_sound (s : Shape) (h : s.guarded) (v : JsVal) :
     | timerCallback =>
       simp only [Shape.guardName, lookup_timerCallback]
       exact result_spec timerCallback_spec _ _ (by decide) (by decide)
+    | fetchCallback =>
+      simp only [Shape.guardName, lookup_fetchCallback]
+      exact result_spec fetchCallback_spec _ _ (by decide) (by decide)
     | functionHandle =>
       simp only [Shape.guardName, lookup_functionHandle]
       exact result_spec functionHandle_spec _ _ (by decide) (by decide)

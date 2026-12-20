@@ -8,7 +8,9 @@ ABI. The matching experimental unit command is
 It only selects public crate-level roots, requires fresh output paths
 and cannot be combined with host bindings, external views or Aeneas.
 Neither command tries this path after another admission fails. The
-production printer and the ordinary scalar admission stay unchanged. Keep the returned unit together with its codecs.
+production printer and the ordinary scalar admission stay unchanged. The
+flagless `scalar-unit-emit llbc` command selects the separate live entry,
+not this owned one, for unhosted payload modules the scalar admission refuses. Keep the returned unit together with its codecs.
 Use `emit()` and `declarations()` before writing either output. The example
 `payload_check` also accepts newline-delimited JSON pairs of export name and
 argument array on stdin for Core observations.
@@ -24,7 +26,9 @@ of `shape` and `reshape`. The tuple in `pair` triggered the builtin record
 refusal. `checked_sub` reached `ResultExport(FunctionId(0))`. `recover`
 failed on projections. The first `?` in `span` reached a generic call to
 `Try::branch`. The two conversions called local trait methods outside the
-normal free-function filter. Those diagnostics remain on the ordinary path.
+normal free-function filter. Those diagnostics remain on the ordinary scalar
+admission; the flagless command now completes these modules through the
+[live entry](LLBC-LIVE-PAYLOADS.md).
 
 ## Representation and limits
 
