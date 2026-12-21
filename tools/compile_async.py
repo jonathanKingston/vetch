@@ -175,7 +175,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--certify", action="store_true", help="require Lean to verify all lowered exports and the task protocol")
     parser.add_argument("--check-upstream", type=Path, metavar="BUNDLE",
-                        help="also validate the original async MIR with isolated Charon 0.1.341")
+                        help="also validate the original async MIR with isolated Charon 0.1.341 or 0.1.343")
     parser.add_argument("bundle", type=Path, help="the pinned Aeneas bundle directory")
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)

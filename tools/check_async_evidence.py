@@ -4,11 +4,13 @@ from pathlib import Path
 
 from check_async_bridge import check_bridge, roots
 from check_async_drops import check_drops, linked_methods
-from validate_async_llbc import U32, path, read, validate, values
+from validate_async_llbc import INDEXED, U32, declarations, path, read, validate, values
 
 
 def ready_edits(document, plan):
-    table = document["translated"]
+    table = declarations(document)
+    poll_error = ("invalid async definition identity" if document["charon_version"] == INDEXED
+                  else "unresolved Fun")
     local = [f for f in table["fun_decls"] if f and f["item_meta"]["is_local"]]
     poll, = [f for f in local if path(f)[-1] == "poll"]
     sync, = [f for f in local if path(f)[-1] == "sync_add"]
@@ -29,11 +31,11 @@ def ready_edits(document, plan):
     return (
         ("version", document, "charon_version", "0.1.336", "expected a complete"),
         ("partial", document, "has_errors", True, "expected a complete"),
-        ("crate", table, "crate_name", "fake", "wrong async crate"),
+        ("crate", document["translated"], "crate_name", "fake", "wrong async crate"),
         ("source", plan, "source_sha256", "0" * 64, "source digest mismatch"),
         ("await-after", plan["tasks"][0], "await_after", 1, "wrong operation order"),
         ("poll-name", poll["item_meta"]["name"]["Untagged"]["elem"]["Ident"],
-         0, "other", "unresolved Fun"),
+         0, "other", poll_error),
         ("dispatch", implementation["methods"][0]["skip_binder"], "id", sync["def_id"],
          "invalid generated Future"),
         ("context-input", cast[1]["Move"]["kind"], "Local", 1,
@@ -104,7 +106,7 @@ def sequence_edits(body, task):
 
 
 def single_task_edits(document, plan):
-    table = document["translated"]
+    table = declarations(document)
     task, = plan["tasks"]
     kind = task["kind"]
     frames = (d for d in table["type_decls"] if d and "Coroutine" in d["src"])
@@ -154,6 +156,17 @@ def single_task_edits(document, plan):
 
 
 def changes(document, plan):
+    if document["charon_version"] == INDEXED:
+        # Keep wrapper edits on the wire document. Declaration edits below
+        # must also reach its actual Ok payload, including for canonical replay.
+        slots = document["translated"]["fun_decls"]
+        index = next(i for i, item in enumerate(slots) if "Ok" in item)
+        saved = slots[index]
+        slots[index] = {**saved, "Err": None}
+        yield "ambiguous slot", "invalid fun_decls slot"
+        slots[index] = {"Err": {"name": saved["Ok"]["item_meta"]["name"], "reason": "Error"}}
+        yield "failed declaration", "unexpected fun_decls error"
+        slots[index] = saved
     edits = ready_edits if plan["tasks"][0]["kind"] == "ready" else single_task_edits
     for label, target, key, replacement, diagnostic in edits(document, plan):
         previous = target[key]
@@ -191,7 +204,7 @@ def model_edits(model, plan):
     """Corrupt the pinned model alone, leaving the canonical coroutine intact."""
     task, = plan["tasks"]
     name, kind = task["name"], task["kind"]
-    functions = roots(model["translated"])
+    functions = roots(declarations(model))
     returns = step_results(functions[name + "_step"])
     eager = kind in ("ready", "noawait")
     initial, = [v for v in returns if v[1] == ("2" if eager else "1")]
@@ -257,12 +270,12 @@ def verify_bridge_rejections(module, companion):
 def drop_edits(source, model, plan, companion):
     task, = plan["tasks"]
     name, kind = task["name"], task["kind"]
-    step = roots(model["translated"])[name + "_step"]
+    step = roots(declarations(model))[name + "_step"]
     for value in step_results(step):
         if value[1] == "3":
             yield ("ignored cancellation", value, 1, "0", "wrong cancel step")
     if kind == "noawait":
-        frame, = [d for d in companion["translated"]["type_decls"] if d and "Coroutine" in d["src"]]
+        frame, = [d for d in declarations(companion)["type_decls"] if d and "Coroutine" in d["src"]]
         yield ("frame layout", frame["kind"]["Enum"][0], "name", "Wrong", "coroutine layout changed")
     if kind not in ("controlled", "sequence"):
         return

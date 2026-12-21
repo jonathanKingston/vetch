@@ -6,8 +6,8 @@ and the frame layout from the augmented crate. The constructor and poll states
 are always taken from the original, canonically checked extraction.
 """
 from check_async_bridge import Aggregate, Slot, check_bridge, execute, roots
-from validate_async_llbc import (CRATE, HOST, RECEIVERS, UNIT, VERSION, checked_method,
-                                 declaration, ident, nominal, path, require, signature, values)
+from validate_async_llbc import (CRATE, HOST, RECEIVERS, REVISIONS, UNIT, checked_method,
+                                 declaration, declarations, ident, nominal, path, require, signature, values)
 
 
 def witnesses(plan):
@@ -63,8 +63,9 @@ def destructor(table, ctor, shim, name):
 
 
 def linked_methods(original, companion, plan):
-    source, table = original["translated"], companion["translated"]
-    require(companion["charon_version"] == VERSION and companion["has_errors"] is False
+    source, table = declarations(original), declarations(companion)
+    require(companion["charon_version"] == original["charon_version"] in REVISIONS
+            and companion["has_errors"] is False
             and table["files"][0]["contents"] == companion_source(original, plan)
             and table["crate_name"] == CRATE and table["preset"] == "Aeneas"
             and table["runtime_checks"]["overflow_checks"] is True, "wrong destructor extraction")
@@ -87,7 +88,7 @@ def check_drops(original, model, plan, companion):
     """Cancel each reachable state on a copy. A returned frame releases nothing twice."""
     try:
         methods = linked_methods(original, companion, plan)
-        lowered = model["translated"]
+        lowered, table = declarations(model), declarations(companion)
         exports = roots(lowered)
         live = done = 0
 
@@ -100,7 +101,7 @@ def check_drops(original, model, plan, companion):
             first = 1 if phase in (5, 6) else 0
             expected = [] if complete else list(range(first, channels))
             dropped = []
-            unit = execute(companion["translated"], destroy, [Slot(frame)], dropped=dropped)
+            unit = execute(table, destroy, [Slot(frame)], dropped=dropped)
             require(unit == Aggregate(None) and dropped == expected,
                     f"phase {phase} dropped {dropped}, expected {expected}")
             # The driver only cancels live frames. A cancel event on the
