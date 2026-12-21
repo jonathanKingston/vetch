@@ -502,12 +502,19 @@ names. Omitting a selector runs all groups in that suite.
   the specified emission path. The normal Charon and Aeneas source scope
   stays intact. The harness regenerates source artifacts, emitted modules,
   positive certificates and mutations and checks the results in Lean.
+  `--fixture CheckedBits` checks signed bit operations and shift panics.
+  `--fixture SignedWrapping` checks signed wrapping addition, subtraction
+  and multiplication. `--fixture CollectionText` checks four text functions
+  with explicit models for the library operations.
+  The following selectors exercise the five registry groups.
+
+  `--fixture NomPredicates` checks all seven selected byte classifiers.
   `--fixture MinimalLexical` selects the three mask exports.
   `--fixture PhfPtrhash` selects `fast_reduct32` and `hash_pilot`.
   `--fixture VsimdHex` checks all inputs of `vsimd::hex::unhex`.
   `--fixture OxcHints` checks both Oxc branch hints with an explicit
   no-op model for the external `core::hint::cold_path` call.
-  All four groups run in the full certificate job. When selected together,
+  All five registry groups run in the full certificate job. When selected together,
   they share one [locked native comparison](tools/crate_parity.py).
   Each certificate uses the LLBC and JavaScript from that comparison.
   Selecting one export retains the complete module for its group.

@@ -117,15 +117,17 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
-The local ledger registers **251 of 365** public fixture functions (68.8%).
-It includes 133 shared LLBC entries and 128 shared Aeneas scalar-unit
+The local ledger registers **255 of 365** public fixture functions (69.9%).
+It includes 137 shared LLBC entries and 128 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
 these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
 registrations, including sign-extending shifts and invalid shift counts.
-Of the 114 unregistered functions, 80 fall into five groups. Start with
-the signed and floating-point fixture (27), collections (17), wrapping
-and checked methods (15), closures (12) and iterators (9). Prioritize
+[CollectionText](tools/certify_collection_text.py) covers `copies`,
+`different`, `same` and `shout`, with explicit models for opaque library
+calls. Of the 110 unregistered functions, 76 fall into five groups. Start
+with the signed and floating-point fixture (27), wrapping and checked
+methods (15), collections (13), closures (12) and iterators (9). Prioritize
 silent precision loss and missed panics within each group.
 
 Run `python3 tools/proof_coverage.py --json` for current registrations and
@@ -172,13 +174,14 @@ checks the actual emitted helper after decoding and detects a change to the
 threshold. The JS wrapper and the association with the Rust intrinsic still
 rely on execution tests and compiler checks.
 
-The [iterator cases](tools/verify_byte_predicates.py) make 131,184
-comparisons per target and naming profile. They include 25,056 position
-searches, 12,528 checked sums and 8,352 collections into fresh vectors.
-The reverse search returns an index in
-the original slice. Its [Lean model](proof/ScalarIterators.lean) proves
-last-match semantics and exact read counts given stable loads and a pure
-predicate. It leaves the compiler's recognition of those assumptions open.
+The [iterator cases](tools/verify_byte_predicates.py) make 203,904
+comparisons per target and naming profile. They include 72,720 checks
+of `copied().any()` and `copied().all()`, 25,056 position searches, 12,528
+checked sums and 8,352 collections into fresh vectors.
+The [Lean model](proof/ScalarIterators.lean) proves the short-circuit result
+and read order. Reverse search returns the last matching index in the
+original slice. The model assumes stable loads and a pure predicate.
+Connecting those assumptions to the emitted loop remains open.
 [Sum](tools/fixtures/ByteSum.lean) and [collection](tools/fixtures/ByteCollect.lean)
 checks cover byte updates and the wasm32 allocation boundary. The collection
 proof models the append and assumes a private vector. The JS copy loop and
@@ -189,6 +192,8 @@ runs the native checks again and sends the same three-export module and
 its LLBC to the proof pipeline. Each mask has its own certificate and two
 semantic edits. The native and proof checks include `lower_n_halfway`, which
 calls `nth_bit`. This extra function is outside the survey.
+`NomPredicates` checks all seven byte predicates from `nom` in one module.
+Each has a guard proof and a changed boundary or callee that must fail.
 The `PhfPtrhash` group checks `fast_reduct32` and `hash_pilot` in their
 shared module. The compiler validates the Cargo feature evidence during
 extraction. [The Lean claims](TRANSLATION-VALIDATION.md#registry-fixtures)

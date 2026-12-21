@@ -1004,9 +1004,13 @@ the suite. All additional applicable edits must also be rejected.
 
 For standalone scalar fixtures, the driver takes one `--batch` of
 `--reflected-kernel` requests per fixture. Each original and each edited
-module has its own certificate and Lean kernel process. Lean’s elaborator
-quotes the parsed program so execution and translation can reuse it. For every
-module, including edits, the harness checks the exact byte binding and
+module has its own certificate. Each original runs in a fresh Lean process.
+For `Loops`, `Stores`, `Paths` and `Fields`, up to five edits of the same
+export can share imports. Each edit starts with a fresh command state.
+The harness requires all diagnostics in order, checks each failure against
+its own file and source location, and rejects a batch if any edit succeeds.
+Lean’s elaborator quotes the parsed program so execution and translation
+can reuse it. For every module, including edits, the harness checks the exact byte binding and
 requires the kernel theorem `parses` relating the quoted program to the
 parser's result. Malformed syntax controls run separately.
 
@@ -1053,6 +1057,25 @@ The text groups cover selected integer formatting, parsing, formatting
 macros and token-backed maps. Their external definitions and heap
 conditions are specific to the [fixture harness](tools/certify_aeneas_units.py).
 
+#### Direct fixture proofs
+
+The [direct checker](tools/certify_direct.py) extracts one LLBC module
+for the selected exports. It compares the shared JavaScript with native
+Rust, runs Aeneas, and asks Lean to parse both the emitted bytes and each
+edit. A negative case needs a concrete wrong result. The check fails if
+the wrong program only fails to parse.
+
+- `CheckedBits` covers signed complement and shifts. The proofs distinguish
+  a negative count and a count of at least 32 from a valid sign-extending
+  shift. `SignedWrapping` covers `i32` addition, subtraction and multiplication
+  including products that need more than 53 bits of intermediate precision.
+- `CollectionText` checks `copies`, `different`, `same` and `shout` over
+  valid Rust UTF-8 slices. [Explicit definitions](tools/certify_collection_text.py)
+  supply the selected opaque library operations. The proof relates an
+  owned copy back to its borrowed bytes using the slice's own size bound.
+  Node checks lone UTF-16 surrogates outside Lean's string domain. The
+  proofs assume sufficient memory.
+
 #### Registry fixtures
 
 The [native comparison](tools/crate_parity.py) extracts selected package
@@ -1064,6 +1087,11 @@ functions in the module. The scalar fixtures require both agreement and
 invalid-input rejection claims. The lookup and branch-hint proofs cover
 valid bytes and booleans respectively.
 
+- `NomPredicates` checks all seven selected `nom::character` byte
+  classifiers in one module. Each altered classifier must still parse and
+  fail the translation claim. The alphanumeric case replaces the call to
+  the alphabetic predicate with a call to the digit predicate. The other
+  cases change an ASCII boundary or literal.
 - `MinimalLexical` checks `lower_n_mask`, `lower_n_halfway` and `nth_bit`
   in one module. Each export has two mutation controls. The checker
   recognizes an inverted branch with its arms exchanged and a checked

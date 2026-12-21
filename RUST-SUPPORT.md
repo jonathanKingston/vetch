@@ -84,7 +84,9 @@ Rust values. An important exception is a borrowed `&[u8]`, which uses
   call has differential tests and no translation certificate.
 - Byte slices support [`is_empty`](tools/byte_empty.rs) and
   [checked reads](tools/byte_index.rs). The [composition checks](tools/feature-compositions.md)
-  cover selected `any` and `all` predicates on bytes and text byte views,
+  cover selected `any` and `all` predicates on bytes and text byte views.
+  These include `iter().copied()` before either consumer with a pure byte
+  predicate and at most one supported scalar capture. They also cover
   `filter(...).count()` with byte comparisons and shifts, and both counting
   folds used by `bytecount`. `position` and `rposition` return indices in
   the original slice. Identity and widening maps support selected checked
