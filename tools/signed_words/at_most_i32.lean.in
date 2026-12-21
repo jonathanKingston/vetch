@@ -1,0 +1,4 @@
+theorem checked_at_most_i32 (x y : I32) :
+    WordAgreement (SignedModel.at_most_i32 x y) .bool Actual.program "at_most_i32" [.num x.val, .num y.val] := by
+  refine checkedWord accepts_at_most_i32 (pairOk x y) ?_
+  exact .inl ⟨decide (x ≤ y), rfl, rfl⟩

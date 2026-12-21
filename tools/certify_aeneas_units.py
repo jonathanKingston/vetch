@@ -21,6 +21,8 @@ Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
 CollectionPop proves the extracted Vec::pop loop against its shared module,
 including both checked arithmetic operations and their overflow paths.
+SignedArithmetic, SignedOrder and ClosureOnce check their guarded entries
+and prove signed results or overflow directly in the JsCore interpreter.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -49,6 +51,7 @@ from time import monotonic
 
 import certificate_preflight
 import certify_signed
+import certify_signed_arithmetic
 import certify_collection_pop
 import certify_collection_text
 from aeneas_export_batch import run_export_batch
@@ -175,6 +178,11 @@ FIXTURES = [
     ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"]),
     ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["equal_i32", "i32_to_u32", "u32_to_i32"]),
+    ("SignedArithmetic", "tools/signed_float.rs", "signed_float", "SignedModel",
+     ["add_i32", "sub_i32", "neg_i32", "offset"]),
+    ("SignedOrder", "tools/signed_float.rs", "signed_float", "SignedModel",
+     ["less_i32", "at_most_i32", "sign"]),
+    ("ClosureOnce", "tools/closures.rs", "closures", "SignedModel", ["once"]),
     ("SignedWrapping", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
      ["wrapping_add_i32", "wrapping_sub_i32", "wrapping_mul_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
@@ -199,7 +207,8 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
-                   "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop"}
+                   "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop",
+                   "SignedArithmetic", "SignedOrder", "ClosureOnce"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -1506,7 +1515,8 @@ def malformed_default(name, fn, text):
         return bad, "duplicate helper"
 
 
-DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_collection_text, certify_collection_pop)
+DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_signed_arithmetic,
+                                               certify_collection_text, certify_collection_pop)
                   for group in driver.GROUPS}
 
 
