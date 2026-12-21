@@ -2,7 +2,7 @@
 //! implementation at the same T as the mapper. Check both declaration binders
 //! and the actual, non-default implementation before erasing the call.
 use super::*;
-use slots::{bound_clause, params, slot_meta};
+use defaults::{bound_clause, params, slot_meta};
 
 fn collection_trait<'a>(
     t: &'a l::Translated,

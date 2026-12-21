@@ -44,6 +44,7 @@ pub(super) fn lower(
         consumer,
         capture: Capture::None,
         text: None,
+        copied: None,
         iter,
         tuple: id(&proof["trait_decl_ref"]["generics"]["types"][1]["Untagged"]["Adt"]["id"])
             .ok_or(BAD)?,
@@ -97,7 +98,12 @@ impl Plan<'_> {
             result_trait: id(&proof(end, 1)["trait_decl_ref"]["id"])?,
             result_impl: id(&proof(end, 1)["kind"]["TraitImpl"]["id"])?,
         };
-        nominal_adapter(t, chain.adapter, "core::iter::adapters::map::Map", "F")?;
+        nominal_adapter(
+            t,
+            chain.adapter,
+            "core::iter::adapters::map::Map",
+            &["I", "F"],
+        )?;
         let owner = checked_trait(
             t,
             chain.iterator,
