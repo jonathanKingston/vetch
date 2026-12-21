@@ -1058,9 +1058,10 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
     s!"import JsCoreParse\nimport AeneasJsCoreCheck\nimport {artModule}\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
     "set_option maxRecDepth 100000\n" ++
-    -- A refuted `decide +kernel` makes the elaborator re-reduce the claim to word its error,
-    -- which can exhaust memory; a heartbeat cap makes it fall back to the kernel error.
-    "set_option maxHeartbeats 50000\n\n" ++
+    -- A single reflected export still carries all the other functions in the file.
+    -- Allow room to elaborate the character list and its equality to the exact bytes.
+    (if single then "set_option maxHeartbeats 200000\n\n"
+     else "set_option maxHeartbeats 50000\n\n") ++
     s!"namespace {ns}\n" ++
     "open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar\n\n" ++
     "-- Exact module bytes read by the driver; everything below is kernel-checked.\n" ++
@@ -1071,6 +1072,9 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
      else "def program : Program := (parseProgramChars modules).getD []\n\n") ++
     "theorem parses : parseProgramChars modules = some program :=\n" ++
     (if reflected then "  by check_js_parse\n\n" else "  eq_some_getD (by decide +kernel)\n\n") ++
+    -- Keep the original cap for every semantic claim. A refuted `decide +kernel`
+    -- can otherwise exhaust memory when producing the diagnostic.
+    (if single then "set_option maxHeartbeats 50000\n\n" else "") ++
     skippedText ++ (if skipped.isEmpty then "" else "\n") ++
     table ++ fnsOk ++
     body ++
