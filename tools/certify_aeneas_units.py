@@ -9,12 +9,15 @@ proof/ValidateAeneasJsMain.lean. Every listed export must be certified and its
 certificate must pass Lean's kernel. Then each applicable edit in MUTATIONS is
 applied to each module, and the kernel must refute the edited certificate.
 
-Each fixture in DEFAULT_EMITTER is emitted by LLBC_EMITTER (the compact-control
+Each scalar fixture in DEFAULT_EMITTER is emitted by LLBC_EMITTER (the compact-control
 build of llbc-emit-js), one standalone module per export. Charon starts from
 that function, so the module holds it and what it calls. Every listed
 export must be certified against its Aeneas tree in the same way, and the edits
 in DEFAULT_MUTATIONS must be refuted.
 Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
+SignedBitwise and SignedCasts use one LLBC and shared module per selection
+and prove all-input agreement with the fresh Aeneas definitions directly.
+Each altered file must both fail the symbolic check and give a wrong value.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -41,6 +44,7 @@ import tempfile
 from time import monotonic
 
 import certificate_preflight
+import certify_signed
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
 from test_validation import require_rejection
@@ -156,6 +160,9 @@ FIXTURES = [
     ("GenericDispatch", "tools/aeneas_generics_fixture.rs", "aeneas_generics_fixture", "GenericDispatch",
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
+    ("SignedBitwise", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["and_i32", "or_i32", "xor_i32"]),
+    ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
+     ["equal_i32", "i32_to_u32", "u32_to_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
      ["direct", "captured", "bumped", "selected_bump"]),
     # Record parameters cross the boundary as objects of their named fields; the
@@ -177,7 +184,7 @@ FIXTURES = [
 DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping"}
+                   "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -1392,6 +1399,10 @@ def malformed_default(name, fn, text):
 
 def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, driver_dir, fixture, *, probe=None):
     name, source, crate, namespace, exports, *flags = fixture
+    if name in certify_signed.GROUPS:
+        return certify_signed.check(root, bundle, out_root / name, default_emitter, rust_env, fixture,
+                                    run, kernel, preflight=probe is not None)
+
     checks = probe if probe is not None else FixtureProofs()
     positive, mutation = checks.positive, checks.mutation
     malformed_check = probe.malformed if probe else reject_malformed
@@ -1586,11 +1597,21 @@ def main():
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 results = list(pool.map(check, selected))
         if preflight and not any(isinstance(result, Exception) for result in results):
-            for group, fixture in zip(probes.values(), selected, strict=True):
+            # Direct certificates run their own diagnostics against the fresh
+            # Aeneas model. They have no scalar tree for the general preflight.
+            scalar = []
+            for fixture, result in zip(selected, results, strict=True):
+                group = probes[fixture[0]]
+                if fixture[0] in certify_signed.GROUPS:
+                    if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]):
+                        raise AssertionError(f"{fixture[0]}: incomplete direct preflight")
+                    continue
                 if [m.export for m in group.models] != list(fixture[4]):
                     raise AssertionError(f"{fixture[0]}: incomplete preflight export inventory")
-            certificate_preflight.evaluate(root, driver_dir, probes.values(), run,
-                                           imports=preflight_imports(selected))
+                scalar.append(fixture)
+            if scalar:
+                certificate_preflight.evaluate(root, driver_dir, [probes[f[0]] for f in scalar], run,
+                                               imports=preflight_imports(scalar))
             return
     failed = [(f[0], result) for f, result in zip(selected, results, strict=True) if isinstance(result, Exception)]
     if failed:
