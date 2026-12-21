@@ -1753,8 +1753,12 @@ def main():
                 group = probes[fixture[0]]
                 if (fixture == certify_vsimd.FIXTURE or fixture[0] in certify_signed.GROUPS
                         or fixture[0] == certify_oxc_hints.FIXTURE[0]):
-                    if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]):
+                    edits = result["mutations"]
+                    if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]
+                            or {fn for fn, _ in edits} != set(fixture[4])):
                         raise AssertionError(f"{fixture[0]}: incomplete direct preflight")
+                    print(f"Direct preflight {fixture[0]} passed for {len(fixture[4])} exports "
+                          f"and {len(edits)} edits. No certificates generated.")
                     continue
                 if [m.export for m in group.models] != list(fixture[4]):
                     raise AssertionError(f"{fixture[0]}: incomplete preflight export inventory")
