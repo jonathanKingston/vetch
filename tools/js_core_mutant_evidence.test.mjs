@@ -6,7 +6,7 @@ const answer = n => ({ value: { t: 'num', v: n } });
 const completed = (status, stdout = '') => ({ status, stdout, stderr: '', signal: null });
 const comparison = (edit = () => {}, status = 1) => {
   const report = {
-    seed: 11, rejected: 61,
+    seed: 11, rejected: 63,
     tally: { dense: { 'agree-value': 18 }, shipped: { 'agree-throw': 400 },
       generated: { 'agree-value': 2979, stuck: 20, mismatch: 1 } },
     first: { batch: 'generated', index: 12, spec: answer(3), node: answer(4) },

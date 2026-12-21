@@ -15,6 +15,73 @@ pub(crate) enum Method {
 }
 
 impl Method {
+    /// The frontends independently check method identity and operand types.
+    /// Only the wrapping and checked binary operations share this expansion.
+    pub(crate) fn binary(
+        self,
+        word: c::Type,
+        left: c::ValueId,
+        right: c::ValueId,
+        mut push: impl FnMut(c::Operation) -> c::ValueId,
+    ) -> Result<c::Operation> {
+        if !matches!(word, U32 | c::Type::I32) {
+            return Err("expected a 32-bit integer for a word method".into());
+        }
+        let signed = word == c::Type::I32;
+        let right = if matches!(self, Self::Shift(_)) {
+            let mask = push(c::Operation::Literal(words::constant(31)));
+            push(c::Operation::Word32 {
+                op: WordOp::And,
+                left: right,
+                right: mask,
+            })
+        } else {
+            right
+        };
+        let cast = |value, target| c::Operation::Numeric(c::Numeric::Cast { value, target });
+        Ok(match self {
+            Method::Neg | Method::CheckedNeg => {
+                return Err("integer negation requires unary lowering".into());
+            }
+            Method::Shift(op) if signed => {
+                c::Operation::Numeric(c::Numeric::SignedWord { op, left, right })
+            }
+            Method::Shift(op) => c::Operation::Word32 { op, left, right },
+            Method::Checked(op) if signed => {
+                c::Operation::Numeric(c::Numeric::TryI32 { op, left, right })
+            }
+            Method::Checked(op) => c::Operation::CheckedU32 { op, left, right },
+            Method::Wrap(op) => {
+                // Signed and unsigned wrapping arithmetic have the same low
+                // 32 bits. Only signed right shift needs its own operation.
+                let (left, right) = if signed {
+                    (push(cast(left, U32)), push(cast(right, U32)))
+                } else {
+                    (left, right)
+                };
+                let bits = c::Operation::Binary {
+                    ty: c::UInt::U32,
+                    op,
+                    left,
+                    right,
+                    overflow: c::Overflow::Wrapping,
+                };
+                if signed { cast(push(bits), word) } else { bits }
+            }
+        })
+    }
+
+    pub(crate) fn wrapping_binary(name: &str) -> Option<Self> {
+        Some(match name {
+            "wrapping_add" => Self::Wrap(Arithmetic::Add),
+            "wrapping_sub" => Self::Wrap(Arithmetic::Sub),
+            "wrapping_mul" => Self::Wrap(Arithmetic::Mul),
+            "wrapping_shl" => Self::Shift(WordOp::Shl),
+            "wrapping_shr" => Self::Shift(WordOp::Shr),
+            _ => return None,
+        })
+    }
+
     fn result(self, ty: c::Type) -> c::Type {
         match self {
             Self::Checked(_) | Self::CheckedNeg => {
@@ -25,14 +92,15 @@ impl Method {
     }
 
     fn name(name: &str) -> Option<Self> {
+        match name {
+            "wrapping_neg" => Some(Self::Neg),
+            "checked_neg" => Some(Self::CheckedNeg),
+            _ => Self::checked_binary(name).or_else(|| Self::wrapping_binary(name)),
+        }
+    }
+
+    pub(crate) fn checked_binary(name: &str) -> Option<Self> {
         Some(match name {
-            "wrapping_add" => Self::Wrap(Arithmetic::Add),
-            "wrapping_sub" => Self::Wrap(Arithmetic::Sub),
-            "wrapping_mul" => Self::Wrap(Arithmetic::Mul),
-            "wrapping_neg" => Self::Neg,
-            "wrapping_shl" => Self::Shift(WordOp::Shl),
-            "wrapping_shr" => Self::Shift(WordOp::Shr),
-            "checked_neg" => Self::CheckedNeg,
             "checked_add" => Self::Checked(Arithmetic::Add),
             "checked_sub" => Self::Checked(Arithmetic::Sub),
             "checked_mul" => Self::Checked(Arithmetic::Mul),
@@ -178,59 +246,10 @@ impl Lower<'_> {
                 };
                 (sub, zero, first)
             }
-            Method::Shift(_) => {
-                let count = read(&call.call.args[1], U32)?;
-                let mask = self.push(c::Operation::Literal(words::constant(31)), out);
-                let right = self.push(
-                    c::Operation::Word32 {
-                        op: WordOp::And,
-                        left: count,
-                        right: mask,
-                    },
-                    out,
-                );
-                (method, first, right)
-            }
+            Method::Shift(_) => (method, first, read(&call.call.args[1], U32)?),
             _ => (method, first, read(&call.call.args[1], word)?),
         };
-        let cast = |value, target| c::Operation::Numeric(c::Numeric::Cast { value, target });
-        let op = match operation {
-            Method::Neg | Method::CheckedNeg => {
-                unreachable!("negation becomes subtraction from zero")
-            }
-            Method::Shift(op) if signed => {
-                c::Operation::Numeric(c::Numeric::SignedWord { op, left, right })
-            }
-            Method::Shift(op) => c::Operation::Word32 { op, left, right },
-            Method::Checked(op) if signed => {
-                c::Operation::Numeric(c::Numeric::TryI32 { op, left, right })
-            }
-            Method::Checked(op) => c::Operation::CheckedU32 { op, left, right },
-            Method::Wrap(op) => {
-                // Signed and unsigned wrapping arithmetic have the same low
-                // 32 bits. Only signed right shift needs its own operation.
-                let (left, right) = if signed {
-                    (
-                        self.push(cast(left, U32), out),
-                        self.push(cast(right, U32), out),
-                    )
-                } else {
-                    (left, right)
-                };
-                let bits = c::Operation::Binary {
-                    ty: c::UInt::U32,
-                    op,
-                    left,
-                    right,
-                    overflow: c::Overflow::Wrapping,
-                };
-                if signed {
-                    cast(self.push(bits, out), word)
-                } else {
-                    bits
-                }
-            }
-        };
+        let op = operation.binary(word, left, right, |op| self.push(op, out))?;
         Ok((self.push(op, out), result))
     }
 }

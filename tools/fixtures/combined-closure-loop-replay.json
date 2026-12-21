@@ -1,0 +1,85 @@
+{
+  "sourceBase": "69dbcbdcd3e70157ddad36a362be5728e13bbcef",
+  "otherParent": "9239ecb373a812b6333620977f58fcb2718a5dec",
+  "previousSha256": "6c218d2dd46e68de9d044dfb7fb256c44b4e3344f511ea680825ca23a95252a3",
+  "closureSha256": "2cb513769862219a5b5acc0bd15c3ef44472c8ad900d00e74c5a251878ee214c",
+  "textSha256": "04238d3bb8d2ccab06dee488cde2d178507e1ed252f932f6a669f38cb0f78b67",
+  "resultValuesSha256": "877bc2e7d6fb4221f1595bff90dd9c4039dd0fcade58c530e875e9beb2b0e211",
+  "kernelFlags": [
+    "-j1",
+    "-M4096",
+    "-DElab.async=false",
+    "-DwarningAsError=true"
+  ],
+  "actualSourceSha256": "73317b664a5bcc1199a790d906f8132b3522df4b1c24dccb5756aa664c6fdcc4",
+  "models": {
+    "AeneasSourceTarget": {
+      "sourceSha256": "3c6a9215ef30aa57bba206ba98a9c61e4137b2ca8b7b877d5815fa0e19ae9114",
+      "compiledSha256": "7400caedfc8b7e38e96a99a4752e6befaac9eac0fd4208881ba06a9dce81ee01"
+    },
+    "AeneasBorrowedText": {
+      "sourceSha256": "10933ee3290d3814c0ea19f6a9b8400520180e247a904b56d2d81e292ead28ac",
+      "compiledSha256": "c7765836ff2327882b2915fec1f5615f1a53b221c74705fb6b9a37469fd5d16e"
+    },
+    "AeneasScalar": {
+      "sourceSha256": "dff5b760e21f1dd1b6b82cb3955dd5e5dcda30f5707d8e6d58e3faa3eb2c8bab",
+      "compiledSha256": "3f97bb80149043be03038d5f5a8972798222e0dcb1ba599b7dd011727637b941"
+    },
+    "AeneasEncoding": {
+      "sourceSha256": "c3e46a1a55c2df8bb4bf18d86134ed106b327f631e47fa2200535e862bf52778",
+      "compiledSha256": "6faf54a5113cddbbd7221cdcaaf9ce6563243f0343a13d0e761274027420b279"
+    },
+    "AeneasUnsigned": {
+      "sourceSha256": "e4f6972852058f2a5c37a8d9c3241f7c69713e5c3501843c8e60f88f0464a126",
+      "compiledSha256": "ed53f1c3c4b4f7a4039b8a5990310b348358ab5c1512cd42556dee0536d9300f"
+    },
+    "AeneasLoopState": {
+      "sourceSha256": "3bbe6ae9c7b5804855c2469976426348ddc908b2be96076a3fea03711cd647bd",
+      "compiledSha256": "06b7c1fc156880ead0ca31b95e55ba7388310dec087697014013f0296853f913"
+    },
+    "AeneasLoopResult": {
+      "sourceSha256": "46388e5b6bd8473eeb4f19e4365cbb04a6b408f70242de685b99302cbdc9fb02",
+      "compiledSha256": "2a897a6c28e90c78c3dbd778858615672641f4d92f3a01e120e17c045609d5f3"
+    }
+  },
+  "positives": {
+    "AeneasLoopStateTests": {
+      "status": 0,
+      "requiredLedgers": 5,
+      "sourceSha256": "cc6be743b8ccf92b536d69e178d9b7a46c23d85a251489e724fd0a9b563f1057",
+      "stdoutSha256": "b2f5e1221fcab724b1360fc27737fe29e8283133be104e6a591d4af86e1c20c6"
+    },
+    "AeneasLoopResultTests": {
+      "status": 0,
+      "requiredLedgers": 4,
+      "sourceSha256": "e2c998147130838b8f0eaed247c703999ec1fccacbc14cfa053ee32181222fd8",
+      "stdoutSha256": "8fb10024c3f7583b831e826c42dd171cafc756d0da9deb64ee971b866bbe0d2a"
+    }
+  },
+  "refusals": {
+    "swap": {
+      "inputSha256": "a91a9e6170f8c5c2fcaf14f73e2f009cb4d5291f4b772962fd402bb0b3a37659",
+      "status": 1,
+      "stdoutSha256": "52558a8e0e046f212ae9d19e8b520c7526fcb8ac17f73a9895d28641e103b848",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "unused-effect": {
+      "inputSha256": "f7a4ff42dc0943626263f7242e86f9e12e40f9d6b3acb9329ea97c02d28d7f78",
+      "status": 1,
+      "stdoutSha256": "a9629de01f45a0eb53269c083c7d441621cb9efcaafdad68cf27eb5bd476820f",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "result": {
+      "inputSha256": "8e7fd778afd9dd660e43a6b5ad6b584dd716c8493017874a060aef9ca98595da",
+      "status": 1,
+      "stdoutSha256": "56297dd8f304f592f9b707e1ae7aee5c802ddd8b8293fa103e18ebb358b95be7",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "decoder": {
+      "inputSha256": "d871f01b3332d58034d33b3edc222610b5f94c86046d97e23675d24509c1494c",
+      "status": 1,
+      "stdoutSha256": "75bf4d8751e63e53b12b80eb7f2b5359c7c0ca242dad7830a3c29fa222e39a58",
+      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  }
+}

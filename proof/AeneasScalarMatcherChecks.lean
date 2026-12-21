@@ -18,7 +18,26 @@ private def refuses (action : MetaM Unit) (expected : String) : MetaM Unit := do
         throwError "unexpected matcher admission diagnostic: {error.toMessageData}"
       pure true
   unless rejected do throwError "matcher admission unexpectedly accepted malformed control"
+private def signedTag (kind : Name) (bits value : Nat) : Expr :=
+  mkApp2 (mkConst ``Aeneas.Std.IScalar.mk) (mkConst kind)
+    (mkApp2 (mkConst ``BitVec.ofNat) (mkNatLit bits) (mkNatLit value))
 run_meta do
+  for (bits, expected) in [(0, (0:Int)), (2147483647, 2147483647),
+      (2147483648, -2147483648), (4294967295, -1)] do
+    let .signedLiteral n _ ← patternLiteral .i32 (signedTag ``Aeneas.Std.IScalarTy.I32 32 bits)
+      | throwError "signed pattern lost its type"
+    unless n == expected do throwError "signed pattern lost its sign"
+  requireSubject .i32 .i32
+  refuses (requireSubject .i32 .u32) "scalar matcher subject type mismatch"
+  refuses (requireSubject .u32 .i32) "scalar matcher subject type mismatch"
+  refuses (discard <| patternLiteral .i32 (signedTag ``Aeneas.Std.IScalarTy.I8 32 255))
+    "expected i32 literal pattern"
+  refuses (discard <| patternLiteral .i32 (tag ``Aeneas.Std.UScalarTy.U32 32 0))
+    "expected i32 literal pattern"
+  refuses (discard <| patternLiteral .i32 (signedTag ``Aeneas.Std.IScalarTy.I32 8 0))
+    "expected 32-bit pattern"
+  refuses (discard <| patternLiteral .i32 (signedTag ``Aeneas.Std.IScalarTy.I32 32 4294967296))
+    "i32 pattern out of range"
   for n in [0, 255] do
     let .byteLiteral actual ← patternLiteral .u8 (tag ``Aeneas.Std.UScalarTy.U8 8 n)
       | throwError "byte pattern lost its width"
