@@ -19,6 +19,8 @@ SignedBitwise, SignedCasts, SignedWrapping, CheckedBits and CollectionText each 
 and prove all-input agreement with the fresh Aeneas definitions directly.
 Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
+CollectionPop proves the extracted Vec::pop loop against its shared module,
+including both checked arithmetic operations and their overflow paths.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -47,6 +49,7 @@ from time import monotonic
 
 import certificate_preflight
 import certify_signed
+import certify_collection_pop
 import certify_collection_text
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
@@ -163,6 +166,7 @@ FIXTURES = [
     ("GenericDispatch", "tools/aeneas_generics_fixture.rs", "aeneas_generics_fixture", "GenericDispatch",
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
+    ("CollectionPop", "tools/collections.rs", "collections", "PopModel", ["pop_twice"]),
     ("CollectionText", "tools/collections.rs", "collections", "CollectionModel",
      ["copies", "different", "same", "shout"]),
     ("SignedBitwise", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["and_i32", "or_i32", "xor_i32"]),
@@ -193,7 +197,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
-                   "CheckedBits", "SignedWrapping", "CollectionText"}
+                   "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -1462,7 +1466,7 @@ def malformed_default(name, fn, text):
         return bad, "duplicate helper"
 
 
-DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_collection_text)
+DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_collection_text, certify_collection_pop)
                   for group in driver.GROUPS}
 
 

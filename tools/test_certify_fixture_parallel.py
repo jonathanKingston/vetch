@@ -895,6 +895,73 @@ class CollectionTextTests(unittest.TestCase):
         self.assertNotIn("model_copies", diagnostic)
 
 
+class CollectionPopTests(unittest.TestCase):
+    def test_direct_driver_is_selected_for_group_and_export(self):
+        direct = harness.certify_collection_pop
+        group, = harness.selected_fixtures(["CollectionPop"])
+        self.assertIn(group[0], harness.DEFAULT_EMITTER)
+        fixture, = harness.selected_fixtures(["CollectionPop.pop_twice"])
+        self.assertEqual(group, fixture)
+        self.assertEqual(fixture[4], ["pop_twice"])
+        for probe in (None, object()):
+            with patch.object(direct, "check") as check:
+                harness.certify_fixture(ROOT, ROOT, ROOT, "unused", "shared", {}, ROOT,
+                                        fixture, probe=probe)
+                check.assert_called_once_with(ROOT, ROOT, ROOT / "CollectionPop", "shared", {}, fixture,
+                                              harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_models_only_the_pinned_vec_pop_declaration(self):
+        direct = harness.certify_collection_pop
+        head = "module\npublic import Aeneas\n"
+        body = "def pop_twice_loop.body := original\n"
+        text = head + direct.POP + body
+        linked = direct.link_model(text, ["pop_twice"])
+        self.assertEqual(linked, head + direct.LINKED + body)
+        self.assertNotIn("axiom ", linked)
+        for bad in [text + "axiom extra : Nat\n", text + "opaque extra : Nat\n",
+                    text.replace("Option T", "List T"), text + direct.POP,
+                    text.replace(head, ""), head + body]:
+            with self.assertRaises(AssertionError):
+                direct.link_model(bad, ["pop_twice"])
+
+    def test_edits_are_independent_and_refuse_missed_or_duplicate_targets(self):
+        direct = harness.certify_collection_pop
+        order = "return $s1_block($a, $b);"
+        radix = "const n = 10;"
+        panic = 'throw new Error("Rust panic");'
+        product = f"if ($s2_product > 0xffffffff) {{ {panic} }}"
+        total = f"if ($s3_sum > 0xffffffff) {{ {panic} }}"
+        text = "\n".join([order, radix, product, total])
+        changed = {case: result for case, _, result in direct.edits("pop_twice", text)}
+        self.assertEqual(changed, {
+            "order": text.replace(order, "return $s1_block($b, $a);"),
+            "radix": text.replace(radix, "const n = 11;"),
+            "product": text.replace(product, product.replace(panic, "return 0;")),
+            "sum": text.replace(total, total.replace(panic, "return 0;")),
+        })
+        for line in text.splitlines():
+            for bad in (text + line, text.replace(line, "")):
+                with self.assertRaisesRegex(AssertionError, "expected one edit"):
+                    list(direct.edits("pop_twice", bad))
+
+    def test_preflight_and_kernel_use_the_same_four_controls(self):
+        direct = harness.certify_collection_pop
+        folder = ROOT / "tools/collection_pop"
+        diagnostic, names = direct.certificate(folder, ["pop_twice"], True)
+        self.assertEqual(names, ["pop_twice"] * 4)
+        self.assertNotIn("JsCoreSymSound", diagnostic)
+        self.assertNotIn("theorem checked_pop_twice", diagnostic)
+        proof, reports = direct.certificate(folder, ["pop_twice"], False)
+        self.assertEqual(len(reports), 11)
+        for name in ["checked_pop_twice", "guards_pop_twice"]:
+            self.assertIn(f"'PopCheck.{name}' {direct.certify_direct.AXIOMS}", reports)
+        for case in ["order", "radix", "product", "sum"]:
+            self.assertIn(f"def sample_{case} ", diagnostic)
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"theorem refused_{case} ", proof)
+            self.assertIn(f"'PopCheck.refused_{case}' {direct.certify_direct.AXIOMS}", reports)
+
+
 class SignedWordTests(unittest.TestCase):
     def test_dispatch_uses_shared_selected_roots(self):
         direct = harness.certify_signed

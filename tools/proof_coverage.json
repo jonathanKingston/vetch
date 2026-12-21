@@ -1,5 +1,5 @@
 {
-  "certified_percent": 69.9,
+  "certified_percent": 70.1,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -40,7 +40,6 @@
       "low_bytes",
       "mentions",
       "opens_with",
-      "pop_twice",
       "total",
       "two_lines",
       "weighted_slice",
