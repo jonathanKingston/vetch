@@ -41,6 +41,26 @@ enum Arguments {
     Typed(Vec<RustArgument>),
 }
 
+impl Binding {
+    // Byte inputs are only allowed on this single, synchronous copy operation.
+    // In particular they cannot be forwarded to a slot or callback.
+    fn check_byte_args(&self) -> Result<(), String> {
+        use RustArgument::{Bytes, U32};
+        if matches!(self.op, Op::CopyRgba) {
+            if !self.guarded
+                || !matches!(self.result, ResultType::Bool)
+                || !matches!(&self.args, Arguments::Typed(args) if matches!(args.as_slice(), [U32, Bytes]))
+            {
+                return Err("copy_rgba needs guarded (u32, &[u8]) -> bool".into());
+            }
+        } else if matches!(&self.args, Arguments::Typed(args) if args.iter().any(|ty| matches!(ty, Bytes)))
+        {
+            return Err("borrowed bytes require a synchronous copy operation".into());
+        }
+        Ok(())
+    }
+}
+
 impl Arguments {
     fn arity(&self) -> Result<u8, String> {
         match self {
@@ -61,6 +81,8 @@ enum RustArgument {
     F64,
     #[serde(rename = "&str")]
     Str,
+    #[serde(rename = "&[u8]")]
+    Bytes,
 }
 
 impl RustArgument {
@@ -70,6 +92,7 @@ impl RustArgument {
             Self::Bool => "bool",
             Self::F64 => "f64",
             Self::Str => "&str",
+            Self::Bytes => "&[u8]",
         }
     }
 }
@@ -119,6 +142,7 @@ enum Expr {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Op {
     Read(Expr),
+    CopyRgba,
     // Distinguish a successful void method (undefined) from a caught exception.
     TryCall(Expr),
     DownloadPng {
@@ -412,6 +436,7 @@ fn generate(m: &Manifest) -> Result<String, String> {
         if n > 16 {
             return Err("browser bindings support at most 16 arguments".into());
         }
+        b.check_byte_args()?;
         let expr = |e: &Expr| expr(e, n, m);
         let op = match &b.op {
             Op::DownloadPng { callback } if !b.guarded && matches!(b.result, ResultType::Void) => {
@@ -421,6 +446,17 @@ fn generate(m: &Manifest) -> Result<String, String> {
                     return Err("download_png requires a canvas ID, filename and u32 token".into());
                 }
                 format!("downloadPng(a0, a1, a2, core.{});", name(callback)?)
+            }
+            Op::CopyRgba => {
+                // Do not retain the caller's slice or expose a view after return.
+                concat!(
+                    "const dst = object(a0)?.data; ",
+                    "if (!(dst instanceof Uint8ClampedArray) || !ArrayBuffer.isView(a1) ",
+                    "|| !(a1 instanceof Uint8Array) || Object.hasOwn(a1, 'length') ",
+                    "|| !dst.length || dst.length !== a1.length) return false; ",
+                    "dst.set(a1); return true;"
+                )
+                .into()
             }
             Op::Read(v) => {
                 let v = expr(v)?;
@@ -584,6 +620,7 @@ fn rust_declarations(m: &Manifest) -> Result<String, String> {
          unsafe extern \"Rust\" {\n",
     );
     for (symbol, binding) in &m.bindings {
+        binding.check_byte_args()?;
         name(symbol)?;
         syn::parse_str::<syn::Ident>(symbol)
             .map_err(|_| format!("invalid Rust binding identifier: {symbol:?}"))?;
@@ -705,6 +742,7 @@ fn compiler_bindings(input: &Path, output: &Path, host: &str) -> Result<(), Stri
     }
     let mut imports = BTreeMap::new();
     for (symbol, binding) in &m.bindings {
+        binding.check_byte_args()?;
         let callbacks: Vec<&str> = match &binding.op {
             Op::DownloadPng { callback }
             | Op::Listen { callback, .. }
@@ -724,8 +762,17 @@ fn compiler_bindings(input: &Path, output: &Path, host: &str) -> Result<(), Stri
             [&host[..], &format!("binding_{symbol}")].map(str::to_owned),
         );
     }
-    let bindings =
+    let mut bindings =
         serde_json::json!({"export_only":m.exports,"imports":imports,"stable_host_imports":true});
+    let copies: Vec<_> = m
+        .bindings
+        .iter()
+        .filter(|(_, b)| matches!(b.op, Op::CopyRgba))
+        .map(|(symbol, _)| symbol)
+        .collect();
+    if !copies.is_empty() {
+        bindings["byte_copy_imports"] = serde_json::json!(copies);
+    }
     fs::write(
         output,
         serde_json::to_vec_pretty(&bindings).map_err(|e| e.to_string())?,
@@ -832,6 +879,26 @@ mod tests {
         assert!(output.contains(r#"["set"]([a2, a3, a4, a5], a1); return true;"#));
         profile.bindings.get_mut("pixel_write").unwrap().args = Arguments::Arity(5);
         assert!(generate(&profile).unwrap_err().contains("argument 5"));
+    }
+
+    #[test]
+    fn only_guarded_synchronous_copy_can_borrow_bytes() {
+        let input = include_str!("../../../browser-rust/js-dom/profiles/canvas_pixels.json");
+        let mut profile: Manifest = serde_json::from_str(input).unwrap();
+        let copy = profile.bindings.get_mut("pixel_copy").unwrap();
+        assert!(copy.check_byte_args().is_ok());
+        copy.guarded = false;
+        assert!(copy.check_byte_args().is_err());
+        copy.guarded = true;
+        copy.result = ResultType::Handle;
+        assert!(copy.check_byte_args().is_err());
+        copy.result = ResultType::Bool;
+        copy.args = Arguments::Arity(2);
+        assert!(copy.check_byte_args().is_err());
+        copy.args = Arguments::Typed(vec![RustArgument::U32, RustArgument::Bytes]);
+        copy.op = Op::Read(Expr::Arg(1));
+        assert!(generate(&profile).is_err());
+        assert!(rust_declarations(&profile).is_err());
     }
 
     #[test]

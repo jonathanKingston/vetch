@@ -1,0 +1,6 @@
+{
+  "core": "./art-core.mjs",
+  "entry": "mount",
+  "exports": ["mount", "save", "dispatched", "read_luma", "print_mask", "show_glitch", "export_glitch"],
+  "profiles": ["canvas-pixels", "canvas-download"]
+}

@@ -680,6 +680,9 @@ pub struct Bindings {
     /// Use the ABI symbol to name and order generated host imports.
     #[serde(default)]
     pub stable_host_imports: bool,
+    /// Opt-in synchronous (handle, &[u8]) -> bool copy sinks from browser bindgen.
+    #[serde(default)]
+    pub byte_copy_imports: BTreeSet<String>,
     #[serde(default)]
     pub host_signatures: BTreeMap<String, (Vec<String>, String)>,
     #[serde(default)]

@@ -22,6 +22,23 @@
       "on": {"member": [{"handle": 0}, "data"]}, "method": "set",
       "args": [{"array": [{"arg": 2}, {"arg": 3}, {"arg": 4}, {"arg": 5}]}, {"arg": 1}]
     }}}},
+    "pixel_view": {"args": ["u32"], "result": "handle", "guarded": true, "op": {"read": {"construct": {
+      "target": {"member": [{"global": "window"}, "DataView"]},
+      "args": [
+        {"member": [{"member": [{"handle": 0}, "data"]}, "buffer"]},
+        {"member": [{"member": [{"handle": 0}, "data"]}, "byteOffset"]},
+        {"member": [{"member": [{"handle": 0}, "data"]}, "byteLength"]}
+      ]
+    }}}},
+    "pixel_word": {"args": ["u32", "u32"], "result": "word", "op": {"read": {"call": {
+      "on": {"handle": 0}, "method": "getUint32", "args": [{"arg": 1}]
+    }}}},
+    "pixel_set_word": {"args": ["u32", "u32", "u32"], "result": "bool", "guarded": true, "op": {"try_call": {"call": {
+      "on": {"handle": 0}, "method": "setUint32", "args": [{"arg": 1}, {"arg": 2}]
+    }}}},
+    "pixel_copy": {"args": ["u32", "&[u8]"], "result": "bool", "guarded": true, "op": "copy_rgba"},
+    "pixel_width": {"args": ["u32", "u32"], "op": {"set": {"on": {"member": [{"handle": 0}, "canvas"]}, "key": "width", "value": {"arg": 1}}}},
+    "pixel_height": {"args": ["u32", "u32"], "op": {"set": {"on": {"member": [{"handle": 0}, "canvas"]}, "key": "height", "value": {"arg": 1}}}},
     "pixel_release": {"args": ["u32"], "op": {"release": 0}},
     "pixel_status": {"args": ["&str", "&str"], "guarded": true, "op": {"set": {
       "on": {"call": {"on": {"global": "document"}, "method": "getElementById", "args": [{"arg": 0}]}},

@@ -3,12 +3,18 @@
 #[allow(unsafe_code)]
 unsafe extern "Rust" {
     pub safe fn pixel_context(a0: &str) -> u32;
+    pub safe fn pixel_copy(a0: u32, a1: &[u8]) -> bool;
     pub safe fn pixel_create(a0: u32, a1: u32, a2: u32) -> u32;
     pub safe fn pixel_get(a0: u32, a1: u32, a2: u32) -> u32;
+    pub safe fn pixel_height(a0: u32, a1: u32);
     pub safe fn pixel_length(a0: u32) -> u32;
     pub safe fn pixel_put(a0: u32, a1: u32) -> bool;
     pub safe fn pixel_read(a0: u32, a1: u32) -> u32;
     pub safe fn pixel_release(a0: u32);
+    pub safe fn pixel_set_word(a0: u32, a1: u32, a2: u32) -> bool;
     pub safe fn pixel_status(a0: &str, a1: &str);
+    pub safe fn pixel_view(a0: u32) -> u32;
+    pub safe fn pixel_width(a0: u32, a1: u32);
+    pub safe fn pixel_word(a0: u32, a1: u32) -> u32;
     pub safe fn pixel_write(a0: u32, a1: u32, a2: f64, a3: f64, a4: f64, a5: f64) -> bool;
 }
