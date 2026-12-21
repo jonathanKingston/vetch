@@ -23,6 +23,7 @@ from validation_timing import TIMINGS, timed
 from test_typed_host import verify_typed_host
 from test_host_callbacks import verify_host_callbacks
 from verify_generated_scalars import verify as verify_generated_scalars
+from verify_char_ascii import verify as verify_char_ascii
 from verify_shared_vectors import verify_shared_vectors
 from verify_byte_predicates import verify as verify_byte_predicates
 from shared_range_rejections import verify_range_adapters, verify_shared_ranges
@@ -1106,6 +1107,10 @@ def verify_collections(bundle, rust_env, temp):
     verify_string_builders(ROOT, focused("byte_length", "greet", "two_lines"), verify_llbc_rejection)
     verify_word_observations(ROOT, rust_env, focused("indexed", "total", "weighted_slice"))
     verify_char_iteration(focused("without_spaces"), verify_llbc_rejection)
+    verify_char_ascii(
+        ROOT, rust_env, temp, partial(extract_fixture, bundle=bundle, rust_env=rust_env, temp=temp),
+        verify_llbc_rejection,
+    )
     verify_char_loops(
         ROOT, native,
         extract_fixture("char_loops", bundle, rust_env, temp),
