@@ -1,6 +1,6 @@
 --- a/emitter/src/llbc.rs
 +++ b/emitter/src/llbc.rs
-@@ -668,2 +668,42 @@
+@@ -668,2 +668,39 @@
      pub callback_state: Option<String>,
  }
 +
@@ -8,9 +8,6 @@
 +// the serialization of slots and paths. Leave every declaration ID intact.
 +pub fn decode_slots(source: &mut Value) -> Result<(), String> {
 +    let invalid = "malformed Charon declaration";
-+    if source["charon_version"] != "0.1.343" {
-+        return Err("unexpected Charon format".into());
-+    }
 +    for key in ["fun_decls", "type_decls", "global_decls", "trait_decls", "trait_impls"] {
 +        let Some(table) = source["translated"].get_mut(key) else { continue };
 +        for slot in table.as_array_mut().ok_or(invalid)? {

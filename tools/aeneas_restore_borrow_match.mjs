@@ -5,10 +5,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const [llbcPath, sourcePath, targetPath] = process.argv.slice(2);
+const [llbcFile, sourcePath, targetPath] = process.argv.slice(2);
 assert.equal(process.argv.length, 5,
   'usage: aeneas_restore_borrow_match.mjs LLBC REPLAYED_SOURCE_PROVENANCE CORE_BORROW_MATCH');
-const bytes = readFileSync(llbcPath);
+const bytes = readFileSync(llbcFile);
 const source = JSON.parse(readFileSync(sourcePath));
 const target = JSON.parse(readFileSync(targetPath));
 assert.equal(source.sourceLlbc, createHash('sha256').update(bytes).digest('hex'));
