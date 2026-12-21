@@ -418,11 +418,17 @@ class AsyncMutationTests(unittest.TestCase):
         change = async_edits.Change("add", "result", (0,), 1, 2)
         proof = folder / "Gadd.lean"
         def exercise(theorem="add_checks", prop="AeneasJsCoreCheck.chkTop", include="edited.mjs",
-                     code=1, parsed="propext, Classical.choice, Quot.sound"):
-            source = (f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n'
-                      'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n'
-                      'def modules : List (String × List Char) := [("edited.mjs", characters0)]\n'
-                      'def program : Program := [("edited.mjs", jsCoreModule! javascript0)]\n'
+                     code=1, parsed="propext, Classical.choice, Quot.sound", artifact="Artifactadd"):
+            source = ('import JsCore.Reflect\nimport JsCoreParse\nimport AeneasJsCoreCheck\n'
+                      f'import {artifact}\n\nset_option maxRecDepth 100000\n\n'
+                      'namespace Gadd\nopen JsCore\n\n-- Source.\n'
+                      'def javascript0 : String := ""\n\ndef characters0 : List Char := []\n\n'
+                      'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n\n'
+                      '-- Independently read the browser artifact during elaboration.\n'
+                      f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n\n'
+                      'def modules : List (String × List Char) := [("edited.mjs", characters0)]\n\n'
+                      '/-- The program the shared JsCore parser reads from those bytes. -/\n'
+                      'def program : Program := [("edited.mjs", jsCoreModule! javascript0)]\n\n'
                       'theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n'
                       '#print axioms Gadd.parses\n'
                       f"theorem e0_{theorem} : {prop}\n    x := by\n  decide_closed_kernel\n")
@@ -440,7 +446,7 @@ class AsyncMutationTests(unittest.TestCase):
                      {"theorem": "add_computes", "prop": "Option.map Tree.canon (symExport program)"}):
             with self.subTest(args=args), self.assertRaisesRegex(AssertionError, "only the export translation check"):
                 exercise(**args)
-        for args in ({"include": "original.mjs"}, {"code": 0}, {"code": 2}, {"parsed": "sorryAx"}):
+        for args in ({"artifact": "Artifactother"}, {"include": "original.mjs"}, {"code": 0}, {"code": 2}, {"parsed": "sorryAx"}):
             with self.subTest(args=args), self.assertRaises(AssertionError):
                 exercise(**args)
 
