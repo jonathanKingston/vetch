@@ -9,6 +9,9 @@ import os
 from pathlib import Path
 from shutil import copyfile
 import subprocess
+import sys
+
+import poll_path
 
 HERE = Path(__file__).resolve().parent
 # The complete x86_64-unknown-linux-gnu input and output, including layout,
@@ -51,10 +54,10 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def run(folder, label, *command, status=0, **extra):
+def run(folder, label, *command, status=0, timeout=90, **extra):
     env = dict(os.environ, RUSTUP_TOOLCHAIN="nightly-2026-11-25", RUSTUP_AUTO_INSTALL="0",
                ELAN_TOOLCHAIN="leanprover/lean4:v4.36.0", **extra)
-    result = subprocess.run(command, cwd=folder, env=env, text=True, timeout=90,
+    result = subprocess.run(command, cwd=folder, env=env, text=True, timeout=timeout,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     log = folder / (label + ".log")
     log.write_text(result.stdout)
@@ -107,7 +110,7 @@ def statements(node):
 
 
 def derive(case, raw, version):
-    """Two explicitly unproved assumptions restricted to the recorded inputs."""
+    """Rewrite only the reviewed inputs. Frame.lean models the successful paths."""
     before, after = LLBC[version][case]
     require(sha256(raw).hexdigest() == before, "unreviewed first-poll LLBC")
     doc = json.loads(raw)
@@ -155,6 +158,15 @@ def verify(folder, libraries, changed):
         base = f"Model/{part}"
         if part.endswith("External"):
             (folder / (base + "_Template.lean")).rename(folder / (base + ".lean"))
+        if changed and part != "Funs":
+            # Only the arithmetic control can use modules from its own positive
+            # build. Check every dependency in order and always rebuild Funs.
+            positive = folder.parent / "positive"
+            require((folder / (base + ".lean")).read_bytes() == (positive / (base + ".lean")).read_bytes(),
+                    f"arithmetic control also changed {base}")
+            for suffix in (".olean", ".olean.private", ".olean.server", ".ir", ".ir.sig"):
+                copyfile(positive / (base + suffix), folder / (base + suffix))
+            continue
         require(not run(folder, part, *lean, "-o", base + ".olean", base + ".lean", **path),
                 f"unexpected Lean output compiling {base}")
 
@@ -162,7 +174,8 @@ def verify(folder, libraries, changed):
         source = proof + ".lean"
         copyfile(HERE / source, folder / source)
         rejection = changed and proof == "Observed"
-        output = run(folder, proof, *lean, source, status=int(rejection), **path)
+        save = [] if changed else ["-o", "Observed.olean"]
+        output = run(folder, proof, *lean, *save, source, status=int(rejection), **path)
         if rejection:
             # A parser error, missing import or arbitrary Lean failure would be inconclusive.
             lines = (folder / source).read_text().splitlines()
@@ -181,6 +194,24 @@ def verify(folder, libraries, changed):
         expected = [f"'{name}' does not depend on any axioms" for name in free]
         expected.extend(f"'{name}' {FOUNDATIONS}" for name in names)
         require(output.splitlines() == expected, f"unexpected axioms in {source}, see {folder}")
+
+
+CLAIMS = {
+    "Frame": {"preserve_capture": "depends on axioms: [propext, Quot.sound]",
+              "consume_locally": "depends on axioms: [propext]"},
+    "Projected": dict.fromkeys(("original", "derived", "reduce_poll"), FOUNDATIONS),
+    "Shared": {"exact_file": "does not depend on any axioms",
+               **dict.fromkeys(("parses", "plus_one", "shared_result", "polls"), FOUNDATIONS)},
+}
+
+
+def prove(folder, libraries, module):
+    extra = [] if module == "Shared" else ["-o", module + ".olean"]
+    output = run(folder, module, "lean", "-j1", "-M2500", "-DElab.async=false", "-DwarningAsError=true",
+                 f"--root={folder}", *extra, folder / (module + ".lean"), timeout=300,
+                 LEAN_PATH=str(folder) + os.pathsep + libraries)
+    expected = [f"'FirstPoll.{name}' {deps}" for name, deps in CLAIMS[module].items()]
+    require(output.splitlines() == expected, f"unexpected axioms in {module}, see {folder}")
 
 
 def check(folder, upstream, case, version, libraries):
@@ -211,8 +242,44 @@ def check(folder, upstream, case, version, libraries):
             require(positive.count(old) == 1 and (work / "Model/Funs.lean").read_bytes() == positive.replace(old, new),
                     "the generated driver did not follow the arithmetic change")
         verify(work, libraries, label == "changed")
-    print(f"{case}: 196608 native calls, expected raw rejection, conditional all-u32 proof and control passed",
+    work = folder / "positive"
+    poll_path.generate(case, raw, before, after, work)
+    prove(work, libraries, "Projected")
+    print(f"{case}: 196608 native calls, expected raw rejection, projected path, all-u32 proof and control passed",
           flush=True)
+
+
+def verify_shared(root, case, bundle, compiler, env):
+    folder = root / case
+    work = folder / "positive"
+    entry, digest = CASES[case]
+    module = work / "kernel.mjs"
+    compiler.compile_task(bundle, folder / "original.rs", module, env)
+    manifest = json.loads(module.with_suffix(".async.json").read_bytes())
+    require(manifest["source_sha256"] == digest and [task["name"] for task in manifest["tasks"]] == [entry],
+            "shared compilation did not use the reviewed source and task")
+    code = module.read_bytes()
+    (work / "entry").write_text(entry)
+    copyfile(HERE / "Shared.lean", work / "Shared.lean")
+    prove(work, str(root) + os.pathsep + env["LEAN_PATH"], "Shared")
+    require(code == module.read_bytes() and (work / "entry").read_text() == entry,
+            "shared module or export changed during verification")
+    print(f"{case}: checked exact shared step, wake and value for every u32 ({sha256(code).hexdigest()})")
+
+
+def check_shared(root, bundle):
+    repo = HERE.parents[2]
+    sys.path.insert(0, str(repo / "tools"))
+    import compile_async
+    import certify_crate
+    from toolchain_preflight import extraction_env
+
+    env = dict(extraction_env(bundle, aeneas=True), LEAN_NUM_THREADS="1")
+    env.pop("LEAN_PATH", None)
+    compile_async.build(env)
+    with certify_crate.checker_environment(repo, bundle, env) as ready:
+        for name in CASES:
+            verify_shared(root, name, bundle, compile_async, ready)
 
 
 def main():
@@ -220,6 +287,7 @@ def main():
     cli.add_argument("pinned", type=Path, help="project bundle with built Lean libraries")
     cli.add_argument("upstream", type=Path, help="isolated December 14 or 21 Linux x86_64 bundle")
     cli.add_argument("output", type=Path, help="fresh output directory")
+    cli.add_argument("--shared", action="store_true", help="also compile and prove exact shared exports")
     args = cli.parse_args()
     root, upstream = args.output.resolve(), args.upstream.resolve()
     hashes = tuple(sha256((upstream / name).read_bytes()).hexdigest()
@@ -237,8 +305,12 @@ def main():
     require((project / "lean-toolchain").read_text().strip() == "leanprover/lean4:v4.36.0", "wrong Lean pin")
     libraries = run(root, "libraries", "lake", "--dir", project, "--keep-toolchain", "env", "printenv",
                     "LEAN_PATH", LEAN_PATH="").strip()
+    copyfile(HERE / "Frame.lean", root / "Frame.lean")
+    prove(root, libraries, "Frame")
     for name in CASES:
-        check(root / name, upstream, name, version, libraries)
+        check(root / name, upstream, name, version, str(root) + os.pathsep + libraries)
+    if args.shared:
+        check_shared(root, args.pinned.resolve())
 
 
 if __name__ == "__main__":

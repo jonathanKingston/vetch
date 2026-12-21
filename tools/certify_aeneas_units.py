@@ -51,6 +51,7 @@ from time import monotonic
 
 import crate_parity
 import certificate_preflight
+import certify_oxc_hints
 import certify_signed
 import certify_vsimd
 from aeneas_export_batch import run_export_batch
@@ -206,6 +207,7 @@ REGISTRY_FIXTURES = [
     ("MinimalLexical", None, "minimal-lexical", "Masks.mask", list(crate_parity.MASKS)),
     ("PhfPtrhash", None, "ptrhash", "PhfModel.ptrhash", ["fast_reduct32", "hash_pilot"]),
     certify_vsimd.FIXTURE,
+    certify_oxc_hints.FIXTURE,
 ]
 GROUPS = [*FIXTURES, *REGISTRY_FIXTURES]
 DEFAULT_GROUPS = DEFAULT_EMITTER | {f[0] for f in REGISTRY_FIXTURES}
@@ -1511,6 +1513,8 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
                 copyfile(folder / file, out / file)
     # Aeneas uses the filename as a Lean module identifier. Only rename the input.
     llbc = (out / f"{package}.llbc").rename(out / f"{name}.llbc")
+    if name == certify_oxc_hints.FIXTURE[0]:
+        return certify_oxc_hints.check(root, bundle, out, run, kernel, exports, preflight=probe is not None)
     if fixture == certify_vsimd.FIXTURE:
         return certify_vsimd.check(root, bundle, out, run, kernel, preflight=probe is not None)
     options = {"preflight": True} if probe else {}
@@ -1747,7 +1751,8 @@ def main():
             scalar = []
             for fixture, result in zip(selected, results, strict=True):
                 group = probes[fixture[0]]
-                if fixture == certify_vsimd.FIXTURE or fixture[0] in certify_signed.GROUPS:
+                if (fixture == certify_vsimd.FIXTURE or fixture[0] in certify_signed.GROUPS
+                        or fixture[0] == certify_oxc_hints.FIXTURE[0]):
                     if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]):
                         raise AssertionError(f"{fixture[0]}: incomplete direct preflight")
                     continue

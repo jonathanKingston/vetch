@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 const dir = process.argv[2];
 const nom = await import(pathToFileURL(join(dir, "nom.mjs")));
 const oxc = await import(pathToFileURL(join(dir, "oxc_data_structures.mjs")));
+const selectedHints = await import(pathToFileURL(join(dir, "oxc-hints.mjs")));
 const masks = await import(pathToFileURL(join(dir, "minimal-lexical.mjs")));
 const phf = await import(pathToFileURL(join(dir, "phf_shared.mjs")));
 const bytecount = await import(pathToFileURL(join(dir, "bytecount.mjs")));
@@ -48,7 +49,17 @@ const predicates = [
   "is_alphanumeric", "is_space", "is_newline",
 ];
 assert.deepEqual(Object.keys(nom), [...predicates].sort());
-assert.deepEqual(Object.keys(oxc), ["const_str_eq"]);
+assert.deepEqual(Object.keys(oxc), ["const_str_eq", "likely", "unlikely"]);
+const hintDeclarations = [
+  "export function likely(p0: boolean): boolean;",
+  "export function unlikely(p0: boolean): boolean;",
+];
+assert.deepEqual(readFileSync(join(dir, "oxc_data_structures.d.mts"), "utf8").trim().split("\n").sort(), [
+  "export function const_str_eq(p0: string, p1: string): boolean;",
+  ...hintDeclarations,
+]);
+assert.deepEqual(Object.keys(selectedHints), ["likely", "unlikely"]);
+assert.deepEqual(readFileSync(join(dir, "oxc-hints.d.mts"), "utf8").trim().split("\n"), hintDeclarations);
 assert.deepEqual(Object.keys(masks), maskNames);
 assert.deepEqual(Object.keys(phf), ["displace"]);
 assert.equal(phf.displace.length, 4);
@@ -88,11 +99,31 @@ for (const [i, pair] of pairs.entries()) {
   assert.equal(oxc.const_str_eq(left, right), JSON.parse(result), JSON.stringify([left, right]));
 }
 
+const hintStart = rows.length + pairs.length;
+const hints = observations.slice(hintStart, hintStart + 2);
+assert.equal(hints.length, 2);
+for (const [i, row] of hints.entries()) {
+  const [input, likely, unlikely, ...rest] = row.split("\t");
+  assert.equal(rest.length, 0);
+  const cond = i === 1;
+  assert.equal(input, String(cond));
+  for (const mod of [oxc, selectedHints]) {
+    assert.equal(mod.likely(cond), JSON.parse(likely));
+    assert.equal(mod.unlikely(cond), JSON.parse(unlikely));
+  }
+}
+for (const fn of [oxc.likely, oxc.unlikely, selectedHints.likely, selectedHints.unlikely]) {
+  assert.equal(fn.length, 1);
+  for (const bad of [0, 1, 1n, null, undefined, "false", new Boolean(false)]) {
+    assert.throws(() => fn(bad), TypeError);
+  }
+}
+
 const widths = [
   ...Array.from({ length: 66 }, (_, n) => BigInt(n)),
   127n, 128n, 255n, 256n, 1n << 32n, (1n << 53n) + 1n, 1n << 63n, (1n << 64n) - 1n,
 ];
-const start = rows.length + pairs.length;
+const start = hintStart + hints.length;
 const maskRows = observations.slice(start, start + widths.length);
 assert.equal(maskRows.length, widths.length);
 let panics = 0;
@@ -223,6 +254,7 @@ for (const name of maskNames) {
 }
 console.log(`Matched native Rust on ${rows.length * predicates.length} nom byte cases, ` +
   `${rows.length * encoders.length} percent-encoding lookups and ` +
-  `${rows.length * decoders.length} vsimd lookups across two targets, ${pairs.length} Oxc string pairs, ${maskRows.length * maskNames.length} minimal-lexical masks ` +
+  `${rows.length * decoders.length} vsimd lookups across two targets, ${pairs.length} Oxc string pairs, ` +
+  `${hints.length * 2} Oxc branch hints in both modules, ${maskRows.length * maskNames.length} minimal-lexical masks ` +
   `(${panics} panics), ${displacementRows.length} phf_shared displacements and ` +
   `${countRows.length * 512} bytecount folds plus ${countRows.length} filtered counts. Invalid JS inputs refused.`);
