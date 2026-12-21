@@ -61,7 +61,7 @@ def check(root, bundle, out, emitter, rust_env, fixture, run, kernel, *, preflig
          "-o", native], rust_env)
     run(["node", proofs / "native.mjs", native, js, *exports])
     run([bundle / "aeneas", "-backend", "lean", "-dest", out, "-namespace", namespace, llbc], rust_env)
-    env = dict(os.environ, LEAN_PATH=str(out) + os.pathsep + os.environ.get("LEAN_PATH", ""))
+    env = dict(rust_env, LEAN_PATH=str(out) + os.pathsep + rust_env.get("LEAN_PATH", ""))
     model = out / f"{prefix}Source.lean"
     if link_model is not None:
         model.write_text(link_model(model.read_text(), exports))

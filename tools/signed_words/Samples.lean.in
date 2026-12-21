@@ -24,11 +24,19 @@ structure Sample where
   exported : String
   args : List Input
   expected : Option Observed
+  privateOption : Bool
+
+-- An Option edit must still change the public result. A different heap
+-- alone is insufficient, and ordinary word operations require an empty heap.
+def Sample.validHeap (s : Sample) : Heap → Bool
+  | [] => true
+  | [.record [("value", .num _)]] => s.privateOption
+  | _ => false
 
 def Sample.observe (s : Sample) (p : Program) : Option Observed :=
   match callExport 100 p "fixture" s.exported s.args with
-  | .ok (.num v, []) => some (.word v)
-  | .ok (.bool b, []) => some (.boolean b)
+  | .ok (.num v, h) => if s.validHeap h then some (.word v) else none
+  | .ok (.bool b, h) => if s.validHeap h then some (.boolean b) else none
   | .error .thrown => some .overflow
   | _ => none
 
