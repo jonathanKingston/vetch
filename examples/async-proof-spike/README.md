@@ -269,6 +269,22 @@ Native Rust traces separately exercise the host's actual disposal effects.
 Only the pinned synchronous LLBC is used for code generation. The Lean proof
 still starts at that synchronous model.
 
+### Original optimized coroutine paths
+
+For [ready](ready.rs), [pending](pending.rs) and [wake_once](wake_once.rs),
+the [raw coroutine check](raw-coroutine/README.md) reads an independent
+0.1.343 extraction without rewriting its instructions. Lean executes the
+projected constructor, child and parent polls, and destructor. It compares
+the resulting event sequences and every `u32` result with the pinned Aeneas
+model and the precise shared JS file. The check includes stopping before the
+first poll, cancellation during suspension and release after completion.
+
+The proof assumes correct serialization of the LLBC operations, standard
+Pin and context semantics, and callbacks that cannot inspect a partial
+transition. It distinguishes a wake request from invocation of a host
+callback. The projection has no role in production emission. Raw coroutine
+translation in Aeneas remains blocked.
+
 ### Conditional first polls
 
 By default this [experiment](first-poll/check.py) accepts only the exact
