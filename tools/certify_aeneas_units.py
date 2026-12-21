@@ -1107,8 +1107,9 @@ class FixtureProofs:
 
 
 def checked_fixture(env, fn, js, certificate, *, reflected, module=None):
-    if reflected and (certificate != js.with_name(f"G{fn}.lean") or not reflected_binding(
-            certificate.read_text(), f"G{fn}", js.name, js.name)):
+    if reflected and (certificate != js.with_name(f"G{fn}.lean") or certificate.is_symlink()
+                      or not reflected_binding(certificate.read_text(), f"G{fn}", js.name, js.name,
+                                               artifact=f"{fn}Artifact")):
         raise AssertionError(f"{fn}: missing reflected byte binding")
     checked = kernel(env, certificate.parent, certificate, module=module)
     if reflected and not parser_checked(checked, f"G{fn}"):
@@ -1160,7 +1161,7 @@ def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=F
 
     if prepared is not None:
         edited = prepared.with_name(js.name)
-        if edited.parent == js.parent or edited.read_text() != mutated:
+        if edited.parent == js.parent or edited.is_symlink() or edited.read_bytes() != mutated.encode():
             raise AssertionError(f"{fn} mutation {label}: wrong edited bytes")
         check(edited, prepared)
     else:

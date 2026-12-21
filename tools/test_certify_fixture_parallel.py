@@ -19,12 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def reflected_certificate(request):
-    _, ns, path, _, _, _, _, entry, _, _, include = request
+    _, ns, path, artifact, _, _, _, entry, _, _, include = request
     Path(path).write_text(
-        f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n'
-        'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n'
-        f'def modules : List (String × List Char) := [("{entry}", characters0)]\n'
-        f'def program : Program := [("{entry}", jsCoreModule! javascript0)]\n'
+        'import JsCore.Reflect\nimport JsCoreParse\nimport AeneasJsCoreCheck\n'
+        f'import {artifact}\n\nset_option maxRecDepth 100000\n\n'
+        f'namespace {ns}\nopen JsCore\n\n-- Source.\n'
+        'def javascript0 : String := ""\n\ndef characters0 : List Char := []\n\n'
+        'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n\n'
+        '-- Independently read the browser artifact during elaboration.\n'
+        f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n\n'
+        f'def modules : List (String × List Char) := [("{entry}", characters0)]\n\n'
+        '/-- The program the shared JsCore parser reads from those bytes. -/\n'
+        f'def program : Program := [("{entry}", jsCoreModule! javascript0)]\n\n'
         'theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n'
         f'#print axioms {ns}.parses\n'
         f'theorem e0_{ns[1:]}_checks : AeneasJsCoreCheck.chkTop tab\n    args = true := by\n'
@@ -75,6 +81,8 @@ class ReflectedFixtureTests(unittest.TestCase):
                         continue
                     if index == 3 and fault == "include":
                         row[-1] = "other.mjs"
+                    if index == 3 and fault == "artifact":
+                        row[3] = "otherArtifact"
                     reflected_certificate(row)
                 order = reversed(rows) if fault == "reordered" else rows
                 marker = "".join(f"Aeneas exports certified: 1 ({row[1][1:]}); not certified: 0.\n"
@@ -105,6 +113,7 @@ class ReflectedFixtureTests(unittest.TestCase):
     def test_one_generator_and_independent_bound_kernel_checks(self):
         self.exercise()
         faults = {"stale": "certificate already exists", "include": "missing reflected byte binding",
+                  "artifact": "missing reflected byte binding",
                   "positive-parser": "missing parser proof", "negative-parser": "missing parser proof",
                   "accepted": "not a semantic rejection"}
         for fault in ("missing", "reordered", "exit"):
