@@ -70,7 +70,15 @@ A disagreement is shrunk automatically (statements, items and subexpressions
 are replaced while the failure persists) and printed as a small crate. A crate
 the default emitter refuses also fails the run, because the generator only uses
 listed constructs. `--mutants` injects plausible emitter bugs into the emitted
-modules and reports how many runs catch each. `verify.py` runs 40 crates with
+modules and reports how many runs catch each.
+
+Random programs rarely reach an off-by-one guard, so each crate also gets
+`--probes` (default 6) exports that apply one operation (arithmetic, a shift,
+a `checked_*` or `wrapping_*` method, or a cast) straight to their parameters,
+called on every combination of boundary values such as 0, 31, 32, `u32::MAX`,
+`i32::MIN`, -1, -0, NaN and the float-to-int saturation edges. With them, all
+19 mutants are caught on the 40 default crates; without them, three never were
+(negative zero, `i32::MIN / -1` and the checked `i32` add bound). `verify.py` runs 40 crates with
 the default emitter, 12 small `u32`/`bool` crates that the shared backend also
 compiles (it refuses most larger ones), and the regression crates in
 `tools/fixtures/differential/`.

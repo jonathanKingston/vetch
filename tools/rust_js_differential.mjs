@@ -12,6 +12,7 @@
 //   node tools/rust_js_differential.mjs --aeneas AENEAS_BUNDLE --emitter LLBC_EMIT_JS
 //       --scalar SCALAR_MJS [--programs 20] [--seed 1] [--exports 8] [--inputs 24]
 //       [--shared] [--keep DIR] [--mutants] [--depth 3] [--types LIST] [--without LIST]
+//       [--probes 6]
 //   node tools/rust_js_differential.mjs --crate FILE.rs (same tool options) to
 //       compare one hand-written crate on random inputs.
 //
@@ -50,6 +51,7 @@ const exportsPerProgram = Number(options.exports ?? 8);
 const inputsPerExport = Number(options.inputs ?? 24);
 const firstSeed = Number(options.seed ?? 1);
 const exportDepth = Number(options.depth ?? 3);
+const probesPerProgram = Number(options.probes ?? 6);
 const TOOLCHAIN = readFileSync(new URL('../rust-toolchain.toml', import.meta.url), 'utf8')
   .match(/^channel = "(.*)"/m)[1];
 
@@ -603,6 +605,67 @@ class Gen {
   }
 }
 
+// ---------------------------------------------------------------- boundary probes
+//
+// Random programs mostly compute with ordinary values, so a guard that is off
+// by one (shift == 32, checked sub at 0, i32::MIN / -1, -0) is rarely reached.
+// Each program therefore also gets --probes small exports that apply one
+// operation straight to their parameters, and those are called on every
+// combination of the boundary values below instead of on random inputs.
+
+const PROBE_VALUES = {
+  u8: [0n, 1n, 2n, 127n, 128n, 254n, 255n],
+  u32: [0n, 1n, 2n, 31n, 32n, 33n, 0x7fffffffn, 0x80000000n, 0xfffffffen, 0xffffffffn],
+  i32: [0n, 1n, -1n, 2n, -2n, 46341n, -46341n, 0x7fffffffn, -0x7fffffffn, -0x80000000n],
+  u64: [0n, 1n, 0xffffffffn, 0x1fffffffffffffn, 0x20000000000001n, 0xfffffffffffffffen, 0xffffffffffffffffn],
+  f64: [0, -0, 0.5, -1, 2147483647.9, 2147483648, -2147483649, 4294967295.5, 4294967296, NaN, Infinity, -Infinity],
+  bool: [false, true],
+};
+// Shift amounts: the in-range edge, the first out-of-range values and u32::MAX.
+const SHIFT_VALUES = [0n, 1n, 31n, 32n, 33n, 0xffffffffn];
+const SENTINEL = { u32: '12345u32', i32: '(-12345i32)' };
+
+// [feature, params, ret, body over a0/a1, values per param (default PROBE_VALUES)]
+function probeTemplates() {
+  const out = [];
+  for (const t of INTS.concat(TYPES.has('f64') ? ['f64'] : [])) {
+    for (const op of SUPPORT[t].arith) out.push(['arith', [t, t], t, `a0 ${op} a1`]);
+    if (SUPPORT[t].neg) out.push(['arith', [t], t, `-a0`]);
+    for (const to of CASTS[t] ?? []) if (on('cast')) out.push(['cast', [t], to, `a0 as ${to}`]);
+  }
+  for (const t of allowed(['u32', 'i32'])) {
+    if (on('shift')) for (const op of ['<<', '>>']) out.push(['shift', [t, 'u32'], t, `a0 ${op} a1`, [PROBE_VALUES[t], SHIFT_VALUES]]);
+    if (on('wrapping')) for (const m of SUPPORT[t].methods) out.push(['wrapping', [t, t], t, `a0.${m}(a1)`]);
+    if (on('checked')) {
+      for (const m of SUPPORT[t].checked) {
+        out.push(['checked', [t, t], t, `a0.${m}(a1).unwrap_or(${SENTINEL[t]})`]);
+      }
+      // An i32 product of 0 and a negative is 0 in Rust; JS must not leak -0,
+      // which only a float return can show.
+      if (t === 'i32' && TYPES.has('f64') && on('cast')) out.push(['checked', [t, t], 'f64', `a0.checked_mul(a1).unwrap_or(7i32) as f64`]);
+    }
+  }
+  if (TYPES.has('f64') && TYPES.has('i32') && on('cast')) out.push(['cast', ['i32', 'i32'], 'f64', `(a0 * a1) as f64`]);
+  return out;
+}
+
+function addProbes(p, cases) {
+  const templates = probeTemplates();
+  for (let k = 0; k < probesPerProgram && templates.length; k++) {
+    // Pick the kind of operation first, so the many arithmetic templates do
+    // not crowd out shifts, checked methods and casts.
+    const kind = pick([...new Set(templates.map(t => t[0]))]);
+    const [feature, params, ret, body, values] = pick(templates.filter(t => t[0] === kind));
+    const name = `probe_${k}`;
+    p.features.add(`probe-${feature}`);
+    p.items.push(mark('I', '', `pub fn ${name}(${params.map((t, i) => `a${i}: ${t}`).join(', ')}) -> ${ret} {\n ${body}\n}`));
+    p.exports.push({ name, params, ret });
+    const pools = params.map((t, i) => values?.[i] ?? PROBE_VALUES[t]);
+    const combos = pools.reduce((acc, pool) => acc.flatMap(xs => pool.map(v => [...xs, v])), [[]]);
+    for (const args of combos) cases.push({ fn: name, args });
+  }
+}
+
 function generateProgram(seed) {
   state = seed;
   const p = new Program();
@@ -650,6 +713,8 @@ function generateProgram(seed) {
   for (const e of p.exports) {
     for (let k = 0; k < inputsPerExport; k++) cases.push({ fn: e.name, args: e.params.map(t => randomValue(t)) });
   }
+  // After the random cases, so a seed's random part stays the same crate.
+  addProbes(p, cases);
   return { program: p, cases };
 }
 
@@ -844,6 +909,12 @@ const MUTANTS = [
   ['range step', /return \{ value: range\.start\+\+ \};/g, 'return { value: ++range.start };'],
   ['negative zero', /value: value \+ 0 \}/g, 'value: value }'],
   ['arithmetic shift', / >> \$shift/g, ' >>> $shift'],
+  ['i32 MIN / -1', /left === -0x80000000 && right === -1/g, 'false'],
+  ['u32 product bound', /product > 0xffffffff\)/g, 'product > 0x100000000)'],
+  ['i32 overflow bound', /value > 0x7fffffff\) throw/g, 'value > 0x80000000) throw'],
+  ['f64 to u32 saturation', /0xffffffff\)\) >>> 0/g, '0xfffffffe)) >>> 0'],
+  ['u32 division rounds down', /Math\.floor\(left \/ right\)/g, 'Math.round(left / right)'],
+  ['checked i32 add bound', /\$some\(left \+ right, -0x80000000, 0x7fffffff\)/g, '$some(left + right, -0x80000000, 0x80000000)'],
 ];
 
 function runMutants(dir, cases, nativeLines, tally) {

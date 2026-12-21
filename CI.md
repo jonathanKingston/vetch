@@ -218,7 +218,7 @@ cache is safe to reuse or that an export is certified.
   controls and 51 programs it must reject.
 - `tools/rust_js_differential.mjs` runs 40 random crates in the supported Rust
   subset natively and through the default emitter (and 12 small ones through
-  the shared backend), and fails on any difference in value, type or panic.
+  the shared backend), each with six boundary-value probe exports, and fails on any difference in value, type or panic.
 - The JsCore symbolic executor (`proof/JsCoreSym.lean`) is proved sound once
   (`proof/JsCoreSymSound.lean`). For each counter build (LLBC with `scalar.mjs`,
   Core/Oxc, Aeneas scalar unit, shared two-root LLBC unit) the kernel parses

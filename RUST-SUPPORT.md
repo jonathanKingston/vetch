@@ -34,7 +34,8 @@ They can also return local records and `Result`. Inside the crate you can use:
 - Closures, capturing or not, called directly or passed to a generic `F: Fn*`
   parameter, and `map`, `and_then`, `filter`, `is_some_and`, `is_none_or`,
   `map_or`, `unwrap_or_else` and `or_else` on a supported `Option` with a
-  closure argument. Closures may mutate captured locals, and `&mut u32`-style
+  closure argument. Plain `is_some()`/`is_none()` on a `checked_*` result is
+  refused ("only non-generic named records"); use `is_some_and` or `match`. Closures may mutate captured locals, and `&mut u32`-style
   borrows of scalar locals and fields work.
 
 **Strings and vectors.** A crate whose functions use `String` or `Vec`, or
