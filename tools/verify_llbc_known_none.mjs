@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -60,8 +61,8 @@ const controls = [
 ];
 for (const [label,reason,modify] of controls) {
   const copy = structuredClone(doc);
-  const functions = copy.translated.fun_decls;
-  const root = functions.find(f => f?.item_meta.name.at(-1)?.Ident?.[0]==='absent');
+  const functions = llbcDecls(copy.translated.fun_decls);
+  const root = functions.find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0]==='absent');
   const body = root.body.Structured.body.statements;
   const absent = body.find(statement => statement.kind.Assign?.[1]?.Aggregate).kind.Assign[1].Aggregate;
   const callIndex = body.findIndex(statement => statement.kind.Call);

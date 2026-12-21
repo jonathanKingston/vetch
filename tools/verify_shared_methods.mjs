@@ -1,5 +1,6 @@
 // A successful Option payload can be zero. Compare both the unchanged Rust
 // consumer and an independent sentinel consumer of the very same methods.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -80,7 +81,7 @@ for (const name of roots) {
 }
 assert.equal(touches,0);
 const raw = JSON.parse(readFileSync(source));
-const find = (doc,name)=>doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1)?.Ident?.[0]===name);
+const find = (doc,name)=>llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem?.Ident?.[0]===name);
 const sentinel = structuredClone(raw);
 const body = find(sentinel,'or_zero').body;
 let replaced=0;
@@ -116,9 +117,8 @@ function refuse(label,diagnostic,mutate,root='checked_add_u32') {
   const owner=find(input,root);
   const call=owner.body.Structured.body.statements.find(s=>s.kind.Call).kind.Call;
   const id=call.call.func.Regular.kind.Fun;
-  const decl=input.translated.fun_decls[id];
-  const item=input.translated.item_names.find(e=>e.key.Fun===id);
-  mutate({decl,call,item,input});
+  const decl=input.translated.fun_decls[id].Ok;
+  mutate({decl,call,input});
   const path=file(label+'.llbc'), js=file(label+'.mjs');
   write(path,input);
   const r=callProcess(path,js);
@@ -131,11 +131,11 @@ function refuse(label,diagnostic,mutate,root='checked_add_u32') {
 }
 function callProcess(path,js) {return call(emit,['llbc',path,manifest,js]);}
 refuse('local',identity,({decl})=>{decl.item_meta.is_local=true;});
-refuse('method',identity,({decl})=>{decl.item_meta.name[3].Ident[0]='checked_mul';});
-refuse('indexed-name',identity,({item})=>{item.value[0].Ident[0]='local';});
-refuse('duplicate',identity,({input,item})=>{input.translated.item_names.push(item);});
+refuse('method',identity,({decl})=>{llbcPath(decl.item_meta.name)[3].Ident[0]='checked_mul';});
+refuse('disambiguator',identity,({decl})=>{llbcPath(decl.item_meta.name)[0].Ident[1]=1;});
+refuse('duplicate',identity,({input,decl})=>{input.translated.fun_decls.push({Ok: decl});});
 refuse('source',identity,({decl})=>{decl.src='Normal';});
-refuse('binder',identity,({decl})=>{decl.item_meta.name[2].Impl.Ty.kind='TraitImplBlock';});
+refuse('binder',identity,({decl})=>{llbcPath(decl.item_meta.name)[2].Impl.Ty.kind='TraitImplBlock';});
 refuse('body',identity,({decl})=>{decl.body='Missing';});
 refuse('abi',signature,({decl})=>{decl.signature.abi='C';});
 refuse('unsafe',signature,({decl})=>{decl.signature.is_unsafe=true;});

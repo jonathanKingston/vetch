@@ -1,4 +1,5 @@
 // Compare immutable Rust string results with native Rust and the frozen driver.
+import { llbcDecls, llbcPath } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -68,14 +69,14 @@ const mutations=[
   ['norm','callee',view,(d,s)=>{s[4].Call.call.func.Regular.kind.Fun=d.def_id;}],
   ['change','order',replace,(d,s)=>{const a=s[9].Call.call.args;[a[1],a[2]]=[a[2],a[1]];}],
   ['change','cleanup',view,(d,s)=>{s[9].Call.on_unwind.statements[1].kind.StorageDead=3;}],
-  ['change','pattern',pattern,(d,s,t)=>{t.fun_decls[method(s).kind.Fun].signature.is_unsafe=true;}],
+  ['change','pattern',pattern,(d,s,t)=>{t.fun_decls[method(s).kind.Fun].Ok.signature.is_unsafe=true;}],
   ['change','impl','expected the exact literal str pattern instantiation',(d,s)=>{
     method(s).generics.trait_refs[0].skip_binder.Untagged.kind.TraitImpl.id=9999;
   }],
   ['change','late',replace,(d,s)=>{method(s).generics.regions[1].Body=25;}],
   ['change','lifetime',replace,(d,s)=>{method(s).generics.types[0].Untagged.Ref[0].Body=12;}],
   ['insert','utf8',length,(d,s)=>{loan(s).ptr_metadata.Const.Untagged.kind.Integer.Unsigned[1]='2';}],
-  ['dollar','global',length,(d,s,t)=>{t.global_decls[loan(s).place.kind.Global.id].value.Untagged.kind.Str='x';}],
+  ['dollar','global',length,(d,s,t)=>{t.global_decls[loan(s).place.kind.Global.id].Ok.value.Untagged.kind.Str='x';}],
   ['dollar','unknown','unknown promoted string global',(d,s)=>{loan(s).place.kind.Global.id=99999;}],
 ];
 const trimMutations=[
@@ -103,17 +104,17 @@ const target=s=>s[3].Call.call.func.Regular;
 const forwardEdits=[
   ['self',leaf,(d,s)=>{target(s).kind.Fun=d.def_id;}],
   ['unknown','dispatch prefix requires unique function identities',(_,s)=>{target(s).kind.Fun=99999;}],
-  ['public',leaf,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].item_meta.attr_info.public=true;}],
-  ['crate',leaf,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].item_meta.name[0].Ident[0]='foreign';}],
-  ['signature',leaf,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].signature.is_unsafe=true;}],
-  ['slot','inconsistent LLBC function identity',(_,s,t)=>{const id=target(s).kind.Fun;t.fun_decls.push(t.fun_decls[id]);t.fun_decls[id]=null;}],
-  ['recursive',leaf,(d,s,t)=>{target(t.fun_decls[target(s).kind.Fun].body.Structured.body.statements.map(x=>x.kind)).kind.Fun=d.def_id;}],
+  ['public',leaf,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].Ok.item_meta.attr_info.public=true;}],
+  ['crate',leaf,(_,s,t)=>{llbcPath(t.fun_decls[target(s).kind.Fun].Ok.item_meta.name)[0].Ident[0]='foreign';}],
+  ['signature',leaf,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].Ok.signature.is_unsafe=true;}],
+  ['slot','inconsistent LLBC function identity',(_,s,t)=>{const id=target(s).kind.Fun;const slot=t.fun_decls[id];t.fun_decls.push(slot);t.fun_decls[id]={Err:{name:slot.Ok.item_meta.name,reason:'Removed'}};}],
+  ['recursive',leaf,(d,s,t)=>{target(t.fun_decls[target(s).kind.Fun].Ok.body.Structured.body.statements.map(x=>x.kind)).kind.Fun=d.def_id;}],
   ['input',scoped,(_,s)=>{s[3].Call.call.args[0].Move.kind.Local=1;}],
   ['region',scoped,(_,s)=>{target(s).generics.regions[0].Body=2;}],
   ['metadata',scoped,(_,s)=>{s[2].Assign[1].Ref.ptr_metadata.Read.kind.Projection[0].kind.Local=2;}],
   ['unwind',unary,(_,s)=>{s[3].Call.on_unwind.statements[1].kind='Return';}],
-  ['binder',scoped,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].generics.regions[0].variance='Invariant';}],
-  ['release',unary,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].body.Structured.body.statements[5].kind.StorageDead=2;}],
+  ['binder',scoped,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].Ok.generics.regions[0].variance='Invariant';}],
+  ['release',unary,(_,s,t)=>{t.fun_decls[target(s).kind.Fun].Ok.body.Structured.body.statements[5].kind.StorageDead=2;}],
 ].map(([tag,reason,edit])=>['forwarded','forward-'+tag,reason,edit]);
 for(const width of ['host','wasm32']) {
   for(const variant of ['','-move','-trim','-forward']) {
@@ -150,7 +151,7 @@ for(const width of ['host','wasm32']) {
     if(isolated) continue;
     for(const [name,tag,reason,edit] of (trim?trimMutations:forward?forwardEdits:mutations)) {
       const doc=load(input),t=doc.translated;
-      const d=t.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name);
+      const d=llbcDecls(t.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name);
       const initial=JSON.stringify(doc);
       edit(d,d.body.Structured.body.statements.map(s=>s.kind),t);
       assert.notEqual(JSON.stringify(doc),initial,tag);

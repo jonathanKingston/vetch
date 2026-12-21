@@ -1,4 +1,5 @@
 // Bind a real scalar constructor call and the containing record separately.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -86,8 +87,8 @@ const unsafe = 'payload requires safe monomorphic Rust value calls';
 function changeRust(name, change) {
   return (d, s, label) => {
     const input = JSON.parse(s.source_artifacts.llbc);
-    const items = input.translated.fun_decls.filter(d =>
-      d?.item_meta.is_local && d.item_meta.name.at(-1).Ident[0] === name);
+    const items = llbcDecls(input.translated.fun_decls).filter(d =>
+      d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident[0] === name);
     assert.equal(items.length, 1);
     change(items[0]);
     const replacement = save(file(label + '.llbc'), input);

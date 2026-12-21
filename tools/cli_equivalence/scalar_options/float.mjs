@@ -1,6 +1,7 @@
 // Keep floating-point tests lossless across the diagnostic boundary.
 // Rust supplies exact bit patterns. JS checks signed zero and the NaN
 // class, since a JS implementation need not retain a NaN payload.
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
@@ -128,11 +129,11 @@ for(const width of ['host','wasm32']){
     Object.fromEntries(names.map(n=>[n,n])));
   compare(await moduleAt(path('legacy')),await moduleAt(path('shared')));
   const forged=load(src);
-  forged.translated.type_decls.find(t=>t?.item_meta.lang_item==='Option').kind.Enum[1].name='Other';
+  llbcDecls(forged.translated.type_decls).find(t=>t?.item_meta.lang_item==='Option').kind.Enum[1].name='Other';
   reject(width+'-forged',save(file(width+'-forged.llbc'),forged),profile,'invalid standard Option declaration');
   for(const [index,role] of [[1,'payload'],[2,'local']]){
     const doc=load(src);
-    const read=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='read_f');
+    const read=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='read_f');
     const arm=read.body.Structured.body.statements[1].kind.Switch.branches[1].statements;
     const witness=arm[index].kind.Assign[1].Use[0].Copy[1].Untagged;
     if(role==='payload')witness.kind.TraitImpl.id=99999;

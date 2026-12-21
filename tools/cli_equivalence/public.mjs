@@ -1,3 +1,4 @@
+import { llbcDecls } from '../llbc.mjs';
 import {join} from 'node:path';
 import {load,root,save} from '../cli_parity/checks.mjs';
 import assert from 'node:assert/strict';
@@ -41,7 +42,7 @@ export function publicRequests({inputs,dir,work}) {
     legacy:'scalar Core root must resolve uniquely',reason:'scalar Core root must be a selected public function'});
   for (const [name,kind] of [['unknown','UnknownCoreStatement'],['bad-call',{Call:{}}],['dead-loop',{Loop:{statements:[]}}],['fake-read',null]]) {
     const llbc=load(adjust);
-    const fn=llbc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident[0]==='adjust');
+    const fn=llbcDecls(llbc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident[0]==='adjust');
     const statements=fn.body.Structured.body.statements;
     if (kind) statements.push({kind});
     else statements.find(s=>s.kind.Borrowck).kind.Borrowck.FakeRead.kind={Local:0};

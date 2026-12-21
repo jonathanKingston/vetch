@@ -109,7 +109,7 @@ fn functional_teardown_from_checked_schedule() {
         serde_json::from_slice(&fs::read(env::var_os("LLBC_REVISED_TODO").unwrap()).unwrap())
             .unwrap();
     assert!(!source.has_errors);
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     assert_eq!(source.translated.crate_name, "todomvc");
     let input = fs::read(dir.join("schedule.json")).unwrap();

@@ -5,7 +5,7 @@ extraction, Aeneas translation, and kernel-checked claims.
 
 | Path | Observed result |
 | --- | --- |
-| Vetch pin, Charon 0.1.336 | The synchronous control extracts cleanly. Both a no-await async function and a suspending async function serialize partial LLBC with `has_errors: true`, despite process exit 0. Aeneas rejects both. |
+| Vetch pin, Charon 0.1.343 | The synchronous control extracts cleanly. Both a no-await async function and a suspending async function serialize partial LLBC with `has_errors: true`, despite process exit 0. Aeneas rejects both. |
 | [Aeneas nightly 2026-12-14](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.14-b89ab1e), paired Charon 0.1.341 (`f981ec14`) | With elaborated or optimized MIR, Charon extracts ordinary async functions, including a custom future that returns Pending before Ready. Default/built/promoted MIR did not cleanly extract the async examples. |
 | Matching upstream Aeneas | The synchronous control generates Lean. The no-await, ready-await and pending-await cases all fail to translate the generated `Future::poll` body at Rust's task-context conversion. The pending fixture also reports an unreachable path in its custom poll. Partial Lean is not proof. |
 | Existing Vetch decoders with new LLBC | The new schema is not a drop-in upgrade. The current decoders reject a map where they expect a sequence, even for the synchronous control. |

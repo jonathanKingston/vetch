@@ -1,4 +1,5 @@
 // Compare straight-line pushes, including observable changes to the next method.
+import { llbcDecls, llbcPath } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {observe} from './push_observer.mjs';
 import {mkdirSync} from 'node:fs';
@@ -121,7 +122,7 @@ for(const width of ['host','wasm32']){
     ['recursion',privateTarget,(s,f)=>{s[3].Call.call.func.Regular.kind.Fun=f.def_id;}],
     ['public',privateTarget,(_,f,g)=>{g.item_meta.attr_info.public=true;}],
     ['mismatched-result',privateTarget,(_,f,g)=>{g.signature.output={Untagged:{Scalar:'Bool'}};}],
-    ['foreign',privateTarget,(_,f,g)=>{g.item_meta.name[0].Ident[0]='other_crate';}],
+    ['foreign',privateTarget,(_,f,g)=>{llbcPath(g.item_meta.name)[0].Ident[0]='other_crate';}],
     ['target',privateTarget,(_,f,g)=>{g.item_meta.opacity='Opaque';}],
     ['pointer',reborrow,s=>{s[2].Assign[1].Ref.place.kind.Projection[0].kind.Local=2;}],
     ['metadata',reborrow,s=>{s[2].Assign[1].Ref.ptr_metadata.Read.kind.Projection[0].kind.Local=2;}],
@@ -162,7 +163,7 @@ for(const width of ['host','wasm32']){
     ['tail',shape,s=>{s[31].StorageDead=1;}],
   ]){
     const doc=load(input);
-    const local=name=>doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name&&d.item_meta.is_local);
+    const local=name=>llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name&&d.item_meta.is_local);
     const f=local(names[0]),leaf=forwarding?local('pack'):undefined;
     edit(f.body.Structured.body.statements.map(x=>x.kind),f,leaf,leaf?.body.Structured.body.statements.map(x=>x.kind));
     assert.notDeepEqual(doc,load(input));

@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -95,13 +96,13 @@ assert.deepEqual(actions, [...captured, '2', 'title']);
 
 const original = JSON.parse(readFileSync(source, 'utf8'));
 function selected(doc) {
-    const functions = doc.translated.fun_decls;
+    const functions = llbcDecls(doc.translated.fun_decls);
     const declarations = new Map(functions.filter(Boolean).map(fun => [fun.def_id, fun]));
-    const helper = functions.find(fun => fun?.item_meta.name.at(-1)?.Ident?.[0] === 'selected');
+    const helper = functions.find(fun => fun?.item_meta.name.Untagged.elem?.Ident?.[0] === 'selected');
     const statements = helper.body.Structured.body.statements;
     const locate = name => statements.findIndex(row => {
         const target = row.kind.Call?.call.func.Regular.kind.Fun;
-        return declarations.get(target)?.item_meta.name.at(-1)?.Ident?.[0] === name;
+        return declarations.get(target)?.item_meta.name.Untagged.elem?.Ident?.[0] === name;
     });
     const index = locate('index');
     const asStr = locate('as_str');

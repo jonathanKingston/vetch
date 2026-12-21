@@ -1,4 +1,5 @@
 // Compare direct moves, native contents, live validation reads and receiver identity.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -145,7 +146,7 @@ for(const width of ['host','wasm32']){
     ['retire',move,s=>{s[3].StorageDead=0;}],
   ]){
     const doc=load(input);
-    const f=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='send'&&d.item_meta.is_local);
+    const f=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='send'&&d.item_meta.is_local);
     edit(f.body.Structured.body.statements.map(x=>x.kind),f);
     assert.notDeepEqual(doc,load(input));
     const id=width+'-'+label,js=file(id+'.mjs');

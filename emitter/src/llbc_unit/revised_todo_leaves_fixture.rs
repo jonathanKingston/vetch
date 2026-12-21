@@ -42,13 +42,17 @@ pub(super) fn function_body<'a>(document: &'a mut Json, path: &[&str]) -> &'a mu
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| {
-            decl["item_meta"]["name"].as_array().is_some_and(|parts| {
-                parts
-                    .iter()
-                    .map(|part| part["Ident"][0].as_str())
-                    .eq(path.iter().copied().map(Some))
-            })
+            crate::llbc::wire::path(decl["item_meta"]["name"].clone())
+                .unwrap()
+                .as_array()
+                .is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .map(|part| part["Ident"][0].as_str())
+                        .eq(path.iter().copied().map(Some))
+                })
         })
         .unwrap()["body"]["Structured"]["body"]["statements"]
         .as_array_mut()
@@ -338,8 +342,8 @@ fn revised_todo_result_leaf_targets() {
     );
 
     let mut changed = source;
-    let searcher = changed["translated"]["type_decls"].as_array_mut().unwrap().iter_mut().find(|decl| {
-        decl["item_meta"]["name"] == json!([{"Ident":["core",0]},{"Ident":["str",0]},{"Ident":["pattern",0]},{"Ident":["StrSearcher",0]}])
+    let searcher = changed["translated"]["type_decls"].as_array_mut().unwrap().iter_mut().filter_map(|slot| slot.get_mut("Ok")).find(|decl| {
+        crate::llbc::wire::path(decl["item_meta"]["name"].clone()).unwrap() == json!([{"Ident":["core",0]},{"Ident":["str",0]},{"Ident":["pattern",0]},{"Ident":["StrSearcher",0]}])
     }).unwrap();
     searcher["generics"]["regions"][0]["variance"] = json!("Invariant");
     assert_eq!(
@@ -590,6 +594,7 @@ fn revised_todo_checked_receiver_leaves() {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|d| d["def_id"] == ids[0])
         .unwrap();
     let check = |changed: Json| {

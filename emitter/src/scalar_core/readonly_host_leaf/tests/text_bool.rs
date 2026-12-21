@@ -154,6 +154,7 @@ pub(super) fn verify_fixture(input: &Value, target: &str) {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|entry| entry["def_id"] == impl_id)
         .unwrap()["is_negative"] = json!(true);
     assert_eq!(

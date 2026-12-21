@@ -1,5 +1,6 @@
 // Correct the pinned printer's UTF-8 operands in two checked forms.
 // Neither the unescaped text nor arbitrary Lean is parsed as code.
+import { llbcDecls, llbcPath, llbcTables } from './llbc.mjs';
 import assert from 'node:assert/strict';
 
 function printed(text) {
@@ -17,7 +18,7 @@ function literal(ref, globals) {
   const {id} = ref.place.kind.Global;
   const global = globals[id];
   assert.equal(global.def_id, id);
-  assert.equal(global.item_meta.name.at(-1).Builtin[0], 'PromotedConst');
+  assert.equal(global.item_meta.name.Untagged.elem.Builtin[0], 'PromotedConst');
   const {kind, ty} = global.value.Untagged;
   assert.equal(ty.Untagged.Adt.builtin, 'Str');
   assert.equal(typeof kind.Str, 'string');
@@ -28,9 +29,9 @@ function literal(ref, globals) {
 }
 
 export function promotedChoice(source, doc) {
-  assert.equal(doc.charon_version, '0.1.336');
+  assert.equal(doc.charon_version, '0.1.343');
   assert.equal(doc.has_errors, false);
-  const {preset, fun_decls: functions, global_decls: globals} = doc.translated;
+  const {preset, fun_decls: functions, global_decls: globals} = llbcTables(doc.translated);
   assert.equal(preset, 'Aeneas');
   const choices = functions.flatMap(fn => fn?.body?.Structured?.body?.statements ?? [])
     .map(s => s.kind.Switch).filter(Boolean);
@@ -67,16 +68,16 @@ export function promotedChoice(source, doc) {
 // Bind only the exact declared conversion, leaving its argument for the
 // source and encoding proofs. No new external is introduced here.
 export function ownedLiteral(source, doc) {
-  assert.equal(doc.charon_version, '0.1.336');
+  assert.equal(doc.charon_version, '0.1.343');
   assert.equal(doc.has_errors, false);
   assert.equal(doc.translated.preset, 'Aeneas');
-  const entries = doc.translated.global_decls.filter(Boolean);
+  const entries = llbcDecls(doc.translated.global_decls).filter(Boolean);
   assert.equal(entries.length, 1);
-  const calls = doc.translated.fun_decls.flatMap(fn => fn?.body?.Structured?.body?.statements ?? []);
+  const calls = llbcDecls(doc.translated.fun_decls).flatMap(fn => fn?.body?.Structured?.body?.statements ?? []);
   const refs = calls.map(s => s.kind.Assign?.[1]?.Ref).filter(r => r?.place.kind.Global);
   assert.equal(refs.length, 1);
   const [ref] = refs;
-  const text = literal(ref, doc.translated.global_decls);
+  const text = literal(ref, llbcDecls(doc.translated.global_decls));
   const prefix = '  alloc.string.String.Insts.CoreConvertFromShared0Str.from (toStr\n    ';
   const lines = source.split('\n');
   const locations = lines.flatMap((s, i) => s.includes('toStr') ? [i] : []);
@@ -91,21 +92,21 @@ export function ownedLiteral(source, doc) {
 // Recover only the two String::from line layouts emitted by the pinned
 // printer. Each shared borrow must feed the very next conversion.
 export function ownedSequence(source, doc) {
-  assert.equal(doc.charon_version, '0.1.336');
+  assert.equal(doc.charon_version, '0.1.343');
   assert.equal(doc.has_errors, false);
-  const {preset, crate_name, fun_decls, global_decls, type_decls, trait_decls} = doc.translated;
+  const {preset, crate_name, fun_decls, global_decls, type_decls, trait_decls} = llbcTables(doc.translated);
   assert.equal(preset, 'Aeneas');
   const entries = global_decls.filter(Boolean);
   assert(entries.length > 1);
-  const owner = entries[0].item_meta.name.slice(0, -1);
+  const owner = llbcPath(entries[0].item_meta.name).slice(0, -1);
   const ident = name => ({Ident: [name, 0]});
   const functionName = owner.at(-1).Ident[0];
   assert.match(functionName, /^[a-zA-Z_][a-zA-Z_0-9]*$/);
   assert.deepEqual(owner, [ident(crate_name), ident(functionName)]);
-  const local = fun_decls.filter(fn => fn?.item_meta.name[1]?.Ident?.[0] === functionName);
+  const local = fun_decls.filter(fn => llbcPath(fn?.item_meta.name)[1]?.Ident?.[0] === functionName);
   assert.equal(local.length, 1);
   const [fn] = local;
-  assert.deepEqual(fn.item_meta.name, owner);
+  assert.deepEqual(llbcPath(fn.item_meta.name), owner);
   assert.deepEqual(fn.signature.inputs, []);
   const steps = fn.body.Structured.body.statements;
   const texts = [];
@@ -116,22 +117,22 @@ export function ownedSequence(source, doc) {
     const ordinal = texts.length;
     const id = ref.place.kind.Global.id;
     assert.equal(id, entries[ordinal]?.def_id, 'promoted declaration order');
-    assert.deepEqual(global_decls[id].item_meta.name,
+    assert.deepEqual(llbcPath(global_decls[id].item_meta.name),
       [...owner, {Builtin: ['PromotedConst', ordinal]}], 'promoted declaration owner');
     assert(Number.isSafeInteger(assign[0].kind.Local));
     const call = steps[i + 1]?.kind.Call?.call;
     assert.deepEqual(call?.args, [{Move: assign[0]}], 'expected immediate owned conversion');
     const callee = fun_decls[call.func.Regular.kind.Fun];
     assert.equal(callee.body, 'Opaque');
-    const path = callee.item_meta.name;
+    const path = llbcPath(callee.item_meta.name);
     assert.deepEqual(path, [ident('alloc'), ident('string'), path[2], ident('from')]);
     const trait = path[2].Impl.Trait;
     assert.equal(trait.is_negative, false);
     const impl = trait.impl_trait.Untagged.skip_binder;
-    assert.deepEqual(trait_decls[impl.id].item_meta.name, ['core','convert','From'].map(ident));
+    assert.deepEqual(llbcPath(trait_decls[impl.id].item_meta.name), ['core','convert','From'].map(ident));
     const {inputs, output, is_unsafe, is_variadic} = callee.signature;
     assert(!is_unsafe && !is_variadic && inputs.length === 1);
-    assert.deepEqual(type_decls[output.Untagged.Adt.id].item_meta.name, ['alloc','string','String'].map(ident));
+    assert.deepEqual(llbcPath(type_decls[output.Untagged.Adt.id].item_meta.name), ['alloc','string','String'].map(ident));
     const [receiver, arg] = impl.generics.types;
     assert.equal(impl.generics.types.length, 2);
     assert.deepEqual(receiver, output);
@@ -166,9 +167,9 @@ export function ownedSequence(source, doc) {
 // Charon materializes the replacement before the pattern. Reconstruct the
 // two quoted operands only on the exact witnessed direct-call line.
 export function replacementLiterals(source, doc, plan) {
-  assert.equal(doc.charon_version, '0.1.336');
+  assert.equal(doc.charon_version, '0.1.343');
   assert.equal(doc.has_errors, false);
-  const {preset, fun_decls: functions, global_decls: globals} = doc.translated;
+  const {preset, fun_decls: functions, global_decls: globals} = llbcTables(doc.translated);
   assert.equal(preset, 'Aeneas');
   const lines = source.split('\n');
   const owners = new Set();
@@ -178,7 +179,7 @@ export function replacementLiterals(source, doc, plan) {
     const fn = functions[owner];
     assert.equal(fn.def_id, owner);
     assert.equal(fn.item_meta.is_local, true);
-    const [name, index] = fn.item_meta.name.at(-1).Ident;
+    const [name, index] = fn.item_meta.name.Untagged.elem.Ident;
     assert.match(name, /^[a-zA-Z_][a-zA-Z_0-9]*$/);
     assert.equal(index, 0);
     const steps = fn.body.Structured.body.statements.map(s => s.kind);

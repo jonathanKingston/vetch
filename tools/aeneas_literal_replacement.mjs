@@ -112,7 +112,7 @@ for (const [label, reason, change] of [
 ]) {
   reject(label, reason, (_, spec, target) => {
     const original = JSON.parse(spec.source_artifacts.llbc);
-    const fn = original.translated.fun_decls[witness.sites[0].owner];
+    const fn = original.translated.fun_decls[witness.sites[0].owner].Ok;
     change(fn.body.Structured.body.statements[9].kind.Call.call);
     const text = JSON.stringify(original);
     target.llbc_bytes = Buffer.byteLength(text);

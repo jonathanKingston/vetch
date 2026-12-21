@@ -501,12 +501,22 @@ test('combined Option captures bind current model and positive source bytes',()=
  for(const model of Object.keys(vec.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
   assert.deepEqual(vec.models[model],parse.models[model],model);
  for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(vec.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ const charon=JSON.parse(readCapture('charon-343-loop-replay'));
+ const vecLink=hash(readCapture('vec-macro-loop-replay'));
+ assert.equal(vecLink,'56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70');
+ assert.deepEqual(charon,{kernelFlags:vec.kernelFlags,actualSourceSha256:vec.actualSourceSha256,sourceBase:'01248866a9eff8652f2a344a23981e32b2af0ae7',
+  previousSha256:vecLink,models:charon.models,charon343RefusalsMatch:'text-map-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(charon.models).sort(),Object.keys(vec.models).sort());
  for(const [model,row] of Object.entries(replay.models)){
-  const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
+  const live=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
+  assert.equal(charon.models[model].sourceSha256,live,model);
+  assert.match(charon.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+  const active=vec.models[model].sourceSha256;
+  if(model==='AeneasSourceTarget')assert.notEqual(active,live,model);
+  else assert.equal(active,live,model);
   // The parse-text and format-text links rewrite AeneasScalar and
   // AeneasEncoding; the decimal-text link (to_string) only AeneasScalar.
   // Earlier links keep their captured bytes.
-  assert.equal(vec.models[model].sourceSha256,active,model);
   if(['AeneasScalar','AeneasEncoding'].includes(model)){
    assert.notEqual(active,parse.models[model].sourceSha256,model);
    assert.notEqual(parse.models[model].sourceSha256,format.models[model].sourceSha256,model);
@@ -635,7 +645,8 @@ test('combined Option captures bind current model and positive source bytes',()=
  assert.equal(hash(live),textMapValues.positiveSourceSha256);
  assert.deepEqual(textMapValues.kernelFlags,u64Values.kernelFlags);
  // The format-text link has since rewritten AeneasScalar and AeneasEncoding.
- const textMapModels={AeneasScalar:'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1',
+ const textMapModels={AeneasSourceTarget:vec.models.AeneasSourceTarget.sourceSha256,
+  AeneasScalar:'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1',
   AeneasEncoding:'07c0268fb25ce511bb3bf36a0c2d57cb7ca03337ad2c51e0ac5d41433a8a7f19'};
  for(const [model,row] of Object.entries(textMapValues.models))
   assert.equal(row.sourceSha256,textMapModels[model]??hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8')),model);

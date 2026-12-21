@@ -1,4 +1,5 @@
 // Replay the checked Aeneas caller and its closest host boundary against an integrated emitter.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -42,10 +43,10 @@ const bindings = retained('dom-bindings.json');
 const host = retained('dom-checked.mjs');
 assert.equal(sha(bindings), '352088312b288a5566b80afecfc01b9929cb6a2c9538614e985a0e70c31b0280');
 assert.equal(sha(host), 'e42f38da5c3cde00d43c9924632f12977168c91ef3b6502ac2b7d41a8c9f261c');
-const declarations = json(llbc).translated.fun_decls.filter(Boolean);
+const declarations = llbcDecls(json(llbc).translated.fun_decls).filter(Boolean);
 const hostDecl = declarations.filter(decl => decl.body?.Extern?.symbol === 'dom_closest');
 assert.equal(hostDecl.length, 1);
-assert.deepEqual(hostDecl[0].item_meta.name, [{Ident: ['js_dom', 0]}, {Ident: ['dom_closest', 0]}]);
+assert.deepEqual(llbcPath(hostDecl[0].item_meta.name), [{Ident: ['js_dom', 0]}, {Ident: ['dom_closest', 0]}]);
 
 const search = [out, dirname(linked), ...read(leanPath).trim().split(delimiter).filter(Boolean)];
 const model = name => {

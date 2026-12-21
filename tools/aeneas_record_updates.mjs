@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import {checkTextStore,checkSignedStore, checkUpdates} from './aeneas_record_update_checks.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -123,7 +124,7 @@ reject('bad-width','Aeneas pointer admission requires explicit matching 64-bit s
 function forged(tag,message,change) {
   reject(tag,message,(u,s)=>{
     const src=JSON.parse(s.source_artifacts.llbc);
-    const select=name=>src.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
+    const select=name=>llbcDecls(src.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     change(select);
     const bytes=JSON.stringify(src);
     s.source_artifacts.llbc=bytes;

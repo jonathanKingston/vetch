@@ -1,5 +1,6 @@
 // Join independently replayed source provenance to the scoped Core schedule.
 // This diagnostic is not a public Aeneas certificate or a host authorization.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -15,10 +16,10 @@ assert.equal(target.sourceSha256, source.sourceLlbc);
 assert.equal(target.leanSha256, source.linkedLean);
 const translated = JSON.parse(bytes).translated;
 assert.deepEqual(translated.target_information.map(target => target.value.target_pointer_size), [8]);
-const declarations = translated.fun_decls.filter(decl => decl?.def_id === source.caller.restore);
+const declarations = llbcDecls(translated.fun_decls).filter(decl => decl?.def_id === source.caller.restore);
 assert.equal(declarations.length, 1);
 const [restore] = declarations;
-assert.deepEqual(restore.item_meta.name.map(part => part.Ident?.[0]), ['todomvc', 'todo', 'restore']);
+assert.deepEqual(llbcPath(restore.item_meta.name).map(part => part.Ident?.[0]), ['todomvc', 'todo', 'restore']);
 
 function flatten(block) {
   return block.statements.flatMap(statement => {

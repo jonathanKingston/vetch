@@ -169,7 +169,7 @@ fn check(
     let mut copy_params = params(Value::Null);
     copy_params["types"] = json!([{"index":0,"name":"T","variance":"Unknown"}]);
     copy_params["outlives"] =
-        json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":generic},free(0)]}]);
+        json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":generic},free(0)]}]);
     if copy_entry["generics"] != copy_params
         || copy_entry["methods"] != json!([])
         || traits().filter(|t| t.def_id == copy.def_id).count() != 1

@@ -146,7 +146,7 @@ impl<'a, 's> Context<'a, 's> {
         ];
         require(
             !source.has_errors
-                && source.charon_version == "0.1.336"
+                && source.charon_version == "0.1.343"
                 && source.translated.preset == "Aeneas"
                 && records.shared_profile == Some(source.translated.pointer_width()?)
                 && authorities.into_iter().collect::<BTreeSet<_>>().len() == authorities.len()

@@ -1,3 +1,4 @@
+mod support;
 use core_ir::{FunctionId, Type, UInt, Value};
 use llbc_emit_js::compilation;
 use serde_json::{Value as Json, json};
@@ -24,7 +25,7 @@ fn meta(name: &str) -> Json {
 }
 fn fixture() -> Json {
     let count = field(field(local(4, a(5)), 0, a(41)), 0, u());
-    json!({"charon_version":"0.1.336","translated":{"preset":"Aeneas","target_information":[{"key":"synthetic64","value":{"target_pointer_size":8}}],"trait_impls":[],"global_decls":[],"type_decls":[
+    json!({"charon_version":"0.1.343","translated":{"preset":"Aeneas","target_information":[{"key":"synthetic64","value":{"target_pointer_size":8}}],"trait_impls":[],"global_decls":[],"type_decls":[
      {"def_id":5,"item_meta":meta("Outer"),"generics":{},"kind":{"Struct":[{"name":"inner","ty":a(41)}]}},
      {"def_id":41,"item_meta":meta("Inner"),"generics":{},"kind":{"Struct":[{"name":"count","ty":u()},{"name":"enabled","ty":b()}]}}
     ],"fun_decls":[{"def_id":17,"item_meta":meta("root"),"src":"Normal","generics":{},"signature":{"is_variadic":false,"inputs":[u(),b()],"output":a(5)},"body":{"Structured":{"locals":{"arg_count":2,"locals":[
@@ -37,7 +38,7 @@ fn fixture() -> Json {
     ]}}}}]}})
 }
 fn compile(source: &Json) -> Result<core_ir::CompilationUnit, String> {
-    compilation::compile("llbc",&serde_json::to_vec(source).unwrap(),br#"{"roots":["root"],"exports":[{"name":"run","function":0}],"boundary":"checked_rust_scalars"}"#)
+    compilation::compile("llbc",&support::synthetic_llbc(source),br#"{"roots":["root"],"exports":[{"name":"run","function":0}],"boundary":"checked_rust_scalars"}"#)
 }
 #[test]
 fn nested_field_update_uses_nominal_layouts_and_preserves_siblings() {

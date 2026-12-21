@@ -1,5 +1,6 @@
 // Select the unchanged pass and norm roots. The Pattern-dependent
 // functions in this source are outside the scope of this extraction.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {checkViewOffsets} from './aeneas_view_offsets.mjs';
 import {copyFileSync, mkdirSync, writeFileSync} from 'node:fs';
@@ -85,7 +86,7 @@ reject('missing-authority', bare, plain, 'expected closed text operations or sha
 // signature and the borrow itself, beyond merely authenticating its bytes.
 function editLoan(id, mutate, error) {
   const original = load(llbc);
-  const pass = original.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === 'pass');
+  const pass = llbcDecls(original.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === 'pass');
   const input = pass.signature.inputs[0].Untagged.Ref, result = pass.signature.output.Untagged.Ref;
   assert.deepEqual(input, result);
   assert.equal(result[2], 'Shared');

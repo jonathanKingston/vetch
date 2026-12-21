@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -88,8 +89,8 @@ requireProcessSuccess(run(process.execPath, [tsc, '--strict', '--noEmit', '--tar
     '--module', 'NodeNext', consumer]), 'literal panic TypeScript declarations');
 
 function inspect(document) {
-    const functions = document.translated.fun_decls;
-    const selected = functions.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === 'check');
+    const functions = llbcDecls(document.translated.fun_decls);
+    const selected = functions.find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === 'check');
     const body = selected.body.Structured;
     const branch = body.body.statements.find(s => s.kind.Switch).kind.Switch.branches
         .find(b => b.statements.some(s => s.kind.Panic));
@@ -97,7 +98,7 @@ function inspect(document) {
     const panic = branch.statements.at(-1).kind.Panic;
     const constructorDecl = functions.find(f => f?.def_id === constructor.call.func.Regular.kind.Fun);
     const panicDecl = functions.find(f => f?.def_id === panic.call.func.Regular.kind.Fun);
-    const formattingType = document.translated.type_decls.find(t => t?.def_id === constructor.dest.ty.Untagged.Adt.id);
+    const formattingType = llbcDecls(document.translated.type_decls).find(t => t?.def_id === constructor.dest.ty.Untagged.Adt.id);
     return {functions, body, branch, constructor, panic, constructorDecl, panicDecl, formattingType};
 }
 
@@ -116,7 +117,7 @@ const regions = 'literal panic requires exactly typed local and call regions';
 const cleanup = 'literal panic refuses observable or unclassified unwind effects';
 const controls = [
     ['foreign-inherent-owner', 'literal panic requires the exact standard from_str declaration', ({constructorDecl}) => {
-        constructorDecl.item_meta.name[2].Impl.Ty.skip_binder.Untagged.Adt.id = 1000000;
+        llbcPath(constructorDecl.item_meta.name)[2].Impl.Ty.skip_binder.Untagged.Adt.id = 1000000;
     }],
     ['wrong-formal-region', 'literal panic requires the exact standard from_str declaration', ({constructorDecl}) => {
         constructorDecl.signature.output.Untagged.Adt.generics.regions[0].Var.Free = 1;

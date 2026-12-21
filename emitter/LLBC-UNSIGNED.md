@@ -10,7 +10,7 @@ previous u32/Boolean/Unit admission. The Aeneas frontend is unchanged.
 
 ## Explicit source target
 
-Charon 0.1.336 serializes `translated.target_information` as a target-keyed array.
+Charon 0.1.343 serializes `translated.target_information` as a target-keyed array.
 `target_pointer_size` is measured in **bytes**. Shared LLBC compilation requires
 one nonempty target identity with pointer size 4 or 8, maps it to Bits32/Bits64,
 and passes that profile to both literal admission and Core unit validation.

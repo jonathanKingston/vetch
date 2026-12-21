@@ -1,5 +1,6 @@
 // Ordinary LLBC public invocations and the independent Core interpreter.
 // Run after tools/build.sh so production's Lean-generated helper is available.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -196,7 +197,7 @@ const mutations = temporary ? [
         body.splice(-1, 0, {id: 90000, kind: {Borrowck: {FakeRead: call.call.args[0].Move}}});
     }],
     ['stale-element', bind, ({doc}) => {
-        const row = doc.translated.fun_decls.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === 'from_argument');
+        const row = llbcDecls(doc.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === 'from_argument');
         row.body.Structured.body.statements[5].kind.StorageDead = 2;
     }],
     ['premature-end', closed, ({body}) => {
@@ -205,7 +206,7 @@ const mutations = temporary ? [
 ];
 for (const [label, error, change] of mutations) {
     const doc = JSON.parse(readFileSync(path('64.llbc')));
-    const root = doc.translated.fun_decls.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === (temporary ? 'pair' : 'lookup'));
+    const root = llbcDecls(doc.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === (temporary ? 'pair' : 'lookup'));
     const body = root.body.Structured.body.statements;
     const steps = body.map(row => row.kind);
     const at = temporary ? 18 : 13;

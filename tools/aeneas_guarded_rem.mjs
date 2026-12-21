@@ -1,5 +1,6 @@
 // The pinned IScalar.rem and Rust disagree at MIN % -1. Keep their
 // equations separate and require an independent checked Charon witness.
+import { llbcDecls } from './llbc.mjs';
 import {replaySelection} from './aeneas_selection_replay.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -193,7 +194,7 @@ if(checked) {
 // operation, its operands and the public declaration supplying the guard.
 for(const key of [checked?'constant':'division','reversed','nonpublic']) {
   const rust=load(llbc);
-  const fn=rust.translated.fun_decls.find(d=>d?.item_meta.name.at(-1)?.Ident?.[0]===symbol);
+  const fn=llbcDecls(rust.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem?.Ident?.[0]===symbol);
   const steps=fn.body.Structured.body.statements;
   if (checked) {
     const call=steps.map(s=>s.kind.Call?.call).find(Boolean);

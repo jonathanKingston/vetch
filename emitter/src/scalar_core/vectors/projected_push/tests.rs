@@ -12,7 +12,7 @@ fn name(declaration: &l::Declaration) -> Option<&str> {
 
 fn catalog(input: &Value, function_name: &str) -> Result<Catalog> {
     let source: l::Source = serde_json::from_value(input.clone()).unwrap();
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert!(!source.has_errors);
     assert_eq!(source.translated.preset, "Aeneas");
     let declaration = source
@@ -74,10 +74,10 @@ fn statements(input: &mut Value) -> &mut Vec<Value> {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| {
             decl["item_meta"]["name"]
-                .as_array()
-                .and_then(|path| path.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|last| last["Ident"][0] == "append")
         })
         .unwrap()["body"]["Structured"]["body"]["statements"]

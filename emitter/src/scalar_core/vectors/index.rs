@@ -58,7 +58,7 @@ fn outlives(indices: &[usize], region: Value) -> Value {
         indices
             .iter()
             .map(|&n| json!({"regions":[],"outlives":[],
-        "skip_binder":[{"Lub":free(n)},region]}))
+        "skip_binder":[{"Llo":free(n)},region]}))
             .collect::<Vec<_>>()
     )
 }

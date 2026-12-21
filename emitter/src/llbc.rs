@@ -1,10 +1,11 @@
-//! Typed subset of Charon 0.1.336's untagged LLBC JSON.
+//! Typed subset of Charon 0.1.343's untagged LLBC JSON.
 //! The full AST is version-specific. Only bodies selected for emission are decoded.
 
 pub(crate) mod callback_routes;
 pub(crate) mod enum_conversion;
 pub(crate) mod option_schema;
 pub(crate) mod result_schema;
+pub(crate) mod wire;
 
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
@@ -17,10 +18,10 @@ pub type Id = usize;
 pub type Generics = BTreeMap<String, Vec<Value>>;
 
 #[derive(Deserialize)]
+#[serde(try_from = "wire::File")]
 pub struct Source {
     pub charon_version: String,
     pub translated: Translated,
-    #[serde(default)]
     // The legacy binary intentionally does not apply shared-unit admission.
     #[allow(dead_code)]
     pub has_errors: bool,
@@ -38,10 +39,6 @@ pub struct Translated {
     #[serde(default)]
     #[allow(dead_code)]
     pub target_information: Vec<TargetInformation>,
-    // The opt-in integer method witness cross-checks the independent item index.
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub item_names: Value,
     pub fun_decls: Vec<Option<Declaration>>,
     pub type_decls: Vec<Option<TypeDeclaration>>,
     pub global_decls: Vec<Option<GlobalDeclaration>>,
@@ -49,7 +46,7 @@ pub struct Translated {
     pub trait_decls: Vec<Option<TraitDeclaration>>,
 }
 
-/// Charon 0.1.336 stores pointer size in bytes, within a target-keyed array.
+/// Charon 0.1.343 stores pointer size in bytes, within a target-keyed array.
 /// The shared unsigned path accepts exactly one explicit target; legacy decoding
 /// can still read historical scalar fixtures without inventing target metadata.
 #[derive(Deserialize)]

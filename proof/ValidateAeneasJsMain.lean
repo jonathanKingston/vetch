@@ -249,9 +249,12 @@ private def writeHint? (manifest : Json) (callee : String) : Option (List Nat) :
   let crate ← (source.getObjValAs? String "crate_name").toOption
   let decls ← (source.getObjValAs? (Array Json) "fun_decls").toOption
   let ident := fun (s : String) => Json.mkObj [("Ident",.arr #[.str s, toJson (0 : Nat)])]
-  let [decl] := decls.toList.filter (fun d =>
+  let part := fun (parent : Json) (s : String) =>
+    Json.mkObj [("Untagged", Json.mkObj [("parent", parent), ("elem", ident s)])]
+  let functions := decls.toList.filterMap (fun slot => (slot.getObjVal? "Ok").toOption)
+  let [decl] := functions.filter (fun d =>
     ((d.getObjVal? "item_meta").bind (·.getObjVal? "name")).toOption ==
-      some (.arr #[ident crate,ident fn])) | none
+      some (part (part .null crate) fn)) | none
   let body ← (decl.getObjVal? "body").toOption
   let structured ← (body.getObjVal? "Structured").toOption
   let block ← (structured.getObjVal? "body").toOption

@@ -31,6 +31,27 @@ private def onlyTag (j : Json) : Except String (String × Json) := do
   let fields ← j.getObj?
   unless fields.toArray.size == 1 do throw "nominal metadata trait type must have one tag"
   return fields.toArray[0]!
+-- Keep the declaration tables indexed. An omitted item is not a declaration.
+private def declarations (crate : Json) (key : String) : Except String (Array Json) := do
+  (← array crate key).mapM fun slot => do
+    match ← onlyTag slot with
+    | ("Ok", decl) => let _ ← decl.getObj?; return decl
+    | ("Err", info) =>
+      unless ["NotUsed", "Excluded", "Removed"].contains (← text info "reason") do
+        throw "nominal metadata invalid omitted declaration"
+      return .null
+    | _ => throw "nominal metadata invalid declaration slot"
+
+private def itemPath (item : Json) : Except String (Array Json) := do
+  let mut node ← item.getObjVal? "name"
+  let mut parts := #[]
+  for _ in [:128] do
+    let ("Untagged", component) ← onlyTag node | throw "nominal metadata invalid path"
+    parts := parts.push (← component.getObjVal? "elem")
+    node ← component.getObjVal? "parent"
+    if node == .null then return parts.reverse
+  throw "nominal metadata path depth exceeded"
+
 private def typeVariable (j : Json) : Except String Unit := do
   match ← onlyTag j with
   | ("Free", value) => let _ ← value.getNat?; pure ()
@@ -99,10 +120,10 @@ private partial def traitType (id : Nat) (known : Array (Nat × Json)) (j : Json
     let inner ← traitType id known values[if tag == "Ref" then 1 else 0]! (fuel-1)
     return if inner == .selected then .selected else .distinct
 private def hasTraitImplementation (id : Nat) (known : Array (Nat × Json)) (crate : Json) : Except String Bool := do
-  let implementations ← (array crate "trait_impls").mapError
+  let implementations ← (declarations crate "trait_impls").mapError
     (fun _ => "nominal metadata requires trait implementation table")
   let mut traitIds : Array Nat := #[]
-  for declaration in ← array crate "trait_decls" do
+  for declaration in ← declarations crate "trait_decls" do
     if declaration == .null then continue
     let identity ← number declaration "def_id"
     if traitIds.contains identity then throw "nominal metadata duplicate trait declaration identity"
@@ -139,7 +160,7 @@ private def hasTrait (id : Nat) (functions : Array Json) : Except String Bool :=
     if fn == .null then continue
     let item ← fn.getObjVal? "item_meta"
     unless ← flag item "is_local" do continue
-    let path ← array item "name"
+    let path ← itemPath item
     let glue := path.any (fun p => ((p.getObjVal? "Builtin").bind (·.getArrVal? 0) |>.bind Json.getStr?).toOption == some "DropGlue")
     if glue then continue
     if let .ok method := (← fn.getObjVal? "src").getObjVal? "TraitImpl" then
@@ -152,14 +173,14 @@ private def hasTrait (id : Nat) (functions : Array Json) : Except String Bool :=
 -- No suffix/name guessing: join Aeneas's emitted declaration ID/name table to
 -- the original LLBC table, then admit only local nongeneric empty products.
 def emptyNames (moduleText : String) (translation source : Json) : Except String (Array Name) := do
-  unless (← text translation "aeneas_version") == "nightly-2026.12.06-7d2dc39" &&
-      (← text translation "charon_version") == "0.1.336" &&
-      (← text source "charon_version") == "0.1.336" do throw "nominal metadata version mismatch"
+  unless (← text translation "aeneas_version") == "nightly-2026.12.21-6aaefc2" &&
+      (← text translation "charon_version") == "0.1.343" &&
+      (← text source "charon_version") == "0.1.343" do throw "nominal metadata version mismatch"
   let crate ← source.getObjVal? "translated"
   unless (← text crate "preset") == "Aeneas" && (← text translation "crate") == (← text crate "crate_name") do
     throw "nominal metadata crate/preset mismatch"
-  let declarations ← array crate "type_decls"
-  let functions ← array crate "fun_decls"
+  let functions ← declarations crate "fun_decls"
+  let declarations ← declarations crate "type_decls"
   let mut ids : Array Nat := #[]
   let mut declarationsById : Array (Nat × Json) := #[]
   for declaration in declarations do
@@ -194,7 +215,7 @@ def emptyNames (moduleText : String) (translation source : Json) : Except String
     unless simpleName leanName && (← text entry "lean_file") == moduleText.toName.getString! ++ ".lean" do
       throw "nominal metadata module/name mismatch"
     let mut rustPath := #[]
-    for part in ← array item "name" do
+    for part in ← itemPath item do
       let ident ← (← part.getObjVal? "Ident").getArr?
       let some component := ident[0]? | throw "missing nominal Rust path component"
       rustPath := rustPath.push (← component.getStr?)

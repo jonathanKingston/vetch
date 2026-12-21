@@ -1,4 +1,5 @@
 // Check actual pinned Charon metadata and the private vector publication contract.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -58,9 +59,9 @@ exportsFor('status', 2);
 
 const source = JSON.parse(readFileSync(llbc, 'utf8'));
 function resolve(document) {
-  const declarations = document.translated.fun_decls;
+  const declarations = llbcDecls(document.translated.fun_decls);
   const ctor = declarations.find(item => item?.item_meta.diagnostic_item === 'vec_new');
-  const name = item => item?.item_meta.name.at(-1)?.Ident?.[0];
+  const name = item => item?.item_meta.name.Untagged.elem?.Ident?.[0];
   const rootCall = root => declarations.find(item => name(item) === root).body.Structured.body
     .statements.find(statement => statement.kind.Call?.call.func.Regular?.kind.Fun === ctor.def_id)
     .kind.Call;
@@ -72,7 +73,7 @@ const mutations = [
   ['unsafe-declaration', 'Vec::new declaration signature or identity mismatch',
     ({ ctor }) => { ctor.signature.is_unsafe = true; }],
   ['foreign-identity', 'Vec::new declaration signature or identity mismatch',
-    ({ ctor }) => { ctor.item_meta.name[0].Ident[0] = 'other_alloc'; }],
+    ({ ctor }) => { llbcPath(ctor.item_meta.name)[0].Ident[0] = 'other_alloc'; }],
   ['wrong-self', 'Vec::new declaration signature or identity mismatch',
     ({ ctor }) => { ctor.src.InherentImpl.self_ty.Untagged.Adt.id = 1000000; }],
   ['extra-region', 'Vec::new call metadata mismatch',

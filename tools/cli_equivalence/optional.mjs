@@ -85,7 +85,7 @@ async function exercise(original,dir) {
 }
 
 function mutations(source) {
-  const st=(id,i)=>source.translated.fun_decls[id].body.Structured.body.statements[i].kind;
+  const st=(id,i)=>source.translated.fun_decls[id].Ok.body.Structured.body.statements[i].kind;
   const found=i=>st(20,5).Switch.branches[1].statements[i].kind;
   const observer=()=>st(21,2).Drop;
   const call=i=>st(23,i).Call;
@@ -101,7 +101,7 @@ function mutations(source) {
     'observer-drop-region':()=>{observer().fn_ptr.generics.regions[0].Body=1},
     'observer-resume':()=>{observer().on_unwind.statements[1].kind='Return'},
     'observer-dead':()=>{observer().on_unwind.statements[0].kind.StorageDead=0},
-    'forged-nominal-string':()=>{source.translated.type_decls[6].item_meta.name.at(-1).Ident[1]=1},
+    'forged-nominal-string':()=>{source.translated.type_decls[6].Ok.item_meta.name.Untagged.elem.Ident[1]=1},
     'lost-reservation':()=>{st(23,21).Assign[1].Ref.kind='Shared'},
     'wrong-owner':()=>{st(23,21).Assign[1].Ref.place.kind.Local=0},
     'stale-receiver':()=>{call(24).call.args[0].Move.kind.Local=3},
@@ -115,7 +115,7 @@ function mutations(source) {
     'wrong-termination':()=>{release(15).on_unwind.statements[0].kind='UnwindResume'},
     'wrong-vacated-drop':()=>{st(23,29).Drop.place.kind.Local=0},
     'wrong-final-move':()=>{st(23,28).Assign[1].Use[0].Move.kind.Local=0},
-    'host-result-mismatch':()=>{source.translated.fun_decls[25].signature.output=source.translated.fun_decls[26].signature.output},
+    'host-result-mismatch':()=>{source.translated.fun_decls[25].Ok.signature.output=source.translated.fun_decls[26].Ok.signature.output},
   };
 }
 

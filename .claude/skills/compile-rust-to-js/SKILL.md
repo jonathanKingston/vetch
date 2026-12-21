@@ -26,7 +26,7 @@ node --version                               # 24 (repository CI pin: 24.22.1)
 ```
 
 Follow the [quickstart setup](../../../QUICKSTART.md) if tools are missing.
-Use the [pinned Aeneas release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.06-7d2dc39).
+Use the [pinned Aeneas release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.21-6aaefc2).
 Choose the archive for the host, e.g. `aeneas-macos-aarch64.tar.gz` for
 Apple Silicon. The download in `tools/setup_ci.sh` targets Linux x86-64.
 Adjust the bundle path below if needed. Charon's LLBC format is version-specific.

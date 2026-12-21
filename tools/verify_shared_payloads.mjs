@@ -1,4 +1,5 @@
 // Usage and trust boundary in SHARED-PAYLOADS.md. Each invocation owns a new directory.
+import { llbcDecls } from './llbc.mjs';
 import assert from "node:assert/strict";
 import {requireLeanRejection} from "./lean_rejection.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -75,11 +76,11 @@ function samples(name, ref) {
 }
 
 const decl = (t, name) => {
-  const found = t.fun_decls.filter(d => d?.item_meta.is_local && d.item_meta.name.at(-1).Ident?.[0] === name);
+  const found = llbcDecls(t.fun_decls).filter(d => d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident?.[0] === name);
   assert.equal(found.length, 1);
   return found[0];
 };
-const type = (t, name) => t.type_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name);
+const type = (t, name) => llbcDecls(t.type_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name);
 const body = (t, name) => decl(t, name).body.Structured.body.statements;
 function search(node, key) {
   if (!node || typeof node !== "object") return [];
@@ -87,7 +88,7 @@ function search(node, key) {
 }
 const first = (t, name, key) => search(body(t, name), key)[0];
 const residual = t => search(body(t, "widen"), "Regular").find(f => f.generics.trait_refs.length);
-const method = t => t.fun_decls[first(t, "classify", "Regular").kind.Fun];
+const method = t => t.fun_decls[first(t, "classify", "Regular").kind.Fun].Ok;
 const bad = {
   payload_enum: [
     ["bad-id", /noncanonical payload declaration/, t => type(t, "Shape").def_id++],
@@ -147,19 +148,19 @@ const bad = {
       residual(t).generics.trait_refs = search(body(t, "chain"), "Regular").find(f => f.generics.trait_refs.length).generics.trait_refs;
     }],
     ["from-owner", /conversion method owner/, t => decl(t, "from").src.TraitImpl.impl_ref.id++],
-    ["residual-signature", /invalid standard from_residual/, t => t.fun_decls[residual(t).kind.Fun].signature.is_unsafe = true],
+    ["residual-signature", /invalid standard from_residual/, t => t.fun_decls[residual(t).kind.Fun].Ok.signature.is_unsafe = true],
     ["erase-panic", /unsupported payload scalar operation/, t => first(t, "from", "BinaryOp")[0].Add = "Wrap"],
   ],
   try_from_enum: [
     ["nonunit-error", /unit error/, t => {
-      const types = t.trait_impls[method(t).src.TraitImpl.impl_ref.id].impl_trait.generics.types;
+      const types = t.trait_impls[method(t).src.TraitImpl.impl_ref.id].Ok.impl_trait.generics.types;
       types[2] = structuredClone(types[1]);
     }],
     ["try-owner", /conversion method owner/, t => method(t).src.TraitImpl.impl_ref.id++],
-    ["try-slot", /conversion trait method slot/, t => t.trait_decls[method(t).src.TraitImpl.trait_ref.id].methods[0].kind.TraitMethod[1]++],
+    ["try-slot", /conversion trait method slot/, t => t.trait_decls[method(t).src.TraitImpl.trait_ref.id].Ok.methods[0].kind.TraitMethod[1]++],
     ["try-target", /payload destination/, t => first(t, "classify", "Regular").kind.Fun = first(t, "remapped", "Regular").kind.Fun],
     ["numeric-tag", /enum discriminator|discriminant/, t => type(t, "Mode").kind.Enum[0].discriminant.Unsigned[1] = "9"],
-    ["negative", /invalid conversion implementation/, t => t.trait_impls[method(t).src.TraitImpl.impl_ref.id].is_negative = true],
+    ["negative", /invalid conversion implementation/, t => t.trait_impls[method(t).src.TraitImpl.impl_ref.id].Ok.is_negative = true],
     ["panic-cleanup", /unwind|cleanup/, t => first(t, "check_rejection", "Panic").on_unwind.statements.at(-1).kind = "Return"],
   ]
 };
@@ -288,7 +289,8 @@ const y_${name}: typeof b_${name} = a_${name};\n`;
   if (name === "payload_enum") {
     // Public within a module cannot establish visibility outside the crate.
     const nested = structuredClone(source);
-    decl(nested.translated, "shape").item_meta.name.splice(1, 0, { Ident: ["private_module", 0] });
+    const path = decl(nested.translated, "shape").item_meta.name.Untagged;
+    path.parent = {Untagged: {parent: path.parent, elem: {Ident: ["private_module", 0]}}};
     refuse("nested-root", save("nested-root.llbc", nested), all, /unique public monomorphic/);
     // Force a filesystem failure after staging the declaration. This is
     // solely a no-overwrite check and cannot satisfy semantic rejection.

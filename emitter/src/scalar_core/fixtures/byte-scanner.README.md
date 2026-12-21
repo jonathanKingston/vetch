@@ -1,1 +1,8 @@
-Reduced Charon-format unit-test fixture derived from the unchanged `src/scanner.rs` extraction at `00cc84db4a260b69490c527e87137e89bae2a246` (Charon 0.1.336, LLBC SHA256 `0f43d8e3dbfb5a6c4177c89834d9f11b2fd6d29c1ff1f16d18e66e0e4ae13503`). It retains the scan body and len/index declarations, linked SliceIndex trait/implementation and type declarations; unrelated declarations and diagnostic locations/prose are removed. This reduced fixture and its deliberate mutations are frontend acceptance tests, not a fresh extraction, proof certificate or measurement. Fresh acceptance must also run the complete unmodified extraction.
+Reduced Charon 0.1.343 fixture from the `src/scanner.rs` extraction in
+`tools/build.sh` on aarch64-apple-darwin. Full LLBC SHA-256
+`c3eebdcb670636bafe3622709dc23b5605eee50a27c06f67c24d5040425d037a`.
+
+It retains the scan body, len and index declarations, linked SliceIndex
+trait and implementation, and ScanState. Unrelated declarations, locations
+and diagnostic prose are removed. The full unmodified extraction is checked
+separately by the build.

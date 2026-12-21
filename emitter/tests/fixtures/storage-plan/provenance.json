@@ -1,9 +1,9 @@
 [
   {
     "file": "reference-storage.json",
-    "source_path": "$REPO/tools/conformance/evidence/reference_storage.llbc",
-    "full_source_bytes": 270373,
-    "full_source_sha256": "1b9733a6b029ab24550e57bab7d3e94d0c402a6dffc6ca94946d9e5b072c1ab7",
+    "source_path": "3f517026:tools/conformance/evidence/reference_storage.rs",
+    "full_source_bytes": 256982,
+    "full_source_sha256": "39923cb65f7df9b4b5f954fd46fd6dc70d5d48495864ff67f70a6428bf25fb4b",
     "function_ids": [
       20,
       21,
@@ -17,14 +17,14 @@
       6,
       7
     ],
-    "note": "Unmodified selected entries; omitted unrelated declarations and globals. This is not a new extraction or source preservation certificate.",
+    "note": "Selected unmodified Charon 0.1.343 declaration slots for aarch64-apple-darwin. Unrelated declarations and globals omitted.",
     "expected_javascript": "local_call.expected.mjs copied exactly from archived #57 legacy output; retained additional definitions match that control"
   },
   {
     "file": "counter.json",
-    "source_path": "/private/tmp/pr14-fresh/counter.llbc",
-    "full_source_bytes": 254183,
-    "full_source_sha256": "68aa378b525f5829c51dfa9bf8fb1a2ebad700f54abec508d52c18a52ef7d048",
+    "source_path": "src/lib.rs",
+    "full_source_bytes": 239941,
+    "full_source_sha256": "4f82d0b5b96f7be1e87317e549c2c99443b5db83cee46ec8fec559cc819a153a",
     "function_ids": [
       20,
       21,
@@ -33,6 +33,6 @@
     "type_ids": [
       6
     ],
-    "note": "Unmodified selected entries; omitted unrelated declarations and globals. This is not a new extraction or source preservation certificate."
+    "note": "Selected unmodified Charon 0.1.343 declaration slots for aarch64-apple-darwin. Unrelated declarations and globals omitted."
   }
 ]

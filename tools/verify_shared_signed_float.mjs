@@ -1,5 +1,6 @@
 // Fresh, independent native and production outputs are comparison oracles only.
 // Exercise every signed/float root, including signed shifts and generic records.
+import { llbcDecls } from './llbc.mjs';
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -182,8 +183,8 @@ if (fixture === "signed_float") {
   const raw = JSON.parse(text(source));
   function change(name, label, edit) {
     const changed = structuredClone(raw);
-    const found = changed.translated.fun_decls.filter(d =>
-      d?.item_meta.is_local && d.item_meta.name.at(-1).Ident?.[0] === name);
+    const found = llbcDecls(changed.translated.fun_decls).filter(d =>
+      d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident?.[0] === name);
     assert.equal(found.length, 1, name);
     const f = found[0], body = f.body.Structured.body.statements.map(s => s.kind);
     const expressions = body.flatMap(s => s.Assign ? [s.Assign[1]] : []);

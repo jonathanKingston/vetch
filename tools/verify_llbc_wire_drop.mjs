@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -76,14 +77,14 @@ assert.deepEqual(trace, ['value', 'version']);
 
 const original = JSON.parse(readFileSync(source, 'utf8'));
 function inventory(doc) {
-    const declaration = doc.translated.fun_decls.find(f =>
-        f?.item_meta.name.at(-1).Ident?.[0] === 'read_saved');
+    const declaration = llbcDecls(doc.translated.fun_decls).find(f =>
+        f?.item_meta.name.Untagged.elem.Ident?.[0] === 'read_saved');
     const select = declaration.body.Structured.body.statements.find(s => s.kind.Switch).kind.Switch;
     const branch = select.branches.find(block => block.statements.some(s => s.kind.Drop));
     const selected = branch.statements.find(s => s.kind.Call).kind.Call;
     const drop = branch.statements.find(s => s.kind.Drop).kind.Drop;
     const cleanup = selected.on_unwind.statements;
-    const glue = doc.translated.fun_decls.find(f => f?.def_id === drop.fn_ptr.kind.Fun);
+    const glue = llbcDecls(doc.translated.fun_decls).find(f => f?.def_id === drop.fn_ptr.kind.Fun);
     const fields = glue.body.Structured.body.statements;
     const fieldDrop = fields.find(s => s.kind.Drop).kind.Drop;
     return {drop, cleanup, fields, fieldDrop};

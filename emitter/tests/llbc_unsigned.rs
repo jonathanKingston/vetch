@@ -1,4 +1,5 @@
 //! Synthetic LLBC decoder/admission tests, distinct from freshly extracted Rust.
+mod support;
 use core_ir::{FunctionId, PointerWidth, UInt, Value};
 use llbc_emit_js::{compilation, llbc, scalar_core};
 use serde_json::{Value as Json, json};
@@ -31,10 +32,10 @@ fn function(name: &str, parameters: Vec<Json>, result: Json, rvalue: Json) -> Js
     json!({"def_id":0,"item_meta":{"name":[{"Ident":["synthetic",0]},{"Ident":[name,0]}],"is_local":true,"is_extern":false,"lang_item":null,"attr_info":{"public":true}},"generics":{},"src":"Normal","signature":{"is_variadic":false,"inputs":parameters,"output":result},"body":{"Structured":{"locals":{"arg_count":parameters.len(),"locals":locals},"body":{"statements":[statement(json!({"Assign":[place(0,result),rvalue]})),statement(json!("Return"))]}}}})
 }
 fn source(functions: Vec<Json>, bytes: u8) -> Json {
-    json!({"charon_version":"0.1.336","has_errors":false,"translated":{"preset":"Aeneas","trait_impls":[],"target_information":[{"key":"synthetic-profile","value":{"target_pointer_size":bytes}}],"fun_decls":functions,"type_decls":[],"global_decls":[]}})
+    json!({"charon_version":"0.1.343","has_errors":false,"translated":{"preset":"Aeneas","trait_impls":[],"target_information":[{"key":"synthetic-profile","value":{"target_pointer_size":bytes}}],"fun_decls":functions,"type_decls":[],"global_decls":[]}})
 }
 fn compile(s: &Json, roots: &[String]) -> Result<core_ir::CompilationUnit, String> {
-    compilation::compile("llbc",&serde_json::to_vec(s).unwrap(),&serde_json::to_vec(&json!({"roots":roots,"exports":roots.iter().enumerate().map(|(n,name)|json!({"name":name,"function":n})).collect::<Vec<_>>(),"boundary":"checked_rust_scalars"})).unwrap())
+    compilation::compile("llbc",&support::synthetic_llbc(s),&serde_json::to_vec(&json!({"roots":roots,"exports":roots.iter().enumerate().map(|(n,name)|json!({"name":name,"function":n})).collect::<Vec<_>>(),"boundary":"checked_rust_scalars"})).unwrap())
 }
 fn identity(width: &str) -> Json {
     function(

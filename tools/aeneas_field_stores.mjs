@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -156,7 +157,7 @@ for (const [index, diagnostic] of [[0, 'unsupported payload type'], [5, 'unsuppo
 function forged(change) {
   return (u, s) => {
     const src = JSON.parse(s.source_artifacts.llbc);
-    change(name => src.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name));
+    change(name => llbcDecls(src.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name));
     const bytes = JSON.stringify(src);
     s.source_artifacts.llbc = bytes;
     u.source_target.llbc_bytes = Buffer.byteLength(bytes);

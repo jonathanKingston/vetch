@@ -1,4 +1,5 @@
 // Read a numeric product through the live guard, then read its fields again in source order.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -143,7 +144,7 @@ for(const width of ['host','wasm32']) {
     report.pairs[prefix]={input:digest,reference:artifacts(path('old')),candidate:artifacts(path('reviewed'))};
   }
   for(const [tag,edit] of mutations) {
-    const doc=load(input),d=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='point');
+    const doc=load(input),d=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='point');
     const s=d.body.Structured.body.statements.map(t=>t.kind);
     const start=JSON.stringify(doc);
     edit(d,s);

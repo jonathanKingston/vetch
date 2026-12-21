@@ -45,7 +45,7 @@ pub(crate) struct Witness {
 
 pub(crate) fn check(source: &l::Source, target: l::Id) -> Result<Witness> {
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
     {
         return Err(TRAVERSAL.into());

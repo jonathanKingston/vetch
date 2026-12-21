@@ -529,9 +529,10 @@ def payload_views(llbc, unit):
     """The payload enums a unit's root takes or returns, shown as the Rust enum the LLBC
     declares: variants in declaration order with their field names (`_0`, … when positional)."""
     enums = {}
-    for decl in json.loads(llbc.read_text())["translated"]["type_decls"]:
+    for slot in json.loads(llbc.read_text())["translated"]["type_decls"]:
+        decl = slot.get("Ok")
         if decl and isinstance(decl.get("kind"), dict) and "Enum" in decl["kind"]:
-            short = decl["item_meta"]["name"][-1]["Ident"][0]
+            short = decl["item_meta"]["name"]["Untagged"]["elem"]["Ident"][0]
             enums[short] = [[v["name"], [f.get("name") or f"_{i}" for i, f in enumerate(v["fields"])]]
                             for v in decl["kind"]["Enum"]]
     views = []
