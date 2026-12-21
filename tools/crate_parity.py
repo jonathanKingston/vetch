@@ -9,6 +9,7 @@ from validation_timing import TIMINGS
 from verify_byte_folds import verify as verify_byte_folds
 from verify_byte_tables import verify as verify_byte_tables
 from verify_char_predicates import verify_char_predicates
+from verify_text_tables import verify as verify_text_tables
 
 NOM_PREDICATES = ("is_alphabetic", "is_digit", "is_hex_digit", "is_oct_digit",
                   "is_alphanumeric", "is_space", "is_newline")
@@ -151,6 +152,7 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
         ("phf_shared", "phf_shared", {"displace": 4}),
         ("bytecount", "bytecount::naive", {"naive_count": 2, "naive_count_32": 2, "naive_num_chars": 1}),
         ("vsimd", "vsimd::hex", {"unhex": 1}),
+        ("percent-encoding", "percent_encoding", {"percent_encode_byte": 1}),
     ):
         llbc = temp / f"{package}.llbc"
         bindings = temp / f"{package}.json"
@@ -163,6 +165,8 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
             raise ValueError(f"Unexpected Rust signatures for {package}")
         bindings.write_text(json.dumps({"exports": {n: n for n in expected}, "imports": {}}))
         run([emitter, llbc, temp / f"{package}.mjs", bindings])
+        if package == "percent-encoding":
+            verify_text_tables(root, bundle, env, temp, emitter, extraction_arities)
         if package == "vsimd":
             verify_byte_tables(root, bundle, env, temp, emitter, extraction_arities)
         if package == "bytecount":

@@ -284,6 +284,11 @@ pub struct Field {
 pub struct GlobalDeclaration {
     pub def_id: Id,
     pub global_kind: Value,
+    // Static byte-table references also carry their SizeOf and AlignOf witness.
+    #[serde(default)]
+    pub size: Value,
+    #[serde(default)]
+    pub align: Value,
     pub ty: Value,
     pub value: Value,
     #[serde(default)]
