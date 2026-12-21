@@ -2,6 +2,7 @@
 mod assertions;
 pub(crate) mod byte_slices;
 mod cfg;
+mod cold_path;
 pub(crate) mod const_items;
 pub(crate) mod dispatch_prefix;
 pub(crate) mod fieldless_enums;
@@ -953,6 +954,11 @@ impl Lower<'_> {
         }
         if let Some(op) = self.records.wrapping.operation(call) {
             return self.wrapping_operation(op, call, env, out);
+        }
+        if self.records.cold_path(call)? {
+            self.check_unwind_storage(call)?;
+            let value = self.push(c::Operation::Literal(c::Value::Unit), out);
+            return Ok((value, c::Type::Unit));
         }
         if let Some(from) = self.records.widening_from(call)? {
             self.check_unwind_storage(call)?;
@@ -2921,6 +2927,7 @@ fn scan_at(
             l::StatementKind::Call(call) if option_drops.host_text_target(call).is_some() => {}
             l::StatementKind::Call(call) => {
                 if records.word_method(call)?.is_none()
+                    && !records.cold_path(call)?
                     && records.widening_from(call)?.is_none()
                     && records.extraction(call)?.is_none()
                     && !records.vectors.validate_len_call(call)?

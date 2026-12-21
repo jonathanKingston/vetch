@@ -1,7 +1,7 @@
 //! Native oracle for the same registry packages that Charon extracts directly.
 use minimal_lexical::mask;
 use nom::character;
-use oxc_data_structures::str::const_str_eq;
+use oxc_data_structures::{branch_hints, str::const_str_eq};
 use std::panic;
 
 fn main() {
@@ -30,6 +30,14 @@ fn main() {
         for right in words {
             println!("{left}\t{right}\t{}", const_str_eq(left, right));
         }
+    }
+
+    for cond in [false, true] {
+        println!(
+            "{cond}\t{}\t{}",
+            branch_hints::likely(cond),
+            branch_hints::unlikely(cond)
+        );
     }
 
     // 64 is valid for the two masks and panics for the single bit. Values above

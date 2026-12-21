@@ -794,6 +794,59 @@ class SignedWordTests(unittest.TestCase):
                     direct.check_reports(result, expected, fn)
 
 
+class OxcHintTests(unittest.TestCase):
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.module = harness.certify_oxc_hints
+
+    def test_external_model_rejects_changed_or_extra_contracts(self):
+        for i, template in enumerate(("", self.module.EXTERNAL.replace("Unit", "Bool"),
+                                      self.module.EXTERNAL + "\naxiom extra : Result Bool")):
+            def translate(cmd):
+                folder = Path(cmd[cmd.index("-dest") + 1])
+                (folder / "FunsExternal_Template.lean").write_text(template)
+            out = self.out / str(i)
+            out.mkdir()
+            with self.subTest(template=template), self.assertRaisesRegex(AssertionError, "external Rust"):
+                self.module.prepare(self.out, ROOT / "tools/oxc-hints", out, translate, None)
+
+    def test_selected_export_replays_the_full_module_and_only_its_own_mutation(self):
+        raw = self.out / "original"
+        raw.mkdir()
+        (raw / "oxc-hints.llbc").write_text("original")
+        (raw / "oxc-hints.mjs").write_text("return $s12_value; return $s20_value;")
+        (raw / "oxc-hints.d.mts").write_text("declarations")
+
+        def run(command, env):
+            self.assertEqual(command[-2].read_bytes(), (raw / "oxc-hints.mjs").read_bytes())
+            self.assertEqual(command[-1].read_text(), "return $s12_value; return false;")
+            return subprocess.CompletedProcess(command, 0, "[]\n[unlikely true]\n", "")
+
+        fixture, = harness.selected_fixtures(["OxcHints.unlikely"])
+        with patch.object(self.module, "prepare", return_value={}), patch.object(harness, "run", run):
+            result = harness.certify_registry(ROOT, self.out, self.out, "emitter", {}, "driver",
+                                               fixture, probe=object(), registry=lambda: raw)
+        self.assertEqual(result, {"fixture": "OxcHints", "exports": ["unlikely"],
+                                  "mutations": [["unlikely", "cold branch at true"]]})
+        self.assertEqual((raw / "oxc-hints.llbc").read_text(), "original")
+        self.assertEqual((self.out / "OxcHints/OxcHints.llbc").read_text(), "original")
+        self.assertFalse((self.out / "OxcHints/likely").exists())
+
+    def test_refutation_is_specific_to_one_parsed_entry_and_input(self):
+        proof = self.out / "Broken.lean"
+        prop = 'decide (HintCheck.observed "likely" false = some false) = true'
+        error = (f"{proof}:40:12: error: (kernel) application type mismatch id (Eq.refl true) "
+                 f"argument has type true = true but function has type {prop} → {prop}")
+        expected = "\n".join([*self.module.PARSE, error])
+        result = subprocess.CompletedProcess([], 1, expected, "")
+        self.module.refutation(result, proof, 40, "likely", "false")
+        for changed in (error, expected.replace('"likely"', '"unlikely"'),
+                        expected.replace("false", "true"), expected.replace(":40:", ":41:")):
+            result.stdout = changed
+            with self.assertRaisesRegex(AssertionError, "failed cold-branch"):
+                self.module.refutation(result, proof, 40, "likely", "false")
+
+
 class VsimdTests(unittest.TestCase):
     """The table certificate consumes both *actual* target extractions."""
     js = "if ($s5_value > 255) {}\n\t\t0,\n\t\t1,\n$s8_table[$s7_argument]\n"
