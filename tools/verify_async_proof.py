@@ -104,21 +104,15 @@ def digest(path):
 
 def parser_binding(certificate, namespace, module):
     """Recognize both complete generator formats without mixing their parser obligations."""
-    lines = certificate.splitlines()
+    lines = certificate.split("\n")
     if any(sum(line.startswith(prefix) for line in lines) != 1
            for prefix in ("def modules ", "def program ", "theorem parses ")):
         return False
-    direct = "  eq_some_getD (by decide +kernel)"
-    if "import JsCore.Reflect" in lines:
-        return direct not in lines and certify_crate.reflected_binding(
-            certificate, namespace, module, "../../" + module)
-    specifier = json.dumps(module, ensure_ascii=False)
-    return ("theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl" in lines
-            and f"def modules : List (String × List Char) := [({specifier}, characters0)]" in lines
-            and "def program : Program := (parseProgramChars modules).getD []" in lines
-            and f"theorem parses : parseProgramChars modules = some program :=\n{direct}\n" in certificate
-            and "  by check_js_parse" not in lines
-            and f"#print axioms {namespace}.parses" not in lines)
+    reflected = "import JsCore.Reflect" in lines
+    other = "  eq_some_getD (by decide +kernel)" if reflected else "  by check_js_parse"
+    return other not in lines and certify_crate.generated_binding(
+        certificate, namespace, module, "../../" + module, reflected=reflected,
+        artifact="Artifact" + namespace.removeprefix("G"))
 
 
 def check_inputs(module, source):
@@ -151,9 +145,9 @@ def check_inputs(module, source):
         require(row["export"] == name and row["certificate"] == f"work/G{name}.lean",
                 "async export mapping mismatch")
         certificate = (directory / row["certificate"]).read_text()
-        include = json.dumps("../../" + module.name, ensure_ascii=False)
+        include = certify_crate.lean_string("../../" + module.name)
         require(f"theorem bytes_match0 : javascript0 = include_str {include} := by rfl"
-                in certificate.splitlines(), f"missing {name} exact module binding")
+                in certificate.split("\n"), f"missing {name} exact module binding")
         require(parser_binding(certificate, f"G{name}", module.name), f"invalid {name} parser binding")
         for claim in ("agrees", "rejects"):
             require(f"#print axioms G{name}.e0_{name}_{claim}" in certificate.splitlines(),
@@ -254,9 +248,9 @@ def has_sequence(plan):
 
 
 def proofs(module, plan):
-    name_literal = json.dumps(module.name, ensure_ascii=False)
-    relative = json.dumps("../" + module.name, ensure_ascii=False)
-    chars = json.dumps(module.read_bytes().decode(), ensure_ascii=False)
+    name_literal = certify_crate.lean_string(module.name)
+    relative = certify_crate.lean_string("../" + module.name)
+    chars = certify_crate.lean_string(module.read_bytes().decode())
     body = f"""
 import CrateModel
 import {"AsyncSequence" if has_sequence(plan) else "AsyncProtocol"}
