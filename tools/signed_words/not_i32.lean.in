@@ -1,6 +1,6 @@
 def wrong_not_i32 : Sample :=
   ⟨"not_i32", [.num (-1)], word (fun v : I32 => v.val)
-    (SignedModel.not_i32 (I32.ofIntCore (-1) (by decide)))⟩
+    (SignedModel.not_i32 (I32.ofIntCore (-1) (by decide))), false⟩
 
 def not_i32_agreement (p : Program) : Prop :=
   ∀ (x : I32),

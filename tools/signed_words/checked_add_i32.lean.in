@@ -1,0 +1,29 @@
+theorem checked_checked_add_i32 (x y : I32) :
+    OptionAgreement (SignedModel.checked_add_i32 x y) signed ((I32.checked_add x y).map signed)
+      Actual.program "checked_add_i32" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_checked_add_i32 (pairOk x y) ?_
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  have hy : -2147483648 ≤ y.val ∧ y.val < 2147483648 := y.hBounds
+  have safe := exact_word (x.val + y.val) (by omega)
+  have info := I32.checked_add_bv_spec x y
+  simp only [I32.min_eq, I32.max_eq] at info
+  cases h : I32.checked_add x y with
+  | none =>
+    unfold I32.checked_add at h
+    rw [h] at info
+    change ¬ (-2147483648 ≤ x.val + y.val ∧ x.val + y.val ≤ 2147483647) at info
+    refine ⟨(-1)#i32, by simp [SignedModel.checked_add_i32, Aeneas.Std.lift, I32.checked_add, h], ?_⟩
+    by_cases low : x.val + y.val < -2147483648
+    · option_body
+    have high : x.val + y.val > 2147483647 := by omega
+    option_body
+  | some z =>
+    unfold I32.checked_add at h
+    rw [h] at info
+    have bounds : -2147483648 ≤ x.val + y.val ∧ x.val + y.val ≤ 2147483647 := ⟨info.1, info.2.1⟩
+    have val : z.val = x.val + y.val := info.2.2.1
+    refine ⟨z, by simp [SignedModel.checked_add_i32, Aeneas.Std.lift, I32.checked_add, h], ?_⟩
+    have norm := normalize (x.val + y.val) (by omega)
+    have lo := not_lt.mpr bounds.1
+    have hi := not_lt.mpr bounds.2
+    option_body

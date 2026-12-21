@@ -1,14 +1,14 @@
 def wrong_shr_by_i32 : Sample :=
   ⟨"shr_by_i32", [.num 4294967295, .num 1], word (fun v : U32 => v.val)
-    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore 1 (by decide)))⟩
+    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore 1 (by decide))), false⟩
 
 def upper_shr_by_i32 : Sample :=
   ⟨"shr_by_i32", [.num 4294967295, .num 32], overflow
-    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore 32 (by decide))) rfl⟩
+    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore 32 (by decide))) rfl, false⟩
 
 def negative_shr_by_i32 : Sample :=
   ⟨"shr_by_i32", [.num 4294967295, .num (-1)], overflow
-    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore (-1) (by decide))) rfl⟩
+    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore (-1) (by decide))) rfl, false⟩
 
 def shr_by_i32_agreement (p : Program) : Prop :=
   ∀ (x : U32) (y : I32),

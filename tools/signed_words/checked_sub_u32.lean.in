@@ -1,0 +1,24 @@
+theorem checked_checked_sub_u32 (x y : U32) :
+    OptionAgreement (SignedModel.checked_sub_u32 x y) unsigned ((U32.checked_sub x y).map unsigned)
+      Actual.program "checked_sub_u32" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_checked_sub_u32 (validUU x y) ?_
+  have hx : x.val < 4294967296 := x.hmax
+  have hy : y.val < 4294967296 := y.hmax
+  have safe := exact_word ((x.val : Int) - y.val) (by omega)
+  have info := U32.checked_sub_bv_spec x y
+  cases h : U32.checked_sub x y with
+  | none =>
+    rw [h] at info
+    change x.val < y.val at info
+    refine ⟨0#u32, by simp [SignedModel.checked_sub_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    have low : (x.val : Int) - y.val < 0 := by omega
+    option_body
+  | some z =>
+    rw [h] at info
+    have bound : y.val ≤ x.val := info.1
+    have val : (z.val : Int) = (x.val : Int) - y.val := by
+      have eq : z.val = x.val - y.val := info.2.1
+      omega
+    refine ⟨z, by simp [SignedModel.checked_sub_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    have lo : ¬ (x.val : Int) - y.val < 0 := by omega
+    option_body

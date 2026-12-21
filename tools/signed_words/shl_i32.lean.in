@@ -1,10 +1,10 @@
 def wrong_shl_i32 : Sample :=
   ⟨"shl_i32", [.num (-3), .num 1], word (fun v : I32 => v.val)
-    (SignedModel.shl_i32 (I32.ofIntCore (-3) (by decide)) (U32.ofNatCore 1 (by decide)))⟩
+    (SignedModel.shl_i32 (I32.ofIntCore (-3) (by decide)) (U32.ofNatCore 1 (by decide))), false⟩
 
 def upper_shl_i32 : Sample :=
   ⟨"shl_i32", [.num (-3), .num 32], overflow
-    (SignedModel.shl_i32 (I32.ofIntCore (-3) (by decide)) (U32.ofNatCore 32 (by decide))) rfl⟩
+    (SignedModel.shl_i32 (I32.ofIntCore (-3) (by decide)) (U32.ofNatCore 32 (by decide))) rfl, false⟩
 
 def shl_i32_agreement (p : Program) : Prop :=
   ∀ (x : I32) (y : U32),

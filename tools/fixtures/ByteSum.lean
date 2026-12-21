@@ -91,7 +91,10 @@ def advance (p : Program) (kernel label offset total x : String) (i a b : Int) :
   if l == label then return (← lookup ls offset, ← lookup ls total)
   else .error .stuck
 
-def step (p : Program) := advance p "$s8_kernel" "$s15_loop" "$s13_slot" "$s14_slot" "$s22_value"
+-- The u8 accumulator calls a dedicated byte helper before advancing the
+-- u32 index. Its extra declaration shifts the compact loop's local names.
+def byteStep := advance byteProgram "$s12_kernel" "$s19_loop" "$s17_slot" "$s18_slot" "$s26_value"
+def wordStep := advance wordProgram "$s8_kernel" "$s15_loop" "$s13_slot" "$s14_slot" "$s22_value"
 def wideStep := advance wideProgram "$s4_kernel" "$s11_loop" "$s9_slot" "$s10_slot" "$s18_value"
 
 def spec (limit i a b : Int) : Except Fault (Value × Value) :=
@@ -111,9 +114,11 @@ elab "helper! " doc:ident name:str : term => do
 
 theorem byte_step (i a b : Int) (hi : 0 ≤ i ∧ i < 4294967295)
     (ha : 0 ≤ a ∧ a ≤ 255) (hb : 0 ≤ b ∧ b ≤ 255) :
-    step byteProgram i a b = spec 255 i a b := by
-  have hm : update byteProgram "$s8_kernel" "$s15_loop" "$s22_value" =
-      update! byte "$s8_kernel" "$s15_loop" "$s22_value" := by rfl
+    byteStep i a b = spec 255 i a b := by
+  have hm : update byteProgram "$s12_kernel" "$s19_loop" "$s26_value" =
+      update! byte "$s12_kernel" "$s19_loop" "$s26_value" := by rfl
+  have hbyte : resolve byteProgram (byteProgram.length + 1) "sum" "$s8_checkedAddU8" =
+      helper! byte "$s8_checkedAddU8" := by rfl
   have hresolve : resolve byteProgram (byteProgram.length + 1) "sum" "$s4_checkedAddU32" =
       helper! byte "$s4_checkedAddU32" := by rfl
   have hi' : exact (i+1) = .ok (.num (i+1)) := by
@@ -124,13 +129,13 @@ theorem byte_step (i a b : Int) (hi : 0 ≤ i ∧ i < 4294967295)
   unfold spec
   by_cases h : a+b > 255 <;>
     (first | rw [ite_eq_left (by omega)] | rw [ite_eq_right (by omega)]) <;>
-    simp [step, advance, hm, callFunction, hresolve, bindParams, execList, execDecl, execStmt,
+    simp [byteStep, advance, hbyte, hm, callFunction, hresolve, bindParams, execList, execDecl, execStmt,
       evalExpr, evalList, binary, lookup, List.find?, List.any, Lit.value, bind, pure,
       Except.bind, Except.pure, hi', ht', hx, h, combine, store]
 
 theorem word_step (i a b : Int) (hi : 0 ≤ i ∧ i < 4294967295)
     (ha : 0 ≤ a ∧ a ≤ 4294967295) (hb : 0 ≤ b ∧ b ≤ 255) :
-    step wordProgram i a b = spec 4294967295 i a b := by
+    wordStep i a b = spec 4294967295 i a b := by
   have hm : update wordProgram "$s8_kernel" "$s15_loop" "$s22_value" =
       update! word "$s8_kernel" "$s15_loop" "$s22_value" := by rfl
   have hresolve : resolve wordProgram (wordProgram.length + 1) "sum" "$s4_checkedAddU32" =
@@ -143,7 +148,7 @@ theorem word_step (i a b : Int) (hi : 0 ≤ i ∧ i < 4294967295)
   unfold spec
   by_cases h : a+b > 4294967295 <;>
     (first | rw [ite_eq_left (by omega)] | rw [ite_eq_right (by omega)]) <;>
-    simp [step, advance, hm, callFunction, hresolve, bindParams, execList, execDecl, execStmt,
+    simp [wordStep, advance, hm, callFunction, hresolve, bindParams, execList, execDecl, execStmt,
       evalExpr, evalList, binary, lookup, List.find?, List.any, Lit.value, bind, pure,
       Except.bind, Except.pure, hi', ht', hx, h, combine, store]
 

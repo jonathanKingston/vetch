@@ -13,24 +13,27 @@ const unsigned = [0, 1, 2147483647, 2147483648, 4294967294, 4294967295];
 const counts = Array.from({length: 34}, (_, i) => i);
 const cases = [];
 for (const fn of exports) {
-  const fromU32 = fn === "u32_to_i32" || fn === "shr_by_i32";
+  const checkedUnsigned = fn === "checked_add_u32" || fn === "checked_sub_u32";
+  const fromU32 = checkedUnsigned || fn === "u32_to_i32" || fn === "shr_by_i32";
   const unary = ["u32_to_i32", "i32_to_u32", "not_i32", "neg_i32", "offset", "sign"].includes(fn);
-  const words = ["add_i32", "sub_i32", "neg_i32", "offset", "less_i32", "at_most_i32", "sign", "once"]
-    .includes(fn) ? signedArithmetic : signed;
+  const words = ["checked_add_i32", "checked_sub_i32", "add_i32", "sub_i32", "neg_i32", "offset",
+    "less_i32", "at_most_i32", "sign", "once"].includes(fn) ? signedArithmetic : signed;
   const unsignedCount = fn === "shl_i32" || fn === "shr_i32";
-  const rhs = unsignedCount ? [...counts, 4294967295]
+  const rhs = checkedUnsigned ? unsigned : unsignedCount ? [...counts, 4294967295]
     : fn === "shr_by_i32" ? [-2147483648, -1, ...counts, 2147483647] : words;
   for (const a of fromU32 ? unsigned : words) {
     if (unary) cases.push([fn, a]);
     else for (const b of rhs) cases.push([fn, a, b]);
   }
+  // Unsigned inputs admit JS -0. Every successful zero must be canonical.
+  if (checkedUnsigned) assert.equal(js[fn](-0, 0), 0);
   // JsCore uses mathematical integers. Test the extra JS cases here.
   const invalid = u32 => [
     ...(u32 ? [-1, 4294967296] : [-2147483649, 2147483648, -0]), 0.5, Infinity, NaN, null, "0",
   ];
   for (const bad of invalid(fromU32)) assert.throws(() => js[fn](bad, 0), RangeError);
   if (!unary) {
-    for (const bad of invalid(unsignedCount)) assert.throws(() => js[fn](0, bad), RangeError);
+    for (const bad of invalid(checkedUnsigned || unsignedCount)) assert.throws(() => js[fn](0, bad), RangeError);
   }
 }
 const input = cases.map(row => row.join(" ")).join("\n") + "\n";
