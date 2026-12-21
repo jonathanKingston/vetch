@@ -143,7 +143,10 @@ fn main() {
         }
         write!(line, "\t{}", bytecount::naive_num_chars(bytes)).unwrap();
         for needle in 0..=u8::MAX {
-            let count = bytecount::naive_count(bytes, needle);
+            // Only Rust runs the optimized dispatch. The shared emitter
+            // compiles the two safe folds from the same locked package.
+            let count = bytecount::count(bytes, needle);
+            assert_eq!(bytecount::naive_count(bytes, needle), count);
             assert_eq!(bytecount::naive_count_32(bytes, needle), count);
             write!(line, "\t{count}").unwrap();
         }
@@ -157,4 +160,15 @@ fn main() {
     counts(&[0xff; 257]);
     counts(&[0x80, 0xbf, 0xc0, 0xf0, 0x9f, 0x80, 0, 0xff]);
     counts("🦀é\0🦀".as_bytes());
+
+    // Straddle word, SIMD and 255-word boundaries. Include long runs of
+    // one byte interspersed with distinct values to expose tail errors.
+    let bytes: Vec<_> = (0..=8 * 255)
+        .map(|i| if i % 7 == 0 { i as u8 } else { 0xff })
+        .collect();
+    for boundary in [4, 8, 16, 32, 4 * 255, 8 * 255] {
+        for length in boundary - 1..=boundary + 1 {
+            counts(&bytes[..length]);
+        }
+    }
 }

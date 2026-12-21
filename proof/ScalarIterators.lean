@@ -332,6 +332,29 @@ theorem from_zero (hs : xs.length < 2^32) (hw : 2^32 ≤ count) (width : count �
   rw [List.length_drop] at h
   simpa using success (xs := xs) (i := i) (total := 0) (keep := keep) (by omega) width (by omega)
 
+/-- The short-input branch of bytecount 0.6.9 on wasm32 and the default
+x86_64 target. The 32-byte test has no active body on either target. Only
+wasm32 dispatches at 16 bytes. Leave both SIMD and word loads unmodeled. -/
+def countFallback (wasm : Bool) (xs : List Byte) (needle : Byte) :
+    Option (List (Byte × Nat) × Except Nat Nat) :=
+  let size := if wasm then 2^32 else 2^64
+  if wasm ∧ 16 ≤ xs.length then none
+  else if (if wasm then 4 else 8) ≤ xs.length then none
+  else some (run size size (· == needle) xs 0 0)
+
+/-- Precisely the inputs for which the dispatcher reaches the safe fold.
+The modeled result includes every read, in order, and the exact count. -/
+theorem count_fallback_iff (wasm : Bool) (xs : List Byte) (needle : Byte) :
+    countFallback wasm xs needle = some (xs.zipIdx 0, .ok (xs.count needle)) ↔
+      xs.length < (if wasm then 4 else 8) := by
+  have width : 2^32 ≤ (if wasm then 2^32 else 2^64 : Nat) := by split <;> decide
+  by_cases small : xs.length < (if wasm then 4 else 8)
+  · have short : xs.length < 16 := by split at small <;> omega
+    have fits : xs.length < 2^32 := by omega
+    simp [countFallback, Nat.not_le.mpr short, Nat.not_le.mpr small, small,
+      from_zero fits width (Nat.le_refl _), List.count_eq_length_filter]
+  · simp [countFallback, Nat.le_of_not_gt small, small]
+
 /-- Cast to u32, perform the checked Word32 shift, then truncate back to u8. -/
 def shifted (left : Bool) (b : Byte) (n : Nat) : Option Byte :=
   let wide := b.setWidth 32
@@ -383,6 +406,7 @@ example : (run (2^64) (2^64) (fun b => shifted false b 6 != some 2)
 #print axioms first_trap
 #print axioms overflow
 #print axioms from_zero
+#print axioms count_fallback_iff
 #print axioms shift_agrees
 #print axioms naive_num_chars
 

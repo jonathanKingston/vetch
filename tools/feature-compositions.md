@@ -116,10 +116,13 @@ routing error.
 
 Separately, [crate parity](crate_parity.py) compiles the original
 `bytecount 0.6.9` functions `naive_count`, `naive_count_32` and
-`naive_num_chars`. The two folds account for 133,632 comparisons across
-261 slices and all 256 needles. The filtered count adds 261 comparisons.
-It counts bytes outside the UTF-8 continuation range, even on malformed
-input. [Adversarial controls](verify_byte_folds.py) exercise overflow,
+`naive_num_chars`. The two folds are compared with native Rust’s optimized
+`bytecount::count` on 279 slices and all 256 needles (142,848 comparisons).
+Lengths include one below, at and one above 4, 8, 16, 32, 1020 and 2040
+bytes to exercise boundaries used by the package’s dispatch and loops.
+Only native Rust runs the optimized function. Another 279 comparisons
+check the count of bytes outside the UTF-8 continuation range, even on
+malformed input. [Adversarial controls](verify_byte_folds.py) exercise overflow,
 change the shift and comparison, and corrupt dispatch, closure and
 borrow evidence.
 
@@ -127,7 +130,9 @@ The [Lean model](../proof/ScalarIterators.lean) proves the order of reads,
 count through the first overflow, checked byte shifts and the specialized
 `naive_num_chars` predicate for a loop with stable reads. In particular,
 the predicate counts non-continuation bytes. Treating the count as the
-number of Unicode scalars requires valid UTF-8.
+number of Unicode scalars requires valid UTF-8. The model also identifies
+the safe fallback of the default `count` dispatch for lengths below 4 on
+wasm32 and below 8 on x86_64. It leaves SIMD and word loads unmodeled.
 
 The emitted iterator checks remain **differential only**. The pinned Aeneas
 extraction declares slice-iterator `any`, `all` and `fold` as axioms.
