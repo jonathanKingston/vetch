@@ -188,8 +188,9 @@ profile. [The two-receiver oracle](sequence_trace.rs) adds a fourth event,
 exercises all 21,845 histories through length seven with four input pairs
 and [compares](sequence_compare.mjs) both argument order and drop counts.
 Together these yield **166,100 histories per profile**. The variants suite
-adds 24,672 native observations, including renames, arithmetic around `await`
-and a mixed receiver crate whose ordered subtraction detects swapped operands.
+adds 28,784 native observations, including renames, arithmetic around `await`,
+ready results bound alongside self-waking and passive children, and a mixed
+receiver crate whose ordered subtraction detects swapped operands.
 Live Chromium checks timer disposal, HTTP errors, late fulfillment,
 cancellation after signal and an actual connection closed before the response
 finishes. It also runs a fetch followed by a timer and cancels each stage

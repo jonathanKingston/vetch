@@ -36,15 +36,20 @@ def prepare(bundle, source, out, run, kernel):
 
 
 def edits(text, exports):
-    # Change only the branch containing the hint. Keep the parser and guard intact.
-    for fn, value, wrong, old in (
-        ("likely", "false", "true", "return $s12_value;"),
-        ("unlikely", "true", "false", "return $s20_value;"),
+    # Both control-flow profiles emit the unit-valued hint immediately
+    # before returning the argument. Match the assignments even when slot numbers change.
+    # Preflight also requires exactly one differing truth-table row per edit.
+    cold = list(re.finditer(
+        r"(?m)^[ \t]*const \$s\d+_value = void 0;\s+"
+        r"const (\$s\d+_value) = \$s\d+_argument;\s+return (\1);$", text))
+    if len(cold) != 2:
+        raise AssertionError("expected one cold branch per Oxc hint")
+    for (fn, value, wrong), match in zip(
+        (("likely", "false", "true"), ("unlikely", "true", "false")), cold, strict=True
     ):
         if fn in exports:
-            if text.count(old) != 1:
-                raise AssertionError(f"{fn}: expected one cold branch")
-            yield fn, value, text.replace(old, f"return {wrong};")
+            start, end = match.span(2)
+            yield fn, value, text[:start] + wrong + text[end:]
 
 
 def refutation(result, path, line, fn, value):
