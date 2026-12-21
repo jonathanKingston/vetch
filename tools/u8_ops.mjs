@@ -8,7 +8,7 @@ const bytes = [0, 1, 2, 3, 7, 8, 9, 15, 16, 100, 127, 128, 200, 254, 255];
 const words = [0, 1, 7, 8, 31, 32, 255, 256, 257, 300, 0x7fffffff, 0x80000000, 0xffffffff];
 const cases = [];
 
-for (const name of ["less_u8", "at_most_u8", "same_u8", "larger_u8", "add_u8", "sub_u8"]) {
+for (const name of ["less_u8", "at_most_u8", "same_u8", "larger_u8", "add_u8", "sub_u8", "mul_u8", "div_u8", "rem_u8"]) {
   for (const left of bytes) for (const right of bytes) cases.push([name, left, right]);
 }
 for (const low of bytes) for (const high of bytes) for (const step of [0, 1, 100, 255]) {

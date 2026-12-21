@@ -90,7 +90,7 @@ fn lean_scalar(ty: Type) -> Option<&'static str> {
     }
 }
 
-fn generated_axiom(
+pub(super) fn generated_axiom(
     lines: std::str::Lines<'_>,
     namespace: &str,
     rust_name: &str,

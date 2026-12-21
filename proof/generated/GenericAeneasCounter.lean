@@ -144,8 +144,8 @@ theorem e0_update_computes :
 
 /-- The checker relates that tree to the tree Aeneas exported for `CounterModel.update_count`. -/
 theorem e0_update_checks : AeneasJsCoreCheck.chkTop tab (AeneasJsCoreCheck.calleeAt tab 1)
-    (AeneasJsCoreCheck.params 2) AeneasScalarArtifact.program e0_update_tree = true := by
-  decide +kernel
+    (AeneasJsCoreCheck.params 2) AeneasScalarArtifact.program e0_update_tree = true :=
+  AeneasJsCoreCheck.of_kernelOnly (by decide +kernel)
 
 /-- Calling `update` returns what `CounterModel.update_count` returns, and throws where it panics. -/
 theorem e0_update_agrees (p0 : U32) (p1 : Bool) :
@@ -172,8 +172,8 @@ theorem e0_update_mut_computes :
 
 /-- The checker relates that tree to the tree Aeneas exported for `CounterModel.update_count`. -/
 theorem e0_update_mut_checks : AeneasJsCoreCheck.chkTop tab (AeneasJsCoreCheck.calleeAt tab 1)
-    (AeneasJsCoreCheck.params 2) AeneasScalarArtifact.program e0_update_mut_tree = true := by
-  decide +kernel
+    (AeneasJsCoreCheck.params 2) AeneasScalarArtifact.program e0_update_mut_tree = true :=
+  AeneasJsCoreCheck.of_kernelOnly (by decide +kernel)
 
 /-- Calling `update_mut` returns what `CounterModel.update_count` returns, and throws where it panics. -/
 theorem e0_update_mut_agrees (p0 : U32) (p1 : Bool) :

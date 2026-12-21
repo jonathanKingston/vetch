@@ -43,7 +43,9 @@ elab "scalar_order_finish" "[" decls:ident,* "]" : tactic => do
         setGoals [goal]
         try
           evalTactic (← `(tactic| split_ifs <;> first | rfl | (exfalso; omega) | (simp_all; omega) |
-            (congr 2; apply UScalar.eq_of_val_eq; omega)))
+            (apply congrArg (fun x : Aeneas.Std.U32 => Aeneas.Std.Result.ok (AeneasScalar.Value.uint x))
+             apply Aeneas.Std.UScalar.eq_of_val_eq
+             omega)))
         catch _ => throwError "unresolved scalar equivalence"
         unless (← getGoals).isEmpty do throwError "unresolved scalar equivalence"
   setGoals []

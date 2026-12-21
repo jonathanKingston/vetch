@@ -1,4 +1,4 @@
-// `u8` exports, comparisons and casts in the default emitter.
+// `u8` exports, comparisons, casts and checked arithmetic in the default emitter.
 
 pub fn id_u8(value: u8) -> u8 {
     value
@@ -39,4 +39,16 @@ pub fn sub_u8(left: u8, right: u8) -> u8 {
 pub fn spread_u8(low: u8, high: u8, step: u8) -> u8 {
     let span = high - low;
     span + step
+}
+
+pub fn mul_u8(left: u8, right: u8) -> u8 {
+    left * right
+}
+
+pub fn div_u8(left: u8, right: u8) -> u8 {
+    left / right
+}
+
+pub fn rem_u8(left: u8, right: u8) -> u8 {
+    left % right
 }

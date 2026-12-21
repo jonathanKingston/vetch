@@ -49,12 +49,15 @@ private def checked {α} (result : Except String α) : IO α :=
 
 -- The source driver supplies SHA256 values; the Rust frontend recomputes them
 -- against exact manifest bytes. No SHA/native oracle is trusted by a theorem.
-def load (moduleName headerPath llbcPath leanPath : String) : IO Header := do
+private def loadWidth (slice32 : Bool) (moduleName headerPath llbcPath leanPath : String) : IO Header := do
   let header ← checked (decode (← checked (Json.parse (← IO.FS.readFile headerPath))))
   unless header.version == 1 && header.moduleName == moduleName && safeModule moduleName &&
       safeKey header.targetKey && digest header.llbcSha256 && digest header.leanSha256 do
     throw (IO.userError "source target header identity/version mismatch")
-  unless header.pointerBytes == 8 && header.leanPointerBits == 64 && System.Platform.numBits == 64 do
+  if slice32 then
+    unless header.pointerBytes == 4 && header.leanPointerBits == 64 && System.Platform.numBits == 64 do
+      throw (IO.userError "bounded byte slices require a 32-bit source and 64-bit Lean")
+  else unless header.pointerBytes == 8 && header.leanPointerBits == 64 && System.Platform.numBits == 64 do
     throw (IO.userError "source target requires matching 64-bit Rust and Lean widths")
   let llbcBytes ← IO.FS.readBinFile llbcPath
   let leanBytes ← IO.FS.readBinFile leanPath
@@ -72,7 +75,16 @@ def load (moduleName headerPath llbcPath leanPath : String) : IO Header := do
     let key ← text target "key"
     let bytes ← number (← target.getObjVal? "value") "target_pointer_size"
     pure (key,bytes))
-  unless targetKey == header.targetKey && pointerBytes == 8 do
+  unless targetKey == header.targetKey && pointerBytes == header.pointerBytes do
     throw (IO.userError "source target identity/width mismatch")
   return header
+
+def load (moduleName headerPath llbcPath leanPath : String) : IO Header :=
+  loadWidth false moduleName headerPath llbcPath leanPath
+
+-- Only the separate bounded byte-slice exporter consumes this header.
+-- The operational source binding records both widths exactly as observed.
+def loadSlice32 (moduleName headerPath llbcPath leanPath : String) : IO Header :=
+  loadWidth true moduleName headerPath llbcPath leanPath
+
 end AeneasSourceTarget

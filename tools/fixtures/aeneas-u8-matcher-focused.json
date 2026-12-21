@@ -15,7 +15,7 @@
     "proof/AeneasScalarMatcherChecks.lean": "07b73357f825d2d02456aebe1e955cba8249ae8e8e89507d75cef059649a8159",
     "proof/ExportAeneasScalar.lean": "089b1caf2b668324d41ceaf074233dcad450ae99291ed7d26cf059f18a05a09a",
     "tools/aeneas_matcher_checks.mjs": "d498be2d63bb56e368e4b15796069cb0932d4f61b0f57c845ec1a724096e62ca",
-    "tools/aeneas_byte_matches_fixture.rs": "1f1fef992ab16f667b02956b593faa776ef26488f8acb85e146ea101c85c62d6",
+    "tools/aeneas_byte_matches_fixture.rs": "f9ab385ed28bdf94b5532dcb30f03c9032b4b98fee163244c37936c0dfcd3f42",
     "charon": "57f186433b9b4c87f1ee35206ed0b0bc09e02ab4ca2e7b1ad36c78e7f546c090",
     "aeneas": "cf7c980c950a298595c48ecd9fab49df04a05494d77c3fb5698687180ee3c059"
   },

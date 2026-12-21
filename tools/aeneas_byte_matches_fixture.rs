@@ -43,10 +43,10 @@ pub fn looping(value: u8, steps: u32) -> u32 {
     count
 }
 // Existing refusals must remain; these do not become byte arithmetic/pointer support.
-// (`unsupported_add` keeps its name from before checked u8 `+` was certified; it now
-// exercises u8 `*`, which the exporter still refuses.)
+// (`unsupported_add` keeps its name from before checked u8 arithmetic was certified; it
+// now exercises a u8 shift, which the exporter still refuses.)
 pub fn unsupported_add(a: u8, b: u8) -> u8 {
-    a * b
+    a << b
 }
 pub fn unsupported_usize(value: usize) -> usize {
     value

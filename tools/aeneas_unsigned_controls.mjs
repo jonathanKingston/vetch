@@ -5,7 +5,7 @@ import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {mutateCertificate,withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireAbsent,replaceUnique} from './record_rejection_checks.mjs';
 export const unsignedRefusals={
- unsupported_add:{kind:'checked-multiplication-u32'},
+ unsupported_add:{kind:'shift-u32'},
  unsupported_usize:{kind:'erased-nominal',declaration:'Aeneas.Std.Usize'},
  unsupported_signed:{kind:'erased-nominal',declaration:'Aeneas.Std.I32'},
 };

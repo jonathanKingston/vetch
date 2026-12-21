@@ -1,5 +1,5 @@
 {
-  "certified_percent": 48.4,
+  "certified_percent": 59.4,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -94,17 +94,11 @@
       "weighted"
     ],
     "tools/llbc_fieldless_enum_fixture.rs": [
-      "accepts_filter",
-      "borrowed_owned",
-      "code",
-      "owned_free",
-      "owned_method"
+      "accepts_filter"
     ],
     "tools/payload_enum.rs": [
       "event",
       "pair",
-      "perimeter",
-      "reshape",
       "score",
       "tag"
     ],

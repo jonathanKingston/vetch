@@ -17,6 +17,9 @@ fn evaluate(operation: &str, args: &[&str]) -> String {
         "larger_u8" => larger_u8(byte(0), byte(1)).to_string(),
         "add_u8" => add_u8(byte(0), byte(1)).to_string(),
         "sub_u8" => sub_u8(byte(0), byte(1)).to_string(),
+        "mul_u8" => mul_u8(byte(0), byte(1)).to_string(),
+        "div_u8" => div_u8(byte(0), byte(1)).to_string(),
+        "rem_u8" => rem_u8(byte(0), byte(1)).to_string(),
         "spread_u8" => spread_u8(byte(0), byte(1), byte(2)).to_string(),
         _ => unreachable!("unknown fixture operation"),
     }

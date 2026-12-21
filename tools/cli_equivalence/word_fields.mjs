@@ -196,14 +196,19 @@ const check=run('lean',['-j1','-M2048','-DElab.async=false','-DwarningAsError=tr
 const log=requireLeanRejection(check,'stale receiver state');
 save(file('Early.log'),log);
 const errors=[...log.matchAll(/\.lean:(\d+):\d+: error(?:\([^)]*\))?: (.*)/g)];
-const expected=['after_store','overflow_after_store','live_result'];
+const expected=['after_store','overflow_after_store','stable_reload','live_result'];
 assert.deepEqual(errors.map(e=>{
   const prefix=model.split('\n').slice(0,Number(e[1])).join('\n');
   return [...prefix.matchAll(/^theorem (\w+)/gm)].at(-1)[1];
 }),expected);
 assert(errors[0][2]==='unsolved goals' && log.includes('⊢ load s = load after'));
 assert(errors[1][2]==='unsolved goals' && log.includes('⊢ s = after'));
-assert(errors[2][2].startsWith('Tactic `rfl` failed'));
+// The same stale state breaks two different equalities. Keep each
+// diagnostic tied to its own theorem and to the expected receiver.
+for (const i of [2,3]) assert(errors[i][2].startsWith('Tactic `rfl` failed'));
+const reload=log.slice(errors[2].index,errors[3].index);
+assert(reload.includes('x (old, sibling)') && reload.includes('((x, sibling), Except.ok x)'));
+assert(log.slice(errors[3].index).includes('update setter getter 7 3 = (11, Except.ok 15)'));
 assert.equal(Object.keys(report.pairs).length,12);
 assert.equal(report.refused.length,48);
 save(file('report.json'),report);
