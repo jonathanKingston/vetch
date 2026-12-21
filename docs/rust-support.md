@@ -47,7 +47,11 @@ collection subset automatically (the same as `"owned_collections": true` in
 `to_string`/`to_owned`/`clone`, `==`/`!=`, `len`, `is_empty`, `contains`,
 `starts_with`/`ends_with`, `replace`, `strip_prefix`/`strip_suffix`,
 `split_once`, `trim`, and `Vec::new`, `push`, `pop`, `len`, indexing, `remove`
-and `for x in &v` / `v.iter()`. That subset refuses trait implementations other
+and `for x in &v` / `v.iter()`. In this subset, `chars()` and
+`chars().enumerate()` iterate Unicode scalar values. A local `char` can be
+compared or pushed onto a local `String`. See the [collection fixture](tools/collections.rs)
+for examples, including a private helper returning `Option<String>`.
+This subset refuses trait implementations other
 than enum `TryFrom`/`Clone`, `.unwrap()` on `Result`, and `&mut String`
 parameters.
 
@@ -78,9 +82,10 @@ most likely to hit:
 | --- | --- | --- |
 | Iterator chains outside the supported shapes | `foreign Rust call …` and similar | `while i < n { …; i += 1 }` |
 | `total += x` with `x: &u32` | `unsupported rvalue: Ref` | `total += *x` |
-| `Option` of a record, `String` or `Vec` | `only local fieldless #[repr(u32)] enums are supported` | Return a local enum |
+| An `Option` payload or operation outside the active subset | Unsupported enum or payload shape | Match explicitly or use a supported record or local enum |
 | `usize` public parameters | `public inputs must be u32, i32, f64 or bool` | Pass `u32` |
-| `chars()`, `char`, `format!`, `split`, `Vec<String>` methods beyond the list above | `unknown variant \`Char\``, `foreign Rust call …` | Work on `&str` with the listed methods |
+| Exported `char` parameters or results | Unsupported public type | Pass or return a string |
+| `format!`, `split`, or unsupported `Vec<String>` methods | `foreign Rust call …` | Build a local string, use `split_once`, or use the vector methods above |
 | A `&mut String` parameter | `unsupported write place` | Return the new `String` |
 | Other std methods (`unwrap_err`, …), or a named `fn` passed to `Option::map` | `foreign Rust call "NAME"`, `function pointers need a checked callback state` | `match` explicitly, or wrap the `fn` in a closure |
 | Unsupported non-scalar `const` items or tuple shapes | `const items must be u8, u32, usize, i32, f64 or bool`, `only non-generic named records…` | Inline the value, use a struct |
