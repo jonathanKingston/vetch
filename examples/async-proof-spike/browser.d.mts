@@ -16,14 +16,28 @@ export interface SequenceOperation extends Handle {
   readonly lifecycle: SequenceLifecycle;
 }
 
-export function fromPromise<N extends string = "controlled">(
-  kernel: ReceiverKernel<NoInfer<N>>, start: Start, name?: N,
+// An omitted or undefined name selects the controlled receiver. The
+// optional-name overload also checks every explicit name a caller can pass.
+type DefaultReceiver<N extends string | undefined> =
+  ReceiverKernel<"controlled" | Extract<N, string>>;
+
+export function fromPromise<N extends string | undefined = "controlled">(
+  kernel: DefaultReceiver<NoInfer<N>>, start: Start, name?: N,
 ): Operation;
-export function afterTimer<N extends string = "controlled">(
-  kernel: ReceiverKernel<NoInfer<N>>, milliseconds: number, input: number, name?: N,
+export function fromPromise<N extends string>(
+  kernel: ReceiverKernel<NoInfer<N>>, start: Start, name: N,
 ): Operation;
-export function fetchLength<N extends string = "controlled">(
-  kernel: ReceiverKernel<NoInfer<N>>, url: string | URL | Request, name?: N,
+export function afterTimer<N extends string | undefined = "controlled">(
+  kernel: DefaultReceiver<NoInfer<N>>, milliseconds: number, input: number, name?: N,
+): Operation;
+export function afterTimer<N extends string>(
+  kernel: ReceiverKernel<NoInfer<N>>, milliseconds: number, input: number, name: N,
+): Operation;
+export function fetchLength<N extends string | undefined = "controlled">(
+  kernel: DefaultReceiver<NoInfer<N>>, url: string | URL | Request, name?: N,
+): Operation;
+export function fetchLength<N extends string>(
+  kernel: ReceiverKernel<NoInfer<N>>, url: string | URL | Request, name: N,
 ): Operation;
 export function fromSequence<K extends PairKernel<"sequence">>(
   kernel: CheckedPair<"sequence", K>, first: Start, second: Start,
