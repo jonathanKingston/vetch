@@ -986,6 +986,7 @@ time (
         if on_certs; then
             check python3 "$2/tools/check_byte_sums.py" "$3" --stage "$1"
             check python3 "$2/tools/check_byte_collect.py" "$3" --stage "$1"
+            check python3 "$2/tools/check_char_ascii.py" "$3" --stage "$1"
         fi
         # The historical modules are differential inputs only.
         check node "$2/tools/js_core_fuzz.mjs" --cases 0 --seed 1 --scalar "$1/dist/scalar.mjs" \
