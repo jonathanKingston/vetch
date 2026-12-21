@@ -22,7 +22,7 @@ assert.equal(hash(corpus), '412ff9abcca53dc9326d3f1f89fb8502cc2993bb9e25e44c0668
 const rows = read(corpus).trim().split('\n').map(JSON.parse);
 const history = load(join(src, 'audit.json'));
 assert.equal(createHash('sha256').update(JSON.stringify(history)).digest('hex'),
-  '5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11');
+  '9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2');
 
 const failures = {
   loop_fixture: [

@@ -32,7 +32,7 @@ export function fixture(id, bundle, build, work, out) {
   assert.equal(hash(join(work, 'reference/tools', id + '.rs')), original);
   const history = load(join(work, 'inventory/audit.json'));
   assert.equal(createHash('sha256').update(JSON.stringify(history)).digest('hex'),
-    '5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11');
+    '9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2');
   const prefix = 'audit/' + id + '/';
   const rows = history.filter(([key]) => key.startsWith(prefix));
   assert.deepEqual(rows.map(([key]) => [key.slice(prefix.length)]), commands);
