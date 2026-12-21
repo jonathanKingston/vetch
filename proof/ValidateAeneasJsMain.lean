@@ -125,6 +125,9 @@ partial def treeOk : Json → Bool
   | .arr #[.str "i32_to_string", .arr #[.str "param", .num _]] => true
   -- `text.parse().unwrap_or(fallback)` of two parameters.
   | .arr #[.str "parse_or", .bool _, .arr #[.str "param", .num _], .arr #[.str "param", .num _]] => true
+  -- `vec![a, b]` and `vec![v; n]` of `u32`.
+  | .arr #[.str "vector_list", .str "u32", .arr es] => es.all exprOk
+  | .arr #[.str "vector_repeat", .str "u32", a, b] => exprOk a && exprOk b
   | .arr #[.str "branch", c, y, n] => exprOk c && treeOk y && treeOk n
   | .arr #[.str "bind", _, v, body] => boundOk v && treeOk body
   | .arr #[.str "panic"] | .arr #[.str "assert_fail"] => true
@@ -212,7 +215,9 @@ def encoder? (art : String) (multi : Bool) : Json → Option String
   | .str "unit" => some "AeneasScalar.Value.unit"
   | .str "string" => some "AeneasScalar.Value.string"
   | .str "i32" => some "AeneasScalar.Value.signed"
-  | j => match j.getObjValAs? (Array String) "result" with
+  | j => if (j.getObjValAs? String "vector").toOption == some "u32" then
+      some "(AeneasScalar.encodeVector .u32 AeneasScalar.Value.uint)" else
+    match j.getObjValAs? (Array String) "result" with
     | .ok #[ok, err] => match scalarEnc? ok, scalarEnc? err with
       | some a, some b => some s!"(AeneasScalar.encodeResult {a} {b})"
       | _, _ => none

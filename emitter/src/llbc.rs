@@ -317,6 +317,8 @@ pub enum Type {
     /// Not a type: Charon's `Cast` payload for reifying a named function to a
     /// function pointer. It shares this enum with the scalar cast targets.
     FnDefToFnPtr,
+    // Cast payload for the boxed array-to-slice coercion in vec![...].
+    Unsize(Value),
     #[serde(other)]
     Unsupported,
 }

@@ -123,6 +123,10 @@ inductive Expr where
   /-- `receiver.charCodeAt(index)`: the UTF-16 code unit of a string at an
   index inside it (outside, JavaScript gives `NaN`, which is not modeled). -/
   | charCodeAt (receiver index : Expr)
+  /-- `((v, n) => Array(n).fill(v))(value, len)`: a fresh dense array of
+  `len` copies of `value`, for a length that is an array index count
+  (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
+  | arrayFill (value len : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -603,6 +607,15 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
           | some u => if 0 ≤ n then return (.num u, h) else .error .stuck
           | none => .error .stuck
         | _, _ => .error .stuck
+    | .arrayFill a n => do
+        let (x, h) ← evalExpr f p path ls h a
+        let (y, h) ← evalExpr f p path ls h n
+        match y with
+        | .num k =>
+          if 0 ≤ k ∧ k < 4294967296 then
+            .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
+          else .error .stuck
+        | _ => .error .stuck
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)
   | 0, _, _, _, _, _ => .error .fuel
