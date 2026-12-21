@@ -39,7 +39,8 @@ A partial interpreter for the three successful stop paths of this exact driver.
 Each block pairs one straight-line group of printed instructions with its effect.
 A missing slot, wrong discriminant, wrong branch, or repeated drop cannot advance.
 The original initializes the child before publishing tag 3. The Aeneas view
-constructs Suspend0 earlier. No external code observes that temporary difference.
+constructs Suspend0 earlier. The independent control replay checks that
+normal driver branches and drops cannot inspect the temporary difference.
 Pin and PinHelper preserve the sole live pointer. Drop does not unwind.
 -/
 namespace FirstPoll
@@ -174,11 +175,6 @@ def body (view : Bool) (stop : Stop) : List Block :=
     | .once => initial view ++ [.once]
     | .twice => initial view ++ [.reenter view, .answer, .twice view]
   actions ++ [.release stop, .finish]
-
-structure Projection where
-  ops : List Block
-  statements : List String
-  faithful : ops.flatMap Block.lines = statements
 
 def run (x : U32) (start resume : Bool) (ops : List Block) : Option Stage :=
   ops.foldl (fun state op => state.bind (op.exec x start resume)) (some .start)
