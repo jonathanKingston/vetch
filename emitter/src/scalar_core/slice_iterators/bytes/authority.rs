@@ -1,6 +1,7 @@
 //! Check the real standard fold slot and concrete type substitutions, not a
 //! method spelling or an inferred type based on the final cast.
 use super::*;
+mod reverse;
 
 pub(super) fn language_trait<'a>(
     t: &'a l::Translated,
@@ -115,10 +116,15 @@ impl Plan<'_> {
         let slot = json!({"TraitMethod":[trait_id,index]});
         let required = &owner.details.get("methods")?[index];
         let target = &d["methods"][index];
+        let backwards = if self.consumer.reverse() {
+            Some(reverse::Bounds::resolve(self, call, trait_id, impl_id)?)
+        } else {
+            None
+        };
         let subst = if matches!(self.consumer, Consumer::Fold(_)) {
             self.fold_method(f, required, target, types)?
         } else {
-            self.short_method(f, owner, required, target, types)?
+            self.short_method(f, owner, required, target, types, backwards.as_ref())?
         };
         if prefix != d["item_meta"]["name"].as_array()?.as_slice()
             || prefix.last()?["Impl"]["Trait"]["impl_trait"]["Untagged"]["skip_binder"]
@@ -134,16 +140,16 @@ impl Plan<'_> {
             return None;
         }
 
-        // The concrete Iter item, tuple argument and closure environment must
-        // share the very same region at this instantiation.
-        let regions = call["generics"]["types"].as_array()?.last()?["Untagged"]["Adt"]["generics"]
-            ["regions"]
-            .as_array()?;
+        // rposition's two extra supertrait items are erased. Its tuple's
+        // region still comes from the callback but need not be Iter's region.
+        let regions =
+            self.consumer.callback(&call["generics"])?["Untagged"]["Adt"]["generics"]["regions"]
+                .as_array()?;
         let method_regions = call["generics"]["regions"].as_array()?;
         let fold = matches!(self.consumer, Consumer::Fold(_));
         if regions.len() != self.region_count()
             || method_regions.len() != if fold { 1 } else { 2 }
-            || method_regions[0] != regions[1]
+            || (backwards.is_none() && method_regions[0] != regions[1])
             || regions.iter().chain(method_regions).any(|r| {
                 r.as_object()
                     .is_none_or(|m| m.len() != 1 || id(&r["Body"]).is_none())
@@ -160,7 +166,14 @@ impl Plan<'_> {
             json!({"TraitImpl":{"id":self.implementation,"generics":lifetimes(regions)}}),
             &self.method(self.callable, regions),
         );
-        let mut args = arguments(&types.iter().collect::<Vec<_>>(), &[&proof]);
+        let mut refs = vec![proof];
+        if let Some(bindings) = backwards {
+            bindings.instantiate(self.iter, &method_regions[0], &mut types, &mut refs);
+        }
+        let mut args = arguments(
+            &types.iter().collect::<Vec<_>>(),
+            &refs.iter().collect::<Vec<_>>(),
+        );
         args["regions"] = json!(method_regions);
         (*call == json!({"kind":{"Fun":f.def_id},"generics":args})).then_some(())
     }
@@ -200,12 +213,17 @@ impl Plan<'_> {
         required: &Value,
         target: &Value,
         types: &Value,
+        backwards: Option<&reverse::Bounds>,
     ) -> Option<Value> {
         let parameter = if matches!(self.consumer, Consumer::Position { .. }) {
             let meta = serde_json::from_value(required["skip_binder"]["item_meta"].clone()).ok()?;
             foreign(
                 &meta,
-                "core::iter::traits::iterator::Iterator::position",
+                if backwards.is_some() {
+                    "core::iter::traits::iterator::Iterator::rposition"
+                } else {
+                    "core::iter::traits::iterator::Iterator::position"
+                },
                 None,
                 None,
             )?;
@@ -221,6 +239,9 @@ impl Plan<'_> {
                 || iterator.details.get("generics")? != &params
             {
                 return None;
+            }
+            if let Some(bindings) = backwards {
+                return bindings.substitutions(self, f, required, target, &types[0]);
             }
             "P"
         } else {

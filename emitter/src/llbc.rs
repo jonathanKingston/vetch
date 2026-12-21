@@ -28,6 +28,11 @@ pub struct Source {
 
 #[derive(Deserialize)]
 pub struct Translated {
+    /// Standard Iterator::sum inherits the caller's overflow setting.
+    /// Keep legacy inputs readable without inferring that missing checks are on.
+    #[serde(default)]
+    #[allow(dead_code)] // Only the shared byte iterator frontend consumes this field.
+    pub runtime_checks: Value,
     #[serde(default)]
     #[allow(dead_code)] // Shared record admission distinguishes absent from empty.
     pub trait_impls: Option<Vec<Value>>,
