@@ -192,7 +192,7 @@ impl Table<'_> {
         };
         let callee = |i: usize| id(&rows[i]["Call"]["call"]["func"]["Regular"]["kind"]["Fun"]);
         let widen = callee(7)?;
-        longs::byte_to_size(t, widen).ok_or(READ)?;
+        longs::widen::byte_to_size(t, widen).ok_or(READ)?;
         let from = t
             .fun_decls
             .get(widen)
