@@ -696,6 +696,10 @@ const dense = [
   // String concatenation with strings and safe integers (Number::toString).
   'return ["" + 5, "" + -3, "a" + "b", -7 + "", "x" + a[0], a[1] + "y", "" + 9007199254740992, "" + -9007199254740992, "" + 0, "" + (0 - 0)];',
   'return ["" + 2147483647, "" + -2147483648, "" + 4294967295, ("" + a[0]) + a[1], "" + a[0] + a[1], a[0] + a[1] + ""];',
+  // String length and charCodeAt count UTF-16 code units (str::parse).
+  'const s = "a" + "😀" + "b"; return [s.length, "".length, "x".length, s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2), s.charCodeAt(3), "+12".charCodeAt(a[0] - 4) - 48];',
+  // Booleans in string concatenation (format! of a bool), and a format! chain.
+  'return ["" + true, "" + false, "x" + (a[0] < a[1]), (a[0] > a[1]) + "y", "" + "s" + " {" + -3 + "} × " + 7 + ": " + true + "!"];',
   ...bitwiseGrid(),
 ].map(body => ({
   modules: [['main.mjs', 'function put(b) { b[0] = 3; return void 0; }\n' + wrap(body)]],
