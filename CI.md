@@ -43,10 +43,12 @@ included), every push to `main` and manual dispatch.
 | --- | --- |
 | `Classify changes` | Decides whether anything other than docs changed (`tools/ci_classify.sh`) |
 | `Quick checks` (~7 min) | The Lean proof-coverage ratchet (`tools/proof_coverage.py`, see below), `tools/lint_rust.sh`, `validate.py rust`, `validate.py lean-models`, the validation tooling unit tests and `node --test tools/*.test.mjs`. Installs only Rust and Lean (`setup_ci.sh --quick`) |
-| `Pinned Linux verification` (~85 min) | Everything below |
+| `Proof area (browser-proofs)` | Narrow PR-only path described below |
+| `Pinned Linux verification` | Everything below |
+| `Pinned Linux certificates` | Runs beside the full gate on a second runner: the build's prerequisites, then the certificate mutation tests and the fixture certificates (`certify_aeneas_units.py`), which `Pinned Linux verification` skips (`VETCH_BUILD_SHARD`) |
 
 - The full gate waits for quick checks, so a broken lint or unit test reports in
-  minutes and does not hold a runner for 85. If quick checks or classification
+  minutes without tying up a runner for the full suite. If quick checks or classification
   fail, the full gate job still starts and fails at once, so it can never show
   as passed (GitHub counts a *skipped* job as passing a required check).
 - **Docs-only changes** skip both tiers. A change counts as docs-only when every
@@ -54,7 +56,52 @@ included), every push to `main` and manual dispatch.
   READMEs are compiled into rustdoc, so they run doctests). Pull requests are
   classified on their whole diff against the base, not the last push.
 - A newer push to the same branch or PR cancels the older run.
+- The full gate is split over two runners. `tools/build.sh` reads
+  `VETCH_BUILD_SHARD`: `main` skips the certificate mutation tests
+  (`test_counter_validation.py`, `test_aeneas_generic.py`,
+  `test_compact_scanner_certificate.py`, `test_scanner_overflow_claim.py`) and
+  `certify_aeneas_units.py`; `certs` runs those plus the prerequisites they
+  read and skips the other source-certificate checks and everything after the
+  build; `all` (the default, for local runs) runs both. The merge verdict
+  requires both jobs to pass.
+- Pushes to `main` and manual runs include the Aeneas TodoMVC proof and
+  browser replay (`verify.py --aeneas-todo`, about 18 minutes). To include
+  them in a full PR check too, add `<!-- verify-aeneas-todo -->` to the PR
+  description before opening it or pushing the next commit. Editing the
+  description alone does not start a run. The marker leaves the change
+  classifier and all required checks intact. A successful full PR run
+  with the marker covers the demo without a second manual workflow.
 
+The full Linux jobs independently generate the `fresh`, `ignore` and `identity`
+Stores modules and declarations. Each hashes the same ordered list of export
+names, byte lengths and SHA-256 values. The merge gate requires both receipts
+from that workflow to match. An unsharded run compares the files directly.
+For a local split run, give each job a fresh `VETCH_STORE_RECEIPT` path and
+compare the receipts before accepting the combined run.
+
+## Proof areas
+
+A pull request whose every non-documentation change belongs to the browser
+proof area can use its standalone checks instead of the full gate. The quick
+tier runs first and uses the pinned Lean parser to read the headers of all
+tracked Lean sources, including nested and generated files. An outside
+importer, an unowned or removed path, an unreadable dependency graph, or a
+mixed/compiler change selects full verification. The fast path does not
+apply to pushes or manual runs; their existing routing stays unchanged.
+
+The named merge verdict requires successful quick checks and the exact
+selected job to succeed. A failed, cancelled or unexpectedly skipped area
+cannot be counted as green. The area runs the same script used by the full
+gate, with its own prerequisite build.
+
+| Area | Files | Checks (standalone time) |
+| --- | --- | --- |
+| `browser-proofs` | `proof/BrowserRuntime*.lean`, `BrowserGuardsSound.lean`, `BrowserStorage.lean` and their Node differential tests and mutants | Lean proofs, guard/storage/runtime differential tests against the Lean models, 15 guard and 17 runtime mutants (~3 min after setup) |
+
+To add an area: move its checks from `tools/build.sh` into
+`tools/proof_areas/<name>.sh check`, add a `standalone` mode that builds only
+what those checks read, and list its files in `tools/ci_areas.py`. Run the
+area locally with `bash tools/proof_areas/<name>.sh standalone`.
 ## Lean proof coverage
 
 New compiler features must ship with a Lean certificate, not only a native
@@ -103,6 +150,34 @@ Chromium archives. Updating a release requires reviewing its version and digest.
 The Ubuntu runner image, system libraries, rustup bootstrap supplied by the runner,
 and remote package services remain environmental dependencies: this is a pinned,
 repeatable verification recipe, not a hermetic or bit-reproducible OS image.
+
+### Certificate preflight
+
+Run this from the PR checkout with Python 3.11+ and an unpacked bundle.
+Use the same shell for the check and the build. The example assumes the
+bundle's Lean dependencies are prepared and the output directory is fresh.
+
+```sh
+bundle=../aeneas-bundle
+fixture=tools/fixtures/certify-crate
+python3 -B tools/toolchain_preflight.py "$bundle" &&
+  bash tools/compile_crate.sh --certify "$bundle" "$fixture" "$fixture/bindings.json" out/fixture.mjs
+```
+
+The first command reads the same local pins as the upstream watch. It
+checks the active Rust compiler, Cargo, components and installed targets,
+Charon's nightly and LLBC revision, Aeneas, Lean and Lake. It compares
+tracked Cargo and npm lockfile SHA-256s to this PR's HEAD, including staged
+edits. It prints the bundle's Lake manifest digest for comparison across
+checkouts. Node and Python differences from CI are informational for this
+local compiler check. The fixture can still report unverified exports.
+
+On failure, stop before proof work. Check the intended revision and use
+the matching toolchain and bundle. Review dependency changes explicitly.
+Never rewrite locks, change the compilation target or downgrade pins to
+get a cache hit. Compare digests across PRs alongside host, target, profile,
+features and flags. Matching pins alone cannot establish that a compiled
+cache is safe to reuse or that an export is certified.
 
 ## Dependency updates
 
@@ -350,6 +425,15 @@ for core models/runtime, extraction/JavaScript and source certificates/fixtures.
 These shell durations remain in the log, not as separate JSON records. CI uploads
 the JSON report beside the verification log even when verification fails.
 Timings describe validation overhead, not generated-program performance.
+
+The Pinned Linux verification job prints a heartbeat for in-flight timed commands
+(`VETCH_VERIFY_HEARTBEAT_SECONDS`), plus started/finished build phases and a completed
+group count during live-index checks. The heartbeat says a command is still
+running, not that it is advancing, and the group count applies only to live-index.
+For the scalar/word/tagged fixture drivers, an expected Lean rejection gets a one-line
+pass only after checking the intended theorem and rejection. Their full diagnostics
+are retained in `expected-lean-rejections.log` in the normal verification artifact.
+Unexpected output still appears in the main verification log.
 
 ## Dependency cache boundaries
 

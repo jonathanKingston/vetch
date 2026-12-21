@@ -6,6 +6,9 @@ use crate::{
 };
 use serde_json::{Value, json};
 
+mod aeneas;
+pub use aeneas::emit_aeneas;
+
 const BAD: &str = "expected a closed public optional record source";
 
 fn copies(source: &l::Source, body: &Value) -> Result<(), String> {

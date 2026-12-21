@@ -2,7 +2,7 @@
 set -euo pipefail
 
 app=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-node --test "$app/tools/aeneas_staged_replay.test.mjs"
+node --test "$app/tools/aeneas_staged_replay.test.mjs" "$app/tools/aeneas_store_pairs.test.mjs" "$app/tools/aeneas_functional_fixture.test.mjs"
 node --test "$app/tools/scanner_unit_freshness.test.mjs" "$app/tools/aeneas_byte_matches.test.mjs" "$app/tools/llbc_u8_switch_tools.test.mjs" "$app/tools/aeneas_unsigned_controls.test.mjs" "$app/tools/aeneas_vector_checks.test.mjs" "$app/tools/aeneas_enum_checks.test.mjs" "$app/tools/aeneas_return_checks.test.mjs" "$app/tools/aeneas_completion.test.mjs" "$app/tools/lean_rejection.test.mjs" "$app/tools/record_rejection_checks.test.mjs" "$app/tools/aeneas_certificate.test.mjs" "$app/tools/loop_rejection_checks.test.mjs" "$app/tools/closed_call_certificate.test.mjs" "$app/tools/aeneas_loop_rejections.test.mjs" "$app/tools/loop_certificate.test.mjs" "$app/tools/product_certificate.test.mjs" "$app/tools/product_alias_checks.test.mjs" "$app/tools/exporter_reuse.test.mjs" "$app/tools/llbc_unsigned_tools.test.mjs" "$app/tools/llbc_unsigned_outputs.test.mjs"
 node "$app/tools/scanner_slice_refusals.mjs" --self-test
 node --test "$app/tools/todo_shared_browser_fixture.test.mjs"
@@ -21,10 +21,14 @@ if [[ $# != 1 ]]; then
     exit 2
 fi
 aeneas=$(cd -- "$1" && pwd)
-if [[ ${JS_BACKEND:-default} != default && ${JS_BACKEND:-default} != shared ]]; then
-    echo "JS_BACKEND must be default or shared" >&2
-    exit 2
-fi
+case ${VETCH_BUILD_SHARD:-all} in
+    all | main | certs) ;;
+    *) echo "VETCH_BUILD_SHARD must be all, main or certs" >&2; exit 2 ;;
+esac
+case ${JS_BACKEND:-counter} in
+    default | counter | shared) ;;
+    *) echo "JS_BACKEND must be default, counter or shared" >&2; exit 2 ;;
+esac
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$app/rust-toolchain.toml")
 lean_version=$(cat "$app/lean-toolchain")
 
@@ -43,6 +47,7 @@ artifacts=(counter-aeneas.mjs counter-aeneas.d.mts counter-aeneas.json counter-u
     counter-shared-llbc.mjs counter-shared-llbc.d.mts counter-core.mjs counter-core.d.mts counter.mjs counter.d.mts host.mjs host.d.mts scalar.mjs scalar-add.mjs
     scanner.mjs scanner.d.mts todo.mjs todo.d.mts todo-dom.mjs todo-dom.d.mts
     dom-checked.mjs dom-idl.mjs todo-entry.mjs todo-app.mjs)
+echo "[validation] start build core models and runtime"
 TIMEFORMAT="[validation] build core models and runtime: %3R s"
 time (
     cd "$app"
@@ -127,7 +132,9 @@ time (
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/IndexedByteRead.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ScalarOptionReads.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/OptionalRecordBoundary.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveWordFields.lean
+    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof -o "$staged/LiveWordFields.olean" proof/LiveWordFields.lean
+    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
+        lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveRecordUpdates.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveScalarFields.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveFunctionalFields.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/IndexedForward.lean
@@ -197,8 +204,6 @@ time (
     lean -DwarningAsError=true --root=proof -o "$staged/TodoSnapshot.olean" proof/TodoSnapshot.lean
     lean -DwarningAsError=true --root=proof -o "$staged/BrowserJson.olean" proof/BrowserJson.lean
     lean -DwarningAsError=true --root=proof -o "$staged/BrowserBoundary.olean" proof/BrowserBoundary.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/BrowserGuardsSound.olean" proof/BrowserGuardsSound.lean
-    lean -DwarningAsError=true --root=proof proof/BrowserStorage.lean
     lean -DwarningAsError=true --root=proof -o "$staged/CoreHostResult.olean" proof/CoreHostResult.lean
     lean -DwarningAsError=true --root=proof proof/CoreRenderer.lean
     lean -DwarningAsError=true --root=proof proof/CoreOrderedRemoval.lean
@@ -220,20 +225,10 @@ time (
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean bindings > "$staged/dom-bindings.json"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean js > "$staged/dom-checked.mjs"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean entry > "$staged/todo-entry.mjs"
-    # The guards in dom-checked.mjs are printed from the model BrowserGuardsSound.lean proves
-    # against decode; check the printed JavaScript against that model in Node.
-    lean -DwarningAsError=true --run proof/BrowserBoundary.lean guards > "$staged/browser-guards.mjs"
-    node tools/browser_guards_diff.mjs "$staged/browser-guards.mjs"
-    python3 tools/test_browser_guards_mutants.py "$staged/browser-guards.mjs"
-    # BrowserStorage.lean proves stored snapshots read back; check its JSON model against V8.
-    node tools/browser_storage_diff.mjs
-    # The scope runtime in dom-checked.mjs (start, stop, dispatch, handles, listeners, timers)
-    # against the Lean model in BrowserRuntime.lean, with the generated dom-idl.mjs beside it.
-    lean -DwarningAsError=true --root=proof -o "$staged/BrowserRuntime.olean" proof/BrowserRuntime.lean
-    lean -DwarningAsError=true --root=proof proof/BrowserRuntimeSound.lean
-    node tools/browser_runtime_diff.mjs "$staged"
-    python3 tools/test_browser_runtime_mutants.py "$staged"
+    # Browser runtime, guard and storage proofs (a proof area: tools/ci_areas.py).
+    bash tools/proof_areas/browser-proofs.sh check "$staged"
 )
+echo "[validation] start build extraction and JavaScript"
 TIMEFORMAT="[validation] build extraction and JavaScript: %3R s"
 time (
     cd "$app"
@@ -1064,6 +1059,7 @@ mkdir -p "$staged/proof/generated" "$staged/dist"
 for artifact in "${artifacts[@]}"; do
     if [[ $artifact != counter-aeneas.* ]]; then mv "$staged/$artifact" "$staged/dist/"; fi
 done
+echo "[validation] start build source certificates and fixtures"
 TIMEFORMAT="[validation] build source certificates and fixtures: %3R s"
 time (
     cd "$aeneas/backends/lean"
@@ -1077,6 +1073,11 @@ time (
             unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH
         fi
         check() { python3 "$validation_app/tools/validation_timing.py" -- "$@"; }
+        # VETCH_BUILD_SHARD splits this block across two CI runners (CI.md):
+        # "main" skips the certificate mutation tests and fixture certificates,
+        # "certs" runs only those plus their prerequisites, "all" runs both.
+        on_main() { [[ ${VETCH_BUILD_SHARD:-all} != certs ]]; }
+        on_certs() { [[ ${VETCH_BUILD_SHARD:-all} != main ]]; }
         export LEAN_PATH="$1${LEAN_PATH:+:$LEAN_PATH}"
         check lean -DwarningAsError=true --root="$1" -o "$1/Counter.olean" "$1/Counter.lean"
         check lean -DwarningAsError=true --root="$1" -o "$1/Scanner.olean" "$1/Scanner.lean"
@@ -1089,22 +1090,29 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerJs.olean" "$2/proof/ScannerJs.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerSpec.olean" "$2/proof/ScannerSpec.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerValidation.olean" "$2/proof/ScannerValidation.lean"
-        check node "$2/tools/test_shared_scanner.mjs" "$1/scanner-native" \
-            "$1/scanner-unit-llbc.mjs" "$1/dist/scanner.mjs" "$1/checked-scanner"
-        if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
-            cp "$1/scanner-unit-llbc.mjs" "$1/scanner-unit-llbc.d.mts" "$LLBC_RETIREMENT_INPUTS/"
-            check bash "$2/tools/cli_equivalence/historical_scanner.sh" "$1" "$LLBC_RETIREMENT_INPUTS/historical-scanner"
+        if on_main; then
+            check node "$2/tools/test_shared_scanner.mjs" "$1/scanner-native" \
+                "$1/scanner-unit-llbc.mjs" "$1/dist/scanner.mjs" "$1/checked-scanner"
+            if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
+                cp "$1/scanner-unit-llbc.mjs" "$1/scanner-unit-llbc.d.mts" "$LLBC_RETIREMENT_INPUTS/"
+                check bash "$2/tools/cli_equivalence/historical_scanner.sh" "$1" "$LLBC_RETIREMENT_INPUTS/historical-scanner"
+            fi
         fi
         # One JavaScript specification for every validator, checked against Node
         # on random programs and on the shipped counter and scanner modules.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCore.olean" "$2/proof/JsCore.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreText.olean" "$2/proof/JsCoreText.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreParse.olean" "$2/proof/JsCoreParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRun.olean" "$2/proof/JsCoreRun.lean"
         check lean -j1 -DwarningAsError=true --root="$2/tools/fixtures" "$2/tools/fixtures/JsCoreScopeProbe.lean"
         # The symbolic executor for emitted exports and its soundness proof.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreMono.olean" "$2/proof/JsCoreMono.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/TextParse.olean" "$2/proof/TextParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalar.olean" "$2/proof/JsCoreScalar.lean"
+        # `$parse_decimal` and `$parsed_or`, proved once against JsCore.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreParseHelper.olean" "$2/proof/JsCoreParseHelper.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSym.olean" "$2/proof/JsCoreSym.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymMaps.olean" "$2/proof/JsCoreSymMaps.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymSound.olean" "$2/proof/JsCoreSymSound.lean"
         check lean -j1 -DwarningAsError=true --root="$2/proof" "$2/proof/JsCoreDenseTests.lean"
         check node "$2/tools/js_core_fuzz.mjs" --cases 0 --seed 1 --scalar "$1/dist/scalar.mjs" \
@@ -1119,22 +1127,50 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasNominal.olean" "$2/proof/AeneasNominal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSourceTarget.olean" "$2/proof/AeneasSourceTarget.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasBorrowedText.olean" "$2/proof/AeneasBorrowedText.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextMap.olean" "$2/proof/AeneasTextMap.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFormat.olean" "$2/proof/AeneasFormat.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasParse.olean" "$2/proof/AeneasParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalar.olean" "$2/proof/AeneasScalar.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreScalar.olean" "$2/proof/AeneasJsCoreScalar.lean"
         # Proved once: the Lean reading of any Aeneas scalar tree evaluates like the tree.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreSound.olean" "$2/proof/AeneasJsCoreSound.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRecordSyntax.olean" "$2/proof/JsCoreRecordSyntax.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRecordGuard.olean" "$2/proof/JsCoreRecordGuard.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRecordWorker.olean" "$2/proof/JsCoreRecordWorker.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRecordEntry.olean" "$2/proof/JsCoreRecordEntry.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreStoreGuard.olean" "$2/proof/JsCoreStoreGuard.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreStoreEntry.olean" "$2/proof/JsCoreStoreEntry.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreStoreWorker.olean" "$2/proof/JsCoreStoreWorker.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreStoreStable.olean" "$2/proof/JsCoreStoreStable.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreFlagged.olean" "$2/proof/JsCoreFlagged.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRecordReturn.olean" "$2/proof/JsCoreRecordReturn.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreFields.olean" "$2/proof/AeneasJsCoreFields.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCorePathGuard.olean" "$2/proof/JsCorePathGuard.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRecordPaths.olean" "$2/proof/JsCoreRecordPaths.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRecordChoice.olean" "$2/proof/JsCoreRecordChoice.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCorePaths.olean" "$2/proof/AeneasJsCorePaths.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreRead.olean" "$2/proof/AeneasJsCoreRead.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasPrivateDecoders.olean" "$2/proof/AeneasPrivateDecoders.lean"
+        check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasVectorRemove.olean" "$2/proof/AeneasVectorRemove.lean"
+        check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasWrappingNeg.olean" "$2/proof/AeneasWrappingNeg.lean"
+        check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasCheckedNeg.olean" "$2/proof/AeneasCheckedNeg.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasVectorAppend.olean" "$2/proof/AeneasVectorAppend.lean"
+        check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFrontRemoval.olean" "$2/proof/AeneasFrontRemoval.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasVectorEmpty.olean" "$2/proof/AeneasVectorEmpty.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasByteSlices.olean" "$2/proof/AeneasByteSlices.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasEncoding.olean" "$2/proof/AeneasEncoding.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasUnsigned.olean" "$2/proof/AeneasUnsigned.lean"
+        # Both shards: this also compiles AeneasScalarMatcher, which ExportAeneasScalar imports.
         check node "$2/tools/aeneas_matcher_checks.mjs" "$1" "$2"
-        check node "$2/tools/aeneas_encoding.mjs" "$1" "$2"
+        if on_main; then
+            check node "$2/tools/aeneas_encoding.mjs" "$1" "$2"
+        fi
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasLoopState.olean" "$2/proof/AeneasLoopState.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasLoopResult.olean" "$2/proof/AeneasLoopResult.lean"
-        check node "$2/tools/aeneas_loop_state.mjs" "$1" "$2" "$3"
+        if on_main; then
+            check node "$2/tools/aeneas_loop_state.mjs" "$1" "$2" "$3"
+        fi
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasCalls.olean" "$2/proof/AeneasCalls.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreCalls.olean" "$2/proof/AeneasJsCoreCalls.lean"
         # Proved once: the checker that relates JsCore trees to Aeneas trees with
@@ -1142,22 +1178,27 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasLoop.olean" "$2/proof/AeneasLoop.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalarFuel.olean" "$2/proof/JsCoreScalarFuel.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreCheck.olean" "$2/proof/AeneasJsCoreCheck.lean"
+        # Proved once: the checker for functions taking a BTreeMap<String, u32> token is sound.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreMaps.olean" "$2/proof/AeneasJsCoreMaps.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreDecide.olean" "$2/proof/JsCoreDecide.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFunctionalLoops.olean" "$2/proof/AeneasFunctionalLoops.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalarTactics.olean" "$2/proof/AeneasScalarTactics.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ExportAeneasScalar.olean" "$2/proof/ExportAeneasScalar.lean"
-        if [[ -n ${AENEAS_TODO_SHARED_BROWSER_OUTPUT:-} ]]; then
-            check node "$2/tools/verify_aeneas_todo_clean.mjs" "$1" "$1/original-todo" "$3" \
-                "$(command -v lean)" "$2/target/emitter" "$AENEAS_TODO_PROOF_OUTPUT"
+        if on_main; then
+            if [[ -n ${AENEAS_TODO_SHARED_BROWSER_OUTPUT:-} ]]; then
+                check node "$2/tools/verify_aeneas_todo_clean.mjs" "$1" "$1/original-todo" "$3" \
+                    "$(command -v lean)" "$2/target/emitter" "$AENEAS_TODO_PROOF_OUTPUT"
+            fi
+            check node "$2/tools/verify_aeneas_ordered.mjs" "$1" "$3" \
+                "$(command -v lean)" "$2/target/emitter"
+            check node "$2/tools/verify_aeneas_named.mjs" "$1" "$3" \
+                "$(command -v lean)" "$2/target/emitter"
+            check node "$2/tools/verify_aeneas_revised_source.mjs" "$1" "$3" \
+                "$(command -v lean)" "$2/target/emitter"
+            check node "$2/tools/aeneas_return_checks.mjs" "$1" "$2"
+            check node "$2/tools/aeneas_single_checks.mjs" "$1" "$2"
+            check node "$2/tools/aeneas_loop_export.mjs" "$1" "$2"
         fi
-        check node "$2/tools/verify_aeneas_ordered.mjs" "$1" "$3" \
-            "$(command -v lean)" "$2/target/emitter"
-        check node "$2/tools/verify_aeneas_named.mjs" "$1" "$3" \
-            "$(command -v lean)" "$2/target/emitter"
-        check node "$2/tools/verify_aeneas_revised_source.mjs" "$1" "$3" \
-            "$(command -v lean)" "$2/target/emitter"
-        check node "$2/tools/aeneas_return_checks.mjs" "$1" "$2"
-        check node "$2/tools/aeneas_single_checks.mjs" "$1" "$2"
-        check node "$2/tools/aeneas_loop_export.mjs" "$1" "$2"
         check lean -DwarningAsError=true --run "$2/proof/RunAeneasScalar.lean" Counter CounterModel.update_count \
             "$1/dist/counter-aeneas.json" "$1/proof/generated/AeneasScalarArtifact.lean" ../../dist/counter-aeneas.json
         check node "$2/tools/aeneas_completion.mjs" --single "$1/proof/generated/AeneasScalarArtifact.lean"
@@ -1171,7 +1212,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/CounterSpec.olean" "$2/proof/CounterSpec.lean"
         # Bind the oracle to the files it will occupy after backend selection.
         counter_dir=dist
-        if [[ ${JS_BACKEND:-default} == shared ]]; then
+        if [[ ${JS_BACKEND:-counter} != default ]]; then
             counter_dir=dist/default
             mkdir "$1/$counter_dir"
             cp "$1/dist/counter.mjs" "$1/dist/scalar.mjs" "$1/$counter_dir/"
@@ -1194,9 +1235,11 @@ time (
         check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/CounterArtifact.lean"
         check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/CoreCounterArtifact.lean"
         check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/AeneasCounterArtifact.lean"
-        check python3 "$2/tools/test_counter_validation.py" llbc "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
-        check python3 "$2/tools/test_counter_validation.py" core "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
-        check python3 "$2/tools/test_counter_validation.py" aeneas "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
+        if on_certs; then
+            check python3 "$2/tools/test_counter_validation.py" llbc "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
+            check python3 "$2/tools/test_counter_validation.py" core "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
+            check python3 "$2/tools/test_counter_validation.py" aeneas "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
+        fi
         # The generic driver certifies every export of an Aeneas unit that the proved
         # reading covers, with no proof specific to the program.
         check lean -DwarningAsError=true --run "$2/proof/ValidateAeneasJsMain.lean" GenericAeneasCounter \
@@ -1205,9 +1248,11 @@ time (
             "$2/aeneas-counter-unit.json" counter-aeneas.mjs \
             counter-aeneas.mjs "$1/dist/counter-aeneas.mjs" ../../dist/counter-aeneas.mjs
         check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/GenericAeneasCounter.lean"
-        check python3 "$2/tools/test_aeneas_generic.py" "$1/dist" "$2/proof/ValidateAeneasJsMain.lean" \
-            "$1/proof/generated/AeneasScalarArtifact.lean" "$1/dist/counter-aeneas.json" "$2/aeneas-counter-unit.json"
-        check python3 "$2/tools/test_counter_validation.py" shared-llbc "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
+        if on_certs; then
+            check python3 "$2/tools/test_aeneas_generic.py" "$1/dist" "$2/proof/ValidateAeneasJsMain.lean" \
+                "$1/proof/generated/AeneasScalarArtifact.lean" "$1/dist/counter-aeneas.json" "$2/aeneas-counter-unit.json"
+            check python3 "$2/tools/test_counter_validation.py" shared-llbc "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
+        fi
         # The scanner build is checked the same way: ScannerCheck proves the loop
         # tree implements the Aeneas scanner model, and the certificate kernel-checks
         # that the symbolic executor computes that tree from the exact bytes.
@@ -1217,7 +1262,9 @@ time (
             scanner.mjs "$1/dist/scanner.mjs" ../../dist/scanner.mjs \
             ./scalar-add.mjs "$1/dist/scalar-add.mjs" ../../dist/scalar-add.mjs
         check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/ScannerArtifact.lean"
-        check python3 "$2/tools/test_counter_validation.py" scanner "$1/dist" "$2/proof/ValidateScannerJsMain.lean"
+        if on_certs; then
+            check python3 "$2/tools/test_counter_validation.py" scanner "$1/dist" "$2/proof/ValidateScannerJsMain.lean"
+        fi
         # The same generic driver certifies the shipped scanner against the tree
         # Aeneas exports for the Rust scanner (a loop called from scan, byte reads,
         # records), with no proof specific to the scanner.
@@ -1241,9 +1288,11 @@ time (
         fi
         check lean -DwarningAsError=true --root="$1/scanner-generic" "$1/scanner-generic/GenericAeneasScanner.lean"
         # The certificate claims heading-count overflow throws: an unchecked add must be refused.
-        check python3 "$2/tools/test_scanner_overflow_claim.py" "$1/dist" "$2/proof/ValidateAeneasJsMain.lean" \
-            ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" "$1/scanner-generic/unit.json" \
-            "$2/scanner-scalar-unit.json"
+        if on_certs; then
+            check python3 "$2/tools/test_scanner_overflow_claim.py" "$1/dist" "$2/proof/ValidateAeneasJsMain.lean" \
+                ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" "$1/scanner-generic/unit.json" \
+                "$2/scanner-scalar-unit.json"
+        fi
         # The compact-control Aeneas-route scanner (a while (true) loop with an index
         # guard, a checked add helper and records as arrays) gets the same certificate
         # from the same unit, with no proof specific to that emitter or the scanner.
@@ -1261,40 +1310,135 @@ time (
             exit 1
         fi
         check lean -DwarningAsError=true --root="$1/scanner-generic" "$1/scanner-generic/GenericCompactScanner.lean"
-        check python3 "$2/tools/test_compact_scanner_certificate.py" "$1/scanner-generic/scanner-compact.mjs" \
-            "$2/proof/ValidateAeneasJsMain.lean" ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" \
-            "$1/scanner-generic/unit.json" "$1/scanner-generic/compact-manifest.json"
+        if on_certs; then
+            check python3 "$2/tools/test_compact_scanner_certificate.py" "$1/scanner-generic/scanner-compact.mjs" \
+                "$2/proof/ValidateAeneasJsMain.lean" ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" \
+                "$1/scanner-generic/unit.json" "$1/scanner-generic/compact-manifest.json"
+        fi
+        if on_main; then
+            check node "$2/tools/aeneas_bounded_bytes.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/compact-scanner/debug/scalar-unit-emit" "$1/dist" \
+                "$1/scanner-generic/scanner-compact.mjs" "${LLBC_RETIREMENT_INPUTS:-$1}/aeneas-bounded-bytes"
+            check node "$2/tools/aeneas_literal_bytes.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/compact-scanner/debug/scalar-unit-emit" "${LLBC_RETIREMENT_INPUTS:-$1}/aeneas-bounded-bytes/literal64"
+        fi
         # Aeneas fixture units through the compact-control emitter, and fixture crates
         # through the default emitter (as compile_crate.sh compiles them): each listed
         # export must get a kernel-checked certificate, and edited modules must be refused.
-        check python3 "$2/tools/certify_aeneas_units.py" "$2" "$3" "$1/aeneas-units" \
-            "$2/target/compact-scanner/debug/scalar-unit-emit" \
-            "$2/target/emitter/debug/llbc-emit-js" "$1/dist/scalar.mjs"
-        check python3 "$2/tools/verify_compilation_unit.py" "$1" "$2" "$3"
-        check node "$2/tools/aeneas_unsigned.mjs" "$1" "$2" "$3"
-        check node "$2/tools/aeneas_vector_empty.mjs" "$1" "$2" "$3" "$2/target/emitter/debug/scalar-unit-emit" "$2/target/emitter/debug/scalar-unit-check"
-        check node "$2/tools/aeneas_todo_constructor.mjs" "$1" "$2" "$3" "$2/target/emitter/debug/scalar-unit-emit" "$2/target/emitter/debug/scalar-unit-check"
-        check node "$2/tools/aeneas_byte_matches.mjs" "$1" "$2" "$3"
-        check node "$2/tools/export_names.mjs" "$1" "$2"
-        check node "$2/tools/aeneas_records.mjs" "$1" "$2" "$3"
-        check node "$2/tools/aeneas_vector_append.mjs" "$1" "$3" "$(command -v lean)" "$2/target/emitter/debug" --fresh-vectors
-        check node "$2/tools/aeneas_text_values.mjs" "$1" "$3" "$(command -v lean)" "$2/target/emitter/debug"
-        check node "$2/tools/aeneas_options.mjs" "$1" "$2" "$3"
-        check node "$2/tools/empty_records.mjs" "$1" "$2" "$3"
-        check node "$2/tools/llbc_loops.mjs" "$1" "$2" "$3"
-        scanner_report="$2/target/browser-fixtures/aeneas-scanner/report.json"
-        if [[ -f "$scanner_report" ]]; then
-            cp "$scanner_report" "$1/prior-aeneas-scanner-report.json"
+        if on_certs; then
+            check python3 "$2/tools/certify_aeneas_units.py" "$2" "$3" "$1/aeneas-units" \
+                "$2/target/compact-scanner/debug/scalar-unit-emit" \
+                "$2/target/emitter/debug/llbc-emit-js" "$1/dist/scalar.mjs"
+            if [[ ${VETCH_BUILD_SHARD:-all} == certs ]]; then
+                check node "$2/tools/aeneas_store_pairs.mjs" "$1/aeneas-units/Stores"
+            fi
         fi
-        check node "$2/tools/aeneas_scanner.mjs" "$1" "$2" "$1/scanner.llbc" \
-            "$1/Scanner.lean" MarkdownModel "$1/dist/scanner.mjs"
-        if [[ ! -s "$scanner_report" ]] || cmp -s "$scanner_report" "$1/prior-aeneas-scanner-report.json"; then
-            echo "Aeneas scanner verification did not publish a fresh receipt." >&2
-            exit 1
+        if on_main; then
+            check python3 "$2/tools/verify_compilation_unit.py" "$1" "$2" "$3"
+            check node "$2/tools/aeneas_unsigned.mjs" "$1" "$2" "$3"
+            check node "$2/tools/aeneas_vector_empty.mjs" "$1" "$2" "$3" "$2/target/emitter/debug/scalar-unit-emit" "$2/target/emitter/debug/scalar-unit-check"
+            check node "$2/tools/aeneas_todo_constructor.mjs" "$1" "$2" "$3" "$2/target/emitter/debug/scalar-unit-emit" "$2/target/emitter/debug/scalar-unit-check"
+            check node "$2/tools/aeneas_byte_matches.mjs" "$1" "$2" "$3"
+            check node "$2/tools/export_names.mjs" "$1" "$2"
+            check node "$2/tools/aeneas_records.mjs" "$1" "$2" "$3"
+            check node "$2/tools/aeneas_owned_literals.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-owned-literals" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_finite_vector_check.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-finite-vector" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_promoted_choices.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-promoted-choices" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_field_arithmetic.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-field-arithmetic" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_field_paths.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-field-paths" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_consumed.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-consumed"
+            check node "$2/tools/aeneas_owned_projection.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-owned-projection"
+            check node "$2/tools/aeneas_vector_module.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-vector-module"
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-bits"
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-negation" --negate
+            check node "$2/tools/aeneas_copy_choices.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-copy-choices" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_signed_matches.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-signed-matches" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_signed_matches.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-signed-classification" "$1/dist/scalar.mjs" --unsigned-result
+            check node "$2/tools/aeneas_signed_operations.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-signed-operations" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_signed_operations.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-signed-casts" "$1/dist/scalar.mjs" --casts
+            check node "$2/tools/aeneas_guarded_rem.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/compact-scanner/debug/scalar-unit-emit" "$2/target/browser-fixtures/aeneas-selected-remainder" --selected-i32
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-wrapping-neg" --wrapping-neg
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-checked-neg" --checked-neg
+            check node "$2/tools/aeneas_option_inputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-option-inputs"
+            check node "$2/tools/aeneas_option_inputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-nested-options" --nested
+            check node "$2/tools/aeneas_option_inputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-option-arithmetic" --arithmetic "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_enum_results.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-enum-results" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_scalar_results.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-direct-results" "$1/dist/scalar.mjs" --direct
+            check node "$2/tools/aeneas_scalar_results.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-scalar-results" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_tagged_results.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-tagged-results" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_word_outputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-outputs" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_word_outputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-pick-outputs" "$1/dist/scalar.mjs" --pick
+            check node "$2/tools/aeneas_tagged_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-tagged-reads" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_tagged_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-direct-reads" "$1/dist/scalar.mjs" --pick
+            check node "$2/tools/aeneas_tagged_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mapped-reads" "$1/dist/scalar.mjs" --map
+            check node "$2/tools/aeneas_tagged_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-paired-reads" "$1/dist/scalar.mjs" --pairs
+            check node "$2/tools/aeneas_copy_projections.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-copy-projections" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_instances.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-instances" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_generic_module.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-generic-module" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_selected_loops.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-selected-loops" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_enum_helpers.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-enum-helpers" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_option_field_sums.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-option-field-sums" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_word_methods.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-methods"
+            check node "$2/tools/aeneas_sections.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-sections" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_mixed_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-reads" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_mixed_result_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-result-reads" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_mixed_text_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-text-reads" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_mixed_borrowed_writes.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-borrowed-writes" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_payload_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-records" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_nested_outputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-nested-outputs" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_nested_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-nested-reads" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_payload_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-observers" "$1/dist/scalar.mjs" --observe
+            check node "$2/tools/aeneas_payload_module.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-module" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_scalar_dispatch.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-scalar-dispatch" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_boolean_map.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-boolean-map" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_indexed_edits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-indexed-edits" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-copy" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-selection" "$1/dist/scalar.mjs" --filtered
+            check node "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-selection-second" "$1/dist/scalar.mjs" --second-source
+            check node "$2/tools/aeneas_signed_copy_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-signed-copy-records" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_companions.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_companions.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures" "$1/dist/scalar.mjs" --live
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-wrapping-words" --wrapping
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-checked-words" --checked
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-checked-chain" --chain
+            check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-checked-returns" --returns "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_field_stores.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-field-stores" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_live_index.mjs" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-records/live-index"
+            check node "$2/tools/aeneas_vector_append.mjs" "$1" "$3" "$(command -v lean)" "$2/target/emitter/debug" --fresh-vectors
+            check node "$2/tools/aeneas_text_moves.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-text-moves" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_literal_replacement.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-text-replacement" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_text_projections.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-text-projections" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_text_values.mjs" "$1" "$3" "$(command -v lean)" "$2/target/emitter/debug"
+            check node "$2/tools/aeneas_options.mjs" "$1" "$2" "$3"
+            check node "$2/tools/empty_records.mjs" "$1" "$2" "$3"
+            check node "$2/tools/llbc_loops.mjs" "$1" "$2" "$3"
+            scanner_report="$2/target/browser-fixtures/aeneas-scanner/report.json"
+            if [[ -f "$scanner_report" ]]; then
+                cp "$scanner_report" "$1/prior-aeneas-scanner-report.json"
+            fi
+            check node "$2/tools/aeneas_scanner.mjs" "$1" "$2" "$1/scanner.llbc" \
+                "$1/Scanner.lean" MarkdownModel "$1/dist/scanner.mjs"
+            if [[ ! -s "$scanner_report" ]] || cmp -s "$scanner_report" "$1/prior-aeneas-scanner-report.json"; then
+                echo "Aeneas scanner verification did not publish a fresh receipt." >&2
+                exit 1
+            fi
         fi
 
     ' _ "$staged" "$app" "$aeneas"
 )
+if [[ ${VETCH_BUILD_SHARD:-all} == certs ]]; then
+    echo "Certificate shard finished; the main shard builds fixtures and installs outputs."
+    exit 0
+fi
 todo_shared_browser_output=${LLBC_TODO_SHARED_BROWSER_OUTPUT:-}
 if [[ -z $todo_shared_browser_output ]]; then
     mkdir -p "$app/target/browser-fixtures/todo-shared-llbc"
@@ -1307,5 +1451,15 @@ if [[ -n ${AENEAS_TODO_SHARED_BROWSER_OUTPUT:-} ]]; then
         "$AENEAS_TODO_SHARED_BROWSER_OUTPUT" aeneas
 fi
 
-python3 "$app/tools/install_backend.py" "${JS_BACKEND:-default}" "$app" "$staged" \
+# Preserve the JS_BACKEND=default inputs before installing the selected pair.
+# Verification uses a fresh retirement directory for each run.
+backend=${JS_BACKEND:-counter}
+if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
+    baseline="$LLBC_RETIREMENT_INPUTS/benchmark-default"
+    mkdir "$baseline"
+    cp "$staged/dist/"{todo-app,scanner,scalar-add,counter,scalar}.mjs "$baseline/"
+    printf '%s\n' "$backend" > "$baseline/selected-backend"
+fi
+
+python3 "$app/tools/install_backend.py" "$backend" "$app" "$staged" \
     "${LLBC_REVISED_BROWSER_OUTPUT:-$staged/revised-app}" "${artifacts[@]}"
