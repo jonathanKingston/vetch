@@ -889,6 +889,9 @@ class CollectionTextTests(unittest.TestCase):
         diagnostic, names = direct.certificate(folder, ["shout"], True)
         self.assertEqual(names, ["shout", "shout"])
         self.assertIn("[sample_fallback, sample_suffix]", diagnostic)
+        self.assertNotIn("AeneasJsCoreMaps", diagnostic)
+        self.assertIn("import AeneasJsCoreMaps", proof)
+        self.assertIn("AeneasJsCoreMaps.list_bytes", proof)
         self.assertNotIn("model_copies", diagnostic)
 
 

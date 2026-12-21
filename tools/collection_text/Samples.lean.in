@@ -1,0 +1,33 @@
+import CollectionSource
+import JsCoreParse
+
+set_option maxRecDepth 12000
+set_option maxHeartbeats 2000000
+set_option Aeneas.customDoElab false
+namespace CollectionCheck
+open Aeneas Aeneas.Std JsCore AeneasBorrowedText
+
+structure Sample where
+  exported : String
+  args : List Input
+  expected : Option Value
+
+def expected {α : Type} (encode : α → Value) (rust : Result α) : Option Value :=
+  match rust.match with
+  | .ok v => some (encode v)
+  | _ => none
+
+def Sample.observe (s : Sample) (p : Program) : Option Value :=
+  match callExport 32 p "fixture" s.exported s.args with
+  | .ok (v, []) => some v
+  | _ => none
+
+def Sample.accepts (s : Sample) (p : Program) : Bool :=
+  s.expected.isSome && decide (s.observe p = s.expected)
+
+-- Parsing failure, an exception or the wrong result type cannot refute an edit.
+def Sample.refutes (s : Sample) (p changed : Program) : Bool :=
+  s.accepts p && match s.expected, s.observe changed with
+  | some (.str a), some (.str b) => a != b
+  | some (.bool a), some (.bool b) => a != b
+  | _, _ => false
