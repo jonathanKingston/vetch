@@ -279,26 +279,46 @@ Choose a fresh output directory for each run.
 
 ```sh
 python3 examples/async-proof-spike/first-poll/check.py \
-  "$AENEAS_DIR" "$UPSTREAM" target/first-poll
+  "$AENEAS_DIR" "$UPSTREAM" target/first-poll --shared
 ```
 
 Each native wrapper pins a fresh future, polls once with a no-op waker and
 drops it. The check runs 196,608 native calls per example. Inlining removes
-the context conversion, but Aeneas still rejects the original frame. Inspect
-`changes.diff` in each result for the **unproved** steps. Retagging is modeled
-as constructing a returned frame with the original captured word. For
-`ready`, the initialized child is borrowed directly in its local slot. This
-assumes immediate completion with no observation of the child's address.
+the context conversion. Aeneas must still reject the unmodified frame.
+Inspect `changes.diff` to see exactly what was rewritten for translation.
 
-The [Lean proof](first-poll/Observed.lean) starts from the resulting Aeneas
-translation. Both the driver and its observer return `Ready(x.wrapping_add(1))`
-for every `u32`. The unused trait declarations still refer to external
-axioms, including `Pin`. The test checks that the observed functions and
-their theorems use only standard Lean foundations. Changing addition to
-subtraction in each model must [change the result](first-poll/Subtracted.lean)
-and invalidate the original proof. This experiment cannot justify arbitrary
-pin projections, suspension, cancellation or the compiler transformation.
-It never supplies inputs to the shared emitter.
+The [path selector](first-poll/poll_path.py) reads Charon's pretty-print of
+both optimized drivers. It selects the fresh `Unresumed` path and, in
+`ready`, the initialized `Some` child. It omits storage markers, other arms
+and unwinding. In `positive/Projected.lean`, Lean requires the
+[model](first-poll/Frame.lean) to reproduce every selected instruction and
+branch decision, including operands, before checking the two paths return
+the same word and drop the frame once. Retagging preserves the captured
+word when the tag is disjoint. Replacing the saved pinned child with a
+local borrow agrees after reading and clearing the slot. The model rejects
+an early or repeated drop, an overlapping tag, a skipped clear and a
+borrow before saving. Rebuilding a frame with a changed capture would
+invalidate the argument.
+
+The [observer proof](first-poll/Observed.lean) connects both paths to the
+Aeneas translation of the rewritten driver for every `u32`. Changing addition
+to subtraction must [change its result](first-poll/Subtracted.lean) and
+invalidate the original proof. The checks allow only standard Lean foundations
+in these claims. Unused trait declarations still mention external axioms.
+
+`--shared` also compiles the original Rust through the pinned shared emitter.
+A [kernel proof](first-poll/Shared.lean) parses each fresh `positive/kernel.mjs`
+and checks the three public calls in JsCore. Polling phase zero with event
+zero returns phase two (ready), requests no wake and yields the same
+`x.wrapping_add(1)` for every input. Omit the flag to skip the shared build
+and these calls. Neither experimental LLBC file goes to code generation.
+
+This is conditional evidence about two successful first polls. It trusts
+the extraction, Charon's rendering, the path selector, the model's field
+layout interpretation, transparent Pin projection preserving the sole
+pointer, no observable reads through aliases, and nonthrowing standard
+drop. It does not verify general Rust pointer semantics, suspension,
+cancellation, panic cleanup, compiler correctness or a JavaScript engine.
 
 ## Earlier experiments
 
