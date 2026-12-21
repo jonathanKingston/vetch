@@ -317,6 +317,8 @@ pub enum Type {
     /// Not a type: Charon's `Cast` payload for reifying a named function to a
     /// function pointer. It shares this enum with the scalar cast targets.
     FnDefToFnPtr,
+    // Cast payload for the boxed array-to-slice coercion in vec![...].
+    Unsize(Value),
     #[serde(other)]
     Unsupported,
 }
@@ -675,6 +677,9 @@ pub struct Bindings {
     pub exports: BTreeMap<String, String>,
     #[serde(default)]
     pub imports: BTreeMap<String, (String, String)>,
+    /// Use the ABI symbol to name and order generated host imports.
+    #[serde(default)]
+    pub stable_host_imports: bool,
     #[serde(default)]
     pub host_signatures: BTreeMap<String, (Vec<String>, String)>,
     #[serde(default)]
