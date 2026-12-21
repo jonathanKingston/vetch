@@ -1124,6 +1124,13 @@ the wrong program only fails to parse.
   The [closure proof](tools/signed_words/once.lean.in) executes the two
   integer captures and checks subtraction. It makes no claim about
   arbitrary captures or destruction.
+- `CheckedOptions` covers signed and unsigned 32-bit `checked_add` and
+  `checked_sub`. The [proof](tools/signed_words/CheckedOptions.lean.in)
+  checks the public Boolean or number and the exact final private heap.
+  A present result has one value cell and an absent result has none.
+  This distinguishes a genuine zero from a fallback with the same public
+  value. Eight edits must change a public result. A change in heap contents
+  alone cannot count. This proof covers no public `Option` representation.
 - `CollectionText` checks `copies`, `different`, `same` and `shout` over
   valid Rust UTF-8 slices. [Explicit definitions](tools/certify_collection_text.py)
   supply the selected opaque library operations. The proof relates an

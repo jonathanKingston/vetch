@@ -126,8 +126,8 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
-The local ledger registers **266 of 367** public fixture functions (72.5%).
-It includes 146 shared LLBC entries and 130 shared Aeneas scalar-unit
+The local ledger registers **270 of 367** public fixture functions (73.6%).
+It includes 150 shared LLBC entries and 130 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
 these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
@@ -139,10 +139,19 @@ of both pops and both checked operations while modeling the vector contents.
 Eight [signed and closure proofs](tools/certify_signed_arithmetic.py)
 cover checked arithmetic, comparisons, a signed match and one `FnOnce`
 with two integer captures. They bind the compact shared JS to the model.
-Of the 101 unregistered functions, 67 fall into five groups. Start
-with the signed and floating-point fixture (20), wrapping and checked
-methods (15), collections (12), closures (11) and iterators (9). Prioritize
+Four [checked add and subtract proofs](tools/signed_words/CheckedOptions.lean.in)
+cover the returned scalar and private `Option` storage, including the cases
+where `Some(0)` and `None` produce the same public result.
+Of the 97 unregistered functions, 63 fall into five groups. Start
+with the signed and floating-point fixture (20), collections (12), wrapping
+and checked methods (11), closures (11) and iterators (9). Prioritize
 silent precision loss and missed panics within each group.
+
+One confirmed blocker is `i32::MIN % -1`. Native Rust and the shared
+module panic, while the pinned Aeneas model returns zero.
+[Reproduce that disagreement](tools/check_signed_remainder.py) with
+`python3 tools/check_signed_remainder.py --aeneas-dir "$AENEAS_DIR"`.
+The command checks one counterexample and issues no proof registration.
 
 Run `python3 tools/proof_coverage.py --json` for current registrations and
 `python3 tools/composition_coverage.py` for supplemental runtime cases.

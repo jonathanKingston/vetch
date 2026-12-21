@@ -514,7 +514,9 @@ names. Omitting a selector runs all groups in that suite.
   a two-stage offset. `--fixture SignedOrder` checks comparisons and a
   three-literal match. `--fixture ClosureOnce` exercises a closure with
   two integer captures. These checks run against the compact shared module.
-  `--fixture SignedWrapping` checks signed wrapping addition, subtraction
+  `--fixture CheckedOptions` checks all signed and unsigned 32-bit inputs to
+  four consumers of `checked_add` and `checked_sub`, including their private
+  `Option` storage. `--fixture SignedWrapping` checks signed wrapping addition, subtraction
   and multiplication. `--fixture CollectionText` checks four text functions
   with explicit models for the library operations. `--fixture CollectionPop`
   covers `pop_twice`, including checked multiplication and addition.
