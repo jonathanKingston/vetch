@@ -26,6 +26,8 @@ class ProofCoverageTests(unittest.TestCase):
         self.write("tools/feature.rs", "pub fn old() {}\nfn private() {}\n")
         self.write("browser-rust/js-dom/src/lib.rs", "fn dom_query(a: u32);\n")
         self.write("proof/BrowserBoundary.lean", '⟨"dom_query", [], .u32, .generated⟩\n')
+        self.manifest = {"imports": {"dom_query": ["./dom-checked.mjs", "dom_query"]},
+                         "host_signatures": {"dom_query": [["u32"], "u32"]}}
         self.git("init", "-q")
         self.run_tool("--write")
         self.commit("base")
@@ -51,6 +53,7 @@ class ProofCoverageTests(unittest.TestCase):
     def run_tool(self, *args, env=None):
         err = io.StringIO()
         with patch.object(proof_coverage, "ROOT", self.root), patch.dict("os.environ", env or {}), \
+                patch.object(proof_coverage, "lean_bindings_manifest", return_value=self.manifest), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = proof_coverage.main(list(args))
         return code, err.getvalue()
@@ -100,7 +103,23 @@ class ProofCoverageTests(unittest.TestCase):
         self.write("browser-rust/js-dom/src/lib.rs", "fn dom_query(a: u32);\nfn dom_new(a: u32);\n")
         code, err = self.run_tool("--base", self.base)
         self.assertEqual(code, 1)
-        self.assertIn("`dom_new` has no Lean-guarded call", err)
+        self.assertIn("`dom_new` is absent from the Lean DOM guard registry", err)
+
+    def test_comment_does_not_create_a_guard_registration(self):
+        self.write("browser-rust/js-dom/src/lib.rs", "fn dom_query(a: u32);\nfn dom_new(a: u32);\n")
+        self.write("proof/BrowserBoundary.lean", '-- TODO: add ⟨"dom_new", [], .u32, .generated⟩\n')
+        code, err = self.run_tool("--base", self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("`dom_new` is absent from the Lean DOM guard registry", err)
+
+    def test_registry_needs_matching_signature_and_guard_wrapper(self):
+        self.manifest["host_signatures"] = {}
+        with self.assertRaisesRegex(SystemExit, "imports and signatures do not match"):
+            self.run_tool("--base", self.base)
+        self.manifest["host_signatures"]["dom_query"] = [["u32"], "u32"]
+        self.manifest["imports"]["dom_query"][0] = "./unguarded.mjs"
+        with self.assertRaisesRegex(SystemExit, "Invalid Lean DOM binding registry entry"):
+            self.run_tool("--base", self.base)
 
     def test_exemption_downgrades_ratchet_only(self):
         self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")

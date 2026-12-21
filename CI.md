@@ -104,8 +104,10 @@ differential test. `tools/proof_coverage.py` enforces this in the quick tier.
 - Every other feature function is listed in `tools/proof_coverage.json`
   (`unproved`). On a pull request, the check fails if that list gains an entry
   compared with the base commit, if the certified percentage drops, if an entry is
-  now certified or gone and was not removed, or if a js-dom `dom_*` host import has
-  no Lean-guarded call in `proof/BrowserBoundary.lean`.
+  now certified or gone and was not removed, or if a js-dom `dom_*` host import is
+  absent from the guard registry that `proof/BrowserBoundary.lean` emits. The
+  check evaluates that registry with the pinned Lean toolchain, so a comment or
+  an unregistered definition does not count as a guard.
 - After certifying a function or deleting one, run
   `python3 tools/proof_coverage.py --write` and commit the ledger.
 - For a change that adds no behaviour (such as a rename), add a
