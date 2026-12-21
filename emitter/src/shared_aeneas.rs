@@ -585,7 +585,15 @@ pub fn emit(
             .flatten()
             .any(|d| d.item_meta.is_local && needs_preflight(&d.body, policy == "scalar"))
     {
-        compilation::compile("llbc", input, raw.as_bytes())?;
+        // Keep the reviewed value boundary for scalar signatures with private
+        // payloads. Direct Core lowering can now accept Result::unwrap, which
+        // the functional scalar exporter cannot certify.
+        if policy == "scalar" && compilation::payloads::uses_value_layout(&source, raw.as_bytes())?
+        {
+            check_value_source(input, raw.as_bytes(), bindings.owned_collections)?;
+        } else {
+            compilation::compile("llbc", input, raw.as_bytes())?;
+        }
     }
     let checked = extract(&roots, &hosts, policy, None)?;
     let document = if !bounded && !fixed32 && !byte_controls && !methods && hosts.is_empty() {
