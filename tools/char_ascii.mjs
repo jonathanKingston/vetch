@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const names = ["ascii", "non_ascii", "letter"];
+const names = ["ascii", "non_ascii", "letter", "edges", "any_ascii", "empty", "composed"];
 const modules = process.argv.slice(2);
 assert.equal(modules.length, 2);
 const oracle = readFileSync(0);
@@ -35,4 +35,4 @@ for (const file of modules) {
   }
   assert.equal(row, oracle.length);
 }
-console.log(`char::is_ascii agreed with native Rust on ${oracle.length} scalars per predicate and target.`);
+console.log(`ASCII predicates and guarded masks agreed with native Rust on ${oracle.length} scalars per predicate and target.`);
