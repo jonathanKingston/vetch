@@ -3,8 +3,18 @@
 #[cfg(feature = "tab-audio-host")]
 include!("web_media_profile.rs");
 
+#[cfg(feature = "pointer-events-host")]
+include!("web_pointer_profile.rs");
+
+#[cfg(feature = "file-read-host")]
+include!("web_file_profile.rs");
+
+#[cfg(feature = "audio-buffer-host")]
+include!("audio_buffer_profile.rs");
+
 #[cfg(feature = "canvas-pixels-host")]
 include!("canvas_pixels_profile.rs");
+
 #[cfg(feature = "canvas-download-host")]
 include!("canvas_download_profile.rs");
 

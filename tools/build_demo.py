@@ -51,6 +51,9 @@ def publish(outputs, check):
 WEB_CRATE = ROOT / "browser-rust" / "js-dom"
 WEB_PROFILES = {
     "tab-audio": ("tab_audio", "web_media_profile.rs"),
+    "pointer-events": ("pointer_events", "web_pointer_profile.rs"),
+    "audio-buffer": ("audio_buffer", "audio_buffer_profile.rs"),
+    "file-read": ("file_read", "web_file_profile.rs"),
     "canvas-pixels": ("canvas_pixels", "canvas_pixels_profile.rs"),
     "canvas-art": ("canvas_art", None),
     "canvas-download": ("canvas_download", "canvas_download_profile.rs"),

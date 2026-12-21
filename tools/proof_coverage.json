@@ -1,5 +1,5 @@
 {
-  "certified_percent": 29.0,
+  "certified_percent": 59.4,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -7,8 +7,7 @@
     ],
     "tools/aeneas_loop_fixture.rs": [
       "complex",
-      "multi",
-      "snapshot"
+      "multi"
     ],
     "tools/aeneas_unsigned_fixture.rs": [
       "unsupported_add",
@@ -17,39 +16,23 @@
     ],
     "tools/bit_ops.rs": [
       "and_i32",
-      "and_u32",
-      "div_u32",
-      "even",
-      "low_byte",
-      "mul_u32",
       "not_i32",
-      "not_u32",
       "or_i32",
-      "or_u32",
-      "pack",
-      "rem_u32",
       "shl_i32",
-      "shl_u32",
       "shr_by_i32",
       "shr_i32",
-      "shr_u32",
-      "xor_i32",
-      "xor_u32"
+      "xor_i32"
     ],
     "tools/branching.rs": [
-      "both",
-      "classify",
-      "either"
+      "classify"
     ],
     "tools/byte_index.rs": [
       "read_byte"
     ],
     "tools/closures.rs": [
       "bumped",
-      "captured",
       "chained",
       "chained_closure",
-      "direct",
       "fallback",
       "filtered",
       "flag",
@@ -93,10 +76,7 @@
     "tools/generics.rs": [
       "make_pair",
       "pick_i32",
-      "repeated",
-      "swapped_flag",
-      "swapped_left",
-      "tiles"
+      "repeated"
     ],
     "tools/guard_order.rs": [
       "guard_order",
@@ -104,11 +84,8 @@
     ],
     "tools/iterators.rs": [
       "array_sum",
-      "classify",
       "countdown_positions",
       "first_index_of",
-      "halves",
-      "parity_code",
       "reversed",
       "reversed_inclusive",
       "stepped",
@@ -117,21 +94,13 @@
       "weighted"
     ],
     "tools/llbc_fieldless_enum_fixture.rs": [
-      "accepts_filter",
-      "borrowed_owned",
-      "code",
-      "owned_free",
-      "owned_method"
+      "accepts_filter"
     ],
     "tools/payload_enum.rs": [
       "event",
       "pair",
-      "perimeter",
-      "reshape",
       "score",
-      "shape",
-      "tag",
-      "tagged_size"
+      "tag"
     ],
     "tools/ranges.rs": [
       "count_inclusive",
@@ -142,12 +111,9 @@
       "sum"
     ],
     "tools/result_try.rs": [
-      "chain",
-      "checked_sub",
       "describe",
       "guarded",
       "nested",
-      "recover",
       "span",
       "widen"
     ],
@@ -183,19 +149,12 @@
       "u32_to_f64",
       "u32_to_i32"
     ],
-    "tools/try_from_enum.rs": [
-      "classify",
-      "remapped"
-    ],
     "tools/unwrap.rs": [
       "check_unwrap",
       "checked",
       "half_expect",
       "half_or",
-      "half_unwrap",
-      "parse_expect",
-      "parse_or",
-      "parse_unwrap"
+      "half_unwrap"
     ],
     "tools/wrapping_checked.rs": [
       "checked_add_i32",
@@ -210,17 +169,13 @@
       "checked_sub_i32",
       "checked_sub_u32",
       "wrapping_add_i32",
-      "wrapping_add_u32",
       "wrapping_mul_i32",
       "wrapping_mul_u32",
       "wrapping_neg_i32",
       "wrapping_neg_u32",
       "wrapping_shl_i32",
-      "wrapping_shl_u32",
       "wrapping_shr_i32",
-      "wrapping_shr_u32",
-      "wrapping_sub_i32",
-      "wrapping_sub_u32"
+      "wrapping_sub_i32"
     ]
   }
 }

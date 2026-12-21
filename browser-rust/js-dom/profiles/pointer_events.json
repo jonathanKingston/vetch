@@ -1,0 +1,30 @@
+{
+  "core": "./pointer-core.mjs",
+  "entry": "mount",
+  "exports": [
+    "mount",
+    "on_pointer_down",
+    "on_pointer_move",
+    "on_pointer_up",
+    "on_pointer_cancel",
+    "on_lost_pointer_capture"
+  ],
+  "bindings": {
+    "pointer_on_down": {"args": ["u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "pointerdown", "callback": "on_pointer_down", "args": [{"arg": 0}], "once": false, "pass_event": true}}},
+    "pointer_on_move": {"args": ["u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "pointermove", "callback": "on_pointer_move", "args": [{"arg": 0}], "once": false, "pass_event": true}}},
+    "pointer_on_up": {"args": ["u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "pointerup", "callback": "on_pointer_up", "args": [{"arg": 0}], "once": false, "pass_event": true}}},
+    "pointer_on_cancel": {"args": ["u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "pointercancel", "callback": "on_pointer_cancel", "args": [{"arg": 0}], "once": false, "pass_event": true}}},
+    "pointer_on_lost_capture": {"args": ["u32"], "result": "handle", "op": {"listen": {"on": {"handle": 0}, "event": "lostpointercapture", "callback": "on_lost_pointer_capture", "args": [{"arg": 0}], "once": false, "pass_event": true}}},
+    "pointer_id": {"args": ["u32"], "result": "number", "op": {"read": {"member": [{"handle": 0}, "pointerId"]}}},
+    "pointer_client_x": {"args": ["u32"], "result": "number", "op": {"read": {"member": [{"handle": 0}, "clientX"]}}},
+    "pointer_client_y": {"args": ["u32"], "result": "number", "op": {"read": {"member": [{"handle": 0}, "clientY"]}}},
+    "pointer_set_capture": {"args": ["u32", "f64"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "setPointerCapture", "args": [{"arg": 1}]}}}, "guarded": true},
+    "pointer_release_capture": {"args": ["u32", "f64"], "result": "void", "op": {"read": {"call": {"on": {"handle": 0}, "method": "releasePointerCapture", "args": [{"arg": 1}]}}}, "guarded": true},
+    "pointer_has_capture": {"args": ["u32", "f64"], "result": "bool", "op": {"read": {"call": {"on": {"handle": 0}, "method": "hasPointerCapture", "args": [{"arg": 1}]}}}, "guarded": true},
+    "pointer_query_selector": {"args": ["&str"], "result": "handle", "op": {"read": {"call": {"on": {"global": "document"}, "method": "querySelector", "args": [{"arg": 0}]}}}, "guarded": true},
+    "pointer_set_text": {"args": ["u32", "&str"], "result": "void", "op": {"set": {"on": {"handle": 0}, "key": "textContent", "value": {"arg": 1}}}, "guarded": true},
+    "pointer_unlisten": {"args": ["u32"], "result": "void", "op": {"unlisten": 0}},
+    "pointer_store": {"args": ["u32", "u32"], "result": "void", "op": {"store_arg": {"key": 0, "value": {"arg": 1}}}},
+    "pointer_load": {"args": ["u32"], "result": "word", "op": {"read": {"slot_arg": 0}}}
+  }
+}

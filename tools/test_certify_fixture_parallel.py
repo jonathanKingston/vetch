@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import threading
@@ -13,6 +14,29 @@ from unittest.mock import patch
 import certify_aeneas_units as harness
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class TraitMutationTests(unittest.TestCase):
+    def swap(self, text):
+        pattern, replacement = harness.MUTATIONS["trait instances swapped"]
+        return re.subn(pattern, replacement, text, count=1)
+
+    def test_duplicate_call_before_distinct_implementation(self):
+        first = "const $a = $n_kernel($word);"
+        middle = "\n    const $b = $n_kernel($word);\n    const $c = $add($a, $b);"
+        last = "\n    const $d = $f_kernel($flag);"
+        expected = first.replace("$n_kernel", "$f_kernel") + middle + last.replace("$f_kernel", "$n_kernel")
+        self.assertEqual(self.swap(first + middle + last), (expected, 1))
+        self.assertEqual(self.swap(first + last),
+                         (expected.replace(middle, ""), 1))
+
+    def test_not_an_instance_swap(self):
+        first = "const $a = $n_kernel($word);"
+        for other in ("$n_kernel($flag)", "$f_kernel($word)", "$n_kernel($word)"):
+            text = first + "\n    const $d = " + other + ";"
+            self.assertEqual(self.swap(text), (text, 0))
+        blocks = first + "\n}\nfunction $next($flag) {\n    const $d = $f_kernel($flag);"
+        self.assertEqual(self.swap(blocks), (blocks, 0))
 
 
 class AeneasFixtureSchedulerTests(unittest.TestCase):

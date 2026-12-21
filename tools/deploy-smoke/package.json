@@ -1,0 +1,13 @@
+{
+  "name": "vetch-deploy-smoke",
+  "private": true,
+  "scripts": {
+    "test": "node --test origin.test.mjs",
+    "network": "node network.mjs",
+    "site": "node site.mjs",
+    "rollback": "node rollback.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.61.1"
+  }
+}

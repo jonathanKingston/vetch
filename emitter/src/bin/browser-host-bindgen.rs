@@ -104,6 +104,7 @@ enum ResultType {
     Void,
     Handle,
     Word,
+    Number,
     Bool,
 }
 
@@ -168,10 +169,21 @@ enum Op {
         callback: String,
         args: Vec<Expr>,
         once: bool,
+        #[serde(default)]
+        pass_event: bool,
     },
     Unlisten(u8),
     Frame {
         callback: String,
+        args: Vec<Expr>,
+        #[serde(default)]
+        forward_timestamp: bool,
+    },
+    CancelFrame(u8),
+    FetchAsset {
+        path_arg: u8,
+        ok: String,
+        err: String,
         args: Vec<Expr>,
     },
     Promise {
@@ -270,7 +282,7 @@ fn expr(e: &Expr, n: u8, m: &Manifest) -> Result<String, String> {
         Expr::Global(k) => {
             if !matches!(
                 k.as_str(),
-                "window" | "document" | "navigator" | "AudioContext" | "MediaStream"
+                "window" | "document" | "navigator" | "AudioContext" | "MediaStream" | "Uint8Array"
             ) {
                 return Err(format!("browser global is not supported: {k:?}"));
             }
@@ -324,6 +336,29 @@ function object(id) {
   return held.get(id);
 }
 "#;
+
+// Relative assets only. Reject absolute URLs, query/fragment syntax,
+// encoded paths, and path traversal before invoking fetch. Same-origin mode
+// and refusal of redirects also constrain native network behavior.
+const FETCH_ASSET: &str = r#"function fetchAsset(path) {
+  if (typeof path !== "string" || !path.split("/").every(
+      part => /^[A-Za-z0-9_-]/.test(part) && !/[^A-Za-z0-9_.-]/.test(part))) {
+    throw new TypeError("Expected a relative browser asset path");
+  }
+  const url = new URL(path, import.meta.url);
+  return globalThis.fetch(url, {mode:"same-origin", redirect:"error"}).then(response => {
+    if (!response.ok) throw new Error("Browser asset unavailable");
+    return response.arrayBuffer();
+  });
+}
+"#;
+
+fn promise_callback(value: &str, args: &str, ok: &str, err: &str, keep_result: bool) -> String {
+    let result = if keep_result { ", keep(result)" } else { "" };
+    format!(
+        "const values = [{args}]; let promise; try {{ promise = {value}; }} catch (error) {{ core.{err}(...values, keep(error)); return; }} Promise.resolve(promise).then(result => core.{ok}(...values{result}), error => core.{err}(...values, keep(error)));"
+    )
+}
 
 // Browser-owned lifetime. Keep the URL through the click's default action.
 // Each save has independent cleanup, including while toBlob is still pending.
@@ -386,6 +421,12 @@ fn generate(m: &Manifest) -> Result<String, String> {
     out.push_str(RUNTIME);
     if m.bindings
         .values()
+        .any(|binding| matches!(binding.op, Op::FetchAsset { .. }))
+    {
+        out.push_str(FETCH_ASSET);
+    }
+    if m.bindings
+        .values()
         .any(|b| matches!(b.op, Op::DownloadPng { .. }))
     {
         out.push_str(DOWNLOAD_PNG);
@@ -423,6 +464,7 @@ fn generate(m: &Manifest) -> Result<String, String> {
                     ResultType::Void => format!("{v};"),
                     ResultType::Handle => format!("return keep({v});"),
                     ResultType::Word => format!("return ({v}) >>> 0;"),
+                    ResultType::Number => format!("return Number({v} ?? 0);"),
                     ResultType::Bool => format!("return Boolean({v});"),
                 }
             }
@@ -455,16 +497,24 @@ fn generate(m: &Manifest) -> Result<String, String> {
                 callback,
                 args: a,
                 once,
+                pass_event,
             } if matches!(b.result, ResultType::Handle) => {
                 let args = args(a, n, m)?;
                 if event.is_empty() {
                     return Err("empty event name".into());
                 }
+                let callback = name(callback)?;
+                let handler = if *pass_event {
+                    format!(
+                        "received => {{ const id = keep(received); try {{ core.{callback}(...values, id); }} finally {{ held.delete(id); }} }}"
+                    )
+                } else {
+                    format!("() => core.{callback}(...values)")
+                };
                 format!(
-                    "const target = {}; const event = {}; const values = [{args}]; const run = () => core.{}(...values); target.addEventListener(event, run, {{once:{once}}}); return keep(() => target.removeEventListener(event, run));",
+                    "const target = {}; const event = {}; const values = [{args}]; const run = {handler}; target.addEventListener(event, run, {{once:{once}}}); return keep(() => target.removeEventListener(event, run));",
                     expr(on)?,
                     quoted(event),
-                    name(callback)?
                 )
             }
             Op::Unlisten(i) if matches!(b.result, ResultType::Void) => {
@@ -473,12 +523,46 @@ fn generate(m: &Manifest) -> Result<String, String> {
                     "const remove = object({handle}); held.delete({handle}); if (remove) remove();"
                 )
             }
-            Op::Frame { callback, args: a } if matches!(b.result, ResultType::Void) => {
+            Op::Frame {
+                callback,
+                args: a,
+                forward_timestamp,
+            } if matches!(b.result, ResultType::Void | ResultType::Word)
+                && !(b.guarded && matches!(b.result, ResultType::Word)) =>
+            {
+                // A native frame ID may be 0, so a guarded Word cannot use 0 as a failure sentinel.
                 let args = args(a, n, m)?;
-                format!(
-                    "const values = [{args}]; globalThis.requestAnimationFrame(() => core.{}(...values));",
-                    name(callback)?
-                )
+                let callback = name(callback)?;
+                let run = if *forward_timestamp {
+                    format!("timestamp => core.{callback}(...values, timestamp)")
+                } else {
+                    format!("() => core.{callback}(...values)")
+                };
+                let request = format!("globalThis.requestAnimationFrame({run})");
+                let schedule = if matches!(b.result, ResultType::Word) {
+                    format!("return ({request}) >>> 0;")
+                } else {
+                    format!("{request};")
+                };
+                format!("const values = [{args}]; {schedule}")
+            }
+            Op::CancelFrame(i) if !b.guarded && matches!(b.result, ResultType::Void) => {
+                let handle = arg(*i, n)?;
+                format!("globalThis.cancelAnimationFrame({handle});")
+            }
+            Op::FetchAsset {
+                path_arg,
+                ok,
+                err,
+                args: a,
+            } if matches!(b.result, ResultType::Void) && !b.guarded => {
+                if let Arguments::Typed(types) = &b.args
+                    && !matches!(types.get(usize::from(*path_arg)), Some(RustArgument::Str))
+                {
+                    return Err(format!("asset path must be a Rust &str: {symbol:?}"));
+                }
+                let from = format!("fetchAsset({})", arg(*path_arg, n)?);
+                promise_callback(&from, &args(a, n, m)?, name(ok)?, name(err)?, true)
             }
             Op::Promise {
                 value,
@@ -488,14 +572,7 @@ fn generate(m: &Manifest) -> Result<String, String> {
                 retain_result,
             } if matches!(b.result, ResultType::Void) && !b.guarded => {
                 let args = args(a, n, m)?;
-                let result = if *retain_result { ", keep(result)" } else { "" };
-                format!(
-                    "const values = [{args}]; let promise; try {{ promise = {}; }} catch (error) {{ core.{}(...values, keep(error)); return; }} Promise.resolve(promise).then(result => core.{}(...values{result}), error => core.{}(...values, keep(error)));",
-                    expr(value)?,
-                    name(err)?,
-                    name(ok)?,
-                    name(err)?
-                )
+                promise_callback(&expr(value)?, &args, name(ok)?, name(err)?, *retain_result)
             }
             _ => {
                 return Err(format!(
@@ -563,6 +640,7 @@ fn rust_declarations(m: &Manifest) -> Result<String, String> {
             ResultType::Void => "",
             ResultType::Handle | ResultType::Word => " -> u32",
             ResultType::Bool => " -> bool",
+            ResultType::Number => " -> f64",
         };
         writeln!(out, "    pub safe fn {symbol}({params}){ret};").unwrap();
     }
@@ -580,9 +658,30 @@ fn callback_calls(m: &Manifest) -> impl Iterator<Item = (&str, usize)> {
     std::iter::once((m.entry.as_str(), 0)).chain(m.bindings.values().flat_map(|binding| {
         match &binding.op {
             Op::DownloadPng { callback } => [Some((callback.as_str(), 2)), None],
-            Op::Listen { callback, args, .. } | Op::Frame { callback, args } => {
-                [Some((callback.as_str(), args.len())), None]
-            }
+            Op::Listen {
+                callback,
+                args,
+                pass_event,
+                ..
+            } => [
+                Some((callback.as_str(), args.len() + usize::from(*pass_event))),
+                None,
+            ],
+            Op::Frame {
+                callback,
+                args,
+                forward_timestamp,
+            } => [
+                Some((
+                    callback.as_str(),
+                    args.len() + usize::from(*forward_timestamp),
+                )),
+                None,
+            ],
+            Op::FetchAsset { ok, err, args, .. } => [
+                Some((ok.as_str(), args.len() + 1)),
+                Some((err.as_str(), args.len() + 1)),
+            ],
             Op::Promise {
                 ok,
                 err,
@@ -648,7 +747,7 @@ fn compiler_bindings(input: &Path, output: &Path, host: &str) -> Result<(), Stri
             Op::DownloadPng { callback }
             | Op::Listen { callback, .. }
             | Op::Frame { callback, .. } => vec![callback],
-            Op::Promise { ok, err, .. } => vec![ok, err],
+            Op::Promise { ok, err, .. } | Op::FetchAsset { ok, err, .. } => vec![ok, err],
             _ => vec![],
         };
         for callback in callbacks {
@@ -857,6 +956,125 @@ mod tests {
     fn tab_audio_web_crate_exports_match_its_profile() {
         let profile = include_str!("../../../browser-rust/js-dom/profiles/tab_audio.json");
         let module = include_str!("../../../browser-rust/js-dom/src/tab_audio_imports.rs");
+        let profile = serde_json::from_str(profile).unwrap();
+        assert_eq!(rust_declarations(&profile).unwrap(), module);
+        generate(&profile).unwrap();
+    }
+
+    #[test]
+    fn frame_bindings_use_native_id_timestamp_and_cancellation() {
+        let m: Manifest = serde_json::from_str(include_str!(
+            "../../../tools/fixtures/browser-frame/bindings.json"
+        ))
+        .unwrap();
+        let output = generate(&m).unwrap();
+        assert!(output.contains(
+            "return (globalThis.requestAnimationFrame(timestamp => core.frame(...values, timestamp))) >>> 0;"
+        ));
+        assert!(output.contains("globalThis.cancelAnimationFrame(a0);"));
+        assert_eq!(
+            callback_calls(&m).collect::<Vec<_>>(),
+            [("mount", 0), ("frame", 2)]
+        );
+        let wrong = BTreeMap::from([("mount".into(), 0), ("frame".into(), 1)]);
+        assert!(check_callback_arities(&m, &wrong).is_err());
+        assert!(
+            rust_declarations(&m)
+                .unwrap()
+                .contains("pub safe fn request_frame(a0: u32) -> u32;")
+        );
+        let mut ambiguous: Manifest = serde_json::from_str(include_str!(
+            "../../../tools/fixtures/browser-frame/bindings.json"
+        ))
+        .unwrap();
+        ambiguous.bindings.get_mut("request_frame").unwrap().guarded = true;
+        assert!(
+            generate(&ambiguous)
+                .unwrap_err()
+                .contains("unsupported result or guard")
+        );
+        let mut invalid = m;
+        invalid.bindings.get_mut("cancel_frame").unwrap().args = Arguments::Arity(0);
+        assert!(
+            generate(&invalid)
+                .unwrap_err()
+                .contains("argument 0 outside binding arity 0")
+        );
+    }
+
+    #[test]
+    fn pointer_event_handles_are_callback_scoped_and_numbers_are_not_truncated() {
+        let m = serde_json::from_str(r#"{
+          "core":"./core.mjs","entry":"mount","bindings":{
+            "listen":{"args":["u32"],"result":"handle","op":{"listen":{"on":{"handle":0},"event":"pointerdown","callback":"down","args":[],"once":false,"pass_event":true}}},
+            "x":{"args":["u32"],"result":"number","op":{"read":{"member":[{"handle":0},"clientX"]}}}
+          }
+        }"#).unwrap();
+        let js = generate(&m).unwrap();
+        assert!(js.contains("try { core.down(...values, id); } finally { held.delete(id); }"));
+        assert!(
+            js.contains("return Number(") && js.contains("clientX") && !js.contains(">>> 0"),
+            "{js}"
+        );
+        assert!(
+            rust_declarations(&m)
+                .unwrap()
+                .contains("pub safe fn x(a0: u32) -> f64;")
+        );
+        let correct = BTreeMap::from([("mount".to_owned(), 0), ("down".to_owned(), 1)]);
+        check_callback_arities(&m, &correct).unwrap();
+        let mut wrong = correct;
+        wrong.insert("down".to_owned(), 0);
+        assert!(check_callback_arities(&m, &wrong).is_err());
+    }
+
+    #[test]
+    fn pointer_web_crate_exports_match_its_profile() {
+        let profile = include_str!("../../../browser-rust/js-dom/profiles/pointer_events.json");
+        let module = include_str!("../../../browser-rust/js-dom/src/pointer_events_imports.rs");
+        let profile = serde_json::from_str(profile).unwrap();
+        assert_eq!(rust_declarations(&profile).unwrap(), module);
+        generate(&profile).unwrap();
+    }
+
+    #[test]
+    fn file_read_web_crate_exports_match_its_profile() {
+        let profile = include_str!("../../../browser-rust/js-dom/profiles/file_read.json");
+        let module = include_str!("../../../browser-rust/js-dom/src/file_read_imports.rs");
+        let profile = serde_json::from_str(profile).unwrap();
+        assert_eq!(rust_declarations(&profile).unwrap(), module);
+        let host = generate(&profile).unwrap();
+        assert!(host.contains("arrayBuffer"));
+        assert!(host.contains("Uint8Array"));
+    }
+
+    #[test]
+    fn assets_have_a_same_origin_guard_and_checked_callbacks() {
+        let input = include_str!("../../../tools/fixtures/browser-assets/bindings.json");
+        let m: Manifest = serde_json::from_str(input).unwrap();
+        let js = generate(&m).unwrap();
+        assert!(js.contains(r#"mode:"same-origin", redirect:"error""#));
+        assert!(js.contains("return response.arrayBuffer();"));
+        assert!(js.contains("core.loaded(...values, keep(result))"));
+        assert!(js.contains("core.failed(...values, keep(error))"));
+        let good = BTreeMap::from([
+            ("mount".into(), 0),
+            ("loaded".into(), 2),
+            ("failed".into(), 2),
+        ]);
+        assert!(check_callback_arities(&m, &good).is_ok());
+        let mut bad = good;
+        bad.insert("loaded".into(), 1);
+        assert!(check_callback_arities(&m, &bad).is_err());
+        let mistyped =
+            serde_json::from_str(&input.replace(r#"["&str","u32"]"#, r#"["u32","u32"]"#)).unwrap();
+        assert!(generate(&mistyped).unwrap_err().contains("Rust &str"));
+    }
+
+    #[test]
+    fn audio_buffer_web_crate_exports_match_its_profile() {
+        let profile = include_str!("../../../browser-rust/js-dom/profiles/audio_buffer.json");
+        let module = include_str!("../../../browser-rust/js-dom/src/audio_buffer_imports.rs");
         let profile = serde_json::from_str(profile).unwrap();
         assert_eq!(rust_declarations(&profile).unwrap(), module);
         generate(&profile).unwrap();
