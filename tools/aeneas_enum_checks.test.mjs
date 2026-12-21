@@ -798,6 +798,19 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-format-enum-replay.json',import.meta.url))),{
   ...JSON.parse(fs.readFileSync(decisionsMap)),sourceBase:'914205f375c4a1052ade8810548a864b724e31d5',otherParent:'1756778593f820c9973ee340c89902e180f28e0b',
   previousSha256:hash(decisionsMap),mainSha256:hash(formatPin),
+  exporterSha256:'9e4eeaa0bbbe442ded334f193ae299ae4c1b5488dd7001f1f7ecdc430aecf2b9',
+ });
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/parse-text-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(formatPin)),sourceBase:'0cfb19264e0db5c8b08970b3caee516c9515ba79',previousSha256:hash(formatPin),
+  exporterSha256:'e8ba6b849db8e3a7f744f17d67e765c433edc08b5c7927112a2827544dcbb58c',
+ });
+ const decisionsFormat=new URL('./fixtures/decisions-format-enum-replay.json',import.meta.url);
+ const parsePin=new URL('./fixtures/parse-text-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsFormat),'bb8a088fae1a7707b7db1c662cc6bef07f764054fdc26b1df747ae3af32c450e');
+ assert.equal(hash(parsePin),'6119949d7429bd0cd29c6653d3ce5e3d2e12afd3a06182bd00e3adfd18af5bdf');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-parse-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(decisionsFormat)),sourceBase:'4b6dcf7fb213c64713495d2674802ef96daa98c9',otherParent:'1976f6e954a28781a3dc5a7a9d26b1bc43e1ca41',
+  previousSha256:hash(decisionsFormat),mainSha256:hash(parsePin),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

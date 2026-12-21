@@ -123,6 +123,8 @@ partial def treeOk : Json → Bool
   | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b] => exprOk a && exprOk b
   | .arr #[.str "u32_to_string", a] => exprOk a
   | .arr #[.str "i32_to_string", .arr #[.str "param", .num _]] => true
+  -- `text.parse().unwrap_or(fallback)` of two parameters.
+  | .arr #[.str "parse_or", .bool _, .arr #[.str "param", .num _], .arr #[.str "param", .num _]] => true
   | .arr #[.str "branch", c, y, n] => exprOk c && treeOk y && treeOk n
   | .arr #[.str "bind", _, v, body] => boundOk v && treeOk body
   | .arr #[.str "panic"] | .arr #[.str "assert_fail"] => true
@@ -144,9 +146,9 @@ structure Param where
   record : Option Nat := none
   /-- A payload enum parameter: its record id (passed as `{ $tag, key: field, … }`). -/
   pay : Option Nat := none
-  /-- An `i32` parameter (passed as a number; only `to_string` reads it). -/
+  /-- An `i32` parameter (passed as a number; read by `to_string` and `parse`). -/
   signed : Bool := false
-  /-- A `&str` parameter (passed as a string; only `format!` reads it). -/
+  /-- A `&str` parameter (passed as a string; read by `format!` and `parse`). -/
   text : Bool := false
 
 def param? : Json → Option Param
@@ -209,6 +211,7 @@ def encoder? (art : String) (multi : Bool) : Json → Option String
   | .str "u64" => some "AeneasScalar.Value.long"
   | .str "unit" => some "AeneasScalar.Value.unit"
   | .str "string" => some "AeneasScalar.Value.string"
+  | .str "i32" => some "AeneasScalar.Value.signed"
   | j => match j.getObjValAs? (Array String) "result" with
     | .ok #[ok, err] => match scalarEnc? ok, scalarEnc? err with
       | some a, some b => some s!"(AeneasScalar.encodeResult {a} {b})"
@@ -595,7 +598,10 @@ def certificateFor (art : String) (multi : Bool) (depth : Nat) (entry exported c
   let names := (List.range params.length).map (s!"p{·}")
   let binders := " ".intercalate ((params.zip names).map fun (p, n) => s!"({n} : {p.lean})") ++
     String.join ((params.zip names).filterMap fun (p, n) =>
-      if p.bytes then some s!"\n    (small_{n} : ({n}.val.length : Int) ≤ u32Max)" else none)
+      if p.bytes then some s!"\n    (small_{n} : ({n}.val.length : Int) ≤ u32Max)"
+      -- ECMAScript strings hold at most 2^53 - 1 code units.
+      else if p.text then some s!"\n    (short_{n} : (JsCore.utf16 ((AeneasBorrowedText.decode {n}).getD \"\")).length < 9007199254740992)"
+      else none)
   let smalls := ", ".intercalate ((params.zip names).filterMap fun (p, n) =>
       if p.bytes then some s!"small_{n}" else none)
   let values := ", ".intercalate ((params.zip names).map fun (p, n) => s!"{p.value} {n}")
@@ -619,7 +625,7 @@ def certificateFor (art : String) (multi : Bool) (depth : Nat) (entry exported c
     | _, some _ => s!"(.cons (by cases {n} <;> exact ⟨_, rfl, _, _, _, _, _, rfl, rfl, rfl, rfl, by decide +kernel,\n" ++
         "      by decide, by decide, by decide +kernel, by simp [AeneasJsCoreCheck.SlotsOk, AeneasJsCoreCheck.GoodF,\n" ++
         "        AeneasJsCoreCheck.ftyOf, AeneasJsCoreCheck.dty, AeneasJsCoreCheck.defOk]⟩) "
-    | none, none => if p.signed || p.text then "(.cons ⟨_, rfl⟩ " else s!"(.cons (by simp [AeneasJsCoreCheck.GoodK, AeneasJsCoreRead.Good" ++
+    | none, none => if p.signed then "(.cons ⟨_, rfl⟩ " else if p.text then s!"(.cons ⟨_, rfl, short_{n}⟩ " else s!"(.cons (by simp [AeneasJsCoreCheck.GoodK, AeneasJsCoreRead.Good" ++
         (if p.bytes then s!", small_{n}" else "") ++ "]) ") ++ ".nil" ++
     String.join (params.map fun _ => ")")
   let agrees := if records then

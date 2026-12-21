@@ -432,6 +432,10 @@ def suffixes : Nat → Expr → Tokens → Option (Expr × Tokens)
       match punct "." ts, punct "[" ts with
       | some (⟨.ident "isWellFormed", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.punct ")", _⟩ :: rest), _ =>
           suffixes f (.isWellFormed e) rest
+      | some (⟨.ident "charCodeAt", _⟩ :: ⟨.punct "(", _⟩ :: rest), _ => do
+          let (i, ts) ← expr f rest
+          let ts ← punct ")" ts
+          suffixes f (.charCodeAt e i) ts
       | some (⟨.ident "get", _⟩ :: ⟨.punct "(", _⟩ :: rest), _ => do
           let (args, rest) ← exprList f ")" rest
           suffixes f (.mapCall .get e args) rest
@@ -785,6 +789,7 @@ def globalE (gs : List Name) : Nat → Expr → Option Expr
     | .cond c y n => do return .cond (← globalE gs f c) (← globalE gs f y) (← globalE gs f n)
     | .floorDiv a b => do return .floorDiv (← globalE gs f a) (← globalE gs f b)
     | .mapCall op r args => do return .mapCall op (← globalE gs f r) (← globalEs gs f args)
+    | .charCodeAt a i => do return .charCodeAt (← globalE gs f a) (← globalE gs f i)
 def globalEs (gs : List Name) : Nat → List Expr → Option (List Expr)
   | 0, _ => none
   | _ + 1, [] => some []
