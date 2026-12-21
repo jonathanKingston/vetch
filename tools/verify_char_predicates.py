@@ -41,6 +41,35 @@ def _syn_next_chr(cache, packages):
     return copies.pop() + b"\n"
 
 
+def _xid_ascii(cache, packages, folder, run):
+    """Preserve both ASCII branches verbatim. Use the original crate as oracle."""
+    package, = (p for p in packages if p["name"] == "unicode-ident")
+    source = _module(cache, package, "lib.rs")
+    tables = _module(cache, package, "tables.rs")
+    (folder / "lib.rs").write_bytes(source)
+    (folder / "tables.rs").write_bytes(tables)
+    run(["rustc", "--edition=2021", "--crate-name=unicode_ident", "--crate-type=rlib",
+         "-C", "overflow-checks=on", "lib.rs"])
+    constants = []
+    arms = []
+    for kind in (b"start", b"continue"):
+        label = b"ASCII_" + kind.upper()
+        constant, = re.findall(rb"(?m)^pub\(crate\) const " + label + rb": u128 = 0x[0-9a-f]+;$", tables)
+        arm, = re.findall(
+            rb"(?m)^pub fn is_xid_" + kind + rb"\(ch: char\) -> bool \{\n"
+            rb"    if ch\.is_ascii\(\) \{\n        return " + label + rb" & [^;\n]+;\n    \}$",
+            source,
+        )
+        constants.append(constant)
+        arms.append(arm + b"\n    false\n}")
+    # Explicitly replace the unsupported non-ASCII table read, never claim
+    # that these exported helpers implement the complete XID predicates.
+    isolated = folder / "xid_ascii.rs"
+    isolated.write_bytes(b"\n".join([b"#![forbid(unsafe_code)]", b"mod tables {", *constants,
+                                     b"}", b"use tables::*;", *arms, b""]))
+    return isolated
+
+
 def _mutations(document):
     functions = document["translated"]["fun_decls"]
     switch, = (s["Switch"] for s in _statements(functions, "is_regular_line_terminator") if "Switch" in s)
@@ -101,11 +130,17 @@ def verify_char_predicates(root, bundle, env, temp, emitter, extraction_arities)
     emit("syn_char", public, ("next_chr",))
     emit("syn_char", public, ("next_chr",), target="wasm32-unknown-unknown")
 
+    isolated = _xid_ascii(cache, packages, folder, run)
+    xid = ("is_xid_start", "is_xid_continue")
+    emit("xid_ascii", isolated, xid)
+    emit("xid_ascii", isolated, xid, target="wasm32-unknown-unknown")
+
     harness = root / "tools/crate-parity"
     oracle = folder / "char_oracle.rs"
     oracle.write_bytes((harness / "char_oracle.rs").read_bytes())
     native = folder / "native"
-    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", oracle, "-o", native])
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "--extern", "unicode_ident=libunicode_ident.rlib", oracle, "-o", native])
     results = run([native], stdout=subprocess.PIPE)
     run(["node", harness / "check_chars.mjs", folder], input=results.stdout)
 

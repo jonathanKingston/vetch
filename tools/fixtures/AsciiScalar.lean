@@ -64,6 +64,96 @@ theorem changed_boundary :
     callFunction 14 changedProgram "ascii" "$s5_kernel" [.num 127] [] = .ok (.bool false, []) :=
   ⟨changed_parses, by check_js_parse, by check_js_parse⟩
 
+/-!
+The following arithmetic model is independent of JsCore. It covers the
+four-limb operation used in char_predicates/bitmap.rs after validating the
+guard, literal and shift. The native tests exercise the complete modules.
+-/
+namespace Bitmap
+
+/-- Source predicate for a literal u128 and a scalar input. -/
+def source (m cp : Nat) : Bool :=
+  if cp ≤ 127 then decide (m &&& (1 <<< cp) ≠ 0) else false
+
+def limb (m k : Nat) : Nat := (m >>> (k * 32)) % 2^32
+
+def table (m : Nat) : Array Nat := #[limb m 0, limb m 1, limb m 2, limb m 3]
+
+private theorem lookup (m k : Nat) (h : k < 4) : (table m)[k]? = some (limb m k) := by
+  have : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 := by omega
+  rcases this with rfl | rfl | rfl | rfl <;> rfl
+
+/-- A failed array access or out-of-range shift returns none. -/
+def lowered (m cp : Nat) : Option Bool :=
+  if cp ≤ 127 then
+    let index := cp >>> 5
+    let bit := cp &&& 31
+    if bit < 32 then
+      (table m)[index]?.map fun word => decide (((word >>> bit) &&& 1) ≠ 0)
+    else none
+  else some false
+
+private theorem limb_fits (m k : Nat) : limb m k < 2^32 :=
+  Nat.mod_lt _ (by decide)
+
+private theorem source_shift_fits (cp : Nat) (h : cp ≤ 127) : 1 <<< cp < (2 : Nat)^128 := by
+  rw [Nat.shiftLeft_eq, Nat.one_mul]
+  exact Nat.pow_lt_pow_right (by decide) (by omega)
+
+private theorem selected (n k : Nat) :
+    decide (n &&& (1 <<< k) ≠ 0) = n.testBit k := by
+  rw [Nat.shiftLeft_eq, Nat.one_mul]
+  by_cases h : n.testBit k = true
+  · have nz : n &&& (2^k) ≠ 0 := by
+      intro e
+      have := congrArg (fun x : Nat => x.testBit k) e
+      simp [h] at this
+    simp [h, nz]
+  · have z : n &&& (2^k) = 0 := by
+      apply Nat.eq_of_testBit_eq
+      intro i
+      by_cases e : k = i
+      · subst i
+        simp [h]
+      · simp [e]
+    simp [z, h]
+
+/-- Every accepted input has the source result, with neither failure mode reachable. -/
+private theorem correct (m cp : Nat) : lowered m cp = some (source m cp) := by
+  unfold source lowered
+  by_cases h : cp ≤ 127
+  · have j : cp >>> 5 = cp / 32 := Nat.shiftRight_eq_div_pow _ _
+    have b : cp &&& 31 = cp % 32 := Nat.and_two_pow_sub_one_eq_mod _ 5
+    have idx : cp / 32 < 4 := by omega
+    have off : cp % 32 < 32 := by omega
+    have reconstruct : cp / 32 * 32 + cp % 32 = cp := by omega
+    have low (n : Nat) : decide (n &&& 1 ≠ 0) = n.testBit 0 := selected n 0
+    simp only [h, ite_true, j, b, lookup m _ idx, off, Option.map_some, low, selected, limb,
+      Nat.testBit_shiftRight, Nat.add_zero, Nat.testBit_mod_two_pow, decide_true,
+      Bool.true_and, reconstruct]
+  · simp [h]
+
+/-- All four emitted literals fit u32. The Rust u128 shift never
+overflows under this guard. No array or shift failure is reachable. -/
+theorem guarded (mask : BitVec 128) (c : Char) :
+    (∀ i, limb mask.toNat i < 2^32) ∧
+    (c.toNat ≤ 127 → 1 <<< c.toNat < (2 : Nat)^128) ∧
+    lowered mask.toNat c.toNat = some
+      (if c.toNat ≤ 127 then decide (mask &&& ((1 : BitVec 128) <<< c.toNat) ≠ (0 : BitVec 128)) else false) := by
+  refine ⟨limb_fits _, source_shift_fits _, ?_⟩
+  rw [correct]
+  unfold source
+  by_cases h : c.toNat ≤ 127
+  · have shift : ((1 : BitVec 128) <<< c.toNat).toNat = 1 <<< c.toNat := by
+      rw [BitVec.toNat_shiftLeft]
+      exact Nat.mod_eq_of_lt (source_shift_fits _ h)
+    simp only [h, ite_true, BitVec.toNat_ne, BitVec.toNat_and, shift]
+    rfl
+  · simp [h]
+
+end Bitmap
+
 #print axioms all_characters
 #print axioms changed_boundary
+#print axioms Bitmap.guarded
 end AsciiScalar
