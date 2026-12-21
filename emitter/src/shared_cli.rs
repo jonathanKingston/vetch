@@ -1,5 +1,11 @@
 //! Shared production bindings adapter. A job selects a single checked
 //! frontend, then lowers through Core and the shared Oxc backend.
+#[path = "shared_aeneas.rs"]
+#[allow(
+    dead_code,
+    reason = "only the separately linked Aeneas command uses this adapter"
+)]
+pub mod aeneas;
 #[path = "shared_profiles.rs"]
 mod profiles;
 #[path = "unit_output.rs"]
@@ -254,6 +260,20 @@ enum Scope {
     Paired,
 }
 
+fn project(source: &llbc::Source, bindings: &mut Bindings, hosted: bool) {
+    // The reviewed project map spans several independent CLI commands.
+    // Foreign declarations still require the original complete import
+    // table and explicit policy. Never discard a present but private name.
+    if !hosted {
+        bindings.imports.clear();
+    }
+    bindings.exports.retain(|symbol, _| {
+        source.translated.fun_decls.iter().flatten().any(|decl| {
+            decl.item_meta.name.last().and_then(llbc::PathPart::ident) == Some(symbol.as_str())
+        })
+    });
+}
+
 fn compile(
     input: &[u8],
     bindings: &mut Bindings,
@@ -288,17 +308,7 @@ fn compile(
         return Err("standalone input cannot carry host authority".into());
     }
     if scope == Scope::Project {
-        // The reviewed project map spans several independent CLI commands.
-        // Foreign declarations still require the original complete import
-        // table and explicit policy. Never discard a present but private name.
-        if !hosted {
-            bindings.imports.clear();
-        }
-        bindings.exports.retain(|symbol, _| {
-            source.translated.fun_decls.iter().flatten().any(|decl| {
-                decl.item_meta.name.last().and_then(llbc::PathPart::ident) == Some(symbol.as_str())
-            })
-        });
+        project(&source, bindings, hosted);
     }
     // Keep hosted, special arithmetic profiles and the older adapter under
     // their original crate-level selection rules.
@@ -531,11 +541,33 @@ fn compile(
     // Keep the opt-in surface inside the existing declaration intersection.
     let live_options =
         route == Route::Extended && unit.boundary() == core_ir::Boundary::CheckedRustOptions;
+    // The reviewed CLI can receive a collection setting even when the
+    // selected public interface consists entirely of scalars. It changes
+    // no byte guards and grants no hosted, record or collection layout.
+    let public_bytes = standalone
+        && route == Route::Extended
+        && unit.boundary() == core_ir::Boundary::CheckedRustScalars
+        && (!bindings.owned_collections || mode == Mode::Reviewed)
+        && unit.records().is_empty()
+        && unit.exports().iter().all(|export| {
+            let ir = unit.functions()[export.function.0].ir();
+            ir.parameters.iter().chain([&ir.result]).all(|t| {
+                matches!(
+                    t,
+                    Type::UInt(UInt::U8 | UInt::U32)
+                        | Type::Bool
+                        | Type::I32
+                        | Type::F64
+                        | Type::Unit
+                )
+            })
+        });
     let scalar = |ty| {
         matches!(ty, Type::UInt(UInt::U32) | Type::Bool)
             || (mode == Mode::Compiler
                 && standalone
                 && matches!(ty, Type::UInt(UInt::U8 | UInt::U64)))
+            || (public_bytes && ty == Type::UInt(UInt::U8))
             || (route == Route::Extended && matches!(ty, Type::I32 | Type::F64))
             || (live_options
                 && matches!(
@@ -626,6 +658,12 @@ fn compile(
         !identifier(&f.name)
             || !(scalar(f.ty)
                 || owned_result(f.ty)
+                // The checked LLBC unit carries the original repr(u32) tags.
+                // A fresh output can expose one of these tags in a field.
+                // This does not grant an enum input or a hosted conversion.
+                || (standalone
+                    && owned_boundary
+                    && matches!(f.ty, Type::Enum(id) if id.0 < unit.enums().len()))
                 || (fields && optional_field(f.ty))
                 || (bindings.owned_collections && matches!(f.ty, Type::Record(_))))
     }) {

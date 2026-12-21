@@ -652,6 +652,7 @@ class AeneasUnitTests(unittest.TestCase):
             check(computes + checks)
             check(computes.replace("canon\n            ", "canon "))
             for bad in (computes.replace("symExport", "symExportOther"),
+                        computes.replace('"difference"', '"other"'),
                         computes.replace("Tree.canon", "Tree.other"),
                         computes.replace("canon\n", "canon\nunexpected\n"),
                         computes.replace(":3:2:", ":6:2:"), computes + "out of memory\n"):
@@ -682,6 +683,14 @@ class AeneasUnitTests(unittest.TestCase):
             ]:
                 with self.subTest(code=code, message=message), self.assertRaises(AssertionError):
                     check(code, message)
+
+            # Lean treats U+2028 and lone CR within a comment as part of the line.
+            original = cert.read_text()
+            for separator in ("\u2028", "\r"):
+                cert.write_text(f"-- JS separator{separator}in one line\n" + original)
+                check(1, error.replace(":3:2:", ":4:2:"))
+                with self.assertRaises(AssertionError):
+                    check(1, error.replace(":3:2:", ":5:2:"))
 
     def test_only_the_selected_record_claim_can_reject_a_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1287,6 +1296,42 @@ class FocusedTests(unittest.TestCase):
             records.assert_not_called()
             self.assertEqual(json.loads(report.read_text())["records"][-1]["status"], "failed")
 
+    def test_revised_application_compares_original_document_and_both_builds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            llbc, scoped, full = (root / name for name in ("llbc", "scoped", "full"))
+            for fixture in (llbc, scoped, full):
+                fixture.mkdir()
+            files = {"todo-dom.mjs": "js", "todo-dom.d.mts": "ts"}
+            build = {"files": {"dist/" + k: v for k, v in files.items()},
+                     "source": "original", "bindings": "bindings"}
+            (llbc / "build.json").write_text(json.dumps(build))
+            (scoped / "receipt.json").write_text(json.dumps({"hashes": files}))
+            receipt = {"hashes": files, "original": "original", "bindings": "bindings",
+                       "declarationSelection": {"omitted": [12]}}
+            result = full / "receipt.json"
+            result.write_text(json.dumps(receipt))
+            verify.check_revised_full_input(llbc, scoped, full)
+            for change in ({"original": "another"}, {"bindings": "other"},
+                           {"declarationSelection": {"omitted": []}},
+                           {"hashes": {**files, "todo-dom.mjs": "other"}},
+                           {"hashes": {**files, "todo-dom.d.mts": "other"}}):
+                result.write_text(json.dumps({**receipt, **change}))
+                with self.assertRaisesRegex(SystemExit, "programs disagree"):
+                    verify.check_revised_full_input(llbc, scoped, full)
+            # Identical scoped and full outputs still have to match LLBC.
+            for name in files:
+                result.write_text(json.dumps(receipt))
+                wrong = dict(build["files"])
+                wrong["dist/" + name] = "other"
+                (llbc / "build.json").write_text(json.dumps({**build, "files": wrong}))
+                with self.assertRaisesRegex(SystemExit, "programs disagree"):
+                    verify.check_revised_full_input(llbc, scoped, full)
+            (llbc / "build.json").write_text(json.dumps(build))
+            (scoped / "receipt.json").write_text(json.dumps({"hashes": {}}))
+            with self.assertRaisesRegex(SystemExit, "programs disagree"):
+                verify.check_revised_full_input(llbc, scoped, full)
+
     def test_full_gate_keeps_all_integration_checks(self):
         events = []
         helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_assertions", "verify_u8_ops", "verify_u64_ops", "verify_byte_empty", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_shared_closures", "verify_format_macro", "verify_collections", "verify_shared_vectors", "verify_text_maps", "verify_integer_to_string", "verify_unwrap", "verify_option_predicates", "verify_ord_methods", "verify_payload_enum", "verify_result_try", "verify_str_parse", "verify_generics", "verify_scanner", "verify_compact_scanner",
@@ -1305,6 +1350,7 @@ class FocusedTests(unittest.TestCase):
                     verify, name, side_effect=lambda *a, name=name: events.append(name)))
                 for name in helpers
             }
+            full_check = stack.enter_context(patch.object(verify, "check_revised_full_input"))
             run = stack.enter_context(patch.object(verify.TIMINGS, "run"))
             stack.enter_context(patch.object(verify.shutil, "copyfile"))
             stack.enter_context(patch.object(verify, "emit_fixture", return_value=Path("fixture.mjs")))
@@ -1326,10 +1372,16 @@ class FocusedTests(unittest.TestCase):
             self.assertEqual(build_env["AENEAS_TODO_PROOF_OUTPUT"], str(aeneas_browser.parent / "proof"))
             revised = stages["verify_revised_todo_browser"]
             revised_fixture = Path(build_env["LLBC_REVISED_BROWSER_OUTPUT"])
-            revised_llbc, revised_functional = revised.call_args_list
+            revised_llbc, revised_functional, revised_full = revised.call_args_list
             self.assertEqual(revised_llbc.args, ("chrome", False, revised_fixture))
             revised_aeneas = Path(build_env["AENEAS_REVISED_BROWSER_OUTPUT"])
             self.assertEqual(revised_functional.args, ("chrome", False, revised_aeneas, "aeneas"))
+            full = Path(build_env["AENEAS_REVISED_FULL_OUTPUT"])
+            self.assertTrue(full.is_dir())
+            self.assertEqual(full.parent, revised_aeneas.parent)
+            self.assertNotEqual(full, revised_aeneas)
+            full_check.assert_called_once_with(revised_fixture, revised_aeneas, full)
+            self.assertEqual(revised_full.args, ("chrome", False, full, "aeneas"))
             self.assertTrue(revised_aeneas.is_dir())
             self.assertEqual(revised_aeneas.parent, aeneas_browser.parent.parent)
             self.assertNotEqual(revised_aeneas, aeneas_browser.parent)
@@ -1339,7 +1391,8 @@ class FocusedTests(unittest.TestCase):
             self.assertTrue(fixture.is_dir())
             self.assertEqual(fixture.parent, root / "target/browser-fixtures/todo-shared-llbc")
             self.assertEqual(build_env["LLBC_TODO_SHARED_BROWSER_OUTPUT"], str(fixture))
-        self.assertEqual(events, helpers + ["verify_shared_todo_browser", "verify_revised_todo_browser"])
+        self.assertEqual(events, helpers + ["verify_shared_todo_browser", "verify_revised_todo_browser",
+                                           "verify_revised_todo_browser"])
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual([c[4] for c in commands[:4]], list(validate.CRATES.values()))
         self.assertEqual(commands[6][:2], ["bash", "tools/build.sh"])
@@ -1367,6 +1420,12 @@ class FocusedTests(unittest.TestCase):
         self.assertEqual(package[2:], [Path("/bundle"), root / "target/cli-package",
                                        audit[3] / "cli", audit[3] / "compact/replay"])
         self.assertLess(commands.index(cli), commands.index(package))
+        [admission] = [c for c in commands if c[:2] == [
+            "bash", "tools/cli_equivalence/aeneas_features/verify_admission.sh"]]
+        self.assertEqual(admission[2:], [Path("/bundle"), audit[3] / "functional-stage",
+                                         audit[3] / "cli/build", audit[3] / "cli",
+                                         "chrome", audit[3] / "functional-cli"])
+        self.assertLess(commands.index(package), commands.index(admission))
         stages["verify_shared_counter_browser"].assert_called_once_with("chrome", False, audit[3])
         stages["benchmark_backends"].assert_called_once_with("chrome", False, revised_fixture, audit[3])
         self.assertEqual(audit[4:], [root / "target/emitter/debug", root / "node_modules/typescript/bin/tsc"])

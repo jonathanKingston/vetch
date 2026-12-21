@@ -445,6 +445,161 @@ fn unsigned_boundaries_are_noncoercing_canonical_and_bounds_precede_conversion()
 }
 
 #[test]
+fn checked_bytes_and_words_use_their_own_limits_in_the_same_unit() {
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let mut functions = Vec::new();
+        let mut names = Vec::new();
+        for (ty, prefix) in [(UInt::U8, "byte"), (UInt::U32, "word")] {
+            let max = maximum(ty, profile);
+            for (op, suffix, a, b, trap, rhs, value) in [
+                (Arithmetic::Add, "Add", max, 1, Trap::Overflow, 0, max),
+                (Arithmetic::Sub, "Sub", 0, 1, Trap::Underflow, 0, max),
+                (Arithmetic::Mul, "Mul", max, 2, Trap::Overflow, 1, max),
+                (
+                    Arithmetic::Div,
+                    "Div",
+                    0,
+                    0,
+                    Trap::DivisionByZero,
+                    2,
+                    max / 2,
+                ),
+                (
+                    Arithmetic::Rem,
+                    "Rem",
+                    1,
+                    0,
+                    Trap::DivisionByZero,
+                    2,
+                    max % 2,
+                ),
+            ] {
+                let f = function(
+                    vec![t(ty), t(ty)],
+                    t(ty),
+                    vec![i(
+                        2,
+                        Operation::Binary {
+                            ty,
+                            op,
+                            overflow: Overflow::Checked,
+                            left: v(0),
+                            right: v(1),
+                        },
+                    )],
+                    2,
+                );
+                let checked = f.clone().validate(profile).unwrap();
+                let eval = |a, b| checked.execute(&[uint(ty, a), uint(ty, b)]);
+                assert_eq!(eval(a, b), Err(ExecutionError::Trap(trap)));
+                assert_eq!(eval(max, rhs), Ok(uint(ty, value)));
+                assert_eq!(
+                    eval(max + 1, 0),
+                    Err(ExecutionError::ArgumentOutOfRange { index: 0 })
+                );
+                let mut mixed = f.clone();
+                let wrong = t(if ty == UInt::U8 { UInt::U32 } else { UInt::U8 });
+                mixed.parameters[1] = wrong;
+                mixed.blocks[0].parameters[1].1 = wrong;
+                assert!(mixed.validate(profile).is_err());
+                functions.push(f);
+                names.push(format!("{prefix}{suffix}"));
+            }
+        }
+        // Exercise both limits in one helper map, including the two uses
+        // of the same difference helper inside this function.
+        let binary = |ty, op, a, b| Operation::Binary {
+            ty,
+            op,
+            overflow: Overflow::Checked,
+            left: v(a),
+            right: v(b),
+        };
+        functions.push(function(
+            vec![t(UInt::U8), t(UInt::U8), t(UInt::U32), t(UInt::U32)],
+            t(UInt::U32),
+            vec![
+                i(4, binary(UInt::U8, Arithmetic::Add, 0, 1)),
+                i(5, binary(UInt::U8, Arithmetic::Sub, 4, 1)),
+                i(
+                    6,
+                    Operation::Cast {
+                        value: v(5),
+                        target: UInt::U32,
+                    },
+                ),
+                i(7, binary(UInt::U32, Arithmetic::Add, 2, 6)),
+                i(8, binary(UInt::U32, Arithmetic::Sub, 7, 3)),
+            ],
+            8,
+        ));
+        names.push("mixed".to_owned());
+        let module = backend_js::lower_unit(&unit(functions, names, profile)).unwrap();
+        for (name, expected) in [
+            ("checkedAddU8", &[1, 1][..]),
+            ("checkedAddU32", &[1, 1]),
+            ("checkedSubU32", &[1, 1, 2]),
+        ] {
+            let mut sites: Vec<_> = module
+                .scopes()
+                .bindings
+                .iter()
+                .filter(|b| b.name.contains(name))
+                .map(|b| b.references.len())
+                .collect();
+            sites.sort_unstable();
+            assert_eq!(sites, expected);
+        }
+        run(
+            module.source(),
+            r#"
+            assert.equal(m.mixed(250,5,1000,1),1249);
+            assert.throws(()=>m.mixed(250,6,0,0), /^Error: Rust panic$/);
+            assert.throws(()=>m.mixed(1,0,4294967295,0), /^Error: Rust panic$/);
+            assert.throws(()=>m.mixed(0,1,255,256), /^Error: Rust panic$/);
+            assert.equal(m.byteAdd(254,1),255);
+            assert.throws(()=>m.byteAdd(255,1), /^Error: Rust panic$/);
+            assert.equal(m.wordAdd(255,1),256);
+            assert.throws(()=>m.wordAdd(4294967295,1), /^Error: Rust panic$/);
+            for (const sub of [m.byteSub,m.wordSub]) {
+                assert.equal(sub(255,255),0);
+                assert.throws(()=>sub(0,1), /^Error: Rust panic$/);
+                assert(Object.is(sub(-0,0),-0));
+            }
+            for (const add of [m.byteAdd,m.wordAdd]) {
+                assert(Object.is(add(-0,-0),-0));
+                assert(Object.is(add(-0,0),0));
+            }
+            assert.equal(m.byteMul(15,17),255);
+            assert.throws(()=>m.byteMul(16,16), /^Error: Rust panic$/);
+            assert.equal(m.wordMul(16,16),256);
+            assert.equal(m.wordMul(65535,65537),4294967295);
+            assert.throws(()=>m.wordMul(65536,65536), /^Error: Rust panic$/);
+            for (const mul of [m.byteMul,m.wordMul]) {
+                assert(Object.is(mul(-0,255),-0));
+                assert(Object.is(mul(-0,-0),0));
+            }
+            for (const [div,rem] of [[m.byteDiv,m.byteRem],[m.wordDiv,m.wordRem]]) {
+                assert.equal(div(255,16),15);
+                assert.equal(rem(255,16),15);
+                assert.equal(div(254,3),84);
+                assert.equal(rem(254,3),2);
+                for (const op of [div,rem]) {
+                    assert.throws(()=>op(0,0), /^Error: Rust panic$/);
+                    assert.throws(()=>op(255,-0), /^Error: Rust panic$/);
+                    assert(Object.is(op(-0,3),-0));
+                }
+            }
+            for (const op of [m.byteAdd,m.byteSub,m.byteMul,m.byteDiv,m.byteRem]) {
+                assert.throws(()=>op(256,0), RangeError);
+                assert.throws(()=>op(0,256), RangeError);
+            }
+        "#,
+        );
+    }
+}
+
+#[test]
 fn unsupported_arithmetic_is_refused_even_unused_or_unreachable() {
     for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
         for ty in [UInt::U8, UInt::U32, UInt::Usize] {

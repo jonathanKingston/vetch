@@ -110,39 +110,61 @@ pub(super) fn scalar_root(source: &llbc::Source, root: &str, names: &[&str]) -> 
 // Reject operations outside this closed subset, including unfamiliar new
 // arithmetic, before lowering. Length tests and byte reads need no runtime.
 pub(super) fn add_only(unit: &CompilationUnit) -> Result<()> {
-    for instruction in unit
-        .functions()
-        .iter()
-        .flat_map(|f| &f.ir().blocks)
-        .flat_map(|b| &b.instructions)
-    {
-        match &instruction.operation {
-            Operation::Literal(_)
-            | Operation::Copy(_)
-            | Operation::Not(_)
-            | Operation::ByteSliceLength(_)
-            | Operation::ByteSliceGet { .. }
-            | Operation::Record { .. }
-            | Operation::Cast {
-                target: UInt::Usize,
-                ..
+    check_add_only(unit, false)
+}
+
+// Only for the separately validated bounded functional unit. An extracted
+// loop can return its state as a private product or a single accumulator.
+// Source calls and field reads still face the ordinary LLBC check.
+// Walk every function, including each helper, before accepting the unit.
+pub(super) fn bounded_add_only(unit: &CompilationUnit) -> Result<()> {
+    check_add_only(unit, true)
+}
+
+fn check_add_only(unit: &CompilationUnit, extracted: bool) -> Result<()> {
+    for (caller, f) in unit.functions().iter().enumerate() {
+        for instruction in f.ir().blocks.iter().flat_map(|b| &b.instructions) {
+            match &instruction.operation {
+                Operation::RecordField { .. } if extracted => {}
+                Operation::Call { function, .. }
+                    if extracted
+                        && function.0 > caller
+                        && unit.exports().iter().all(|e| e.function != *function) =>
+                {
+                    let helper = unit.functions()[function.0].ir();
+                    if !helper.parameters.contains(&Type::ByteSlice)
+                        || !matches!(helper.result, Type::Record(_) | Type::UInt(UInt::U32))
+                    {
+                        return Err("add-only profile refuses non-add operation".into());
+                    }
+                }
+                Operation::Literal(_)
+                | Operation::Copy(_)
+                | Operation::Not(_)
+                | Operation::ByteSliceLength(_)
+                | Operation::ByteSliceGet { .. }
+                | Operation::Record { .. }
+                | Operation::Cast {
+                    target: UInt::Usize,
+                    ..
+                }
+                | Operation::Compare {
+                    op: Comparison::Equal | Comparison::NotEqual,
+                    ..
+                }
+                | Operation::Compare {
+                    ty: Type::UInt(UInt::Usize),
+                    op: Comparison::Less,
+                    ..
+                }
+                | Operation::Binary {
+                    ty: UInt::U32,
+                    op: Arithmetic::Add,
+                    overflow: Overflow::Checked,
+                    ..
+                } => {}
+                _ => return Err("add-only profile refuses non-add operation".into()),
             }
-            | Operation::Compare {
-                op: Comparison::Equal | Comparison::NotEqual,
-                ..
-            }
-            | Operation::Compare {
-                ty: Type::UInt(UInt::Usize),
-                op: Comparison::Less,
-                ..
-            }
-            | Operation::Binary {
-                ty: UInt::U32,
-                op: Arithmetic::Add,
-                overflow: Overflow::Checked,
-                ..
-            } => {}
-            _ => return Err("add-only profile refuses non-add operation".into()),
         }
     }
     Ok(())
@@ -292,4 +314,44 @@ pub(super) fn record_input(source: &llbc::Source, bindings: &Bindings) -> Option
         }
     }
     hint
+}
+
+// This module is compiled as a standalone adapter. Run this focused test
+// with the scanner's actual bounded document and source-bound manifest.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use llbc_emit_js::compilation::compile_bounded_bytes;
+
+    #[test]
+    #[ignore = "requires the paired bounded scanner artifacts"]
+    fn extracted_loop_add_only() {
+        let read = |key| std::fs::read_to_string(std::env::var_os(key).unwrap()).unwrap();
+        let doc = read("VETCH_BOUNDED_DOCUMENT");
+        let manifest = read("VETCH_BOUNDED_MANIFEST");
+        let compile = |s: &str| {
+            compile_bounded_bytes(s.as_bytes(), manifest.as_bytes(), PointerWidth::Bits64).unwrap()
+        };
+        let clean = compile(&doc);
+        let refused = "add-only profile refuses non-add operation";
+        assert_eq!(add_only(&clean).unwrap_err(), refused);
+        bounded_add_only(&clean).unwrap();
+        let original: serde_json::Value = serde_json::from_str(&doc).unwrap();
+        let arity = clean.exports().len();
+        let private = &original["functions"].as_array().unwrap()[arity..];
+        assert!(!private.is_empty());
+        for i in arity..arity + private.len() {
+            let mut edited = original.clone();
+            let helper = &mut edited["functions"][i]["body"];
+            assert_eq!(helper[0], "loop");
+            let before = helper.to_string();
+            let after = before.replacen("[\"add\",", "[\"sub\",", 1);
+            assert_ne!(before, after);
+            *helper = serde_json::from_str(&after).unwrap();
+            // A checked subtraction is a valid bounded operation, but the
+            // add-only profile must find it even when the caller is unchanged.
+            let changed = compile(&edited.to_string());
+            assert_eq!(bounded_add_only(&changed).unwrap_err(), refused);
+        }
+    }
 }

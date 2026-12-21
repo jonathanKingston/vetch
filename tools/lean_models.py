@@ -74,7 +74,7 @@ BATCHES = {
         *models("BrowserPlatform BrowserWire BrowserGuards TodoSnapshot BrowserJson BrowserBoundary CoreHostResult",
                 emit=True),
         *models("CoreRenderer"),
-        *models("LlbcDelegatedSave", emit=True),
+        *models("CoreStringPatterns LlbcDelegatedSave", emit=True),
         *models("CoreInitialObservation"),
     ],
 }
