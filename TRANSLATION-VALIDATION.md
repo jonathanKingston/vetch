@@ -151,6 +151,10 @@ The scanner certificate states `stream_implements_spec` and
 executor. It includes imports and exports, functions, lexical locals,
 assignments, conditionals, labelled loops, switch fall-through, calls,
 returns, throws, ordinary objects, fixed dense arrays and byte views.
+The concrete interpreter reads `length` and existing dense elements at
+integer indices from zero to 2³² − 2. A missing slot gets stuck because
+an inherited property could affect its value. Dynamic writes remain outside
+the model.
 Guards and any included helper modules are part of the parsed program.
 [JsCoreParse](proof/JsCoreParse.lean) checks load-time restrictions
 such as duplicate parameters, invalid imports and bad jump targets. It
@@ -162,8 +166,10 @@ for that outcome. The model handles integer-valued Numbers. Addition
 and subtraction require a result of magnitude at most `2^53`. Products
 of bounded integers model binary64 rounding. Unsigned remainder and
 `Math.floor(a / b)` have restricted operand domains. Number bit operations
-include `<<` and `>>>` with masked counts. Selected non-negative BigInt
-operations include exact shifts with bounded counts, including `>>`.
+include `<<` and `>>>` with masked counts. BigInt addition, subtraction
+and multiplication are exact. The model also handles nonnegative BigInt
+XOR, remainder with a positive divisor, and shifts by counts below 64.
+The checked Rust helpers enforce the result width.
 JsCore also supports selected string concatenations, UTF-16 observations,
 typed guards and map operations. General IEEE-754 arithmetic and arbitrary
 coercions remain outside this model.
@@ -183,7 +189,7 @@ The build runs [differential checks](tools/js_core_fuzz.mjs) against Node.
   fuel-exhausted cases to 2% for this batch.
 
 `tools/js_core_mutants.mjs` first checks the unchanged specification, then
-plants 23 semantic bugs one at a time. Run the complete set after changing
+plants 28 semantic bugs one at a time. Run the complete set after changing
 the specification or generator.
 
 ```sh
@@ -862,7 +868,7 @@ identify their inputs.
   guards. This path does not import the historical `scalar.mjs`.
 - `compact` groups use `scalar-unit-emit aeneas` on the source tree and
   manifest, with any explicit boundary flags the group needs.
-- Registry cases such as `MinimalLexical` reuse the native comparison's
+- [Registry fixtures](#registry-fixtures) reuse the native comparison's
   combined LLBC and JavaScript. They are separate from the local ledger.
 
 For LLBC groups, Aeneas normally translates the whole source fixture once.
@@ -938,17 +944,20 @@ The `as_bytes_observations` lemma in [AeneasByteSlices](proof/AeneasByteSlices.l
 relates a valid UTF-8 view to its byte length and reads. It makes no
 claim about execution of the JavaScript `TextEncoder`.
 
-`U64Ops` includes left and right shift by a `u64` count. The model checks
-the count before shifting. The BigInt implementation panics at 64 and
-above, and left shift truncates to 64 bits. The `MinimalLexical` group
-checks [all three mask exports](tools/crate_parity.py) from the locked package.
-It runs the native comparison, then reuses the exact LLBC and the same
-three-export JavaScript module for the source artifacts and kernel checks.
-Each export has its own agreement and rejection claims and two mutations.
-Changing the boundary or the bit result must invalidate the certificate.
-`lower_n_halfway` calls `nth_bit`. For that call, the checker must
-recognize an inverted branch with its arms exchanged and a checked
-shift. Tightening the callee's guard must fail the caller's proof.
+[`U64Ops`](tools/u64_ops.rs) checks shifts by a `u64` count and by
+in-range integer literals. A count of 64 or more triggers a panic.
+Left shift keeps the low 64 bits. Checked multiplication compares the
+exact BigInt product with `u64::MAX`. The wrapping operation keeps the
+low 64 bits instead. XOR operates on all 64 bits.
+
+The [source model](proof/AeneasScalar.lean) treats a widening cast and
+`u64::from` on a `u8` or `u32` alike. A separate operation narrows a
+`u64` to either type. JavaScript takes the BigInt remainder
+modulo `2^8` or `2^32` before converting it to Number. In `upper_product` the
+operands widen before multiplication and the product shifts right
+by 32 before narrowing. Replacing the product with a square, changing
+the shift to 31 or using the wrong target width must fail the translation
+claim even when the executor can still read the edited program.
 
 `Assertions` checks explicit assertions and an unreachable path. The
 failure tree uses the existing panic claim. For the expected-false case
@@ -971,8 +980,15 @@ The nested-loop fixture requires the loop bound, step, checked addition
 and condition mutations. A missing target for any of those edits fails
 the suite. All additional applicable edits must also be rejected.
 
-The unit suite asks the driver for `--direct-kernel` on both original and
-edited modules. For the closed execution and translation claims,
+For standalone scalar fixtures, the driver takes one `--batch` of
+`--reflected-kernel` requests per fixture. Each original and each edited
+module has its own certificate and Lean kernel process. Lean’s elaborator
+quotes the parsed program so execution and translation can reuse it. For every
+module, including edits, the harness checks the exact byte binding and
+requires the kernel theorem `parses` relating the quoted program to the
+parser's result. Malformed syntax controls run separately.
+
+For the closed execution and translation claims,
 [JsCoreDecide](proof/JsCoreDecide.lean) builds the same decidable proof as
 `decide +kernel` and submits it to Lean’s kernel. It reports a failed check
 directly. This avoids evaluating the rejected claim again in the elaborator
@@ -1014,6 +1030,46 @@ The branching helper in `tiles` is registered only on the Aeneas path.
 The text groups cover selected integer formatting, parsing, formatting
 macros and token-backed maps. Their external definitions and heap
 conditions are specific to the [fixture harness](tools/certify_aeneas_units.py).
+
+#### Registry fixtures
+
+The [native comparison](tools/crate_parity.py) extracts selected package
+definitions from the [locked dependencies](tools/crate-parity/Cargo.toml).
+The [fixture harness](tools/certify_aeneas_units.py) reuses those LLBC
+bytes for Aeneas and checks the same JavaScript module against each
+selected export's model. A single-export selection keeps the other
+functions in the module. The scalar fixtures require both agreement and
+invalid-input rejection claims. The lookup proof quantifies over valid bytes.
+
+- `MinimalLexical` checks `lower_n_mask`, `lower_n_halfway` and `nth_bit`
+  in one module. Each export has two mutation controls. The checker
+  recognizes an inverted branch with its arms exchanged and a checked
+  shift. Tightening the guard in `nth_bit` must also invalidate the proof
+  for its caller `lower_n_halfway`.
+- `PhfPtrhash` checks `phf_shared::ptrhash::fast_reduct32` and
+  `phf_shared::ptrhash::hash_pilot` in one module. The first combines
+  widening, multiplication, a right shift and narrowing. The second
+  uses wrapping multiplication and XOR. Changing a shift count or
+  duplicating an operand must fail the translation check. Replacing
+  BigInt XOR with OR can fail earlier during symbolic execution.
+- `VsimdHex` checks `vsimd::hex::unhex`. Both targets must yield identical
+  JavaScript, declarations and Aeneas source. [The initializer proof](tools/vsimd/HexProof.lean)
+  shows that each byte gives its hex digit value or 255. A
+  [kernel parser check](tools/vsimd/CheckedModule.lean) binds the full text.
+  [Sixteen groups of sixteen bytes](tools/vsimd/Unhex.lean) establish the
+  concrete interpreter result for every `u8`. The kernel must independently
+  reject a tightened guard, a changed digit and a constant index. The
+  preflight interprets all four modules and compares the complete lists of
+  mismatches. The proof does not cover non-byte inputs or prove Node's behavior.
+
+[Cargo root selection](emitter/src/cargo_roots.rs) checks the package
+and the active `ptrhash` feature during extraction. The harness requires
+the compiler to reject the same LLBC without the Cargo evidence.
+Lean checks the supplied models and module. Package identity, feature
+selection and Rust extraction remain assumptions. Other exports such
+as `phf_shared::displace` have separate native tests. The registry
+harness is independent of `compile_crate.sh`, which does not accept
+`--start-from` together with `--certify`.
 
 ### The scanner build
 

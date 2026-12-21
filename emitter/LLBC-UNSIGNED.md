@@ -6,8 +6,8 @@ compiler and direct compilation units. The original `u8`, `u32` and
 comparisons. This document records that profile and its historical checks.
 
 The application compiler now also admits supported `u64` inputs and
-results as BigInt, plus `usize` results. The direct unit supports
-pointer-width-specific `usize` inputs as well. See the [u64 comparisons](../tools/u64_ops.mjs),
+results as BigInt, plus selected `usize` results. The direct unit supports
+pointer-width-specific `usize` inputs as well. See the [u64 operations](../tools/u64_ops.mjs),
 [checked pointer-width operations](../tools/iterators.mjs) and
 [current boundary inventory](SHARED-CONFORMANCE.md).
 
@@ -97,11 +97,13 @@ The source harness is designed to compare native host Rust or genuine Rust Wasm,
 Core, exact integer expectations and generated Node JavaScript in separate
 profile cohorts. Its browser and Node assertion adapter is validation code.
 
-`proof/LlbcUnsigned.lean` contains eleven small abstract laws for target sizes,
-literal bounds, casts/ranges/widening, canonical equality and order duality.
-The model is mandatory after CoreUnsignedValues in both the focused registry and
-complete build. Its historical original checks do not establish preservation of
-the current decoder or lowering. Current kernel acceptance is pending.
+[LlbcUnsigned](../proof/LlbcUnsigned.lean) contains eleven abstract laws
+for target sizes, literal bounds, casts, canonical equality and order
+duality. The focused model runner and the full build check it after
+`CoreUnsignedValues`. Its widths are `u8`, `u32` and `usize`. The
+[translation checks](../TRANSLATION-VALIDATION.md#the-default-emitter)
+for selected `u64` exports have separate source and JavaScript obligations.
+Neither check proves the decoder or lowering correct for every LLBC input.
 
 The harness creates a fresh run directory, retains incomplete attempts, and only
 publishes canonical modules/declarations after both profile cohorts and the

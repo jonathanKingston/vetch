@@ -22,7 +22,7 @@ filters exports after extraction.
 | --- | --- |
 | [`u8`](tools/u8_ops.rs) | Integer from 0 through 255. Checked addition, subtraction, multiplication, division, remainder, comparisons and casts. |
 | [`u32` and `i32`](tools/wrapping_checked.rs) | Integer in the corresponding range. Checked arithmetic, bitwise operations, shifts and selected wrapping and checked methods. |
-| [`u64`](tools/u64_ops.rs) | `bigint` in range. Comparisons, checked addition and subtraction, and shifts by a `u64` or an in-range `i32` literal such as `x << 63`. A runtime count of 64 or more panics. |
+| [`u64`](tools/u64_ops.rs) | `bigint` in range. Comparisons, checked addition, subtraction and multiplication, `wrapping_mul`, XOR, casts to and from `u8` and `u32`, and `u64::from` for both smaller types. The shift count can be a `u64` or an in-range `i32` literal such as `x << 63`. A runtime count of 64 or more panics. |
 | [`f64`](tools/signed_float.rs) and `bool` | Numbers and booleans. Floating-point arithmetic, selected casts, comparisons and short-circuit logic. |
 | [`usize`](tools/iterators.rs) | Local arithmetic follows the extracted target. A 32-bit intermediate can overflow on wasm32 where the 64-bit host succeeds. Selected counts such as `text.chars().count()` can return `usize`. Use `u32` for public indices and cast locally. |
 

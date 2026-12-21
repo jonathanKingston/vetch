@@ -124,7 +124,10 @@ These proofs concern separate models and assumptions.
   [remaining gaps](tools/proof_coverage.json) and the
   [fresh kernel checks](CI.md#fast-development-feedback-and-timings).
   This ledger cannot measure the percentage of Rust syntax or real crates
-  supported.
+  supported. The [registry fixtures](TRANSLATION-VALIDATION.md#registry-fixtures)
+  have separate checks for selected exports. They assume Cargo and Charon
+  identified the intended package, features and definitions. Their claims
+  do not extend to other functions in those crates.
 - **Ordinary crate builds.** `tools/compile_crate.sh --certify` requests
   checks of the actual shared module produced with the same compact-control
   profile as an ordinary crate build. `OUTPUT.certified/report.json`

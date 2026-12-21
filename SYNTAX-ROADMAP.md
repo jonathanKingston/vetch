@@ -52,8 +52,8 @@ questions.
 | --- | --- | --- |
 | **0. Preserve executable behavior** | Keep the shared default for crate builds, the CLI and browser workloads. Fix any wrong result, panic, ownership or exported-type regression before admitting more inputs. | Run the old positive inventory through shared emission, check public names and arities, strict TypeScript, native values and writes before panic. The [retirement checks](tools/retirement.json) add independent differential evidence. Keep malformed inputs and forbidden aliases as negative controls. |
 | **1A. Safe async Rust** | Advance from ready values to real suspension and resumption, retained state, replacement wakers and cancellation. Exercise promises, timers and fetch. | Match the actual Rust `Future`, prove the lowered state transitions and result against exact shared JavaScript, and require cancellation to release the active operation. Keep the native coroutine extraction experiment isolated from the production pins. |
-| **1B. Borrowed bytes, text and iterators** | Build on `fold`, `any`, `all`, `filter().count()` and first/last Unicode scalars. Next target `position`, `map`, `collect` and byte-indexed UTF-8 views. | Start with bytecount and nom. Include empty inputs, invalid boundaries, multi-byte text, changed captures, early exit and width-sensitive overflow. Replay the same LLBC in native comparisons and eligible proofs. |
-| **2. Public paths and scalar widths** | Resolve active module visibility and unambiguous re-exports. Add checked casts, wider intermediate arithmetic, `From` conversions and constant tables. | Unblock phf_shared and vsimd one definition at a time. Check declaration identity, masks, shift counts and precision at 32/53/64-bit boundaries on host and wasm32 LLBC. Reject private or renamed paths without evidence. |
+| **1B. Borrowed bytes, text and iterators** | Extend the checked byte `map().sum()`, `position` and `rposition` cases to more predicates and adapters. Target `collect` and byte-indexed UTF-8 views. | Start with bytecount and nom. Include empty inputs, invalid boundaries, multi-byte text, changed captures, early exit and width-sensitive overflow. Replay the same LLBC in native comparisons and eligible proofs. |
+| **2. Public paths and scalar widths** | Extend the checked `u64` conversions and constant tables to further widths. Resolve unambiguous re-exports and more module configurations. | Keep phf_shared and vsimd as regressions. Target unicode-ident tables and the fastrand re-export next. Check declaration identity, masks, shift counts and precision at 32/53/64-bit boundaries on host and wasm32 LLBC. Reject private or renamed paths without evidence. |
 | **3. Compositions and ownership** | Cover borrowed outputs with explicit lifetimes, nested records, vectors, recoverable errors, `?`, closure captures, reference writeback and generic helpers. | Compare matched branches, error propagation, output shape, state after failure and cleanup with Rust. Use the scanner, TodoMVC, typed DOM and [composition inventory](tools/feature-compositions.md) as independent consumers. |
 | **4. Whole libraries** | Grow from selected definitions to complete Cargo libraries under named feature sets. Separate macro and extraction costs from unsupported LLBC. | Account for every public root, including re-exports. Record extraction time, peak memory, module size, declarations and native parity. A selected function cannot stand in for the entire crate. |
 | **5. Remaining semantics** | Specify dynamic dispatch, escaping closures, general destructors, borrowing across arbitrary awaits, unwinding, threads, atomics and platform-specific APIs. Review unsafe code separately. | Require a workload, an ABI, an ownership and effects model, and explicit positive and negative criteria before enabling each family. |
@@ -76,6 +76,9 @@ questions.
    checked source frontend lowers a closed subset to synchronous Rust first.
    Lean starts with that model. The native and browser checks exercise the
    unproved source transformation and real scheduler separately.
+   A [conditional first-poll experiment](examples/async-proof-spike/README.md#conditional-first-polls)
+   verifies `noawait` and `ready` on all `u32` inputs after explicit frame
+   rewrites. Establishing the correctness of those rewrites is still open.
 
 ## Evidence behind the priorities
 
@@ -89,7 +92,7 @@ popularity. Never add them together as a syntax score.
 | 524 isolated scalar programs | 187 admitted at baseline. All 57,680 baseline default observations agreed with Rust. Compact local naming exposed a mutable-borrow discrepancy. | Exercise reassignment and writeback in each naming mode. |
 | 291 collection and text programs | 170 admitted at baseline. There were 2,295 wrong observations in 54,545 comparisons. | Compare post-call state even if the operation panics. |
 | 271 language idioms | 111 agreed, 159 were refused and one emitted an incorrect record at baseline. | Probe JS property names, nested fields and interactions between features. |
-| 24 selected functions across 10 packages | Seven emitted at baseline. The shared survey now emits and links 17, with all 18 groups successfully extracted. | Retain a reason for each remaining refusal and look through it to the next blocker. |
+| 24 selected functions across 10 packages | Seven emitted at baseline. The shared survey now emits and links 18, with all 18 groups successfully extracted. | Retain a reason for each remaining refusal and look through it to the next blocker. |
 | 335 original public fixture functions | 199 distinct proof registrations at baseline. | Preserve registrations, record actual proof completion separately, and require semantic mutations. |
 
 The original probes inform prioritization. The maintained tests include
@@ -112,8 +115,8 @@ and checked methods (18), collections (17), closures (12) and iterators
 
 Run `python3 tools/proof_coverage.py --json` for current registrations and
 `python3 tools/composition_coverage.py` for supplemental runtime cases.
-The MinimalLexical masks, async kernels, 204 DOM names and composition
-checks have separate inventories. Registration is a test plan. Each
+The registry fixtures, async kernels, 204 DOM names and composition checks
+have separate inventories. Registration is a test plan. Each
 proof result needs a fresh kernel run and its own expected refusal evidence.
 
 ### Cross-check with real crates
@@ -128,8 +131,9 @@ python3 tools/probe_crates.py --aeneas-dir "$AENEAS_DIR" --crate bytecount --cra
 `examples` checks 12,055 calls across three local Cargo libraries using
 their actual editions, including 336 expected panics. `crates` builds the
 [native oracle](tools/crate-parity) with locked, offline dependencies.
-The 150,960 comparisons exercise 18 unmodified functions in six packages.
-They include 1,792 nom predicate calls, 512 vsimd calls, 196 Oxc string pairs, 222
+The 151,472 comparisons exercise 19 unmodified functions in seven packages.
+They include 1,792 nom predicate calls, 512 vsimd calls, 512 percent-encoding
+calls, 196 Oxc string pairs, 222
 minimal-lexical masks (28 panics), 14,096 phf_shared displacements, 249 ptrhash checks and
 133,632 bytecount folds plus 261 filtered counts. The [Unicode checks](tools/verify_char_predicates.py)
 also extract four pure predicates directly from two checksummed Oxc sources
@@ -139,13 +143,25 @@ releases. Empty input and every scalar followed by `X` on the host and
 wasm32 add 2,224,130 comparisons. These isolated definitions are separate
 from the Cargo-root count.
 
+The [iterator cases](tools/verify_byte_predicates.py) make 122,832
+comparisons per target and naming profile. They include 25,056 position
+searches and 12,528 checked sums. The reverse search returns an index in
+the original slice. Its [Lean model](proof/ScalarIterators.lean) proves
+last-match semantics and exact read counts given stable loads and a pure
+predicate. It leaves the compiler's recognition of those assumptions open.
+
 `python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" --fixture MinimalLexical`
 runs the native checks again and sends the same three-export module and
 its LLBC to the proof pipeline. Each mask has its own certificate and two
 semantic edits. The native and proof checks include `lower_n_halfway`, which
 calls `nth_bit`. This extra function is outside the fixed 24-function survey.
-The two `PhfPtrhash` exports have a separate certificate group that checks
-feature-gated Cargo evidence.
+The `PhfPtrhash` group checks `fast_reduct32` and `hash_pilot` in their
+shared module. The compiler validates the Cargo feature evidence during
+extraction. [The Lean claims](TRANSLATION-VALIDATION.md#registry-fixtures)
+start from the resulting Aeneas models and the emitted JavaScript.
+`VsimdHex` relates the computed lookup table to the exact shared module for
+all 256 inputs. It checks that both targets produce identical model source,
+JavaScript and declarations before reusing a single kernel proof.
 
 The separate [survey](tools/probe_crates.py) uses the versions and checksums in
 `emitter/Cargo.lock`. It passes definition paths directly to Charon, including
@@ -162,7 +178,7 @@ invalid module or harness error fails the command.
 | bytecount 0.6.9 | 3/4 | `naive_count`, `naive_count_32` and `naive_num_chars` work. Optimized `count` stops at closure handling and also uses raw word loads. |
 | minimal-lexical 0.2.1 | 2/2 | `lower_n_mask` and `nth_bit` with assertions and `u64` shifts |
 | phf_shared 0.14.0 | 3/3 | `displace`, `ptrhash::fast_reduct32` and `ptrhash::hash_pilot`. The latter two require matching Cargo package and feature evidence. |
-| percent-encoding 2.3.2 | 0/2 | `percent_encode_byte` stops at range handling and also needs a static table and an unchecked conversion. `percent_decode_str` needs a borrowed slice region and iterator result. |
+| percent-encoding 2.3.2 | 1/2 | `percent_encode_byte` uses a checked static UTF-8 table. Its native tests cover all bytes on both targets. `percent_decode_str` needs a borrowed slice region and iterator result. |
 | vsimd 0.8.0 | 1/1 | `hex::unhex` reads a computed `&[u8; 256]` table. Both target widths cover every byte. |
 | unicode-ident 1.0.27 | 0/2 | Both XID predicates stop at storage planning. They also need `u128`, tables and an unchecked lookup. |
 | fastrand 2.5.0 | 0/1 | The `get_seed` re-export is unproven. Thread-local state also needs an explicit model. |

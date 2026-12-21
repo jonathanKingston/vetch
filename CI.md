@@ -238,7 +238,7 @@ cache is safe to reuse or that an export is certified.
   on 3,000 random programs and 200 calls each of the shared LLBC counter,
   reference counter and reference scanner. Fixed controls include dense
   arrays, bit operations and required parser refusals. The full
-  23-mutant semantics campaign is a [separate local check](TRANSLATION-VALIDATION.md#one-javascript-specification-jscore).
+  28-mutant semantics campaign is a [separate local check](TRANSLATION-VALIDATION.md#one-javascript-specification-jscore).
 - The JsCore symbolic executor has a [soundness proof](proof/JsCoreSymSound.lean).
   Counter certificates check the shared two-root module under each of its
   three installed names and the separate Aeneas scalar unit.
@@ -481,10 +481,15 @@ names. Omitting a selector runs all groups in that suite.
   the specified emission path. The normal Charon and Aeneas source scope
   stays intact. The harness regenerates source artifacts, emitted modules,
   positive certificates and mutations and checks the results in Lean.
-  `--fixture MinimalLexical` also runs the locked native oracle before
-  proving the three mask exports. This group runs in the full certificate
-  job. The syntax batch and full integration job exercise the same
-  dependency comparisons independently of the proof results.
+  `--fixture MinimalLexical` selects the three mask exports.
+  `--fixture PhfPtrhash` selects `fast_reduct32` and `hash_pilot`.
+  `--fixture VsimdHex` checks all inputs of `vsimd::hex::unhex`.
+  All three groups run in the full certificate job. When selected together,
+  they share one [locked native comparison](tools/crate_parity.py).
+  Each certificate uses the LLBC and JavaScript from that comparison.
+  Selecting one export retains the complete module for its group.
+  The syntax batch and full integration job also run the native checks
+  independently. See [registry proof scope](TRANSLATION-VALIDATION.md#registry-fixtures).
   `VETCH_AENEAS_FIXTURE_MANIFEST` may point at a fresh absolute filename
   for the completed inventory. Do not reuse that path across runs.
   Each group records elapsed time. If a group fails, independent groups
