@@ -439,6 +439,7 @@ pub enum StatementKind {
         on_unwind: Value,
     },
     Call(CallStatement),
+    Assert(Box<AssertStatement>),
     Switch(Switch),
     Loop(Block),
     Break(usize),
@@ -614,8 +615,24 @@ pub struct CallStatement {
 }
 
 #[derive(Deserialize)]
+pub struct AssertStatement {
+    pub assert: Assertion,
+    pub on_failure: Value,
+    pub on_unwind: Block,
+}
+
+#[derive(Deserialize)]
+pub struct Assertion {
+    pub cond: Operand,
+    pub expected: bool,
+    pub check_kind: Value,
+    pub call: Call,
+}
+
+#[derive(Deserialize)]
 pub struct Panic {
     pub call: Call,
+    pub on_unwind: Option<Block>,
 }
 
 #[derive(Deserialize)]

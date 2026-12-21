@@ -3,6 +3,7 @@
 use super::{Result, l};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+pub(crate) mod bytes;
 pub(crate) mod host_window;
 pub(crate) mod prefix;
 pub(crate) mod projected_mut;
@@ -14,6 +15,7 @@ pub(crate) struct Intrinsics {
     string_glue: Option<l::Id>,
     from_str: BTreeMap<l::Id, Result<()>>,
     as_str: BTreeMap<l::Id, Result<()>>,
+    as_bytes: BTreeMap<l::Id, Result<()>>,
     str_methods: BTreeMap<l::Id, (view::method::Method, Result<()>)>,
     pub(crate) patterns: BTreeMap<l::Id, Result<prefix::Target>>,
     str_view: Option<l::Id>,
@@ -142,6 +144,16 @@ impl Intrinsics {
             let [package, module, _, method] = decl.item_meta.name.as_slice() else {
                 continue;
             };
+            use super::byte_slices::ident;
+            if ident(package, "alloc") && ident(module, "str") && ident(method, "to_owned") {
+                let checked = bytes::check_to_owned(source, decl, &string_view, &result);
+                owned.from_str.insert(decl.def_id, checked);
+            }
+            if ident(package, "alloc") && super::byte_slices::text_view_candidate(decl) {
+                owned
+                    .as_bytes
+                    .insert(decl.def_id, bytes::check_view(decl, &result));
+            }
             if package.ident() == Some("alloc")
                 && module.ident() == Some("string")
                 && method.ident() == Some("from")
@@ -151,7 +163,7 @@ impl Intrinsics {
                 owned.from_str.insert(decl.def_id, checked);
             }
         }
-        if !owned.as_str.is_empty() || !owned.str_methods.is_empty() {
+        if !owned.as_str.is_empty() || !owned.as_bytes.is_empty() || !owned.str_methods.is_empty() {
             let unit = json!({"Builtin":[{"Tuple":0},0]});
             for declaration in declarations.iter().flatten() {
                 if !declaration.item_meta.is_local
@@ -170,13 +182,13 @@ impl Intrinsics {
             Self::check_builtin_view(view)?;
         }
         owned.patterns = prefix::identify(source, view.def_id, string, owned.view_unit);
-        if !owned.patterns.is_empty() {
+        if !owned.patterns.is_empty() || !owned.as_bytes.is_empty() {
             owned.string_glue = owned.standard_destructor(source).ok();
         }
         Ok(owned)
     }
 
-    fn check_builtin_view(view: &l::TypeDeclaration) -> Result<()> {
+    pub(super) fn check_builtin_view(view: &l::TypeDeclaration) -> Result<()> {
         if view.src != json!({"Builtin":"Str"})
             || serde_json::to_value(&view.generics).ok() != Some(parameters(json!([])))
             || !matches!(view.kind["Struct"].as_array().map(Vec::as_slice), Some([field])

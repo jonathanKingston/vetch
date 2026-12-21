@@ -90,6 +90,131 @@ fn js(n: u64) -> String {
 }
 
 #[test]
+fn checked_usize_add_preserves_each_intermediate_at_source_width() {
+    let wide = t(UInt::Usize);
+    let add = Operation::Binary {
+        ty: UInt::Usize,
+        op: Arithmetic::Add,
+        overflow: Overflow::Checked,
+        left: v(0),
+        right: v(1),
+    };
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let checked = function(vec![wide, wide], wide, vec![i(2, add.clone())], 2);
+        let narrow = function(
+            vec![wide, wide],
+            t(UInt::U8),
+            vec![
+                i(2, add.clone()),
+                i(
+                    3,
+                    Operation::Cast {
+                        value: v(2),
+                        target: UInt::U8,
+                    },
+                ),
+            ],
+            3,
+        );
+        let unit = unit(
+            vec![checked, narrow],
+            vec!["add".into(), "narrow".into()],
+            profile,
+        );
+        let module = backend_js::lower_unit(&unit).unwrap();
+        let max = maximum(UInt::Usize, profile);
+        let mut cases = vec![0, 1, 2, u64::from(u32::MAX), max - 1, max];
+        if profile == PointerWidth::Bits64 {
+            cases.extend([(1 << 53) - 1, 1 << 53, (1 << 53) + 1, 1 << 63]);
+        }
+        let mut script = String::new();
+        for &a in &cases {
+            for &b in &cases {
+                let args = [uint(UInt::Usize, a), uint(UInt::Usize, b)];
+                let call = format!("({},{})", js(a), js(b));
+                let sum = a.checked_add(b).filter(|s| *s <= max);
+                for (id, name, ty) in [(0, "add", UInt::Usize), (1, "narrow", UInt::U8)] {
+                    let actual = unit.execute(FunctionId(id), &args, 100);
+                    if let Some(sum) = sum {
+                        let expected = sum & maximum(ty, profile);
+                        assert_eq!(actual, Ok(uint(ty, expected)));
+                        script += &format!("assert.equal(m.{name}{call},{});", js(expected));
+                    } else {
+                        assert_eq!(actual, Err(ExecutionError::Trap(Trap::Overflow)));
+                        script += &format!("assert.throws(()=>m.{name}{call},/Rust panic/);");
+                    }
+                }
+            }
+        }
+        if profile == PointerWidth::Bits64 {
+            script += "assert.equal(m.add(0n, 1n),1);assert.equal(m.add(9007199254740991n,2),9007199254740993n);";
+        }
+        run(module.source(), &script);
+    }
+}
+
+#[test]
+fn checked_usize_arithmetic_agrees_with_core_and_native_at_precision_boundaries() {
+    let ty = t(UInt::Usize);
+    let ops = [
+        (Arithmetic::Sub, "sub"),
+        (Arithmetic::Mul, "mul"),
+        (Arithmetic::Div, "div"),
+        (Arithmetic::Rem, "rem"),
+    ];
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let functions = ops.map(|(op, _)| {
+            let binary = Operation::Binary {
+                ty: UInt::Usize,
+                op,
+                overflow: Overflow::Checked,
+                left: v(0),
+                right: v(1),
+            };
+            function(vec![ty, ty], ty, vec![i(2, binary)], 2)
+        });
+        let names = ops.map(|(_, name)| name.into());
+        let unit = unit(functions.into(), names.into(), profile);
+        let module = backend_js::lower_unit(&unit).unwrap();
+        let max = maximum(UInt::Usize, profile);
+        let mut values = vec![0, 1, 2, 3, 1000, u64::from(u32::MAX), max - 1, max];
+        if profile == PointerWidth::Bits64 {
+            values.extend([(1 << 53) - 1, 1 << 53, (1 << 53) + 1, 1 << 63]);
+        }
+        let mut script = String::new();
+        for &a in &values {
+            for &b in &values {
+                let args = [uint(UInt::Usize, a), uint(UInt::Usize, b)];
+                let expected = [
+                    a.checked_sub(b).ok_or(Trap::Underflow),
+                    a.checked_mul(b).filter(|n| *n <= max).ok_or(Trap::Overflow),
+                    a.checked_div(b).ok_or(Trap::DivisionByZero),
+                    a.checked_rem(b).ok_or(Trap::DivisionByZero),
+                ];
+                for (id, ((_, name), result)) in ops.into_iter().zip(expected).enumerate() {
+                    let actual = unit.execute(FunctionId(id), &args, 100);
+                    let call = format!("m.{name}({},{})", js(a), js(b));
+                    match result {
+                        Ok(n) => {
+                            assert_eq!(actual, Ok(uint(UInt::Usize, n)));
+                            script += &format!("assert.equal({call},{});", js(n));
+                        }
+                        Err(trap) => {
+                            assert_eq!(actual, Err(ExecutionError::Trap(trap)));
+                            script += &format!("assert.throws(()=>{call},/^Error: Rust panic$/);");
+                        }
+                    }
+                }
+            }
+        }
+        if profile == PointerWidth::Bits64 {
+            script += "assert.equal(m.sub(3n,2n),1);assert.throws(()=>m.div(1,0n),/^Error: Rust panic$/);";
+        }
+        run(module.source(), &script);
+    }
+}
+
+#[test]
 fn all_unsigned_casts_comparisons_copies_and_literals_match_native_and_core() {
     for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
         let types = [UInt::U8, UInt::U32, UInt::Usize];
@@ -175,6 +300,7 @@ fn all_unsigned_casts_comparisons_copies_and_literals_match_native_and_core() {
                     let expected = match target {
                         UInt::U8 => (n as u8) as u64,
                         UInt::U32 => (n as u32) as u64,
+                        UInt::U64 => unreachable!("u64 casts are unsupported"),
                         UInt::Usize => {
                             if profile == PointerWidth::Bits32 {
                                 (n as u32) as u64
@@ -638,5 +764,88 @@ fn browser_unsigned_adapter_also_checks_both_profiles_in_node() {
             module.source(),
             &format!("{checks}\ncheckUnsigned(m, {bits});"),
         );
+    }
+}
+
+#[test]
+fn fixed_u64_is_bigint_even_for_small_literals_and_32_bit_targets() {
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let long = t(UInt::U64);
+        let mut functions = vec![
+            function(vec![long], long, vec![], 0),
+            function(
+                vec![],
+                long,
+                vec![i(0, Operation::Literal(uint(UInt::U64, 1)))],
+                0,
+            ),
+        ];
+        for op in [Arithmetic::Add, Arithmetic::Sub] {
+            let binary = Operation::Binary {
+                ty: UInt::U64,
+                op,
+                overflow: Overflow::Checked,
+                left: v(0),
+                right: v(1),
+            };
+            functions.push(function(vec![long, long], long, vec![i(2, binary)], 2));
+        }
+        for direction in [ShiftDirection::Left, ShiftDirection::Right] {
+            let shift = Operation::Shift64 {
+                direction,
+                left: v(0),
+                right: v(1),
+            };
+            functions.push(function(vec![long, long], long, vec![i(2, shift)], 2));
+        }
+        let names = ["identity", "one", "add", "sub", "left", "right"]
+            .map(String::from)
+            .to_vec();
+        let module = backend_js::lower_unit(&unit(functions, names, profile)).unwrap();
+        run(
+            module.source(),
+            r#"
+          const max = 2n ** 64n - 1n;
+          let touched = false;
+          const hostile = { [Symbol.toPrimitive]() { touched = true; return 1n; } };
+          for (const x of [-1n, max + 1n, -0, 0, 1, true, "1", null, Symbol(), hostile]) {
+            assert.throws(() => m.identity(x), RangeError);
+            assert.throws(() => m.left(1n, x), RangeError);
+          }
+          assert.equal(touched, false);
+          assert.equal(m.one(), 1n);
+          assert.equal(m.identity(max), max);
+          assert.equal(m.add(max - 1n, 1n), max);
+          assert.equal(m.sub(max, max), 0n);
+          assert.throws(() => m.add(max, 1n), /^Error: Rust panic$/);
+          assert.throws(() => m.sub(0n, 1n), /^Error: Rust panic$/);
+          assert.equal(m.left(max, 63n), 1n << 63n);
+          assert.equal(m.right(max, 63n), 1n);
+          for (const n of [64n, 65n, 2n ** 32n, max]) {
+            assert.throws(() => m.left(1n, n), /^Error: Rust panic$/);
+            assert.throws(() => m.right(1n, n), /^Error: Rust panic$/);
+          }
+        "#,
+        );
+        for target in [UInt::U8, UInt::U32, UInt::Usize] {
+            for (a, b) in [(UInt::U64, target), (target, UInt::U64)] {
+                let cast = function(
+                    vec![t(a)],
+                    t(b),
+                    vec![i(
+                        1,
+                        Operation::Cast {
+                            value: v(0),
+                            target: b,
+                        },
+                    )],
+                    1,
+                );
+                assert!(matches!(
+                    cast.validate(profile),
+                    Err(ValidationError::InvalidCast)
+                ));
+            }
+        }
     }
 }

@@ -193,7 +193,7 @@ impl Loop<'_> {
                 }
                 Operation::Literal(ref v) => {
                     let literal = match v {
-                        Value::UInt { value, .. } => unsigned::literal(*value)?,
+                        Value::UInt { ty, value } => unsigned::literal(*ty, *value)?,
                         Value::Bool(b) => Expr::boolean(*b),
                         _ => unreachable!("planned literal"),
                     };

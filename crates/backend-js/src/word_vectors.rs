@@ -1,11 +1,14 @@
 //! Each checked public invocation binds just its own JS array. The Core
 //! kernel controls bounds, argument passing and ordering of host effects.
 use super::*;
-use core_ir::word_vectors::{Absent, Action, Effect, Element, Entry, Init, Row, RowOp};
+use core_ir::word_vectors::{
+    Absent, Action, Effect, Element, Entry, Init, Observation, Row, RowOp,
+};
 use js_tooling::{ArrayLength, SchemaType};
 
 fn schema(element: Element) -> SchemaType {
     match element {
+        Element::U8 => SchemaType::U8,
         Element::U32 => SchemaType::U32,
         Element::Bool => SchemaType::Bool,
         Element::I32 => SchemaType::I32,
@@ -91,6 +94,14 @@ fn observation(
             body.push(Stmt::return_(Expr::unit()));
             params.push(arg);
         }
+        Effect::Pop => {
+            let item = m.symbol("popped")?;
+            body.push(Stmt::constant(&item, Expr::array_pop(receiver)));
+            body.push(Stmt::check_rust_value(
+                schema(root.element()).predicate(&item),
+            ));
+            body.push(Stmt::return_(Expr::local(&item)));
+        }
         Effect::Read | Effect::Remove => {
             let receiver = selected.unwrap_or(receiver);
             // Core has compared the widened index to the full live length.
@@ -100,7 +111,12 @@ fn observation(
             body.push(
                 if matches!(
                     root.action(),
-                    Action::ReadArgument | Action::ReadOffset(_) | Action::IndexedPair(_)
+                    Action::ReadArgument
+                        | Action::ReadWidenedArgument
+                        | Action::ReadOffset(_)
+                        | Action::IndexedPair(_)
+                        | Action::Edit(_)
+                        | Action::Observe(_)
                 ) {
                     Stmt::checked_word_index(&index, Expr::local(&arg))
                 } else {
@@ -128,6 +144,16 @@ fn observation(
             ));
             body.push(Stmt::return_(Expr::local(&item)));
             params.push(arg);
+        }
+        Effect::Store => {
+            // The successful Core borrow edge carries this precise slot.
+            // Do not observe the length or read the old element on a store.
+            let index = m.numeric_index("index")?;
+            let value = m.symbol("value")?;
+            body.push(Stmt::checked_word_index(&index, Expr::local(&arg)));
+            body.push(Stmt::indexed_write(receiver, &index, Expr::local(&value)));
+            body.push(Stmt::return_(Expr::unit()));
+            params.extend([arg, value]);
         }
         Effect::Push => {
             body.push(Stmt::expression(Expr::array_push_one(
@@ -170,10 +196,11 @@ pub(crate) fn section(mut m: ModuleBuilder, roots: &[Entry]) -> Result<Section, 
     let mut exports = vec![];
     for root in roots {
         let unit = root.core();
+        let action = root.action();
         // checked_index uses an exclusive u32 limit.
         if unit.profile() != profile
             || matches!(
-                root.action(),
+                &action,
                 Action::Read(u32::MAX)
                     | Action::Remove(u32::MAX)
                     | Action::ReadPair { left: u32::MAX, .. }
@@ -197,7 +224,7 @@ pub(crate) fn section(mut m: ModuleBuilder, roots: &[Entry]) -> Result<Section, 
         let receiver = m.symbol("receiver")?;
         let mut params = vec![receiver.clone()];
         let mut args = vec![];
-        let nested = matches!(root.action(), Action::Nested { .. });
+        let nested = matches!(&action, Action::Nested { .. });
         let field = root.vector_field().map(|name| m.admit_schema_field(name));
         let valid = if root.absent_value().is_some() {
             SchemaType::optional(&m, lists[&root.element()].clone()).predicate(&receiver)
@@ -240,25 +267,37 @@ pub(crate) fn section(mut m: ModuleBuilder, roots: &[Entry]) -> Result<Section, 
             receiver
         };
         // Validate all scalar arguments before the first effect.
-        let count = match root.action() {
+        let count = match &action {
+            Action::Edit(edit) => edit.parameters().len(),
             Action::PushSeries(series) => series.arity(),
             Action::IndexedPair(pair) => pair.arity(),
             Action::PushOwned
             | Action::PushBorrowed
             | Action::ReadArgument
+            | Action::ReadWidenedArgument
+            | Action::Observe(Observation::LengthPlusArgument)
             | Action::ReadOffset(_) => 1,
             _ => 0,
         };
-        for _ in 0..count {
+        for slot in 0..count {
             let value = m.symbol("word")?;
             body.push(
                 if matches!(
-                    root.action(),
-                    Action::ReadArgument | Action::ReadOffset(_) | Action::IndexedPair(_)
+                    &action,
+                    Action::ReadArgument
+                        | Action::ReadWidenedArgument
+                        | Action::ReadOffset(_)
+                        | Action::IndexedPair(_)
+                        | Action::Observe(Observation::LengthPlusArgument)
                 ) {
                     Stmt::check_u32(&value)
                 } else {
-                    match root.element() {
+                    let kind = match &action {
+                        Action::Edit(edit) => edit.parameters()[slot],
+                        _ => root.element(),
+                    };
+                    match kind {
+                        Element::U8 => Stmt::check_u8(&value),
                         Element::U32 => Stmt::check_u32(&value),
                         Element::Bool => Stmt::check_bool(&value),
                         Element::I32 => Stmt::check_i32(&value),
@@ -308,7 +347,7 @@ pub(crate) fn section(mut m: ModuleBuilder, roots: &[Entry]) -> Result<Section, 
                 .as_ref()
                 .ok_or(LoweringError::UnsupportedSignature)?;
             body.push(Stmt::return_(Expr::local(slot)));
-        } else if matches!(root.action(), Action::PushOwned | Action::ReturnOwned) {
+        } else if matches!(&action, Action::PushOwned | Action::ReturnOwned) {
             body.push(Stmt::expression(result));
             body.push(Stmt::return_(Expr::local(&receiver)));
         } else {

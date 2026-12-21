@@ -15,15 +15,19 @@ use core_ir::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+pub(super) mod char_iter;
+pub(super) mod char_predicates;
 mod choice;
 pub(crate) use choice::project as project_choice;
+mod format;
+pub(super) use format::candidate as format_root;
 mod fresh_vector;
 pub(super) use fresh_vector::producer as produce_text_vector;
 mod moves;
 mod optional;
 pub(super) use moves::verify;
 pub(super) mod results;
-mod returns;
+pub(super) mod returns;
 
 type Result<T> = std::result::Result<T, String>;
 const BAD: &str = "expected a closed unary text argument";
@@ -52,7 +56,35 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
     if !matches!(manifest.boundary, BoundarySpec::Scalars) {
         return Ok(None);
     }
-    let (source, profile) = checked_llbc(input, &manifest)?;
+    let (mut source, profile) = checked_llbc(input, &manifest)?;
+    if let Some((program, boundary)) = super::byte_consumers(&source, &manifest.roots)? {
+        return close_at_boundary(program, profile, manifest, vec![], None, boundary).map(Some);
+    }
+    if let Some(program) = char_predicates::lower(&mut source, &manifest.roots, profile)? {
+        return close_at_boundary(
+            program,
+            profile,
+            manifest,
+            vec![],
+            None,
+            Boundary::CheckedRustStrings,
+        )
+        .map(Some);
+    }
+    if let Some(unit) = super::mixed::fields::selected(&source, profile, &manifest)? {
+        return Ok(Some(unit));
+    }
+    if let Some(program) = super::text_values::with_closures(&source, input, &manifest.roots)? {
+        return close_at_boundary(
+            program,
+            profile,
+            manifest,
+            vec![],
+            None,
+            Boundary::CheckedRustStrings,
+        )
+        .map(Some);
+    }
     let mut text = Intrinsics::identify(&source)?;
     let t = &source.translated;
     let vectors = crate::scalar_core::vectors::Intrinsics::type_metadata(&source)?;
@@ -63,6 +95,7 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         sig.inputs
             .iter()
             .any(|v| promoted_str::shared_ref(v.get()) || text.is_string(v.get()))
+            || format::candidate(&source, d)
             || text_vector_root(&sig, &vectors, &text)
     };
     let selected = |d: &l::Declaration| {
@@ -84,6 +117,9 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
     }
     if t.fun_decls.iter().flatten().any(|d| d.item_meta.is_extern) {
         return Err(BAD.into());
+    }
+    if let Some((program, boundary)) = super::lower_text_calls(&source, profile, &manifest.roots)? {
+        return close_at_boundary(program, profile, manifest, vec![], None, boundary).map(Some);
     }
     let mut functions = Vec::new();
     // Reserve every public index before adding any private leaf. Only
@@ -112,7 +148,7 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
     .map(Some)
 }
 
-fn selected_root<'a>(source: &'a l::Source, name: &str) -> Result<&'a l::Declaration> {
+pub(super) fn selected_root<'a>(source: &'a l::Source, name: &str) -> Result<&'a l::Declaration> {
     let t = &source.translated;
     let mut matches = t.fun_decls.iter().flatten().filter(|d| {
         d.item_meta.is_local
@@ -131,6 +167,31 @@ fn selected_root<'a>(source: &'a l::Source, name: &str) -> Result<&'a l::Declara
         return Err(BAD.into());
     }
     Ok(d)
+}
+
+// The loans are bounded by this frame and never escape. Region
+// numbers differ on a borrow and its reborrow even for the same value.
+fn check_regions(value: &mut Value, limit: u64) -> Result<()> {
+    match value {
+        Value::Object(map) if map.contains_key("Body") => {
+            if map.len() != 1 || !map["Body"].as_u64().is_some_and(|n| n < limit) {
+                return Err(BAD.into());
+            }
+            map.insert("Body".into(), json!(0));
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                check_regions(v, limit)?
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                check_regions(v, limit)?
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn slot(id: usize, decl: &Value) -> Value {
@@ -288,6 +349,12 @@ fn lower(
     let b = &d.body["Structured"];
     let slots = b["locals"]["locals"].as_array().ok_or(BAD)?;
     let steps = b["body"]["statements"].as_array().ok_or(BAD)?;
+    if leaves.is_some() && format::candidate(source, d) {
+        return format::lower(source, d, text);
+    }
+    if leaves.is_some() && char_iter::candidate(source, d) {
+        return char_iter::lower(source, d, text);
+    }
     if leaves.is_some()
         && slots.len() == 2
         && steps.len() == 5

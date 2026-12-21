@@ -2,21 +2,31 @@
 use core_ir::{Boundary, CompilationUnit, ExternalType, Type, UInt};
 use std::collections::BTreeSet;
 pub fn emit(unit: &CompilationUnit) -> Result<String, String> {
-    declarations(unit, false, "$Record")
+    declarations(unit, false, "$Record", None)
+}
+
+/// Mixed units share a TypeScript module. Use the original selection's
+/// export positions so private aliases from two sections cannot overlap.
+pub(crate) fn mixed_section(unit: &CompilationUnit, positions: &[usize]) -> Result<String, String> {
+    if positions.len() != unit.exports().len() || positions.windows(2).any(|w| w[0] >= w[1]) {
+        return Err("invalid mixed export positions".into());
+    }
+    declarations(unit, false, "$Record", Some(positions))
 }
 
 pub fn record_options(checked: &core_ir::record_options::Checked<'_>) -> Result<String, String> {
-    declarations(checked.unit(), true, "$Record")
+    declarations(checked.unit(), true, "$Record", None)
 }
 
 pub(crate) fn external_section(unit: &CompilationUnit) -> Result<String, String> {
-    declarations(unit, false, "$External")
+    declarations(unit, false, "$External", None)
 }
 
 fn declarations(
     unit: &CompilationUnit,
     record_options: bool,
     prefix: &str,
+    positions: Option<&[usize]>,
 ) -> Result<String, String> {
     for export in unit.exports() {
         backend_js::validate_export_name(&export.name).map_err(|e| e.to_string())?;
@@ -173,7 +183,8 @@ fn declarations(
                 ty(function.result)?
             ));
         } else {
-            let mut local = format!("$Export{index}");
+            let position = positions.map_or(index, |ids| ids[index]);
+            let mut local = format!("$Export{position}");
             while used.contains(&local) {
                 local.push('$');
             }
@@ -191,6 +202,7 @@ fn declarations(
 fn type_text(ty: Type, aliases: &[String], unit: &CompilationUnit) -> Result<String, String> {
     Ok(match ty {
         Type::I32 | Type::F64 | Type::UInt(UInt::U8 | UInt::U32) => "number".into(),
+        Type::UInt(UInt::U64) => "bigint".into(),
         Type::UInt(UInt::Usize) => match unit.profile() {
             core_ir::PointerWidth::Bits32 => "number",
             core_ir::PointerWidth::Bits64 => "number | bigint",

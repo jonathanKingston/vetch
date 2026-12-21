@@ -1,4 +1,4 @@
-//! Handbuilt Core/native JS only. Test-only private exports do not add a vector ABI.
+//! Handbuilt Core and native JS checks for constructed and borrowed vectors.
 use core_ir::*;
 use std::{
     io::Write,
@@ -84,6 +84,188 @@ fn node(source: &str, checks: &str) {
     );
 }
 const FRESH_CHECK: &str = "for(let i=0;i<3;i++){const a=m.inspect(),b=m.inspect();assert(Array.isArray(a));assert.deepEqual(a,[]);assert.deepEqual(b,[]);assert.notEqual(a,b);a.push('test-only native mutation');assert.deepEqual(b,[]);assert.deepEqual(m.inspect(),[]);}";
+
+#[test]
+fn public_byte_constructors_validate_inputs_before_narrowing_and_repeating() {
+    let make = |operation| {
+        let word = Type::UInt(UInt::U32);
+        Function {
+            parameters: vec![word, word],
+            result: Type::Vector(VectorElement::UInt(UInt::U8)),
+            blocks: vec![block(
+                vec![(v(0), word), (v(1), word)],
+                vec![
+                    ins(
+                        2,
+                        Operation::Cast {
+                            value: v(0),
+                            target: UInt::U8,
+                        },
+                    ),
+                    ins(3, operation),
+                ],
+                Terminator::Return(v(3)),
+            )],
+        }
+    };
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let unit = CompilationUnit::validate(
+            vec![
+                make(Operation::VectorLiteral {
+                    element: UInt::U8,
+                    values: vec![v(2), v(2)],
+                }),
+                make(Operation::VectorRepeat {
+                    element: UInt::U8,
+                    value: v(2),
+                    count: v(1),
+                }),
+            ],
+            vec![
+                Export {
+                    name: "list".into(),
+                    function: FunctionId(0),
+                },
+                Export {
+                    name: "repeat".into(),
+                    function: FunctionId(1),
+                },
+            ],
+            Boundary::CheckedRustScalars,
+            profile,
+        )
+        .unwrap();
+        let module = backend_js::lower_unit(&unit).unwrap();
+        node(
+            module.source(),
+            r#"
+            assert.deepEqual(m.list(256,0),[0,0]);
+            assert.deepEqual(m.repeat(0xffffffff,3),[255,255,255]);
+            assert.deepEqual(m.repeat(99,0),[]);
+            for (const f of [m.list,m.repeat]) {
+                const a=f(7,2), b=f(7,2);
+                a[0]=42;
+                assert.deepEqual(b,[7,7]);
+                for (const x of [-1, 2**32, 1.5, '2', NaN, 0n]) {
+                    assert.throws(()=>f(x,0), RangeError);
+                    assert.throws(()=>f(1,x), RangeError);
+                }
+            }
+        "#,
+        );
+    }
+}
+
+#[test]
+fn only_a_consumed_vector_can_be_appended_in_place_across_a_loop() {
+    let element = VectorElement::UInt(UInt::U32);
+    let vector = Type::Vector(element);
+    let edge = |target, arguments| Edge {
+        target: BlockId(target),
+        arguments,
+    };
+    for keep_old in [false, true] {
+        // Always append once. If requested, take a second iteration.
+        // The old-version variant must retain the pre-append value even
+        // though only the exit edge still observes it.
+        let function = Function {
+            parameters: vec![Type::Bool],
+            result: vector,
+            blocks: vec![
+                block(
+                    vec![(v(0), Type::Bool)],
+                    vec![ins(1, Operation::VectorEmpty(element))],
+                    Terminator::Jump(edge(1, vec![v(0), v(1)])),
+                ),
+                block(
+                    vec![(v(2), Type::Bool), (v(3), vector)],
+                    vec![
+                        ins(
+                            4,
+                            Operation::Literal(Value::UInt {
+                                ty: UInt::U32,
+                                value: 9,
+                            }),
+                        ),
+                        ins(
+                            5,
+                            Operation::VectorAppend {
+                                vector: v(3),
+                                value: v(4),
+                            },
+                        ),
+                        ins(6, Operation::Literal(Value::Bool(false))),
+                    ],
+                    Terminator::Branch {
+                        condition: v(2),
+                        yes: edge(1, vec![v(6), v(5)]),
+                        no: edge(2, vec![if keep_old { v(3) } else { v(5) }]),
+                    },
+                ),
+                block(vec![(v(7), vector)], vec![], Terminator::Return(v(7))),
+            ],
+        };
+        let checked = function.validate(PointerWidth::Bits64).unwrap();
+        let lowered = backend_js::lower_scalar_private(&checked).unwrap();
+        let source = format!(
+            "{}\nexport {{ {} as make }};",
+            lowered.module.source(),
+            lowered.entry_name
+        );
+        assert_eq!(source.contains("for ("), keep_old);
+        node(
+            &source,
+            if keep_old {
+                "assert.deepEqual(m.make(false),[]); assert.deepEqual(m.make(true),[9]);"
+            } else {
+                "assert.deepEqual(m.make(false),[9]); assert.deepEqual(m.make(true),[9,9]);"
+            },
+        );
+    }
+}
+
+#[test]
+fn byte_vectors_keep_word_indices_and_recheck_every_observed_byte() {
+    use core_ir::word_vectors::{Action, Element, Entry};
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let roots = [
+            Entry::typed(
+                "at".into(),
+                Action::ReadWidenedArgument,
+                Element::U8,
+                profile,
+            )
+            .unwrap(),
+            Entry::typed("last".into(), Action::PopOrWord(256), Element::U8, profile).unwrap(),
+        ];
+        let module = backend_js::word_vectors::lower(&roots).unwrap();
+        node(
+            module.source(),
+            r#"
+            const values = Array(257).fill(255);
+            assert.equal(m.at(values,256),255);
+            assert.equal(m.last(values),255);
+            assert.equal(values.length,256);
+            assert.throws(()=>m.at(values,256),/Rust panic/);
+            const empty = [];
+            empty.pop=()=>{throw Error('unexpected pop')};
+            assert.equal(m.last(empty),256);
+            for (const invalid of [new Uint8Array([1]),[256],[-1],Array(1),['1'],[1.5]]) {
+                assert.throws(()=>m.last(invalid),TypeError);
+                assert.throws(()=>m.at(invalid,0),TypeError);
+                assert.equal(invalid.length,1);
+            }
+            let reads=0;
+            const changing=Object.defineProperty([],0,{get(){return ++reads===1 ? 9 : 256}});
+            assert.throws(()=>m.at(changing,0),TypeError);
+            assert.equal(reads,2);
+            const forged=[3];
+            forged.pop=()=>-1;
+            assert.throws(()=>m.last(forged),TypeError);
+        "#,
+        );
+    }
+}
 #[test]
 fn scalar_and_string_empty_vectors_are_typed_and_fresh_on_every_private_evaluation() {
     for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
@@ -365,5 +547,70 @@ fn vector_outputs_and_fields_convert_while_inputs_literals_and_comparisons_stay_
             backend_js::lower_checked_u32_add(&narrow, "value"),
             Err(backend_js::LoweringError::UnsupportedOperation(ValueId(0)))
         ));
+    }
+}
+
+#[test]
+fn unicode_traversal_reuses_only_the_current_private_vector() {
+    let element = VectorElement::UInt(UInt::U32);
+    let vector = Type::Vector(element);
+    let edge = |target, arguments| Edge {
+        target: BlockId(target),
+        arguments,
+    };
+    for keep_old in [false, true] {
+        let part = |part| Operation::StrChar { view: v(5), part };
+        let f = Function {
+            parameters: vec![Type::Str],
+            result: vector,
+            blocks: vec![
+                block(
+                    vec![(v(0), Type::Str)],
+                    vec![ins(1, Operation::VectorEmpty(element))],
+                    Terminator::Jump(edge(1, vec![v(0), v(1)])),
+                ),
+                block(
+                    vec![(v(2), Type::Str), (v(3), vector)],
+                    vec![ins(4, Operation::StrIsEmpty(v(2)))],
+                    Terminator::Branch {
+                        condition: v(4),
+                        yes: edge(3, vec![v(3)]),
+                        no: edge(2, vec![v(2), v(3)]),
+                    },
+                ),
+                block(
+                    vec![(v(5), Type::Str), (v(6), vector)],
+                    vec![
+                        ins(7, part(CharPart::CodePoint)),
+                        ins(8, part(CharPart::Rest)),
+                        ins(
+                            9,
+                            Operation::VectorAppendWithCapacityTrap {
+                                vector: v(6),
+                                value: v(7),
+                            },
+                        ),
+                    ],
+                    Terminator::Jump(edge(1, vec![v(8), if keep_old { v(6) } else { v(9) }])),
+                ),
+                block(vec![(v(10), vector)], vec![], Terminator::Return(v(10))),
+            ],
+        };
+        let checked = f.validate(PointerWidth::Bits64).unwrap();
+        let lowered = backend_js::lower_scalar_private(&checked).unwrap();
+        let source = format!(
+            "{}\nexport {{ {} as points }};",
+            lowered.module.source(),
+            lowered.entry_name
+        );
+        assert_eq!(source.contains("for ("), keep_old);
+        node(
+            &source,
+            if keep_old {
+                "assert.deepEqual(m.points('a🦀b'), []);"
+            } else {
+                "assert.deepEqual(m.points(''), []); assert.deepEqual(m.points('a🦀b'), [97,0x1f980,98]);"
+            },
+        );
     }
 }

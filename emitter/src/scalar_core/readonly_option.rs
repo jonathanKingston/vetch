@@ -1,7 +1,10 @@
-//! Source witness for an immediately forwarded shared loan of an inline
-//! Option<u32> field. A caller must still prove that the private owner and any
+//! Source witnesses for immediately consumed shared Option loans. For an inline
+//! Option<u32> field the caller must also prove its private owner and any
 //! effect reachable on this edge cannot write to the field during the call.
 #![allow(dead_code)] // Consumed by selected, opt-in storage admission.
+
+mod patterns;
+mod predicates;
 
 use super::{
     Result, cleanup_free_call, l, local_place_occurrences, optional_records, readonly_host_leaf,
@@ -94,19 +97,30 @@ pub(crate) struct Captures<'body> {
     statements: BTreeSet<*const l::Statement>,
     arguments: BTreeMap<(*const l::CallStatement, usize), &'body l::Place>,
     temporaries: BTreeSet<l::Id>,
+    predicates: BTreeMap<*const l::CallStatement, bool>,
+    scalar_markers: BTreeSet<l::Id>,
+    payload_switches: BTreeSet<*const l::Switch>,
+    payload_copies: BTreeMap<*const l::Operand, l::Id>,
 }
 
 impl<'body> Captures<'body> {
     pub(crate) fn bind(
-        block: &'body l::Block,
+        body: &'body l::StructuredBody,
         raw: &Value,
         plan: Option<&crate::llbc_storage_plan::FunctionPlan>,
+        records: &super::RecordContext<'_>,
     ) -> Result<Self> {
-        let Some(plan) = plan else {
-            return Ok(Self::default());
+        let mut captures = if let Some(plan) = plan {
+            let mut captures = Self::bind_loans(&body.body, &plan.readonly_options)?;
+            captures.bind_mentions(&body.body, raw, &plan.readonly_option_mentions)?;
+            captures
+        } else {
+            Self::default()
         };
-        let mut captures = Self::bind_loans(block, &plan.readonly_options)?;
-        captures.bind_mentions(block, raw, &plan.readonly_option_mentions)?;
+        captures.bind_predicates(body, raw, records)?;
+        if plan.is_none() && !records.checked_options {
+            captures.bind_patterns(body, raw, records)?;
+        }
         Ok(captures)
     }
 
@@ -203,7 +217,7 @@ impl<'body> Captures<'body> {
     }
 
     pub(crate) fn needs_marker(&self, local: l::Id) -> bool {
-        self.temporaries.contains(&local)
+        self.temporaries.contains(&local) || self.scalar_markers.contains(&local)
     }
 
     pub(crate) fn field(&self, call: &l::CallStatement, slot: usize) -> Option<&'body l::Place> {

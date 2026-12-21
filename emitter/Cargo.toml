@@ -11,9 +11,17 @@ serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.3"
 proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
-syn = { version = "=3.0.10", features = ["full"] }
+syn = { version = "=3.0.10", features = ["full", "extra-traits"] }
 weedle = { package = "weedle2", version = "=5.0.0" }
 
 core-ir = { path = "../crates/core-ir" }
 backend-js = { path = "../crates/backend-js" }
 js-tooling = { path = "../crates/js-tooling" }
+
+[features]
+legacy-reference = []
+
+[[bin]]
+name = "llbc-emit-js-legacy-reference"
+path = "src/legacy_reference.rs"
+required-features = ["legacy-reference"]

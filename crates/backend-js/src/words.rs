@@ -1,4 +1,4 @@
-//! Number operations on validated u32 symbols. Operands are already evaluated.
+//! Number operations on validated u8/u32 symbols. Operands are already evaluated.
 use core_ir::{Arithmetic, WordOp};
 use js_tooling::{Binary, BuildError, Expr, ModuleBuilder, Stmt, Symbol};
 
@@ -38,7 +38,77 @@ pub(super) fn bitwise(
     ))
 }
 
-pub(super) fn arithmetic(
+/// A byte sum is exact as a Number. Keep the addition and its range test
+/// separate so JsCore can check the unbounded sum followed by the byte bound.
+pub(super) fn byte_sum(
+    m: &mut ModuleBuilder,
+    a: &Symbol,
+    b: &Symbol,
+    body: &mut Vec<Stmt>,
+) -> Result<Expr, BuildError> {
+    let sum = m.symbol("sum")?;
+    body.push(Stmt::mutable(&sum, Expr::local(a)));
+    body.push(Stmt::add_assign(&sum, Expr::local(b)));
+    Ok(Expr::local(&sum))
+}
+
+pub(super) fn check_byte(value: &Symbol, body: &mut Vec<Stmt>) -> Result<(), BuildError> {
+    guard(
+        body,
+        Expr::binary(
+            Binary::Greater,
+            Expr::local(value),
+            Expr::number(u8::MAX.into())?,
+        ),
+    );
+    Ok(())
+}
+
+/// Emit each checked helper at most once per function. JsCore recognises
+/// their complete bodies, including the panic path, before modelling calls.
+#[derive(Default)]
+pub(super) struct ArithmeticHelpers {
+    mul: Option<Symbol>,
+    div: Option<Symbol>,
+    rem: Option<Symbol>,
+}
+
+impl ArithmeticHelpers {
+    pub(super) fn call(
+        &mut self,
+        m: &mut ModuleBuilder,
+        decls: &mut Vec<Stmt>,
+        op: Arithmetic,
+        a: &Symbol,
+        b: &Symbol,
+    ) -> Result<Expr, BuildError> {
+        let (slot, hint) = match op {
+            Arithmetic::Mul => (&mut self.mul, "checkedMulU32"),
+            Arithmetic::Div => (&mut self.div, "checkedDivU32"),
+            Arithmetic::Rem => (&mut self.rem, "checkedRemU32"),
+            _ => unreachable!("only multiplication, division and remainder use these helpers"),
+        };
+        let helper = match slot {
+            Some(helper) => helper,
+            None => {
+                let name = m.symbol(hint)?;
+                let left = m.symbol("left")?;
+                let right = m.symbol("right")?;
+                let mut body = Vec::new();
+                let result = arithmetic(m, op, &left, &right, &mut body)?;
+                body.push(Stmt::return_(result));
+                decls.push(Stmt::function(&name, vec![left, right], body));
+                slot.insert(name)
+            }
+        };
+        Ok(Expr::call(
+            Expr::local(helper),
+            vec![Expr::local(a), Expr::local(b)],
+        ))
+    }
+}
+
+fn arithmetic(
     m: &mut ModuleBuilder,
     op: Arithmetic,
     a: &Symbol,
@@ -69,7 +139,14 @@ pub(super) fn arithmetic(
                 body,
                 Expr::binary(Binary::Equal, Expr::local(b), Expr::number(0)?),
             );
-            quotient_or_remainder(op, a, b)
+            // For an unsigned word a nonintegral a/b is at least 1/b
+            // below the next integer. The rounding error is at most
+            // (a/b) * 2^-53 < 1/b. Math.floor also preserves -0.
+            Ok(if op == Arithmetic::Div {
+                Expr::floor_div(a, b)
+            } else {
+                Expr::binary(Binary::Rem, Expr::local(a), Expr::local(b))
+            })
         }
         _ => unreachable!("add and subtract have separate checked helpers"),
     }

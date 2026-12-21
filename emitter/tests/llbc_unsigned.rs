@@ -1,5 +1,5 @@
 //! Synthetic LLBC decoder/admission tests, distinct from freshly extracted Rust.
-use core_ir::{FunctionId, PointerWidth, UInt, Value};
+use core_ir::{ExecutionError, FunctionId, PointerWidth, Trap, UInt, Value};
 use llbc_emit_js::{compilation, llbc, scalar_core};
 use serde_json::{Value as Json, json};
 fn ty(width: &str) -> Json {
@@ -234,8 +234,89 @@ fn all_six_comparisons_admit_unsigned_and_boolean_order_still_refuses() {
     assert!(compile(&source(vec![f], 8), &["run".into()]).is_err());
 }
 #[test]
+fn checked_bytes_keep_their_width_and_traps_on_both_profiles() {
+    let byte = |value| Value::UInt {
+        ty: UInt::U8,
+        value,
+    };
+    for bytes in [4, 8] {
+        for (op, a, b, expected, x, y, trap) in [
+            ("Add", 254, 1, 255, 255, 1, Trap::Overflow),
+            ("Sub", 255, 255, 0, 0, 1, Trap::Underflow),
+            ("Mul", 15, 17, 255, 16, 16, Trap::Overflow),
+            ("Div", 255, 16, 15, 255, 0, Trap::DivisionByZero),
+            ("Rem", 255, 16, 15, 255, 0, Trap::DivisionByZero),
+        ] {
+            let mut f = function(
+                "run",
+                vec![ty("U8"), ty("U8")],
+                ty("U8"),
+                json!({"BinaryOp":[{op:"Panic"},copy(1,ty("U8")),copy(2,ty("U8"))]}),
+            );
+            for unused in [false, true] {
+                if unused {
+                    // Overwriting the result must not discard the earlier panic.
+                    f["body"]["Structured"]["body"]["statements"]
+                        .as_array_mut()
+                        .unwrap()
+                        .insert(1, statement(json!({"Assign":[place(0,ty("U8")),{"Use":[copy(1,ty("U8")),null]}]})));
+                }
+                let unit = compile(&source(vec![f.clone()], bytes), &["run".into()]).unwrap();
+                assert_eq!(
+                    unit.execute(FunctionId(0), &[byte(a), byte(b)], 100),
+                    Ok(byte(if unused { a } else { expected }))
+                );
+                assert_eq!(
+                    unit.execute(FunctionId(0), &[byte(x), byte(y)], 100),
+                    Err(ExecutionError::Trap(trap))
+                );
+                backend_js::lower_unit(&unit).unwrap();
+            }
+        }
+    }
+}
+#[test]
+fn checked_usize_arithmetic_uses_the_llbc_target() {
+    let word = |value| Value::UInt {
+        ty: UInt::Usize,
+        value,
+    };
+    for (bytes, max) in [(4, u64::from(u32::MAX)), (8, u64::MAX)] {
+        for (op, expected, x, y, trap) in [
+            ("Add", 7, max, 1, Trap::Overflow),
+            ("Sub", 3, 0, 1, Trap::Underflow),
+            ("Mul", 10, max, 2, Trap::Overflow),
+            ("Div", 2, max, 0, Trap::DivisionByZero),
+            ("Rem", 1, max, 0, Trap::DivisionByZero),
+        ] {
+            let f = function(
+                "run",
+                vec![ty("Usize"), ty("Usize")],
+                ty("Usize"),
+                json!({"BinaryOp":[{op:"Panic"},copy(1,ty("Usize")),copy(2,ty("Usize"))]}),
+            );
+            let unit = compile(&source(vec![f], bytes), &["run".into()]).unwrap();
+            assert_eq!(
+                unit.execute(FunctionId(0), &[word(5), word(2)], 100),
+                Ok(word(expected))
+            );
+            assert_eq!(
+                unit.execute(FunctionId(0), &[word(x), word(y)], 100),
+                Err(ExecutionError::Trap(trap))
+            );
+            backend_js::lower_unit(&unit).unwrap();
+        }
+    }
+}
+
+#[test]
 fn pre_cfg_admission_rejects_unused_and_unreachable_width_arithmetic() {
-    for width in ["U8", "Usize"] {
+    for (width, rhs, mode, error) in [
+        ("U8", "U8", "Wrap", "statement/effect"),
+        ("U8", "U32", "Panic", "operand type mismatch"),
+        ("Usize", "Usize", "Wrap", "statement/effect"),
+        ("Usize", "U32", "Panic", "operand type mismatch"),
+    ] {
         for op in ["Add", "Sub"] {
             for dead in [false, true] {
                 let mut f = identity(width);
@@ -245,12 +326,16 @@ fn pre_cfg_admission_rejects_unused_and_unreachable_width_arithmetic() {
                         json!({"Loop":{"statements":[statement(json!({"Continue":0}))]}}),
                     ));
                 }
-                statements.extend([statement(json!({"Assign":[place(0,ty(width)),{"BinaryOp":[{op:"Panic"},copy(1,ty(width)),literal(width,"1")]}]})),statement(json!({"Assign":[place(0,ty(width)),{"Use":[copy(1,ty(width)),null]}]})),statement(json!("Return"))]);
+                statements.extend([
+                    statement(json!({"Assign":[place(0,ty(width)),{"BinaryOp":[{op:mode},copy(1,ty(width)),literal(rhs,"1")]}]})),
+                    statement(json!({"Assign":[place(0,ty(width)),{"Use":[copy(1,ty(width)),null]}]})),
+                    statement(json!("Return")),
+                ]);
                 f["body"]["Structured"]["body"]["statements"] = json!(statements);
                 assert!(
                     compile(&source(vec![f], 8), &["run".into()])
                         .unwrap_err()
-                        .contains("binary operation")
+                        .contains(error)
                 );
             }
         }

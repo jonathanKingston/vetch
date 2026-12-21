@@ -67,9 +67,8 @@ impl ClosedModule {
             return Err(LoweringError::UnsupportedSignature);
         }
         let reads = match unit.boundary() {
-            Boundary::CheckedRustScalars => ByteReads::CheckEveryRead,
+            Boundary::CheckedRustScalars | Boundary::CheckedRustText => ByteReads::CheckEveryRead,
             Boundary::CheckedRustStrings | Boundary::CheckedRustOptions => ByteReads::ReuseGuard,
-            _ => return Err(LoweringError::UnsupportedSignature),
         };
         self.append(unit.profile(), |m| {
             unit_section(
@@ -133,6 +132,15 @@ impl ClosedModule {
                 SectionPolicy::Standard(ByteReads::ReuseGuard),
             )
         })
+    }
+
+    /// One module-private WeakMap spans all selected map roots.
+    pub fn with_text_maps(
+        self,
+        entries: &[core_ir::text_maps::Entry],
+    ) -> Result<Self, LoweringError> {
+        let first = entries.first().ok_or(LoweringError::UnsupportedSignature)?;
+        self.append(first.core().profile(), |m| text_maps::section(m, entries))
     }
 
     pub fn with_vectors(

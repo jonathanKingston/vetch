@@ -1,7 +1,9 @@
-//! Width-checked direct LLBC operators. No wrapping, signed or usize admission.
+//! Width-checked unsigned LLBC arithmetic and u32 bitwise operators.
 use super::{Env, Lower, Result, c, l};
 
+const U8: c::Type = c::Type::UInt(c::UInt::U8);
 const U32: c::Type = c::Type::UInt(c::UInt::U32);
+const USIZE: c::Type = c::Type::UInt(c::UInt::Usize);
 
 pub(super) fn constant(value: u32) -> c::Value {
     c::Value::UInt {
@@ -12,7 +14,7 @@ pub(super) fn constant(value: u32) -> c::Value {
 
 // Rust defaults the literal in `word << 16` to i32. Only an exact nonnegative
 // i32 literal can reuse the unsigned count. Do not infer types from token text.
-fn count(rhs: &l::Operand) -> Option<u32> {
+pub(super) fn count(rhs: &l::Operand) -> Option<u32> {
     let l::Operand::Const(c) = rhs else {
         return None;
     };
@@ -32,18 +34,16 @@ fn count(rhs: &l::Operand) -> Option<u32> {
 
 pub(super) fn accepts(op: &l::BinaryOp, a: &l::Operand, b: &l::Operand) -> bool {
     use l::BinaryOp::*;
-    if super::ty(a.ty()).ok() != Some(U32) {
+    let Ok(left @ (U8 | U32 | USIZE)) = super::ty(a.ty()) else {
         return false;
-    }
-    let rhs = super::ty(b.ty()).ok() == Some(U32);
+    };
+    let rhs = super::ty(b.ty()).ok() == Some(left);
     match op {
-        BitAnd
-        | BitOr
-        | BitXor
-        | Mul(l::Overflow::Panic)
-        | Div(l::Overflow::Panic)
-        | Rem(l::Overflow::Panic) => rhs,
-        Shl(l::Overflow::Panic) | Shr(l::Overflow::Panic) => rhs || count(b).is_some(),
+        Mul(l::Overflow::Panic) | Div(l::Overflow::Panic) | Rem(l::Overflow::Panic) => rhs,
+        BitAnd | BitOr | BitXor => left == U32 && rhs,
+        Shl(l::Overflow::Panic) | Shr(l::Overflow::Panic) => {
+            left == U32 && (rhs || count(b).is_some())
+        }
         _ => false,
     }
 }
@@ -63,15 +63,18 @@ impl Lower<'_> {
         } else {
             self.operand(b, env, out)?
         };
-        if (lt, rt) != (U32, U32) {
-            return Err("word operation requires u32".into());
-        }
+        let width = match (lt, rt) {
+            (U8, U8) => c::UInt::U8,
+            (U32, U32) => c::UInt::U32,
+            (USIZE, USIZE) => c::UInt::Usize,
+            _ => return Err("word operation requires equal unsigned widths".into()),
+        };
         let bits = |op| c::Operation::Word32 { op, left, right };
         let arithmetic = |op| c::Operation::Binary {
             op,
             left,
             right,
-            ty: c::UInt::U32,
+            ty: width,
             overflow: c::Overflow::Checked,
         };
         let operation = match op {
@@ -85,6 +88,6 @@ impl Lower<'_> {
             l::BinaryOp::Rem(l::Overflow::Panic) => arithmetic(c::Arithmetic::Rem),
             _ => return Err("unknown word operation".into()),
         };
-        Ok((self.push(operation, out), U32))
+        Ok((self.push(operation, out), lt))
     }
 }

@@ -4,6 +4,7 @@ use super::{Bindings, Result};
 use core_ir::{
     Arithmetic, Comparison, CompilationUnit, Operation, Overflow, PointerWidth, Type, UInt,
 };
+use llbc_emit_js::compilation::dom::checked_policy as checked_dom;
 use llbc_emit_js::sha256_hex;
 use llbc_emit_js::{llbc, scalar_core};
 
@@ -147,19 +148,6 @@ pub(super) fn add_only(unit: &CompilationUnit) -> Result<()> {
     Ok(())
 }
 
-// These are digests of the two reviewed Lean-generated host *policies*.
-// Explicit callers supply the policy independently. The reviewed package
-// can also authenticate an exact snapshot against these same pins. Neither
-// a filename nor requested output flags can authorize a host.
-const CHECKED_HOST_TABLES: &[&str] = &[
-    "0b11bf025daa850cbf928ebf8d43b38c524baf68173f7abefed1f49fa9c620c3",
-    "0068455410d3af0535e24b2e5618790a47a1d7effaf24c342396db63c88db6cb",
-];
-
-fn checked_dom(bytes: &[u8]) -> bool {
-    CHECKED_HOST_TABLES.contains(&sha256_hex(bytes).as_str())
-}
-
 /// Only the reviewed three-argument package can select these authorities.
 /// This is a closed registry, not a mechanism for trusting a CLI argument.
 /// The selected route must still validate the entire job and LLBC source.
@@ -221,6 +209,65 @@ pub(super) fn external_policy(bindings: &Bindings, bytes: &[u8], hosted: bool) -
 }
 
 pub(super) use llbc_emit_js::compilation::RecordInput;
+
+/// Select the checked, unhosted collection validators from the selected
+/// signatures. A name here is only a routing hint. The chosen validator
+/// still checks the standard type, lifetimes, ownership and operations.
+pub(super) fn collection_signature(source: &llbc::Source, bindings: &Bindings) -> bool {
+    fn collection(ty: &llbc::Type, source: &llbc::Source) -> bool {
+        use llbc::{IntegerType, Scalar, Type};
+        if llbc_emit_js::compilation::text_maps::map_type(source, ty) {
+            return true;
+        }
+        match ty {
+            Type::Ref(_, inner, _) => collection(inner.get(), source),
+            Type::Slice(inner, _) => !matches!(inner.get(),
+                Type::Scalar(Scalar::Integer(IntegerType::Unsigned(kind))) if kind == "U8"),
+            Type::Adt(adt) => {
+                adt.builtin.as_deref() == Some("Str")
+                    || source
+                        .translated
+                        .type_decls
+                        .get(adt.id)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|d| {
+                            matches!(
+                                d.item_meta.name.as_slice(),
+                                [a, b, c] if matches!(
+                                    (a.ident(), b.ident(), c.ident()),
+                                    (Some("alloc"),Some("string"),Some("String"))
+                                        | (Some("alloc"),Some("vec"),Some("Vec"))
+                                )
+                            )
+                        })
+            }
+            _ => false,
+        }
+    }
+    source.translated.fun_decls.iter().flatten().any(|d| {
+        d.src == "Normal"
+            && d.item_meta.is_local
+            && !d.item_meta.is_extern
+            && d.item_meta.attr_info.public
+            && bindings.export_only.as_ref().is_none_or(|names| {
+                d.item_meta
+                    .name
+                    .last()
+                    .and_then(llbc::PathPart::ident)
+                    .is_some_and(|name| names.iter().any(|s| s == name))
+            })
+            && (llbc_emit_js::compilation::char_predicate(d)
+                || serde_json::from_value::<llbc::Signature>(d.signature.clone()).is_ok_and(
+                    |sig| {
+                        sig.inputs
+                            .iter()
+                            .chain([&sig.output])
+                            .any(|t| collection(t.get(), source))
+                    },
+                ))
+    })
+}
+
 pub(super) fn record_input(source: &llbc::Source, bindings: &Bindings) -> Option<RecordInput> {
     let mut hint = None;
     for d in source.translated.fun_decls.iter().flatten() {
