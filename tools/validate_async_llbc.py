@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-check opt-in Charon 0.1.341 evidence for the closed async subset.
+"""Cross-check opt-in Charon evidence for the closed async subset.
 
 No result from this checker goes to the Vetch LLBC decoder or authorizes a
 pointer conversion. The trusted inputs are the source plan and the explicitly
@@ -17,8 +17,11 @@ import sys
 import tempfile
 
 
-VERSION = "0.1.341"
-REVISION = "f981ec142c425fd41aa6b1087112af0cb55c9409"
+INDEXED = "0.1.343"
+REVISIONS = {
+    "0.1.341": "f981ec142c425fd41aa6b1087112af0cb55c9409",
+    INDEXED: "bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9",
+}
 CRATE = "vetch_async"
 HOST = "vetch_async_host"
 HOST_SOURCE = Path(__file__).resolve().parents[1] / "examples/async-proof-spike/async_host.rs"
@@ -79,6 +82,39 @@ def path(item):
     return tuple(reversed(parts))
 
 
+class IndexedTable(dict):
+    """A view of the 0.1.343 slots. Only the raw document goes to semantic_document."""
+
+
+def declarations(document):
+    raw = document["translated"]
+    if document["charon_version"] != INDEXED:
+        return raw
+    # A NotUsed entry reserves its original index. Never renumber items,
+    # fabricate missing declarations or synthesize a second name witness.
+    require("item_names" not in raw, "mixed upstream declaration formats")
+    table = IndexedTable(raw)
+    for field in ("type_decls", "fun_decls", "global_decls", "trait_decls", "trait_impls"):
+        require(isinstance(raw.get(field), list), f"missing upstream {field}")
+        slots = []
+        for i, entry in enumerate(raw[field]):
+            require(isinstance(entry, dict) and len(entry) == 1, f"invalid {field} slot")
+            if "Err" in entry:
+                error = entry["Err"]
+                require(isinstance(error, dict) and set(error) == {"name", "reason"}
+                        and error["reason"] == "NotUsed" and isinstance(error["name"], dict),
+                        f"unexpected {field} error")
+                slots.append(None)
+            else:
+                item = entry.get("Ok")
+                require(isinstance(item, dict) and type(item.get("def_id")) is int and item["def_id"] == i
+                        and isinstance(item.get("item_meta"), dict) and item["item_meta"].get("has_errors") is False,
+                        f"invalid {field} definition")
+                slots.append(item)
+        table[field] = slots
+    return table
+
+
 def declaration(table, kind, index):
     field = {"Fun": "fun_decls", "Type": "type_decls",
              "TraitDecl": "trait_decls", "TraitImpl": "trait_impls"}[kind]
@@ -86,8 +122,9 @@ def declaration(table, kind, index):
     item = table[field][index]
     require(item and item["def_id"] == index and item["item_meta"]["has_errors"] is False,
             f"invalid {kind} declaration")
-    names = [x["value"] for x in table["item_names"] if x["key"] == {kind: index}]
-    require(names == [item["item_meta"]["name"]], f"unresolved {kind} definition path")
+    if not isinstance(table, IndexedTable):
+        names = [x["value"] for x in table["item_names"] if x["key"] == {kind: index}]
+        require(names == [item["item_meta"]["name"]], f"unresolved {kind} definition path")
     return item
 
 
@@ -361,9 +398,9 @@ def check_source(file, expected_digest, source):
 
 def reference_source(document, plan, source=None):
     require(set(document) == {"charon_version", "has_errors", "translated"}
-            and document["charon_version"] == VERSION and document["has_errors"] is False,
-            "expected a complete Charon 0.1.341 extraction")
-    table = document["translated"]
+            and document["charon_version"] in REVISIONS and document["has_errors"] is False,
+            "expected a complete extraction from a supported Charon revision")
+    table = declarations(document)
     require(table["crate_name"] == CRATE and table["preset"] == "Aeneas"
             and table["runtime_checks"]["overflow_checks"] is True, "wrong async crate or preset")
     require(set(plan) == {"schema", "source_sha256", "tasks", "synchronous", "synchronous_ops"}
@@ -483,7 +520,8 @@ def validate(document, plan, charon, source=None):
     reference = reference_source(document, plan, source)
     version = subprocess.run([charon, "version"], capture_output=True, text=True,
                              timeout=15, check=True).stdout.strip()
-    require(version == f"{VERSION} ({REVISION})", "wrong upstream Charon revision")
+    schema = document["charon_version"]
+    require(version == f"{schema} ({REVISIONS[schema]})", "wrong upstream Charon revision")
     with tempfile.TemporaryDirectory(prefix="async-reference-") as work:
         folder = Path(work)
         (folder / "reference.rs").write_text(reference)

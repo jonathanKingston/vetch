@@ -11,8 +11,8 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 from toolchain_preflight import local_pins
-from validate_async_llbc import (CRATE, HOST, RECEIVERS, U32, VERSION, WRAPPING,
-                                 declaration, path, require, signature)
+from validate_async_llbc import (CRATE, HOST, RECEIVERS, REVISIONS, U32, WRAPPING,
+                                 declaration, declarations, path, require, signature)
 from verify_async_proof import exports as model_exports
 
 
@@ -320,13 +320,13 @@ def compare_task(source, constructor, task, lowered, exports, observe=None):
 def check_bridge(original, model, plan, *, observe=None):
     """Require both extraction versions. Reject all unrecognized live paths."""
     try:
-        for doc, version in [(original, VERSION), (model, local_pins()["charon_version"])]:
+        for doc, versions in [(original, REVISIONS), (model, (local_pins()["charon_version"],))]:
             table = doc["translated"]
-            require(doc["has_errors"] is False and doc["charon_version"] == version
+            require(doc["has_errors"] is False and doc["charon_version"] in versions
                     and table["crate_name"] == CRATE and table["preset"] == "Aeneas"
                     and table["runtime_checks"]["overflow_checks"] is True,
                     "wrong async extraction version or partial data")
-        source, lowered = original["translated"], model["translated"]
+        source, lowered = declarations(original), declarations(model)
         before, after = roots(source), roots(lowered)
         require(set(after) == model_exports(plan), "wrong model inventory")
         expected = set(plan["synchronous"]) | {t["name"] for t in plan["tasks"]}
