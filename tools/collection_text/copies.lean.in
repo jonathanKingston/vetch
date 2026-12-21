@@ -1,0 +1,8 @@
+theorem model_copies {a : Str} {x : String} (ha : decode a = some x) :
+    CollectionModel.copies a = .ok (x ++ x) := by
+  simp [CollectionModel.copies, CollectionModel.alloc.string.ToString.Blanket.to_string,
+    CollectionModel.alloc.string.String.Insts.CoreCloneClone.clone,
+    CollectionModel.Str.Insts.AllocBorrowToOwnedString.to_owned,
+    CollectionModel.alloc.string.String.Insts.CoreOpsDerefDerefStr.deref,
+    CollectionModel.alloc.string.String.Insts.CoreOpsArithAddShared0StrString.add,
+    owned ha, borrowOwned_of_decode ha]

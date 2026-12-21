@@ -1,0 +1,17 @@
+macro "guard_one" : tactic => `(tactic| (
+  intro args h
+  cases args with
+  | nil => rfl
+  | cons a args => cases a <;> first | rfl | contradiction
+))
+
+macro "guard_two" : tactic => `(tactic| (
+  intro args h
+  cases args with
+  | nil => rfl
+  | cons a args =>
+    cases a <;> try rfl
+    cases args with
+    | nil => rfl
+    | cons b args => cases b <;> first | rfl | contradiction
+))

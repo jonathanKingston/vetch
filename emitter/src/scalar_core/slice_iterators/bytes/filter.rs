@@ -34,6 +34,7 @@ pub(super) fn lower(
         consumer: Consumer::FilterCount,
         capture: Capture::None,
         text: None,
+        copied: None,
         iter,
         tuple: id(&proof["trait_decl_ref"]["generics"]["types"][1]["Untagged"]["Adt"]["id"])
             .ok_or(BAD)?,
@@ -94,7 +95,12 @@ impl Plan<'_> {
         if f.body != "Opaque" || !std::ptr::eq(f, t.fun_decls.get(n)?.as_ref()?) {
             return None;
         }
-        nominal_adapter(t, chain.filter, "core::iter::adapters::filter::Filter", "P")?;
+        nominal_adapter(
+            t,
+            chain.filter,
+            "core::iter::adapters::filter::Filter",
+            &["I", "P"],
+        )?;
         let owner = checked_trait(
             t,
             chain.iterator,

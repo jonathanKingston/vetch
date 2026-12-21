@@ -46,6 +46,10 @@ class CompositionCoverageTests(unittest.TestCase):
             {f"bytes_collect_{width}_{form}" for width in ("u8", "u32")
              for form in ("copy", "deref")},
         )
+        names = generated["native"]
+        expected = {name.replace("_", "_copied_", 1) for name in names
+                    if name.startswith(("bytes_any_", "bytes_all_", "text_any_", "text_all_"))}
+        self.assertEqual({name for name in names if "_copied_" in name}, expected)
         chars = rows["tools/char_loops.rs"]
         self.assertEqual(chars["case"], "collections")
         self.assertEqual(chars["native_targets"], list(coverage.BOTH))

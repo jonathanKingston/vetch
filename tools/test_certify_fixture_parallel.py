@@ -46,6 +46,93 @@ def parsed(ns):
     return f"'{ns}.parses' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
 
 
+class MutationBatchTests(unittest.TestCase):
+    def exercise(self, fault=None, sizes=(2,)):
+        edits = [f"edit {i}" for i in range(sum(sizes))]
+        expected = []
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        js = out / "pair.mjs"
+        js.write_text("original")
+        env = {"LEAN_PATH": str(out)}
+        checks = harness.FixtureProofs()
+        for fn in ("first", "second"):
+            checks.positive(ROOT, env, out, f"Test.{fn}", fn, js)
+            offset = 0
+            for size in sizes:
+                expected.append((f"G{fn}", edits[offset:offset + size]))
+                offset += size
+            for edit in edits:
+                checks.mutation(ROOT, env, out, edit, fn, js, "original", edit, require_translation=True)
+        calls = []
+
+        def generate(root, driver, folder, requests):
+            for i, row in enumerate(requests):
+                if i == 2 and fault == "include":
+                    row[-1] = "different.mjs"
+                reflected_certificate(row)
+                proof = Path(row[2])
+                if i == 2 and fault == "imports":
+                    proof.write_text("import Different\n" + proof.read_text())
+
+        def kernel(source, folder, proof, *, module=None):
+            self.assertEqual(source, env)
+            self.assertIsNone(module)
+            calls.append(proof.stem)
+            if folder == out:
+                fn = proof.stem[1:]
+                output = parsed(proof.stem) + f"'{proof.stem}.e0_{fn}_agrees' depends on axioms: [propext]\n"
+                return subprocess.CompletedProcess([], 0, output, "")
+            self.assertEqual(proof.stem, "CheckMutations")
+            paths = list(map(Path, json.loads((folder / "proofs.json").read_text())))
+            namespace, changes = expected.pop(0)
+            self.assertEqual([p.stem for p in paths], [namespace] * len(changes))
+            self.assertEqual([p.with_name(js.name).read_text() for p in paths], changes)
+            if fault == "stale":
+                paths[1].with_name(js.name).write_text("stale")
+            rows = []
+            for i, path in enumerate(paths):
+                line = len(path.read_text().splitlines())
+                origin = paths[0] if fault == "site" else path
+                output = "" if fault == "parser" and i else parsed(path.stem)
+                if not (fault == "accepted" and i):
+                    output += (f"{origin}:{line}:2: error: (kernel) application type mismatch\n"
+                               "  id (Eq.refl true)\nargument has type\n  true = true\n"
+                               "but function has type\n  decide (AeneasJsCoreCheck.chkTop tab args = true) = true\n")
+                rows.append(f"VETCH_BEGIN_{i}\n{output}VETCH_END_{i}\n")
+            output = {"missing": rows[0], "reordered": rows[1] + rows[0],
+                      "duplicate": rows[0] * 2 + rows[1], "extra": "".join(rows) + "error\n"}.get(fault, "".join(rows))
+            return subprocess.CompletedProcess([], -9 if fault == "signal" else 1, output,
+                                               "error" if fault == "stderr" else "")
+
+        with patch.object(harness, "generate_reflected", generate), patch.object(harness, "kernel", kernel), \
+                contextlib.redirect_stdout(io.StringIO()):
+            checks.verify(ROOT, out, out, batch_mutations=True)
+        batch = ["CheckMutations"] * len(sizes)
+        self.assertEqual(calls, ["Gfirst", *batch, "Gsecond", *batch])
+        self.assertFalse(expected)
+
+    def test_only_same_export_edits_share_imports(self):
+        self.exercise()
+
+    def test_split_long_edit_lists_without_changing_order(self):
+        self.exercise(sizes=(5, 2))
+        for paths in ([Path("a")] * 2, [Path(str(i)) for i in range(6)]):
+            with self.assertRaisesRegex(AssertionError, "bounded batch of distinct"):
+                harness.check_mutation_batch({}, paths)
+
+    def test_every_edit_still_requires_its_own_refusal(self):
+        faults = {"accepted": "not a semantic rejection", "stale": "wrong edited bytes",
+                  "site": "unexpected proof failure site", "include": "missing reflected byte binding",
+                  "parser": "missing parser proof", "imports": "unexpected mutation certificate imports",
+                  "signal": "mutation batch failed", "stderr": "mutation batch failed",
+                  "extra": "unexpected mutation batch output"}
+        for fault in ("missing", "duplicate", "reordered"):
+            faults[fault] = "missing or reordered kernel diagnostics"
+        for fault, reason in faults.items():
+            with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, reason):
+                self.exercise(fault)
+
+
 class ReflectedFixtureTests(unittest.TestCase):
     def exercise(self, fault=None):
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -751,6 +838,78 @@ class RegistryFixtureTests(unittest.TestCase):
             for text in ("", self.module * 2):
                 with self.subTest(fn=fn, text=text), self.assertRaisesRegex(AssertionError, "exactly one"):
                     list(harness.registry_edits(fn, text))
+
+
+class CollectionTextTests(unittest.TestCase):
+    def test_each_export_uses_the_selected_shared_module(self):
+        direct = harness.certify_collection_text
+        group, = harness.selected_fixtures(["CollectionText"])
+        self.assertIn(group[0], harness.DEFAULT_EMITTER)
+        self.assertEqual(group[4], ["copies", "different", "same", "shout"])
+        self.assertEqual(set(group[4]), direct.USES.keys())
+        self.assertEqual(set(group[4]), direct.CONTROLS.keys())
+        for fn in group[4]:
+            fixture, = harness.selected_fixtures([f"CollectionText.{fn}"])
+            self.assertEqual(fixture[4], [fn])
+            for probe in (None, object()):
+                with patch.object(direct, "check") as check:
+                    harness.certify_fixture(ROOT, ROOT, ROOT, "unused", "shared", {}, ROOT,
+                                            fixture, probe=probe)
+                    check.assert_called_once_with(ROOT, ROOT, ROOT / "CollectionText", "shared", {}, fixture,
+                                                  harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_standard_library_links_are_exact_and_leave_bodies_unchanged(self):
+        direct = harness.certify_collection_text
+        for fn, required in direct.USES.items():
+            declarations = [f"axiom {name}{direct.EXTERNALS[name][0]}\n" for name in sorted(required)]
+            body = f"def {fn} := something\n"
+            if direct.RENDER in required:
+                body += f"  {direct.RENDER} Str.Insts.CoreFmtDisplay arg\n"
+            text = "module\npublic import Aeneas\n" + "".join(declarations) + body
+            linked = direct.link_model(text, [fn])
+            self.assertNotIn("axiom ", linked)
+            self.assertTrue(linked.endswith(body))
+            for bad in [text + "axiom extra : Str\n", text + "opaque extra : Str\n",
+                        text.replace(declarations[0], ""), text + declarations[0],
+                        text.replace(declarations[0], declarations[0].replace(":", " :"))]:
+                with self.assertRaises(AssertionError):
+                    direct.link_model(bad, [fn])
+            if direct.RENDER in required:
+                for edited in [" Other.Display", "\n    Other.Display"]:
+                    with self.assertRaisesRegex(AssertionError, "Display"):
+                        direct.link_model(text.replace(" Str.Insts.CoreFmtDisplay arg", edited + " arg"), [fn])
+
+    def test_result_controls_are_scoped_to_the_exported_callee(self):
+        direct = harness.certify_collection_text
+        text = ('function $echo($a) {\n\tconst $b = $a + $a;\n\treturn $b;\n}\n'
+                'function $noise($a, $b) {\n\treturn $a + $b;\n}\n'
+                'function $entry($a) {\n\treturn $echo($a);\n}\n'
+                'export { $entry as copies };\n')
+        (_, _, changed), = direct.edits("copies", text)
+        self.assertEqual(changed, text.replace('$a + $a', '$a + ""'))
+        for bad in [text * 2, text.replace("$a + $a", "$a"), text.replace("return $echo", "return $gone")]:
+            with self.assertRaises(AssertionError):
+                list(direct.edits("copies", bad))
+
+    def test_edited_modules_and_both_option_arms_reach_the_kernel(self):
+        direct = harness.certify_collection_text
+        folder = ROOT / "tools/collection_text"
+        group, = harness.selected_fixtures(["CollectionText"])
+        proof, reports = direct.certificate(folder, group[4], False)
+        self.assertEqual(len(reports), 19)
+        for fn in group[4]:
+            self.assertIn(f"theorem checked_{fn} ", proof)
+            self.assertIn(f"theorem guards_{fn} ", proof)
+            for name in [f"checked_{fn}", f"guards_{fn}"]:
+                self.assertIn(f"'CollectionCheck.{name}' {direct.certify_direct.AXIOMS}", reports)
+        for case in ["once", "equal", "unequal", "fallback", "suffix"]:
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"sample_{case}.refutes Actual.program Wrong_{case}.program", proof)
+            self.assertIn(f"theorem refused_{case} ", proof)
+        diagnostic, names = direct.certificate(folder, ["shout"], True)
+        self.assertEqual(names, ["shout", "shout"])
+        self.assertIn("[sample_fallback, sample_suffix]", diagnostic)
+        self.assertNotIn("model_copies", diagnostic)
 
 
 class SignedWordTests(unittest.TestCase):
