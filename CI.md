@@ -124,6 +124,19 @@ example crates and `REGISTRY_FIXTURES` from third-party packages. DOM
 guards are counted by host name. Neither figure measures Rust syntax
 coverage or the outcome of a Lean run.
 
+For a completed certificate run, download `certificate-shard-log`. It
+includes `aeneas-fixture-manifest.json` and `aeneas-fixture-coverage.json`.
+Recreate the latter in the checkout that produced the manifest.
+
+```sh
+python3 tools/certificate_report.py --require-full aeneas-fixture-manifest.json
+```
+
+Omit `--require-full` to inspect a focused run. Check `omitted_exports`
+and `exports_without_mutations` separately. Registry exports stay outside
+the local function count. The report checks what the manifest records.
+Only a fresh certificate run checks the proofs and the changed programs.
+
 ## Pinned inputs
 
 | Input | Pin |

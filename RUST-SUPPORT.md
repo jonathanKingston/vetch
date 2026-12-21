@@ -70,7 +70,9 @@ Rust values. An important exception is a borrowed `&[u8]`, which uses
   iterate Unicode scalar values. A single `next()` or `next_back()` can
   return the first or last scalar as `Option<char>`, check for presence
   or choose a default. Selected [`char` predicates](tools/verify_char_predicates.py)
-  accept a JS string containing exactly one Unicode scalar. The
+  accept a JS string containing exactly one Unicode scalar. For a `char`
+  argument, [`is_ascii()`](tools/char_ascii.rs) accepts the standard
+  method's immediate shared borrow, including under `!` and `&&`. The
   [byte-vector example](examples/byte-vectors/lib.rs) uses `str::as_bytes`
   and `String::as_bytes` for private UTF-8 views. The emitted `TextEncoder`
   call has differential tests and no translation certificate.
@@ -78,7 +80,10 @@ Rust values. An important exception is a borrowed `&[u8]`, which uses
   [checked reads](tools/byte_index.rs). The [composition checks](tools/feature-compositions.md)
   cover selected `any` and `all` predicates on bytes and text byte views,
   `filter(...).count()` with byte comparisons and shifts, and both counting
-  folds used by `bytecount`.
+  folds used by `bytecount`. `position` and `rposition` return indices in
+  the original slice. Identity and widening maps support selected checked
+  sums and collection into fresh `Vec<u8>` or `Vec<u32>` outputs. On
+  wasm32, impossible reservations trap before the first element read.
 - Vectors support [literal and repeat forms](tools/vec_macro.rs), selected
   `push`, `pop`, length and indexing operations, and
   [mutable slots and reborrows](tools/cli_equivalence/mutable_vector.rs). JS callers must

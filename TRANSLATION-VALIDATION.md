@@ -427,6 +427,13 @@ the ordinary uncompressed build are outside this extra theorem.
 byte certificates, negative controls, native histories and strict
 declaration checks. Chromium checks the same emitted artifacts.
 
+The bounded-byte suite uses the staged generator with `--reflect-program`
+for strict closed-call certificates. It quotes one standalone module and
+requires a kernel proof that the exact file parses to that program. The
+four exports in the guard-order example share this syntax tree. Ordinary
+and direct-kernel proofs remain separate. Each edited module needs its own
+parser proof before a failed translation counts as a successful control.
+
 In `tools/guard_order.rs`, the final unsuccessful loop test still increments
 the tick counter. A different loop has two exits that return different
 offsets. The compact emitter assigns the computed scalar to a carried
@@ -870,13 +877,21 @@ identify their inputs.
 
 - `default` groups in `DEFAULT_EMITTER` use `llbc-emit-js` without a
   mode switch. Charon starts from the selected root and its dependencies
-  using `--start-from`. Each listed export has its own generated module.
+  using `--start-from`. Most groups generate one module per export.
   The shared scalar output contains the relevant Oxc-built arithmetic and
   guards. This path does not import the historical `scalar.mjs`.
 - `compact` groups use `scalar-unit-emit aeneas` on the source tree and
   manifest, with any explicit boundary flags the group needs.
 - [Registry fixtures](#registry-fixtures) reuse the native comparison's
   combined LLBC and JavaScript. They are separate from the local ledger.
+
+The [signed word checks](tools/certify_signed.py) use one extraction
+and one emitted module per selection. They prove agreement on all typed
+32-bit inputs for signed AND, OR, XOR, equality and casts between `u32`
+and `i32`. Each proof also checks the input guards in the JsCore model.
+The checker parses a separate changed copy for each export and proves a
+wrong result at a concrete input. Native boundary tests cover negative zero
+and other JS values outside the Lean input model.
 
 For LLBC groups, Aeneas normally translates the whole source fixture once.
 `PER_EXPORT_AENEAS` groups feed the same selected extraction to both

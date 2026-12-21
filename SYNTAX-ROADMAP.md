@@ -52,7 +52,7 @@ questions.
 | --- | --- | --- |
 | **0. Preserve executable behavior** | Keep the shared default for crate builds, the CLI and browser workloads. Fix any wrong result, panic, ownership or exported-type regression before admitting more inputs. | Run the old positive inventory through shared emission, check public names and arities, strict TypeScript, native values and writes before panic. The [retirement checks](tools/retirement.json) add independent differential evidence. Keep malformed inputs and forbidden aliases as negative controls. |
 | **1A. Safe async Rust** | Advance from ready values to real suspension and resumption, retained state, replacement wakers and cancellation. Exercise promises, timers and fetch. | Match the actual Rust `Future`, prove the lowered state transitions and result against exact shared JavaScript, and require cancellation to release the active operation. Keep the native coroutine extraction experiment isolated from the production pins. |
-| **1B. Borrowed bytes, text and iterators** | Extend the checked byte `map().sum()`, `position` and `rposition` cases to more predicates and adapters. Target `collect` and byte-indexed UTF-8 views. | Start with bytecount and nom. Include empty inputs, invalid boundaries, multi-byte text, changed captures, early exit and width-sensitive overflow. Replay the same LLBC in native comparisons and eligible proofs. |
+| **1B. Borrowed bytes, text and iterators** | Extend the checked byte `map().sum()`, `position` and `rposition` cases to more predicates and adapters. Extend `collect` beyond byte copies and widening. Add byte-indexed UTF-8 views. | Start with bytecount and nom. Include empty inputs, invalid boundaries, multi-byte text, changed captures, early exit and width-sensitive overflow. Replay the same LLBC in native comparisons and eligible proofs. |
 | **2. Public paths and scalar widths** | Extend the checked `u64` conversions and constant tables to further widths. Resolve unambiguous re-exports and more module configurations. | Keep phf_shared and vsimd as regressions. Target unicode-ident tables and the fastrand re-export next. Check declaration identity, masks, shift counts and precision at 32/53/64-bit boundaries on host and wasm32 LLBC. Reject private or renamed paths without evidence. |
 | **3. Compositions and ownership** | Cover borrowed outputs with explicit lifetimes, nested records, vectors, recoverable errors, `?`, closure captures, reference writeback and generic helpers. | Compare matched branches, error propagation, output shape, state after failure and cleanup with Rust. Use the scanner, TodoMVC, typed DOM and [composition inventory](tools/feature-compositions.md) as independent consumers. |
 | **4. Whole libraries** | Grow from selected definitions to complete Cargo libraries under named feature sets. Separate macro and extraction costs from unsupported LLBC. | Account for every public root, including re-exports. Record extraction time, peak memory, module size, declarations and native parity. A selected function cannot stand in for the entire crate. |
@@ -105,12 +105,12 @@ about method bodies.
 
 ### Proof backlog
 
-The local ledger registers **238 of 365** public fixture functions (65.2%).
-It includes 120 shared LLBC entries and 128 shared Aeneas scalar-unit
+The local ledger registers **244 of 365** public fixture functions (66.8%).
+It includes 126 shared LLBC entries and 128 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
-these certificates. Of 127 unregistered functions, 86 fall into five
-groups. Start with signed and floating-point operations (30), wrapping
+these certificates. Of 121 unregistered functions, 83 fall into five
+groups. Start with the signed and floating-point fixture (27), wrapping
 and checked methods (18), collections (17), closures (12) and iterators
 (9). Prioritize silent precision loss and missed panics within each group.
 
@@ -144,12 +144,17 @@ releases. Empty input and every scalar followed by `X` on the host and
 wasm32 add 2,224,130 comparisons. These isolated definitions are separate
 from the Cargo-root count.
 
-The [iterator cases](tools/verify_byte_predicates.py) make 122,832
+The [iterator cases](tools/verify_byte_predicates.py) make 131,184
 comparisons per target and naming profile. They include 25,056 position
-searches and 12,528 checked sums. The reverse search returns an index in
+searches, 12,528 checked sums and 8,352 collections into fresh vectors.
+The reverse search returns an index in
 the original slice. Its [Lean model](proof/ScalarIterators.lean) proves
 last-match semantics and exact read counts given stable loads and a pure
 predicate. It leaves the compiler's recognition of those assumptions open.
+[Sum](tools/fixtures/ByteSum.lean) and [collection](tools/fixtures/ByteCollect.lean)
+checks cover byte updates and the wasm32 allocation boundary. The collection
+proof models the append and assumes a private vector. The JS copy loop and
+indexed write are exercised by native differential tests.
 
 `python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" --fixture MinimalLexical`
 runs the native checks again and sends the same three-export module and
