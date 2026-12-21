@@ -221,6 +221,9 @@ theorem encode_matchEnumResult_bytes (id : Nat) (tags : List Nat) (subject : Sca
 theorem encode_bind_bytes (ty : Scalar) (value body : Tree) : encode (.bind ty value body) = "[\"bind\"," ++ encodeScalar ty ++ "," ++ encode value ++ "," ++ encode body ++ "]" := rfl
 theorem encode_branch_bytes (condition : Condition) (yes no : Tree) : encode (.branch condition yes no) = "[\"branch\"," ++ encodeCondition condition ++ "," ++ encode yes ++ "," ++ encode no ++ "]" := rfl
 theorem encode_call_bytes (callee : String) (arguments : List ScalarExpr) : encode (.call callee arguments) = "[\"call\",\"" ++ callee ++ "\",[" ++ String.intercalate "," (arguments.map encodeExpr) ++ "]]" := rfl
+theorem encode_format_bytes (template : List Nat) (arguments : List ScalarExpr) :
+    encode (.format template arguments) = "[\"format\",[" ++ String.intercalate "," (template.map toString) ++ "],[" ++
+      String.intercalate "," (arguments.map encodeExpr) ++ "]]" := rfl
 theorem encode_loop_bytes (result : Scalar) (states : List Scalar)
     (initial : List ScalarExpr) (body : LoopStep) :
     encode (.loop result states initial body) = "[\"loop\"," ++ encodeScalar result ++ ",[" ++
@@ -301,6 +304,7 @@ theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.gre
 #print axioms encodeExpr_not_bytes
 #print axioms encode_byteArith_bytes
 #print axioms encode_longArith_bytes
+#print axioms encode_format_bytes
 #print axioms encodeExpr_longCmp_bytes
 #print axioms encodeExpr_field_bytes
 #print axioms encodeExpr_record_bytes
