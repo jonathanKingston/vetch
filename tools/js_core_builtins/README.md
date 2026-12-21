@@ -14,5 +14,7 @@ order. Input descriptors and symbols are not modeled, and unsupported kinds
 remain stuck instead of pretending they have no keys.
 
 This is not a TodoMVC certificate. The rendered JS bundle still refuses.
-In the raw Result helper, the keys array's length read remains unsupported;
-the full helper also needs a model of the string well-formedness check.
+In the raw Result helper, the dense keys array's length and index-zero read
+are checked when the optional raw module is supplied. Array growth, length
+writes, and accesses to absent slots remain outside this subset. The full
+helper still needs a model of the string well-formedness check.

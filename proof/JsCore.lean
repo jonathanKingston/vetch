@@ -297,9 +297,12 @@ def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
   match v with
   | .str s => if key == "length" then .ok (.num (utf16 s).length) else .error .stuck
   | .ref a => match h[a]? with
-    | some (.record fields) | some (.dense fields) => match fields.lookup key with
+    | some (.record fields) => match fields.lookup key with
       | some v => .ok v
       | none => .error .stuck
+    | some (.dense fields) => match fields.lookup key with
+      | some v => .ok v
+      | none => if key == "length" then .ok (.num fields.length) else .error .stuck
     | some (.bytes contents) =>
         if key == "length" then .ok (.num contents.length) else
         -- The parser represents a literal numeric subscript as its property
