@@ -1032,11 +1032,18 @@ class SignedArithmeticTests(unittest.TestCase):
         changed = edits("once", "\tconst $v = $consume_kernel($x, $y);\n")
         self.assertIn("$consume_kernel($y, $x)", changed["swapped_once"])
         self.assertIn("$consume_kernel($x, $x)", changed["repeated_once"])
+        body = ('\tconst $a = $x + $y;\n'
+                '\tconst $o = $a > 0xffffffff ? null : { ["value"]: $a + 0 };\n')
+        changed = edits("checked_add_u32", body)
+        self.assertIn("$a = $x - $y;", changed["wrong_checked_add_u32"])
+        self.assertIn('$a + 0', changed["wrong_checked_add_u32"])
+        self.assertIn("$a > 0xfffffffe", changed["upper_checked_add_u32"])
 
     def test_preflight_and_strict_proof_cover_the_same_witnesses(self):
         direct = harness.certify_signed_arithmetic
         folder = ROOT / "tools/signed_words"
-        for name, count in [("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2)]:
+        for name, count in [("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
+                            ("CheckedOptions", 8)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)
@@ -1045,6 +1052,12 @@ class SignedArithmeticTests(unittest.TestCase):
             self.assertEqual(selected, [fn for fn in exports for _ in direct.CONTROLS[fn]])
             self.assertNotIn("Actual.program", diagnostic)
             for fn in exports:
+                if name == "CheckedOptions":
+                    ty = "u32" if fn.endswith("_u32") else "i32"
+                    self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}, .{ty}]', proof)
+                    self.assertIn(f"OptionAgreement (SignedModel.{fn} x y)", proof)
+                    self.assertIn(f"simp only [SignedModel.{fn}, Aeneas.Std.lift, bind_ok]", proof)
+                    self.assertTrue(all(not case.overflow for case in direct.CONTROLS[fn]))
                 for theorem in [f"checked_{fn}", f"guards_{fn}"]:
                     self.assertIn(f"'SignedCheck.{theorem}' {direct.certify_direct.AXIOMS}", reports)
                 for control in direct.CONTROLS[fn]:

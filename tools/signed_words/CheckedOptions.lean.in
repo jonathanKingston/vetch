@@ -1,0 +1,47 @@
+/-- The shared lowering represents None by null and allocates one private
+    value record for Some. A successful call keeps that cell in JsCore's
+    heap, even if only a Boolean crosses the public boundary. -/
+def privateHeap : Option JsCore.Value → Heap
+  | none => []
+  | some v => [.record [("value", v)]]
+
+def OptionAgreement {α : Type} (rust : Result α) (encode : α → JsCore.Value)
+    (payload : Option JsCore.Value) (p : Program) (fn : String) (args : List Input) : Prop :=
+  ∃ v fuel, rust = .ok v ∧
+    callExport fuel p "fixture" fn args = .ok (encode v, privateHeap payload)
+
+theorem checkedOption {α : Type} {rust : Result α} {encode : α → JsCore.Value}
+    {payload : Option JsCore.Value} {p : Program} {fn : String} {tys : List Ty} {args : List Input}
+    (he : (entry p fn tys).isSome = true) (typed : valid tys args = true)
+    (agrees : ∃ v, rust = .ok v ∧ body p fn tys args = .ok (encode v, privateHeap payload)) :
+    OptionAgreement rust encode payload p fn args := by
+  obtain ⟨v, hr, step⟩ := agrees
+  obtain ⟨fuel, eq⟩ := (body_sound he args).1 typed (by rw [step]; intro h; cases h)
+  exact ⟨v, fuel, hr, eq.trans step⟩
+
+-- Evaluate the shared worker and, when present, the local Option consumer.
+macro "reduce_option" : tactic => `(tactic|
+  simp [execList, execStmt, execDecl, evalExpr, evalList, evalFields, bindParams, lookup,
+    callFunction, Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value,
+    finish, privateHeap, ObjectKind.make, getField, signed, unsigned, *])
+
+macro "option_body" : tactic => `(tactic| (
+  conv => lhs; whnf
+  resolve_frame
+  reduce_option
+  all_goals
+    conv in resolve _ _ _ _ => whnf
+    reduce_option
+))
+
+theorem validUU (x y : U32) :
+    valid [.u32,.u32] [.num x.val, .num y.val] = true := by
+  change allOk [] [.num x.val,.num y.val] [.u32,.u32] = true
+  simp only [allOk, u32Ok, Bool.true_and]
+
+theorem exact_uadd (x y : U32) :
+    JsCore.exact ((x.val : Int) + y.val) = .ok (.num ((x.val : Int) + y.val)) := by
+  have hx : x.val < 4294967296 := x.hmax
+  have hy : y.val < 4294967296 := y.hmax
+  unfold JsCore.exact exactLimit
+  rw [ite_eq_left (by omega)]

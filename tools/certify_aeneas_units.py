@@ -23,6 +23,7 @@ CollectionPop proves the extracted Vec::pop loop against its shared module,
 including both checked arithmetic operations and their overflow paths.
 SignedArithmetic, SignedOrder and ClosureOnce check their guarded entries
 and prove signed results or overflow directly in the JsCore interpreter.
+CheckedOptions also proves the private Option cell and public scalar result.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -183,6 +184,8 @@ FIXTURES = [
     ("SignedOrder", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["less_i32", "at_most_i32", "sign"]),
     ("ClosureOnce", "tools/closures.rs", "closures", "SignedModel", ["once"]),
+    ("CheckedOptions", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
+     ["checked_add_i32", "checked_sub_i32", "checked_add_u32", "checked_sub_u32"]),
     ("SignedWrapping", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
      ["wrapping_add_i32", "wrapping_sub_i32", "wrapping_mul_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
@@ -208,7 +211,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
                    "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop",
-                   "SignedArithmetic", "SignedOrder", "ClosureOnce"}
+                   "SignedArithmetic", "SignedOrder", "ClosureOnce", "CheckedOptions"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
