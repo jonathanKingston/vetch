@@ -8,7 +8,7 @@ pub(crate) mod fieldless_enums;
 pub(crate) mod fresh_host_records;
 pub(crate) mod host_calls;
 pub(crate) mod literal_panic;
-mod longs;
+pub(crate) mod longs;
 mod moved_vectors;
 pub(crate) mod numeric;
 pub(crate) mod optional_drops;

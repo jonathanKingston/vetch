@@ -425,6 +425,8 @@ pub enum Operation {
         element: UInt,
         values: Vec<ValueId>,
     },
+    /// A dense, immutable snapshot of UTF-8 string contents.
+    TextVectorLiteral(Vec<Arc<str>>),
     /// Repeat an already evaluated primitive. The count is an unsigned word
     /// before Rust widens it to usize, so it fits both target profiles.
     VectorRepeat {
@@ -1066,6 +1068,12 @@ fn operation_type(
             expect(local, value, Type::UInt(element))?;
             expect(local, count, Type::UInt(UInt::U32))?;
             Type::Vector(VectorElement::UInt(element))
+        }
+        Operation::TextVectorLiteral(ref values) => {
+            if values.len() > VECTOR_APPEND_MAX_LENGTH as usize {
+                return Err(ValidationError::ArrayLengthOutOfRange(values.len() as u64));
+            }
+            Type::Vector(VectorElement::String)
         }
         Operation::VectorEmpty(element) => {
             if let VectorElement::Record(id) = element {
@@ -2042,6 +2050,10 @@ fn evaluate(
         | Operation::WireVectorIndex { .. } => {
             unreachable!("ordered host observations and calls use the dispatcher")
         }
+        Operation::TextVectorLiteral(ref items) => Value::vector(
+            VectorElement::String,
+            items.iter().cloned().map(Value::String).collect(),
+        ),
         Operation::VectorEmpty(element) => Value::vector(element, vec![]),
         Operation::VectorLiteral {
             element,

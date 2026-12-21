@@ -11,6 +11,7 @@ mod external;
 pub(crate) use external::scalar_writes::lower as lower_scalar_dispatch;
 pub(crate) use external::{witness_owned_projection, witness_record_update};
 mod byte_tables;
+pub(crate) use byte_tables::text::lower as static_text_table;
 mod fixed_array;
 #[cfg(test)]
 mod revised_todo_leaves_fixture;

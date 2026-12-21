@@ -31,6 +31,16 @@ class CompositionCoverageTests(unittest.TestCase):
             {"bytes_position_eq_star", "bytes_position_ne_zero", "bytes_position_eq_u8",
              "bytes_position_ne_u8", "bytes_position_first_eq_u8", "bytes_position_first_ne_u8"},
         )
+        self.assertEqual(
+            {name for name in generated["native"] if name.startswith("bytes_rposition_")},
+            {"bytes_rposition_eq_star", "bytes_rposition_ne_zero", "bytes_rposition_eq_u8",
+             "bytes_rposition_ne_u8", "bytes_rposition_first_eq_u8", "bytes_rposition_first_ne_u8"},
+        )
+        self.assertEqual(
+            {name for name in generated["native"] if name.startswith("bytes_sum_")},
+            {f"bytes_sum_{width}_{form}" for width in ("u8", "u32", "usize")
+             for form in ("copy", "deref")},
+        )
         chars = rows["tools/char_loops.rs"]
         self.assertEqual(chars["case"], "collections")
         self.assertEqual(chars["native_targets"], list(coverage.BOTH))

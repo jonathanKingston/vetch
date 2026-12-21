@@ -1,5 +1,5 @@
-//! Recognize only the concrete standard From<u8> and From<u32> impls for
-//! u64. Verify both the trait method and the selected implementation slot.
+//! Recognize standard unsigned widening. Check the trait method and selected
+//! implementation slot for both u64 arithmetic and private byte table indices.
 use super::super::{
     RecordContext, Result, cleanup_free_call,
     ranges::evidence::{
@@ -12,7 +12,11 @@ use serde_json::json;
 
 const BAD: &str = "invalid standard unsigned widening conversion";
 
-fn validate(t: &l::Translated, id: l::Id, width: &str) -> Option<()> {
+pub(crate) fn byte_to_size(t: &l::Translated, id: l::Id) -> Option<()> {
+    validate(t, id, "U8", "Usize")
+}
+
+fn validate(t: &l::Translated, id: l::Id, width: &str, result: &str) -> Option<()> {
     let (decl, path) = function(
         t,
         &json!({"kind":{"Fun":id}}),
@@ -59,7 +63,7 @@ fn validate(t: &l::Translated, id: l::Id, width: &str) -> Option<()> {
     .then_some(())?;
 
     let uint = |w: &str| json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":w}}}});
-    let (src, dst) = (uint(width), uint("U64"));
+    let (src, dst) = (uint(width), uint(result));
     let binding = reference(owner_id, &[&dst, &src]);
     let imp = implementation(t, impl_id, &binding)?;
     let binder = json!({"Impl":{"Trait":{"impl_id":impl_id,"is_negative":false,
@@ -114,7 +118,7 @@ impl RecordContext<'_> {
         if call.call.safety != "Inherit" || json!(target.generics) != arguments(&[], &[]) {
             return Err(BAD.into());
         }
-        validate(t, id, width).ok_or(BAD)?;
+        validate(t, id, width, "U64").ok_or(BAD)?;
         cleanup_free_call(call)?;
         Ok(Some(input))
     }

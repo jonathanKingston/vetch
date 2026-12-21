@@ -140,6 +140,108 @@ impl Plan<'_> {
         let apply_call = context.normalized(apply).ok_or(BAD)?;
         Ok((iter_call, apply_call))
     }
+    pub(super) fn adapter_root(
+        &self,
+        d: &l::Declaration,
+        start: &Value,
+        apply: &Value,
+        terminal: &Value,
+        adapter: usize,
+    ) -> Result<()> {
+        let (iter_call, adapter_call) = self.calls(d, start, apply)?;
+        let terminal_call = self
+            .context(d)
+            .and_then(|c| c.normalized(terminal))
+            .ok_or(BAD)?;
+        let bytes = slice(&byte());
+        let input = shared(&region(), &bytes);
+        let iterator = iter(self.iter, &region(), &byte());
+        let owner = closure(self.env, &[region(), region()]);
+        let output = adapted(adapter, &iterator, &owner);
+        let types = [
+            d.signature["output"].clone(),
+            input.clone(),
+            output,
+            iterator,
+            input,
+            owner.clone(),
+        ];
+        let l = |n| place(n, &types[n]);
+        let metadata = project(l(1), json!("PtrMetadata"), &usize_type());
+        let loan = json!({"Ref":{"place":deref(l(1),&bytes),"kind":"Shared","ptr_metadata":{"Read":metadata}}});
+        let capture = json!({"Aggregate":[{"Adt":[owner["Untagged"]["Adt"],null,null]},[]]});
+        let expected = vec![
+            live(0),
+            live(2),
+            live(3),
+            live(4),
+            set(l(4), loan),
+            call(l(3), &iter_call, &[moved(l(4))]),
+            dead(4),
+            live(5),
+            set(l(5), capture),
+            call(l(2), &adapter_call, &[moved(l(3)), moved(l(5))]),
+            dead(5),
+            dead(3),
+            call(l(0), &terminal_call, &[moved(l(2))]),
+            dead(2),
+            dead(1),
+            json!("Return"),
+        ];
+        if self.steps(d, &types, 1).ok_or(BAD)? != expected {
+            return Err(BAD.into());
+        }
+        Ok(())
+    }
+
+    // |&b| b and |b| *b differ by one binding copy. For a wider result
+    // the last byte moves into precisely one unsigned scalar cast.
+    pub(super) fn map_byte(&self, d: &l::Declaration) -> Result<()> {
+        const TEST: &str = "byte map requires a copy with optional unsigned widening";
+        let output = self.consumer.result();
+        let wide = output != byte();
+        let n = d.body["Structured"]["locals"]["locals"]
+            .as_array()
+            .ok_or(TEST)?
+            .len();
+        let min = 4 + usize::from(wide);
+        if !(min..=min + 1).contains(&n) {
+            return Err(TEST.into());
+        }
+        let env = closure(self.env, &[free(0), free(1)]);
+        let receiver = borrow(&region(), &env, "Mut");
+        let mut types = vec![
+            output.clone(),
+            receiver,
+            self.bundle(&free(1)),
+            shared(&region(), &byte()),
+        ];
+        types.resize(n, byte());
+        let l = |i| place(i, &types[i]);
+        let proof = readonly_host_leaf::copy_u8(self.source)?;
+        let mut expected = vec![
+            live(0),
+            live(3),
+            set(l(3), json!({"Use":[moved(field(l(2),0,&types[3])),"No"]})),
+        ];
+        let mut source = deref(l(3), &byte());
+        for i in 4..n {
+            expected.extend([live(i), read(l(i), copy(source, &proof))]);
+            source = l(i);
+        }
+        expected.push(if wide {
+            cast(l(0), source, &output)
+        } else {
+            read(l(0), copy(source, &proof))
+        });
+        expected.extend((1..n).rev().map(dead));
+        expected.push(json!("Return"));
+        if self.steps(d, &types, 2).ok_or(TEST)? != expected {
+            return Err(TEST.into());
+        }
+        Ok(())
+    }
+
     pub(super) fn fold_root(
         &self,
         d: &l::Declaration,

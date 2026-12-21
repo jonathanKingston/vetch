@@ -59,9 +59,17 @@ The [composition generator](verify_byte_predicates.py) combines `any` and
 `all` with 16 predicates. Six more expressions exercise `filter(...).count()`
 with `|&&b| b` or `|b| **b` and a byte literal. Four of those expressions
 shift first, using `i32`, `u8`, `u32` and `usize` constants in the range 0–7.
-Six `position` expressions find the first byte equal or unequal to a literal
-or a borrowed `u8` capture. They exercise both parameter orders.
-Each target gets a single 44-export extraction. The same independent
+Six `position` and six `rposition` expressions find the first or last byte
+equal or unequal to a literal or a borrowed `u8` capture. They exercise
+both parameter orders.
+Six `map(...).sum()` expressions read borrowed bytes with `|&e| e` or
+`|e| *e`, either directly or widened to `u32` or `usize`. The compiler
+requires explicit overflow checks on the extraction and preserves the
+accumulator width through each checked addition.
+The width boundary test adds one byte of value 1 after 16,843,009 bytes of
+value 255. The first part sums to exactly `u32::MAX`. The last addition
+traps for `u32` and wasm32 `usize` and returns 4,294,967,296 on 64-bit `usize`.
+Each target gets a single 56-export extraction. The same independent
 [native oracle](crate-parity/src/bin/byte-predicates.rs) supplies expected
 results for host and wasm32 LLBC. Node executes the JavaScript from both.
 
@@ -70,20 +78,30 @@ results for host and wasm32 LLBC. Node executes the JavaScript from both.
 | `&[u8]` | Six comparisons with a captured `u8`, byte literals, narrowing `u32` and `char` captures, ASCII membership, uppercase and lowercase | 26 | 54,288 |
 | `&[u8]` | Filtered counts with direct, left-shifted and right-shifted comparisons | 6 | 12,528 |
 | `&[u8]` | First matching index with literal and captured byte tests | 6 | 12,528 |
+| `&[u8]` | Last matching index with literal and captured byte tests | 6 | 12,528 |
+| `&[u8]` | Checked sums of copied or widened bytes | 6 | 12,528 |
 | `&str` via `as_bytes()` | Byte equality with a literal or captured `u8`, ASCII digit | 6 | 18,432 |
 
-Of these 97,776 comparisons per target, 7,248 call the locked
-`nom 7.1.3` implementations of `FindToken`. For index results 6,264 call
-`memchr 2.8.4` and 6,264 call `nom`’s `InputIter::position`. The expected
-JavaScript result is `null` or `{ value: index }`. The first match stops
-the traversal, including at index zero. The checked increment runs only
-after a miss with `index < length`, so it fits a 32-bit `usize` even for
-the largest admitted slice.
+Of these 122,832 comparisons per target, 7,248 call the locked
+`nom 7.1.3` implementations of `FindToken`. For index results, 6,264 call
+`memchr` and 6,264 call `memrchr` from `memchr 2.8.4`. Another 12,528 call
+`nom`’s `InputIter::position` on the original or reversed input.
+The expected JavaScript result is `null` or `{ value: index }`. Either
+direction stops on the first hit and reports the index from the original
+start. Forward traversal increments only after a miss with `index < length`.
+Reverse traversal starts at the length and decrements before the read
+only while the index is positive. Both fit a 32-bit `usize` even for the
+largest admitted slice.
+The sums use an independent weighted histogram from native
+`bytecount 0.6.9` and include 48 expected `u8` overflows. The `usize`
+expression matches the safe reduction after the vector spill in that
+crate's `sum_x32` and `sum_x64`. The compiled expressions take slices
+directly. SIMD and unchecked word loads remain outside this coverage.
 The shared emitter receives composed Rust expressions. These comparisons
 do not add package exports to the fixed survey. The checks also cover
 TypeScript signatures, early exit with observable reads, subarrays, empty
-inputs, malformed JavaScript inputs and 16 corrupted LLBC witnesses.
-The reduced extraction also compiles a needle-first search in isolation,
+inputs, malformed JavaScript inputs and 31 corrupted LLBC witnesses.
+The reduced extraction also compiles both needle-first searches and a sum in isolation,
 so the full module’s text inputs cannot mask a routing error.
 
 Separately, [crate parity](crate_parity.py) compiles the original
@@ -158,7 +176,7 @@ python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" \
 
 | Syntax case | Exercise | LLBC targets |
 | --- | --- | --- |
-| `byte_empty` | Live `any`, `all` and `filter(...).count()` compositions from [the generator](verify_byte_predicates.py) | Host and wasm32 |
+| `byte_empty` | Live `any`, `all`, `position`, `rposition`, `filter(...).count()` and `map(...).sum()` compositions from [the generator](verify_byte_predicates.py) | Host and wasm32 |
 | `collections` | [Character iteration and single observations](char_loops.rs) against native Rust | Host and wasm32 |
 | `shared_closures` | [Closure copies](closure_copies.rs) selected by [the harness](verify_closures_shared.py) | Host |
 | `shared_vectors` | [Mutable vector](cli_equivalence/mutable_vector.rs) includes [slot](cli_equivalence/mutable_slot.rs) and [field](cli_equivalence/mutable_fields.rs) cases. [Fresh loops](cli_equivalence/vector_loops.rs) share the native comparison path. | Host and wasm32 |

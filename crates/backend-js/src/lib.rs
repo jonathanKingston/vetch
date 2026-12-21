@@ -550,6 +550,7 @@ fn scalar_into(
                     if function
                         .value_type(BlockId(index), value)
                         .is_some_and(|ty| matches!(ty, Type::Enum(id) if id.0 < enums.len())) => {}
+                Operation::TextVectorLiteral(_) => {}
                 Operation::VectorEmpty(element) if accepted(Type::Vector(element)) => {}
                 Operation::VectorLiteral { element, .. }
                 | Operation::VectorRepeat { element, .. }
@@ -1299,6 +1300,9 @@ fn scalar_into(
                     Expr::number(u64::from(discriminant))?
                 }
                 Operation::EnumDiscriminant(value) => Expr::local(&vars[&value]),
+                Operation::TextVectorLiteral(ref values) => {
+                    Expr::record(values.iter().map(|s| Expr::string(s.as_ref())).collect())
+                }
                 Operation::VectorEmpty(_) => Expr::record(vec![]),
                 Operation::VectorLiteral { ref values, .. } => {
                     Expr::record(values.iter().map(|v| Expr::local(&vars[v])).collect())

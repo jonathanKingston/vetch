@@ -39,8 +39,8 @@ def _compositions():
             yield name, (f"pub fn {name}(v: {ty}{arg}) -> bool {{\n"
                          f"    {view}.iter().{op}(|{pattern}| {expr})\n}}\n")
 
-    # The needle-first equality form is the private reference search in
-    # memchr's tests. Retain its input order and compare with the public API.
+    # The needle-first equality forms are the private reference searches in
+    # memchr's tests. Retain both input orders and compare with the public API.
     for relation, args, predicate in (
         ("eq_star", "v: &[u8]", "|&b| b == b'*'"),
         ("ne_zero", "v: &[u8]", "|b| *b != 0"),
@@ -49,10 +49,20 @@ def _compositions():
         ("first_eq_u8", "n1: u8, haystack: &[u8]", "|&b| b == n1"),
         ("first_ne_u8", "n1: u8, haystack: &[u8]", "|b| *b != n1"),
     ):
-        name = f"bytes_position_{relation}"
         data = "haystack" if relation.startswith("first_") else "v"
-        yield name, (f"pub fn {name}({args}) -> Option<usize> {{\n"
-                     f"    {data}.iter().position({predicate})\n}}\n")
+        for method in ("position", "rposition"):
+            name = f"bytes_{method}_{relation}"
+            yield name, (f"pub fn {name}({args}) -> Option<usize> {{\n"
+                         f"    {data}.iter().{method}({predicate})\n}}\n")
+
+    # The usize form occurs in bytecount's lane reductions after its SIMD
+    # spill. Isolate the safe operation on a borrowed slice of any length.
+    for width in ("u8", "u32", "usize"):
+        for pattern, value, form in (("&e", "e", "copy"), ("e", "*e", "deref")):
+            name = f"bytes_sum_{width}_{form}"
+            projected = value if width == "u8" else f"{value} as {width}"
+            yield name, (f"pub fn {name}(store: &[u8]) -> {width} {{\n"
+                         f"    store.iter().map(|{pattern}| {projected}).sum()\n}}\n")
 
     # Reuse all six relations for counts. Exercise the inferred i32 shift
     # width alongside u8, u32 and target-sized unsigned literals.
@@ -124,6 +134,31 @@ def _mutations(document):
     region = view["call"]["func"]["Regular"]["generics"]["regions"][0]
     yield "text_any_find_u8", "view", loan, region, "Body", 4294967295
 
+    name = "bytes_sum_usize_copy"
+    _, mapping, sum_call = [s["Call"] for s in _statements(functions, name) if "Call" in s]
+    mapper = mapping["call"]["func"]["Regular"]
+    total = sum_call["call"]["func"]["Regular"]
+    method = functions[total["kind"]["Fun"]]["src"]["TraitDefault"]
+    iterator, accumulator = (r["skip_binder"]["Untagged"]["kind"]["TraitImpl"]
+                             for r in total["generics"]["trait_refs"])
+    inherited = table["trait_impls"][iterator["id"]]["methods"][method["item_id"]]
+    primitive = table["trait_impls"][accumulator["id"]]["methods"][0]["skip_binder"]
+    closure = table["type_decls"][mapper["generics"]["types"][2]["Untagged"]["Adt"]["id"]]
+    callback = functions[closure["src"]["Closure"]["info"]["closure_body"]["id"]]
+    body = [s["kind"] for s in callback["body"]["Structured"]["body"]["statements"]]
+    cast = next(s["Assign"][1]["UnaryOp"][0]["Cast"]["Scalar"]["Integer"]
+                for s in body if "Assign" in s and "UnaryOp" in s["Assign"][1])
+    yield (name, "sum-overflow", "byte sum requires explicit overflow checks",
+           table["runtime_checks"], "overflow_checks", False)
+    yield name, "sum-primitive", dispatch, primitive, "id", mapper["kind"]["Fun"]
+    yield name, "sum-inherited", dispatch, inherited["skip_binder"], "id", primitive["id"]
+    yield name, "sum-instance", dispatch, iterator["generics"]["types"], 0, mapper["generics"]["types"][3]
+    yield name, "sum-move", loan, sum_call["call"]["args"][0]["Move"]["kind"], "Local", 3
+    yield name, "sum-width", "byte map requires a copy", cast, "Unsigned", "U32"
+    yield name, "map-safety", loan, mapping["call"], "safety", "Unsafe"
+    yield (name, "map-diagnostic", dispatch, functions[mapper["kind"]["Fun"]]["item_meta"],
+           "diagnostic_item", None)
+
     _, search, _, _ = load("bytes_position_eq_u8")
     decl = functions[search["kind"]["Fun"]]
     edge = decl["src"]["TraitImpl"]
@@ -153,6 +188,26 @@ def _mutations(document):
               if "Assign" in s and "BinaryOp" in s["Assign"][1])
     width = op[2]["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"]
     yield "bytes_position_ne_zero", "position-width", test, width, 0, "U32"
+
+    name = "bytes_rposition_first_eq_u8"
+    _, search, _, _ = load(name)
+    args = search["generics"]
+    owner = functions[search["kind"]["Fun"]]
+    edge = owner["src"]["TraitImpl"]
+    target = table["trait_impls"][edge["impl_ref"]["id"]]["methods"][edge["item_id"]]
+    _, exact, double = (r["skip_binder"]["Untagged"] for r in args["trait_refs"])
+    size = table["trait_impls"][exact["kind"]["TraitImpl"]["id"]]
+    parent = size["implied_trait_refs"][0]["skip_binder"]["Untagged"]
+    traits = table["trait_decls"]
+    back = traits[double["trait_decl_ref"]["id"]]
+    next_back = table["trait_impls"][double["kind"]["TraitImpl"]["id"]]["methods"][0]["skip_binder"]
+    yield name, "reverse-size", dispatch, args["trait_refs"], 1, args["trait_refs"][2]
+    yield name, "reverse-erased", dispatch, args["types"][3]["Untagged"]["Ref"], 0, args["regions"][0]
+    yield name, "reverse-supertrait", dispatch, parent["kind"]["TraitImpl"], "id", size["def_id"]
+    yield name, "reverse-direction", dispatch, back["item_meta"], "diagnostic_item", None
+    yield name, "reverse-binder", dispatch, target["params"]["types"][2], "variance", "Unknown"
+    yield name, "reverse-default", dispatch, edge, "reuses_default", True
+    yield name, "reverse-next", dispatch, next_back, "id", owner["def_id"]
 
     filtered = "byte filter requires a byte comparison with an optional checked shift"
     _, _, _, body = load("bytes_count_plain_eq")
@@ -196,11 +251,11 @@ def verify(root, bundle, env, temp, extract, reject):
     # the negative replays to roots they mutate, from the very same source.
     roots = list(dict.fromkeys(name for name, *_ in _mutations(positive)))
     reduced = extract("mutations", bundle, env, folder, source=source, start_from=roots)
-    # A text argument in the full matrix also selects collection lowering.
-    # Compile a lone needle-first search without that independent hint.
-    selection = reduced.with_suffix(".json")
-    selection.write_text(json.dumps({"export_only": ["bytes_position_first_eq_u8"]}))
-    TIMINGS.run([emitter, reduced, reduced.with_suffix(".mjs"), selection], cwd=root, check=True)
+    # Confirm each individual root routes without the full matrix's text inputs.
+    for name in ("bytes_position_first_eq_u8", "bytes_rposition_first_eq_u8", "bytes_sum_usize_copy"):
+        selection = folder / f"only-{name}.json"
+        selection.write_text(json.dumps({"export_only": [name]}))
+        TIMINGS.run([emitter, reduced, selection.with_suffix(".mjs"), selection], cwd=root, check=True)
     document = json.loads(reduced.read_bytes())
     for name, reason, diagnostic, obj, key, value in _mutations(document):
         for label in _changes([(reason, obj, key, value)]):

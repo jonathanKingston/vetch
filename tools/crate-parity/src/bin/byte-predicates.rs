@@ -40,13 +40,28 @@ fn outcome(input: &[u8], needle: u8, test: &str) -> bool {
     }
 }
 
-// Public memchr and nom both return byte offsets, including index zero.
-fn position(input: &[u8], needle: u8, test: &str) -> Option<usize> {
+// Equality uses public memchr in the requested direction. For a reverse
+// inequality, ask nom for the first mismatch in a reversed copy, then
+// convert the match back into an index from the original start.
+fn position(input: &[u8], needle: u8, test: &str, reverse: bool) -> Option<usize> {
+    let find = if reverse {
+        memchr::memrchr
+    } else {
+        memchr::memchr
+    };
+    let mismatch = |needle| {
+        if reverse {
+            let back: Vec<_> = input.iter().copied().rev().collect();
+            nom::InputIter::position(&back.as_slice(), |b| b != needle).map(|i| input.len() - 1 - i)
+        } else {
+            nom::InputIter::position(&input, |b| b != needle)
+        }
+    };
     match test {
-        "eq_star" => memchr::memchr(b'*', input),
-        "eq_u8" | "first_eq_u8" => memchr::memchr(needle, input),
-        "ne_zero" => nom::InputIter::position(&input, |b| b != 0),
-        "ne_u8" | "first_ne_u8" => nom::InputIter::position(&input, |b| b != needle),
+        "eq_star" => find(b'*', input),
+        "eq_u8" | "first_eq_u8" => find(needle, input),
+        "ne_zero" => mismatch(0),
+        "ne_u8" | "first_ne_u8" => mismatch(needle),
         _ => panic!("unexpected position predicate {test}"),
     }
 }
@@ -70,6 +85,15 @@ fn filtered(input: &[u8], test: &str) -> usize {
 fn main() {
     let cases: Vec<String> = std::env::args().skip(1).collect();
     let row = |kind: &str, input: &[u8], needle: u8| {
+        // Independent oracle via a histogram from the locked bytecount crate.
+        // Only the handwritten, safe iterator expression reaches Vetch.
+        let sum: usize = if kind == "bytes" {
+            (1..=u8::MAX)
+                .map(|b| usize::from(b) * bytecount::count(input, b))
+                .sum()
+        } else {
+            0
+        };
         let mut line = format!("{kind}\t");
         for byte in input {
             write!(line, "{byte:02x}").unwrap();
@@ -80,10 +104,17 @@ fn main() {
             if family != kind {
                 continue;
             }
-            if let Some(test) = test.strip_prefix("position_") {
-                match position(input, needle, test) {
+            if let Some((direction @ ("position" | "rposition"), test)) = test.split_once('_') {
+                match position(input, needle, test, direction == "rposition") {
                     Some(index) => write!(line, "\t{index}").unwrap(),
                     None => line.push_str("\tnull"),
+                }
+            } else if let Some(test) = test.strip_prefix("sum_") {
+                let width = test.split_once('_').unwrap().0;
+                match width {
+                    "u8" if u8::try_from(sum).is_err() => line.push_str("\tpanic"),
+                    "u8" | "u32" | "usize" => write!(line, "\t{sum}").unwrap(),
+                    _ => panic!("unexpected sum width {width}"),
                 }
             } else if let Some(test) = test.strip_prefix("count_") {
                 write!(line, "\t{}", filtered(input, test)).unwrap();

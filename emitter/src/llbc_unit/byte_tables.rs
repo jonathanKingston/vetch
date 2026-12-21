@@ -1,6 +1,7 @@
 //! Byte-indexed constant tables. Recover only a private checked access to a
 //! closed byte array. No borrow, table constructor or write escapes into JS.
 mod helper;
+pub(super) mod text;
 mod witnesses;
 use super::{RecordContext, Result, c, l};
 use crate::scalar_core::{
@@ -79,6 +80,10 @@ fn raw_local(i: usize, ty: &Value) -> Value {
     json!({"kind":{"Local":i},"ty":ty})
 }
 fn scalar_function(source: &l::Source, decl: &l::Declaration) -> Result<()> {
+    checked_function(source, decl, &byte())
+}
+
+fn checked_function(source: &l::Source, decl: &l::Declaration, output: &Value) -> Result<()> {
     witnesses::indexed(
         &source.translated,
         json!({"Fun":decl.def_id}),
@@ -93,7 +98,7 @@ fn scalar_function(source: &l::Source, decl: &l::Declaration) -> Result<()> {
             && decl.item_meta.diagnostic_item.is_null()
             && json!(decl.generics) == params()
             && decl.signature
-                == json!({"is_unsafe":false,"abi":"Rust","is_variadic":false,"inputs":[byte()],"output":byte()}),
+                == json!({"is_unsafe":false,"abi":"Rust","is_variadic":false,"inputs":[byte()],"output":output}),
         SHAPE,
     )
 }

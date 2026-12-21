@@ -11,8 +11,10 @@ const groups = {
   bytes: names.filter(n => n.startsWith("bytes_")),
   text: names.filter(n => n.startsWith("text_")),
 };
-assert.equal(groups.bytes.length, 38);
+assert.equal(groups.bytes.length, 50);
+assert.equal(groups.bytes.filter(n => n.startsWith("bytes_sum_")).length, 6);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_position_")).length, 6);
+assert.equal(groups.bytes.filter(n => n.startsWith("bytes_rposition_")).length, 6);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_count_")).length, 6);
 assert.equal(groups.text.length, 6);
 const signatures = readFileSync(emitted.replace(/\.mjs$/, ".d.mts"), "utf8").trimEnd().split("\n");
@@ -20,8 +22,10 @@ const expected = names.map(name => {
   const first = name.startsWith("bytes_") ? "Uint8Array" : "string";
   const type = name.split("_").at(-1);
   const args = type === "char" ? ", p1: string" : ["u8", "u32"].includes(type) ? ", p1: number" : "";
-  const params = name.startsWith("bytes_position_first_") ? "p0: number, p1: Uint8Array" : `p0: ${first}${args}`;
-  const result = name.startsWith("bytes_position_") ? `null | { value: ${usize} }`
+  const params = /^bytes_r?position_first_/.test(name) ? "p0: number, p1: Uint8Array" : `p0: ${first}${args}`;
+  const result = /^bytes_r?position_/.test(name) ? `null | { value: ${usize} }`
+    : name.startsWith("bytes_sum_usize_") ? usize
+    : name.startsWith("bytes_sum_") ? "number"
     : name.startsWith("bytes_count_") ? usize : "boolean";
   return `export function ${name}(${params}): ${result};`;
 });
@@ -31,6 +35,8 @@ assert.equal(lines.length, 261 * 8 + 12 * 256);
 let checked = 0;
 let fromNom = 0;
 let positions = 0;
+let sums = 0;
+let overflows = 0;
 for (const line of lines) {
   const [kind, hex, byte, ...fields] = line.split("\t");
   const data = Buffer.from(hex, "hex");
@@ -42,10 +48,20 @@ for (const line of lines) {
   assert.equal(groups[kind].length, fields.length);
   for (const [i, name] of groups[kind].entries()) {
     const type = name.split("_").at(-1);
-    const result = name.startsWith("bytes_position_first_") ? module[name](needle, input)
+    if (name.startsWith("bytes_sum_")) {
+      sums++;
+      if (fields[i] === "panic") {
+        assert.ok(name.startsWith("bytes_sum_u8_"));
+        assert.throws(() => module[name](input), /^Error: Rust panic$/);
+        overflows++;
+        checked++;
+        continue;
+      }
+    }
+    const result = /^bytes_r?position_first_/.test(name) ? module[name](needle, input)
       : Object.hasOwn(args, type) ? module[name](input, args[type]) : module[name](input);
     const expected = JSON.parse(fields[i]);
-    if (name.startsWith("bytes_position_")) {
+    if (/^bytes_r?position_/.test(name)) {
       assert.deepEqual(result, expected === null ? null : { value: expected }, name + " " + line);
       positions++;
     } else {
@@ -56,12 +72,27 @@ for (const line of lines) {
   }
   if (kind === "bytes") assert.deepEqual(input, new Uint8Array(data));
 }
-assert.equal(positions, 12528);
-assert.equal(checked, 97776);
+assert.equal(positions, 25056);
+assert.equal(checked, 122832);
+assert.equal(sums, 12528);
+assert.equal(overflows, 48);
 assert.equal(fromNom, 7248);
+// Exactly (2^32 - 1) / 255 maximal bytes followed by one more unit.
+// Only 64-bit usize can accept the last addition.
+const edge = 0xffffffff / 255;
+const large = new Uint8Array(edge + 1).fill(255);
+large[edge] = 1;
+assert.equal(module.bytes_sum_u32_copy(large.subarray(0, edge)), 0xffffffff);
+assert.throws(() => module.bytes_sum_u32_deref(large), /^Error: Rust panic$/);
+if (pointerBytes === "4") {
+  assert.throws(() => module.bytes_sum_usize_copy(large), /^Error: Rust panic$/);
+} else {
+  assert.equal(module.bytes_sum_usize_copy(large), 0x100000000);
+}
 const {
   bytes_any_eq_u8: contains_byte, bytes_all_lt_u8: all_below, bytes_any_ne_zero: any_nonzero,
   bytes_position_eq_u8: find, bytes_position_first_eq_u8: memchr, bytes_position_ne_u8: differs,
+  bytes_rposition_eq_u8: rfind, bytes_rposition_first_eq_u8: memrchr, bytes_rposition_ne_u8: lastDifferent,
   bytes_any_eq_char: find_token, bytes_any_upper: any_upper, bytes_all_lower: all_lower,
   text_all_eq_uscore: underscores, text_any_find_u8: contains_text_byte,
 } = module;
@@ -86,38 +117,55 @@ reads([1, 2, 3], [0, 1], bytes => assert.equal(all_below(bytes, 2), false));
 reads([0, 65, 66], [0, 1], bytes => assert.equal(any_upper(bytes), true));
 reads([97, 123, 98], [0, 1], bytes => assert.equal(all_lower(bytes), false));
 reads([0, 1, 0, 1], [0, 1, 2, 3], bytes => assert.equal(module.bytes_count_plain_ne(bytes), 2));
+reads([0, 127, 255], [0, 1, 2], bytes => assert.equal(module.bytes_sum_usize_copy(bytes), 382));
+reads([255, 1, 2], [0, 1], bytes => assert.throws(() => module.bytes_sum_u8_deref(bytes), /^Error: Rust panic$/));
 reads([], [], bytes => assert.equal(memchr(9, bytes), null));
 reads([9, 2, 9], [0], bytes => assert.deepEqual(find(bytes, 9), { value: 0 }));
 reads([2, 9, 9], [0, 1], bytes => assert.deepEqual(memchr(9, bytes), { value: 1 }));
 reads([9, 9, 2, 9], [0, 1, 2], bytes => assert.deepEqual(differs(bytes, 9), { value: 2 }));
 reads([9, 9, 9], [0, 1, 2], bytes => assert.equal(differs(bytes, 9), null));
+reads([], [], bytes => assert.equal(memrchr(9, bytes), null));
+reads([9, 2, 9], [2], bytes => assert.deepEqual(rfind(bytes, 9), { value: 2 }));
+reads([9, 9, 2], [2, 1], bytes => assert.deepEqual(memrchr(9, bytes), { value: 1 }));
+reads([9, 2, 2], [2, 1, 0], bytes => assert.deepEqual(memrchr(9, bytes), { value: 0 }));
+reads([9, 2, 9, 9], [3, 2, 1], bytes => assert.deepEqual(lastDifferent(bytes, 9), { value: 1 }));
+reads([9, 9, 9], [2, 1, 0], bytes => assert.equal(lastDifferent(bytes, 9), null));
 // A live view can shrink between indexed reads. A hit bypasses the next
 // bounds check. A miss must still trap before reading an invalid byte.
-function shrinking() {
+function shrinking(reverse = false) {
   let shrunk = false;
   return Object.create(Uint8Array.prototype, {
     length: { get() { return shrunk ? 0 : 2; } },
-    0: { get() { shrunk = true; return 7; } },
-    1: { get() { assert.fail("read past shrunken view"); } },
+    [reverse ? 1 : 0]: { get() { shrunk = true; return 7; } },
+    [reverse ? 0 : 1]: { get() { assert.fail("read past shrunken view"); } },
   });
 }
 assert.deepEqual(find(shrinking(), 7), { value: 0 });
 assert.throws(() => memchr(9, shrinking()), /^Error: Rust panic$/);
+assert.deepEqual(memrchr(7, shrinking(true)), { value: 1 });
+assert.throws(() => rfind(shrinking(true), 9), /^Error: Rust panic$/);
+assert.throws(() => module.bytes_sum_u32_copy(shrinking()), /^Error: Rust panic$/);
 // Exercise the largest admitted length without allocating a 4 GiB array.
 const huge = length => Object.create(Uint8Array.prototype, {
   length: { value: length }, 0: { value: 7 }, 1: { get() { assert.fail("read beyond first match"); } },
+  [length - 1]: { value: 7 }, [length - 2]: { get() { assert.fail("read beyond last match"); } },
 });
 assert.deepEqual(memchr(7, huge(0xffffffff)), { value: 0 });
 assert.throws(() => find(huge(0x100000000), 7), TypeError);
+assert.deepEqual(memrchr(7, huge(0xffffffff)), { value: 0xfffffffe });
+assert.throws(() => rfind(huge(0x100000000), 7), TypeError);
 for (const bad of [undefined, [], {}, null, new Int8Array(), new Uint16Array()]) {
   assert.throws(() => any_nonzero(bad), TypeError);
   assert.throws(() => find(bad, 7), TypeError);
   assert.throws(() => memchr(7, bad), TypeError);
+  assert.throws(() => memrchr(7, bad), TypeError);
+  assert.throws(() => module.bytes_sum_usize_deref(bad), TypeError);
 }
 for (const bad of [-1, 256, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => contains_byte(new Uint8Array(), bad), RangeError);
   assert.throws(() => find(new Uint8Array(), bad), RangeError);
   assert.throws(() => memchr(bad, new Uint8Array()), RangeError);
+  assert.throws(() => memrchr(bad, new Uint8Array()), RangeError);
 }
 for (const bad of ["", "ab", "e\u0301", "\ud800", null, 65]) {
   assert.throws(() => find_token(new Uint8Array(), bad), TypeError);
@@ -129,5 +177,5 @@ for (const bad of ["\ud800", "\udfff", null, 0]) {
 for (const bad of [-1, 2 ** 32, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => module.bytes_any_ge_u32(new Uint8Array(), bad), RangeError);
 }
-console.log(`Byte iterators matched ${checked} native results including ${fromNom} nom FindToken and ${positions} position calls. ` +
+console.log(`Byte iterators matched ${checked} native results including ${fromNom} nom FindToken, ${positions} position calls and ${sums} sums. ` +
   "Short-circuit reads and malformed inputs checked.");

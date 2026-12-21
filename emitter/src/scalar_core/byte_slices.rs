@@ -190,6 +190,13 @@ fn str_as_bytes(
 /// trait/implementation identity. IDs are resolved in this input, never pinned
 /// to the scanner fixture's numeric declaration ordering.
 pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
+    identify_index(source, None)
+}
+
+/// Keep range evidence separate from ordinary single-element reads.
+pub(crate) fn identify_index(source: &l::Source, range: Option<&Value>) -> Result<Intrinsics> {
+    let index_ty = range.cloned().unwrap_or_else(|| uint("Usize"));
+    let output = |ty| if range.is_some() { sliced(ty) } else { ty };
     let mut out = Intrinsics::new();
     for d in source.translated.fun_decls.iter().flatten() {
         let is_len = d.item_meta.lang_item.as_deref() == Some("SliceLen");
@@ -265,10 +272,10 @@ pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
                     .pointer("/trait_ref/id")
                     .and_then(Value::as_u64)
                     .ok_or("missing byte slice trait")?;
-                let args = generic_args(json!([uint("Usize"), sliced(variable()), variable()]));
+                let args = generic_args(json!([index_ty, sliced(variable()), output(variable())]));
                 let expected_src = json!({"TraitImpl":{"impl_ref":{"id":imp,"generics":generic_args(json!([variable()]))},"trait_ref":{"id":trait_id,"generics":args},"item_id":4,"reuses_default":false}});
                 let bound = tagged(json!({"TypeVar":{"Bound":[0,0]}}));
-                let expected_impl = json!({"Impl":{"Trait":{"impl_id":imp,"impl_trait":{"Untagged":{"params":params(json!([])),"skip_binder":{"id":trait_id,"generics":generic_args(json!([uint("Usize"),sliced(bound.clone()),bound]))},"kind":"TraitImplBlock"}},"is_negative":false}}});
+                let expected_impl = json!({"Impl":{"Trait":{"impl_id":imp,"impl_trait":{"Untagged":{"params":params(json!([])),"skip_binder":{"id":trait_id,"generics":generic_args(json!([index_ty,sliced(bound.clone()),output(bound)]))},"kind":"TraitImplBlock"}},"is_negative":false}}});
                 let l::PathPart::Other(path_impl) = &d.item_meta.name[3] else {
                     unreachable!()
                 };
@@ -276,8 +283,8 @@ pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
                     || d.src != expected_src
                     || d.signature
                         != signature(
-                            json!([uint("Usize"), reference(sliced(variable()))]),
-                            reference(variable()),
+                            json!([index_ty, reference(sliced(variable()))]),
+                            reference(output(variable())),
                         )
                 {
                     return Err("byte slice index declaration mismatch".into());
