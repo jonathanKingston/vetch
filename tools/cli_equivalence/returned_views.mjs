@@ -73,8 +73,8 @@ const mutations=[
   ['change','impl','expected the exact literal str pattern instantiation',(d,s)=>{
     method(s).generics.trait_refs[0].skip_binder.Untagged.kind.TraitImpl.id=9999;
   }],
-  ['change','late',replace,(d,s)=>{method(s).generics.regions[1].Body=25;}],
-  ['change','lifetime',replace,(d,s)=>{method(s).generics.types[0].Untagged.Ref[0].Body=12;}],
+  ['change','late',replace,(d,s)=>{method(s).generics.regions[1].Body=23;}],
+  ['change','lifetime',replace,(d,s)=>{method(s).generics.types[0].Untagged.Ref[0].Body=13;}],
   ['insert','utf8',length,(d,s)=>{loan(s).ptr_metadata.Const.Untagged.kind.Integer.Unsigned[1]='2';}],
   ['dollar','global',length,(d,s,t)=>{t.global_decls[loan(s).place.kind.Global.id].Ok.value.Untagged.kind.Str='x';}],
   ['dollar','unknown','unknown promoted string global',(d,s)=>{loan(s).place.kind.Global.id=99999;}],

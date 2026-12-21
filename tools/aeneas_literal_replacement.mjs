@@ -106,7 +106,7 @@ for (const [label, reason, change] of [
   ['trait', 'expected the exact literal str pattern instantiation', call => {
     call.func.Regular.generics.trait_refs[0].skip_binder.Untagged.kind.TraitImpl.id = 999;
   }],
-  ['region', loan, call => { call.func.Regular.generics.regions[1].Body = 24; }],
+  ['region', loan, call => { call.func.Regular.generics.regions[1].Body = 23; }],
   ['copy', 'expected an exact returned text view', call => { call.args[1] = {Copy:call.args[1].Move}; }],
   ['alias', loan, call => { call.args[1] = call.args[0]; }],
 ]) {
