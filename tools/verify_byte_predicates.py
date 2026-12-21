@@ -60,6 +60,23 @@ def _compositions():
             yield name, (f"pub fn {name}({args}) -> Option<usize> {{\n"
                          f"    {data}.iter().{method}({predicate})\n}}\n")
 
+    # nom 7.1.3 scans for a nonzero digit and then the end of the digit
+    # run in both complete and streaming recognize_float_parts. Specialize
+    # the search expressions to str, preserving UTF-8 byte offsets.
+    for receiver, ty, data, relation, predicate in (
+        ("text", "&str", "i.as_bytes()", "ne_ascii_zero", "|c| *c != b'0'"),
+        ("text", "&str", "i.as_bytes()", "eq_u8", "|&b| b == arg"),
+        ("text", "&str", "i.as_bytes()", "ne_u8", "|b| *b != arg"),
+        ("text", "&str", "i.as_bytes()", "outside_digits", "|c| !(*c >= b'0' && *c <= b'9')"),
+        ("bytes", "&[u8]", "i", "outside_digits", "|c| !(*c >= b'0' && *c <= b'9')"),
+        ("bytes", "&[u8]", "i", "outside_continuation", "|c| !(*c >= 128 && *c <= 191)"),
+    ):
+        arg = ", arg: u8" if relation.endswith("_u8") else ""
+        for method in ("position", "rposition"):
+            name = f"{receiver}_{method}_{relation}"
+            yield name, (f"pub fn {name}(i: {ty}{arg}) -> Option<usize> {{\n"
+                         f"    {data}.iter().{method}({predicate})\n}}\n")
+
     # The usize form occurs in bytecount's lane reductions after its SIMD
     # spill. Isolate the safe operation on a borrowed slice of any length.
     for width in ("u8", "u32", "usize"):
@@ -237,6 +254,38 @@ def _mutations(document):
     yield name, "collect-width", "byte map requires a copy", cast, "Unsigned", "U8"
     yield name, "collect-move", loan, collect["call"]["args"][0]["Move"]["kind"], "Local", 3
 
+    name = "text_position_outside_digits"
+    steps, _, _, body = load(name)
+    view, start, _ = [s["Call"] for s in steps if "Call" in s]
+    region = view["call"]["func"]["Regular"]["generics"]["regions"][0]
+    yield name, "scan-view", loan, region, "Body", 4294967295
+    source = start["call"]["args"][0]["Move"]["kind"]
+    yield name, "scan-source", loan, source, "Local", view["dest"]["kind"]["Local"]
+    unwind = view["on_unwind"]["statements"][0]
+    yield name, "scan-unwind", loan, unwind, "kind", {"StorageDead": 0}
+    low = next(s["Assign"][1]["BinaryOp"] for s in body if "Assign" in s and "BinaryOp" in s["Assign"][1])
+    yield name, "scan-low", test, low, 0, "Gt"
+    switch = next(s["Switch"] for s in body if "Switch" in s)
+    yield name, "scan-branch", test, switch["data"], "fallback", 1
+    above, below = (b["statements"] for b in switch["branches"])
+    copy = above[2]["kind"]["Assign"][1]["Use"][0]["Copy"]
+    yield name, "scan-copy", test, copy[0]["kind"]["Projection"], 1, "PtrMetadata"
+    high = above[3]["kind"]["Assign"][1]["BinaryOp"]
+    yield name, "scan-high", test, high, 0, "Lt"
+    literal = high[2]["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"]
+    yield name, "scan-width", test, literal, 0, "U32"
+    yield name, "scan-cleanup", test, above[-1], "kind", {"StorageDead": 6}
+    failed = below[-1]["kind"]["Assign"][1]["Use"][0]["Const"]["Untagged"]["kind"]
+    yield name, "scan-false", test, failed, "Bool", True
+    negate = next(s["Assign"][1]["UnaryOp"] for s in body if "Assign" in s and "UnaryOp" in s["Assign"][1])
+    yield name, "scan-negate", test, negate[1]["Move"]["kind"], "Local", 5
+
+    name = "text_rposition_eq_u8"
+    steps, _, _, _ = load(name)
+    capture = next(s["Assign"][1]["Ref"] for s in steps
+                   if "Assign" in s and s["Assign"][1].get("Ref", {}).get("place", {}).get("kind") == {"Local": 2})
+    yield name, "scan-needle", loan, capture, "kind", "Mut"
+
     _, search, _, _ = load("bytes_position_eq_u8")
     decl = functions[search["kind"]["Fun"]]
     edge = decl["src"]["TraitImpl"]
@@ -335,7 +384,8 @@ def verify(root, bundle, env, temp, extract, reject):
     # Confirm each individual root routes without the full matrix's text inputs.
     for name in ("bytes_position_first_eq_u8", "bytes_rposition_first_eq_u8",
                  "bytes_sum_usize_copy", "bytes_collect_u32_deref",
-                 "bytes_copied_all_lt_u8", "bytes_copied_any_eq_star"):
+                 "bytes_copied_all_lt_u8", "bytes_copied_any_eq_star",
+                 "text_position_outside_digits", "text_rposition_eq_u8"):
         selection = folder / f"only-{name}.json"
         selection.write_text(json.dumps({"export_only": [name]}))
         TIMINGS.run([emitter, reduced, selection.with_suffix(".mjs"), selection], cwd=root, check=True)
@@ -347,3 +397,7 @@ def verify(root, bundle, env, temp, extract, reject):
             binding = path.with_suffix(".json")
             binding.write_text(json.dumps({"export_only": [name]}))
             reject(path, diagnostic, binding)
+            # Keep a failing witness for diagnosis. Drop successful replays
+            # immediately instead of retaining a full LLBC file per mutation.
+            path.unlink()
+            binding.unlink()
