@@ -3548,6 +3548,69 @@ private def sliceTree : Tree → Bool
     sliceValue result && states.all sliceWord && initial.all sliceAtom && sliceLoop body
   | _ => false
 
+-- Pure, fixed-width decision trees. A 32-bit source uses the same
+-- byte, word and Boolean operations as the 64-bit Lean platform. Exclude
+-- widths, casts, calls, storage and loops even in an unselected arm.
+private def fixedAtom : ScalarExpr → Bool
+  | .param _ | .local _ | .literal _ | .byteLiteral _ | .boolean _ => true
+  | _ => false
+
+private def fixedTree : Tree → Bool
+  | .ret x => fixedAtom x
+  | .bind ty value next => sliceWord ty && fixedTree value && fixedTree next
+  | .branch (.atom (.equal a b)) yes no =>
+    fixedAtom a && fixedAtom b && fixedTree yes && fixedTree no
+  | _ => false
+
+private def fixedEntry (entry : ClosedDeclaration) : Bool :=
+  let port := fun ty => ty == Scalar.u32 || ty == Scalar.bool
+  entry.loopInfo.isNone && entry.parameters.all port && port entry.result && fixedTree entry.tree
+
+-- Unlike the original fixed decision profile, accept a public U8 and
+-- state transitions over byte and word values. Both targets use the
+-- same closed functions. No usize, cast, foreign call or heap operation may
+-- enter via an intermediate or a branch that happens to be untaken.
+private def bytePredicate : Condition → Bool
+  | .atom (.equal a b) | .greater a b => fixedAtom a && fixedAtom b
+  | _ => false
+
+private def byteDecision : Tree → Bool
+  | .ret a => fixedAtom a
+  | .add a b | .sub a b => fixedAtom a && fixedAtom b
+  | .bind ty value next => sliceWord ty && byteDecision value && byteDecision next
+  | .branch test yes no => bytePredicate test && byteDecision yes && byteDecision no
+  | _ => false
+
+private def byteTransition : LoopStep → Bool
+  | .done a => fixedAtom a
+  | .cont args => args.all fixedAtom
+  | .bind ty value next => sliceWord ty && byteDecision value && byteTransition next
+  | .branch test yes no => bytePredicate test && byteTransition yes && byteTransition no
+  | _ => false
+
+-- Aeneas hoists a Rust loop to a private declaration. Its public
+-- wrapper may call it directly with atomic arguments. Every callee
+-- has its own unfolding equation and checked loop body in this unit.
+private def byteControlUnit (entries : List ClosedDeclaration) (count : Nat) : Bool :=
+  let roots := entries.take count
+  let helpers := entries.drop count
+  let loopBody := fun (entry : ClosedDeclaration) => match entry.tree with
+    | .loop result states initial body =>
+      entry.loopInfo.isSome && sliceWord result && states.all sliceWord &&
+        initial.all fixedAtom && byteTransition body
+    | _ => false
+  roots.length == count &&
+    entries.all (fun entry => entry.parameters.contains .u8 &&
+      entry.parameters.all sliceWord && sliceWord entry.result) &&
+    roots.all (fun entry => entry.loopInfo.isNone &&
+      match entry.tree with
+      | .call key args => args.all fixedAtom && helpers.any (fun h => h.callee == key)
+      | other => byteDecision other) &&
+    helpers.all (fun h => loopBody h && roots.any (fun entry =>
+      match entry.tree with
+      | .call key _ => h.callee == key
+      | _ => false))
+
 private def boundedByteSlice (entry : ClosedDeclaration) : Bool :=
   entry.parameters.contains .bytes && entry.parameters.all (fun ty => ty == .bytes || sliceWord ty) &&
     sliceValue entry.result && sliceTree entry.tree
@@ -5135,7 +5198,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
     (payloadPairs := false) (payloadRecords := false) (nestedPayloads := false) (copyProjections := false) (signedCopyRecords := false)
     (enumHelpers := false) (taggedResults := false) (boundScalarResults := false)
     (closedInstances := false) (genericModule := false) (literalReplace := false) (decimalText := false) (textMaps := false) (formatText := false) (parseText := false) (vecMacro := false)
-    (normalizedRoot := false) : IO UInt32 := do
+    (fixedDecisions32 := false) (byteControls := false) (normalizedRoot := false) : IO UInt32 := do
   let methodGroup := wordBits && checkedWords && signedRem
   if hostWireRecords && requestedHosts.isEmpty then
     throw (IO.userError "host wire record lowering requires authorized host declarations")
@@ -5425,7 +5488,15 @@ private def exportClosed (moduleText rootsText output certificate reference : St
         entries.all (fun e => e.parameters == [.u32] && e.loopInfo.isNone) &&
         (entries.take roots.length).all observes && (entries.drop roots.length).all helper do
       throw (IO.userError "expected scalar observers of internal enum Results")
-  if sourceTarget.any (·.pointerBytes == 4) then
+  if byteControls then
+    unless sourceTarget.isSome && records.isEmpty && enums.isEmpty && hosted.isEmpty &&
+        byteControlUnit entries roots.length do
+      throw (IO.userError "expected closed byte and word control flow")
+  else if fixedDecisions32 then
+    unless sourceTarget.any (·.pointerBytes == 4) && entries.length == roots.length &&
+        records.isEmpty && enums.isEmpty && hosted.isEmpty && entries.all fixedEntry do
+      throw (IO.userError "expected unhosted fixed-width scalar decisions")
+  else if sourceTarget.any (·.pointerBytes == 4) then
     unless hosted.isEmpty && enums.isEmpty && entries.all boundedByteSlice &&
         records.all (fun r => r.complete && !r.erased && r.fields.all (fun f => sliceWord f.ty)) do
       throw (IO.userError "expected bounded 32-bit byte-slice functions")
@@ -6358,6 +6429,21 @@ private def exportOne (args : List String) (sourceEnv : Option Environment := no
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (some target)
       (privateProductResults := true) (privateVectors := true) (privateOptionalRecord := true)
       (privateNestedOptionalRecord := true) (freshRecords := true)
+  if let [moduleText, roots, output, certificate, reference, "--closed-calls",
+      "--byte-controls32", header, source, leanModule] := args then
+    let target ← AeneasSourceTarget.loadDecisions32 moduleText header source leanModule
+    return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (some target)
+      (byteControls := true)
+  if let [moduleText, roots, output, certificate, reference, "--closed-calls",
+      "--byte-controls64", header, source, leanModule] := args then
+    let target ← AeneasSourceTarget.load moduleText header source leanModule
+    return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (some target)
+      (byteControls := true)
+  if let [moduleText, roots, output, certificate, reference, "--closed-calls",
+      "--fixed-decisions32", header, source, leanModule] := args then
+    let target ← AeneasSourceTarget.loadDecisions32 moduleText header source leanModule
+    return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (some target)
+      (fixedDecisions32 := true)
   if let [moduleText, roots, output, certificate, reference, "--closed-calls",
       "--bounded-byte-slices32", header, source, leanModule] := args then
     let target ← AeneasSourceTarget.loadSlice32 moduleText header source leanModule

@@ -55,6 +55,8 @@ FIXTURES = [
      ["put", "reload", "exchange", "reverse", "flip", "copy_tag", "fresh", "ignore", "identity", "plus"]),
     ("Paths", "tools/aeneas_field_paths.rs", "paths", "PathsSource",
      ["choose", "plus", "nested", "from_right"]),
+    ("Projections", "tools/aeneas_word_projection.rs", "word_projection", "WordProjection",
+     ["first", "second"]),
     ("Fields", "tools/aeneas_field_arithmetic.rs", "fields", "FieldsSource",
      ["difference", "plus", "across", "offset", "sum"]),
     ("Loops", "tools/aeneas_loop_fixture.rs", "loop_proof_source", "LoopProof",
@@ -512,6 +514,8 @@ SECTION_SOURCE = "tools/aeneas_sections.rs"
 SECTION_READS = {(SECTION_SOURCE, fn) for fn in ("one", "difference")}
 STORES |= {(SECTION_SOURCE, fn) for fn in ("flip", "put")}
 SHARED_RECORDS = SECTION_READS | {(STORE_SOURCE, "copy_tag"), ("tools/aeneas_field_arithmetic.rs", "across")}
+# These direct live projections do not need Charon place or target-width metadata.
+PROJECTIONS = {("tools/aeneas_word_projection.rs", fn) for fn in ("first", "second")}
 RECORDS = FIELD_READS | SECTION_READS | STORES | RETURNS | PATHS
 # Map functions borrow `&str` keys, whose bytes are bound to the 64-bit target.
 TEXT_MAP_SOURCES = {"tools/text_maps.rs"}
@@ -519,6 +523,13 @@ TARGET64_SOURCES = BYTE_SOURCES | TEXT_MAP_SOURCES | {source for source, _ in TE
 
 
 def record_edits(source, fn):
+    if (source, fn) in PROJECTIONS:
+        return {
+            **{key: FIELD_MUTATIONS[key] for key in ("wrong field", "rejects zero")},
+            "wrong observer receiver": (r'(_observe\()\$\w+_argument(\);)', r'\g<1>0\2'),
+            "wrong worker result": (r'return \$\w+_value;', 'return 0;'),
+            "skipped decoder": (r'\$\w+_decode\((\$\w+_argument)\);', r'\1;'),
+        }
     if (source, fn) in SECTION_READS:
         return {
             **TWO_READ_MUTATIONS,
@@ -1319,7 +1330,7 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
             table = (source, fn) in PRIVATE_TABLES
             literal = source in BYTE_SOURCES and not table
             move = (source, fn) in TEXT_MOVES
-            field = (source, fn) in RECORDS
+            field = (source, fn) in RECORDS or (source, fn) in PROJECTIONS
             store = (source, fn) in STORES
             js = out / f"{fn}.mjs"
             run([emitter, "aeneas", out / f"{fn}.json", out / f"{fn}.manifest.json", js,

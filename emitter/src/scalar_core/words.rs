@@ -32,14 +32,24 @@ pub(super) fn count(rhs: &l::Operand) -> Option<u32> {
     u32::try_from(n).ok()
 }
 
+fn checked_arithmetic(op: &l::BinaryOp) -> bool {
+    use l::BinaryOp::{Div, Mul, Rem};
+    matches!(
+        op,
+        Mul(l::Overflow::Panic) | Div(l::Overflow::Panic) | Rem(l::Overflow::Panic)
+    )
+}
+
 pub(super) fn accepts(op: &l::BinaryOp, a: &l::Operand, b: &l::Operand) -> bool {
     use l::BinaryOp::*;
     let Ok(left @ (U8 | U32 | USIZE)) = super::ty(a.ty()) else {
         return false;
     };
     let rhs = super::ty(b.ty()).ok() == Some(left);
+    if checked_arithmetic(op) {
+        return rhs;
+    }
     match op {
-        Mul(l::Overflow::Panic) | Div(l::Overflow::Panic) | Rem(l::Overflow::Panic) => rhs,
         BitAnd | BitOr | BitXor => left == U32 && rhs,
         Shl(l::Overflow::Panic) | Shr(l::Overflow::Panic) => {
             left == U32 && (rhs || count(b).is_some())
@@ -64,9 +74,9 @@ impl Lower<'_> {
             self.operand(b, env, out)?
         };
         let width = match (lt, rt) {
-            (U8, U8) => c::UInt::U8,
+            (U8, U8) if checked_arithmetic(op) => c::UInt::U8,
             (U32, U32) => c::UInt::U32,
-            (USIZE, USIZE) => c::UInt::Usize,
+            (USIZE, USIZE) if checked_arithmetic(op) => c::UInt::Usize,
             _ => return Err("word operation requires equal unsigned widths".into()),
         };
         let bits = |op| c::Operation::Word32 { op, left, right };

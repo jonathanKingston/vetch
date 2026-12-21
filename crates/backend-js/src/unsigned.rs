@@ -3,6 +3,66 @@
 use core_ir::{Arithmetic, PointerWidth, UInt};
 use js_tooling::{Binary, BuildError, Expr, MAX_SAFE_INTEGER, ModuleBuilder, Stmt, Symbol};
 
+/// Both byte and word differences are exact Numbers. Their only possible
+/// failure is a negative result. Addition must use the source width's limit.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Checked {
+    AddU32,
+    Sub,
+    AddU8,
+}
+
+impl Checked {
+    pub(super) fn kind(ty: UInt, op: Arithmetic) -> Self {
+        match (ty, op) {
+            (UInt::U32, Arithmetic::Add) => Self::AddU32,
+            (UInt::U8, Arithmetic::Add) => Self::AddU8,
+            (UInt::U8 | UInt::U32, Arithmetic::Sub) => Self::Sub,
+            _ => unreachable!("validated checked addition or subtraction"),
+        }
+    }
+
+    pub(super) fn declare(
+        self,
+        m: &mut ModuleBuilder,
+        decls: &mut Vec<Stmt>,
+    ) -> Result<Symbol, BuildError> {
+        let (name, op, fails, limit) = match self {
+            Self::AddU32 => (
+                "checkedAddU32",
+                Binary::Add,
+                Binary::Greater,
+                u64::from(u32::MAX),
+            ),
+            Self::AddU8 => (
+                "checkedAddU8",
+                Binary::Add,
+                Binary::Greater,
+                u64::from(u8::MAX),
+            ),
+            Self::Sub => ("checkedSubU32", Binary::Sub, Binary::Less, 0),
+        };
+        let f = m.symbol(name)?;
+        let a = m.symbol("left")?;
+        let b = m.symbol("right")?;
+        let result = m.symbol("sum")?;
+        decls.push(Stmt::function(
+            &f,
+            vec![a.clone(), b.clone()],
+            vec![
+                Stmt::constant(&result, Expr::binary(op, Expr::local(&a), Expr::local(&b))),
+                Stmt::if_else(
+                    Expr::binary(fails, Expr::local(&result), Expr::number(limit)?),
+                    vec![Stmt::rust_panic()],
+                    vec![],
+                ),
+                Stmt::return_(Expr::local(&result)),
+            ],
+        ));
+        Ok(f)
+    }
+}
+
 fn bits(ty: UInt, profile: PointerWidth) -> u32 {
     match ty {
         UInt::U8 => 8,

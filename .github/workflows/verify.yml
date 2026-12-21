@@ -226,10 +226,10 @@ jobs:
     # checks the classification and both job conclusions explicitly.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && needs.quick.outputs.route != 'browser-proofs')) }}
     runs-on: ubuntu-24.04
-    # Main run 49659454926 reached the 180-minute limit while tests were
-    # still passing. Leave headroom for the full suite; individual proof and
-    # subprocess budgets remain fixed.
-    timeout-minutes: 240
+    # Run 50447180532 reached four hours during the vector checks.
+    # Allow slower runners to finish the remaining proofs, browser checks
+    # and reproducibility step. Individual process limits stay fixed.
+    timeout-minutes: 330
     env:
       CI: "true"
       # This clean job does not reuse Cargo outputs. Avoid debug info and
@@ -447,6 +447,8 @@ jobs:
             target/browser-fixtures/aeneas-owned-projection/comparison.json
             target/browser-fixtures/aeneas-vector-module/report.json
             target/browser-fixtures/aeneas-vector-module/comparison.json
+            target/browser-fixtures/aeneas-record-module/report.json
+            target/browser-fixtures/aeneas-record-module/comparison.json
             target/browser-fixtures/aeneas-consumed/report.json
             target/browser-fixtures/aeneas-consumed/comparison.json
             target/browser-fixtures/aeneas-word-bits/report.json
@@ -518,11 +520,21 @@ jobs:
             target/browser-fixtures/aeneas-copy-projections/report.json
             target/browser-fixtures/aeneas-instances/report.json
             target/browser-fixtures/aeneas-generic-module/report.json
+            target/browser-fixtures/aeneas-named-factories/report.json
+            target/browser-fixtures/aeneas-named-factories/*/report.json
+            target/browser-fixtures/aeneas-named-factories/comparison.json
+            target/browser-fixtures/aeneas-standalone-json/report.json
             target/browser-fixtures/aeneas-selected-loops/report.json
+            target/browser-fixtures/aeneas-outer-break/report.json
+            target/browser-fixtures/aeneas-loop-module/report.json
+            target/browser-fixtures/aeneas-loop-module/single/report.json
             target/browser-fixtures/aeneas-copy-projections/comparison.json
             target/browser-fixtures/aeneas-instances/comparison.json
             target/browser-fixtures/aeneas-generic-module/comparison.json
+            target/browser-fixtures/aeneas-standalone-json/comparison.json
             target/browser-fixtures/aeneas-selected-loops/comparison.json
+            target/browser-fixtures/aeneas-outer-break/comparison.json
+            target/browser-fixtures/aeneas-loop-module/comparison.json
             target/browser-fixtures/aeneas-enum-helpers/report.json
             target/browser-fixtures/aeneas-enum-helpers/comparison.json
             target/browser-fixtures/aeneas-option-field-sums/report.json
@@ -604,6 +616,10 @@ jobs:
             target/browser-fixtures/todo-shared-aeneas/revised-*/receipt.json
             target/browser-fixtures/todo-shared-aeneas/revised-*/checked/*.json
             target/browser-fixtures/todo-shared-aeneas/revised-*/chromium/*/result.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/build.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/receipt.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/checked/*.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/chromium/*/result.json
             target/browser-fixtures/todo-shared-aeneas/run-*/proof/report.json
             target/browser-fixtures/todo-shared-aeneas/run-*/proof/*.stdout
             target/browser-fixtures/todo-shared-aeneas/run-*/proof/*.stderr
