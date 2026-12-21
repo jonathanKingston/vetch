@@ -9,13 +9,17 @@ use std::collections::BTreeSet;
 pub mod aeneas_live;
 mod bounded_bytes;
 pub use bounded_bytes::compile_bounded_bytes;
+mod fixed_decisions;
+pub use fixed_decisions::{compile_byte_controls, compile_fixed_decisions32, wasm32_target};
 mod mixed;
 pub use mixed::emit_mixed;
+pub mod functional_browser;
 pub mod named_callbacks;
 mod offsets;
 pub mod payloads;
 mod record_input;
 pub use record_input::{RecordInput, record_root};
+pub mod record_module;
 pub mod record_options;
 mod returned_text;
 mod string_arguments;
@@ -806,7 +810,11 @@ fn compile_hosted(
             &resolved,
             &exported,
             authorized,
-            matches!(mode, HostedMode::Standalone),
+            if matches!(mode, HostedMode::Standalone) {
+                llbc_unit::ExternalMode::Standalone
+            } else {
+                llbc_unit::ExternalMode::Hosted
+            },
         )?
     } else {
         llbc_unit::lower_hosted(
@@ -817,6 +825,80 @@ fn compile_hosted(
             matches!(mode, HostedMode::Wire),
         )?
     };
+    let unit = close_program(
+        program,
+        profile,
+        manifest,
+        capabilities,
+        targets.external.clone(),
+    )?;
+    Ok((unit, targets))
+}
+
+/// Only expose the identities and checked borrowed pattern call sites.
+/// The original unprojected bytes still govern all live effect checks.
+pub fn borrowed_pattern_projection(input: &[u8]) -> Result<Vec<u8>, String> {
+    let source: llbc::Source = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    let document: serde_json::Value = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    if source.has_errors
+        || source.charon_version != "0.1.343"
+        || source.translated.preset != "Aeneas"
+    {
+        return Err("unexpected Charon format".into());
+    }
+    let selected = document["translated"]["ordered_decls"]
+        .as_array()
+        .ok_or("missing ordered declarations")?
+        .iter()
+        .filter_map(|item| item["Fun"]["NonRec"].as_u64())
+        .map(|id| usize::try_from(id).map_err(|_| "invalid borrowed pattern source index"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let plan = crate::scalar_core::owned_text::prefix::aeneas::project(&source, &selected)?;
+    serde_json::to_vec(&plan).map_err(|e| e.to_string())
+}
+
+/// The functional unit supplies the enum alternatives, arguments and update
+/// operations. The original unhosted program must agree at every call and
+/// independently witness receiver loans, effect order and unwind edges.
+pub fn compile_collection_actions(
+    input: &[u8],
+    spec: &[u8],
+) -> Result<(CompilationUnit, HostTargets), String> {
+    let mut manifest = checked_manifest(spec)?;
+    let artifacts = manifest
+        .source_artifacts
+        .take()
+        .ok_or("missing collection source pair")?;
+    if !ordered_direct(&manifest) || !matches!(manifest.boundary, BoundarySpec::Scalars) {
+        return Err("expected ordered public functional collection operations".into());
+    }
+    let (source, actions) =
+        aeneas_core::functional_source::<llbc_unit::Actions>(input, &artifacts)?;
+    let exports: Vec<_> = manifest.exports.iter().map(|e| e.name.clone()).collect();
+    actions.check_roots(&artifacts.module_name, &manifest.roots, &exports)?;
+    manifest.roots = exports;
+    let profile = source.translated.pointer_width()?;
+    let empty = br#"{"imports":{},"host_signatures":{}}"#;
+    let resolved = crate::llbc_host_capabilities::resolve(&source, empty)?;
+    if !resolved.is_empty()
+        || source
+            .translated
+            .fun_decls
+            .iter()
+            .flatten()
+            .any(|d| d.item_meta.is_extern)
+    {
+        return Err("collection actions require an unhosted source".into());
+    }
+    let (program, capabilities, targets) = llbc_unit::lower_hosted_external(
+        &source,
+        &manifest.roots,
+        profile,
+        &resolved,
+        &(0..manifest.roots.len()).collect(),
+        empty,
+        llbc_unit::ExternalMode::Actions(Box::new(actions)),
+    )?;
     let unit = close_program(
         program,
         profile,

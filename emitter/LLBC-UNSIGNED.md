@@ -133,7 +133,7 @@ completion statements. Removing only the new unsigned hook, browser row and
 hash import restores the complete prior verify.py AST.
 
 Preparation passed 85 Node and 52 Python tests plus source/shell syntax and
-identity audits. `LLBC-UNSIGNED-INTEGRATION.json` records this separate preparation
+identity audits. `LLBC-UNSIGNED-INTEGRATION.json` (removed in the December 2026 proof cleanup as no code read it; see git history) recorded this separate preparation
 scope. The incoming eleven-law model and unsigned source/native/genuine wasm32/
 Core/Oxc/TypeScript/browser controls have not been rerun on this combined head.
 Earlier #87 and original #61 acceptances do not substitute for those checks.
@@ -151,7 +151,7 @@ Three conflicts concerned only the focused model registry, its assertions and
 matching CI documentation. Their union retains all thirteen focused models.
 No Rust/Core implementation required manual reconciliation or semantic choices.
 
-`LLBC-UNSIGNED-STORAGE-INTEGRATION.json` records this separate preparation.
+`LLBC-UNSIGNED-STORAGE-INTEGRATION.json` (removed in the December 2026 proof cleanup as no code read it; see git history) recorded this separate preparation.
 All 45 existing proof files and current single/closed completion, product,
 reifier/exporter and refusal tools remain byte-identical to 435. The root-owned
 Core/backend/storage code, model and private-reference declaration refusals match
@@ -197,7 +197,7 @@ pairs. No compiler/proof changed, no source/kernel reran and no guard weakened.
 Mac free memory remained 75% and swap stayed at its 7354.56MiB baseline; Studio's
 focused browser window began at 94% free/zero swap with no Lean/Rust process.
 
-`LLBC-UNSIGNED-CURRENT-ACCEPTANCE.json` binds exact sources/tools/current binaries,
+`LLBC-UNSIGNED-CURRENT-ACCEPTANCE.json` (removed in the December 2026 proof cleanup as no code read it; see git history) bound exact sources/tools/current binaries,
 raw input/stream/model/CLI/browser receipts, the initial failed controller and
 its correction. Raw evidence remains at the recorded task-owned external path.
 An optional duplicate archive was NOT CREATED: automatic approval review rejected

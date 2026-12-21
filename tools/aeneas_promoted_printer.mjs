@@ -13,7 +13,7 @@ function quoted(text) {
     '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0')) + '"';
 }
 
-function literal(ref, globals) {
+export function literal(ref, globals) {
   assert.equal(ref.kind, 'Shared');
   const {id} = ref.place.kind.Global;
   const global = globals[id];

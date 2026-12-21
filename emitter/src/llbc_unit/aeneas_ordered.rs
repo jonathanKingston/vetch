@@ -5,6 +5,7 @@
 use super::*;
 use crate::scalar_core::vectors::external_remove::fixed::{Plan, Step};
 use serde::Deserialize;
+#[cfg(test)]
 use std::{env, fs, path::PathBuf};
 
 #[derive(Clone, Deserialize)]
@@ -125,6 +126,7 @@ fn functional_teardown_from_checked_schedule() {
             &hosts,
             super::InputMode::Wire,
             Some(ExternalSelection {
+                actions: None,
                 exported: &BTreeSet::from([0]),
                 bindings: Some(&bindings),
                 ordered: Some(schedule),

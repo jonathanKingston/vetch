@@ -1,8 +1,9 @@
-//! Closed specialization inputs for the private Aeneas proof driver. Reuse
+//! Closed specialization inputs for the checked Aeneas projection. Reuse
 //! the ordinary Pattern/StrSearcher authority and validate every occurrence
 //! against the caller's own region table before emitting any evidence.
 use super::*;
 use crate::scalar_core::owned_text::Intrinsics;
+#[cfg(test)]
 use std::{env, fs, path::PathBuf};
 
 const REFUSE: &str = "expected a closed standard borrowed string call";
@@ -46,7 +47,7 @@ fn references(
     Ok(())
 }
 
-fn project(source: &l::Source, selected: &[l::Id]) -> Result<Value> {
+pub(crate) fn project(source: &l::Source, selected: &[l::Id]) -> Result<Value> {
     let authority = Intrinsics::identify(source)?;
     let mut methods = BTreeMap::new();
     let mut roles = BTreeMap::new();
@@ -90,6 +91,7 @@ fn project(source: &l::Source, selected: &[l::Id]) -> Result<Value> {
 // A standalone replace with moved arguments can omit Copy entirely. Use
 // the direct-only checker from the LLBC text boundary. Its witness never
 // authorizes a copy, an indirect call, or a general-purpose pattern plan.
+#[cfg(test)]
 fn direct(source: &l::Source, selected: &[l::Id]) -> Result<Value> {
     let text = Intrinsics::identify(source)?;
     let mut method = None;
@@ -172,6 +174,7 @@ fn exact_borrowed_replace() {
     check_patterns(direct, true);
 }
 
+#[cfg(test)]
 fn check_patterns(project: fn(&l::Source, &[l::Id]) -> Result<Value>, check_moves: bool) {
     let raw = fs::read(env::var_os("AENEAS_NAMED_INPUT").unwrap()).unwrap();
     let document: Value = serde_json::from_slice(&raw).unwrap();
@@ -187,6 +190,10 @@ fn check_patterns(project: fn(&l::Source, &[l::Id]) -> Result<Value>, check_move
         .map(|i| usize::try_from(i).unwrap())
         .collect();
     let checked = project(&source, &selected).unwrap();
+    if !check_moves {
+        let bytes = llbc_emit_js::compilation::borrowed_pattern_projection(&raw).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), checked);
+    }
     let sites = checked["sites"].as_array().unwrap();
     let id = sites[0]["owner"].as_u64().unwrap() as usize;
     if check_moves {

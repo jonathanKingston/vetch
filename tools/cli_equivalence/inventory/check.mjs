@@ -22,7 +22,15 @@ for(const [id,row] of Object.entries(original.cases)) {
   classified[id]=original.invalidLegacy.some(x=>x.id===id)?'invalid':
     row.reference.artifacts?'accepted':'refused';
   if(classified[id]==='accepted') assert.ok(actual.paired[id],id);
-  if(classified[id]==='refused') assert.ok(actual.refused[id],id);
+  if(id==='switch-host'||id==='switch-wasm32') {
+    assert.equal(classified[id],'refused');
+    assert.equal(row.reference.refused,'boundary: unsupported owned value');
+    const bytes=actual.currentBytes[id];
+    assert.deepEqual(bytes.inputs,[row.input,row.bindings]);
+    assert.equal(bytes.rejected,28);
+    assert.equal(bytes.compiler,hash(join(work,'bin/llbc-emit-js')));
+    assert.equal(actual.refused[id],undefined);
+  } else if(classified[id]==='refused') assert.ok(actual.refused[id],id);
 }
 assert.deepEqual(classified,cli);
 const exceptions=load(join(import.meta.dirname,'exceptions.json'));

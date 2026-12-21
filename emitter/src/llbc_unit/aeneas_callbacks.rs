@@ -1,15 +1,17 @@
 //! Explicit defunctionalization sites for a proof-only Aeneas extraction.
-//! A token denotes one declaration in THIS input, never a browser handle.
+//! A token names a declaration or an ordered factory site in this input.
+//! It is never a browser handle.
 //! Only the resolver's named-item casts and their single-use transfers are
 //! permitted to change. Preserve argument, region and cleanup evidence in the
 //! original live input. No production emitter accepts the projected document.
 use super::*;
 use serde_json::{Value, json};
+#[cfg(test)]
 use std::{env, fs, path::PathBuf};
 
 const REFUSE: &str = "callback projection differs from the checked live transfer";
 
-fn projection(original: &Value, bindings: &[u8]) -> Result<Value> {
+pub(crate) fn projection(original: &Value, bindings: &[u8]) -> Result<Value> {
     let source: l::Source = serde_json::from_value(original.clone()).map_err(|e| e.to_string())?;
     if source.has_errors
         || source.charon_version != "0.1.343"
@@ -34,24 +36,12 @@ fn projection(original: &Value, bindings: &[u8]) -> Result<Value> {
     if plan.registrations.len() != callbacks.sites.len() {
         return Err(REFUSE.into());
     }
-    let selected: BTreeSet<_> = original["translated"]["ordered_decls"]
-        .as_array()
-        .ok_or(REFUSE)?
-        .iter()
-        .filter_map(|d| d["Fun"]["NonRec"].as_u64())
-        .collect();
-    let word = json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}});
-    let mut edits = BTreeMap::new();
+    let edits = transfer_edits(original, &source, &callbacks, Prototypes::Listener)?;
     let mut sites = Vec::new();
-    let mut signature = None;
     for (site, registration) in callbacks.sites.iter().zip(&plan.registrations) {
         let target = get(site.target)?;
         let code = u32::try_from(site.target).map_err(|_| REFUSE)?;
-        if !selected.contains(&u64::from(code))
-            || registration.target != site.target
-            || registration.host != site.host
-            || target.body.get("Structured").is_none()
-        {
+        if registration.target != site.target || registration.host != site.host {
             return Err(REFUSE.into());
         }
         let path = target
@@ -64,6 +54,60 @@ fn projection(original: &Value, bindings: &[u8]) -> Result<Value> {
             json!({"target":code,"name":path,"kind":registration.attach.text,
             "factory":registration.attach.receiver.is_some()}),
         );
+    }
+    Ok(json!({"edits":edits,"sites":sites,"focus":plan.initial.selector,"root":plan.selector}))
+}
+
+// DOM requires a single listener signature. Distinct named factories may
+// have distinct signatures, but every hop must agree with its own factory.
+// The original typed resolver and registration validator run first.
+#[derive(Clone, Copy)]
+enum Prototypes {
+    Listener,
+    PerFactory,
+}
+
+fn transfer_edits(
+    original: &Value,
+    source: &l::Source,
+    callbacks: &l::callback_routes::Callbacks,
+    prototypes: Prototypes,
+) -> Result<BTreeMap<String, Value>> {
+    let functions = &source.translated.fun_decls;
+    let get = |id: usize| {
+        functions
+            .get(id)
+            .and_then(Option::as_ref)
+            .filter(|d| d.def_id == id)
+            .ok_or(REFUSE)
+    };
+    let selected: BTreeSet<_> = original["translated"]["ordered_decls"]
+        .as_array()
+        .ok_or(REFUSE)?
+        .iter()
+        .filter_map(|d| d["Fun"]["NonRec"].as_u64())
+        .collect();
+    let word = json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}});
+    let mut edits = BTreeMap::new();
+    let mut signatures = BTreeMap::new();
+    for (ordinal, site) in callbacks.sites.iter().enumerate() {
+        let target = get(site.target)?;
+        let code = u32::try_from(site.target).map_err(|_| REFUSE)?;
+        if !selected.contains(&u64::from(code)) || target.body.get("Structured").is_none() {
+            return Err(REFUSE.into());
+        }
+        let key = match prototypes {
+            Prototypes::Listener => None,
+            Prototypes::PerFactory => Some(site.host),
+        };
+        // A pure model may combine two registrations of the same target
+        // into one call. The factory token denotes the *occurrence*. Its
+        // target and actual handler identity come from the original route.
+        let token = match prototypes {
+            Prototypes::Listener => code,
+            Prototypes::PerFactory => u32::try_from(ordinal).map_err(|_| REFUSE)?,
+        };
+        let signature = signatures.entry(key).or_insert(None);
         for edge in &site.transfers {
             let caller = edge.caller;
             let callee = edge.callee;
@@ -110,7 +154,7 @@ fn projection(original: &Value, bindings: &[u8]) -> Result<Value> {
                 {
                     return Err(REFUSE.into());
                 }
-                let new = json!({"Use":[{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U32",code.to_string()]}},"ty":word}}},"Yes"]});
+                let new = json!({"Use":[{"Const":{"Untagged":{"kind":{"Integer":{"Unsigned":["U32",token.to_string()]}},"ty":word}}},"Yes"]});
                 edits.insert(key, json!([old, new]));
             }
             for key in pointers {
@@ -122,7 +166,7 @@ fn projection(original: &Value, bindings: &[u8]) -> Result<Value> {
             }
         }
     }
-    Ok(json!({"edits":edits,"sites":sites,"focus":plan.initial.selector,"root":plan.selector}))
+    Ok(edits)
 }
 
 #[test]
@@ -152,4 +196,45 @@ fn checked_named_extraction() {
     let path = PathBuf::from(env::var_os("AENEAS_NAMED_PLAN").unwrap());
     assert!(!path.exists());
     fs::write(path, serde_json::to_vec(&checked).unwrap()).unwrap();
+}
+
+/// Only prepares the functional projection. The checked document is
+/// still validated against the original input before any target is emitted.
+pub(crate) fn factory_plan(input: &[u8], manifest: &[u8], bindings: &[u8]) -> Result<Value> {
+    // This projection grants no publishing authority. Validate even the
+    // constructor and the getter before exposing any pointer edits.
+    let _checked = crate::compilation::named_callbacks::compile(input, manifest, bindings)?;
+    let doc: Value = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    let source: l::Source = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    let routes = crate::llbc_callback_targets::resolve(&source, bindings)?;
+    let edits = transfer_edits(&doc, &source, &routes, Prototypes::PerFactory)?;
+    let sites = routes
+        .sites
+        .iter()
+        .map(|s| json!([s.target, s.host]))
+        .collect::<Vec<_>>();
+    Ok(json!({"edits":edits, "sites":sites}))
+}
+
+#[test]
+#[ignore = "requires original Charon, approved factory policy and a fresh plan path"]
+fn checked_factory_extraction() {
+    let read = |key| fs::read(env::var_os(key).unwrap()).unwrap();
+    let raw = read("AENEAS_NAMED_INPUT");
+    let bindings = read("AENEAS_NAMED_AUTHORITY");
+    let manifest = read("AENEAS_NAMED_SELECTION");
+    let prepare = |input: &[u8]| factory_plan(input, &manifest, &bindings);
+    let plan = prepare(&raw).unwrap();
+    let mut changed: Value = serde_json::from_slice(&raw).unwrap();
+    let cast = plan["edits"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .find(|k| k.ends_with("/Assign/1"))
+        .unwrap();
+    changed.pointer_mut(cast).unwrap()["UnaryOp"][0]["Cast"] = json!("Other");
+    assert!(prepare(&serde_json::to_vec(&changed).unwrap()).is_err());
+    let path = PathBuf::from(env::var_os("AENEAS_NAMED_PLAN").unwrap());
+    assert!(!path.exists());
+    fs::write(path, serde_json::to_vec(&plan).unwrap()).unwrap();
 }
