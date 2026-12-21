@@ -140,10 +140,14 @@ for (const index of [0, 1]) {
     [() => Promise.reject(failure), reason => reason === failure],
     [() => -1, RangeError],
   ]) {
+    let previous, active;
+    const fail = signal => { active = signal; return bad(); };
     const task = index
-      ? fromSequence(kernel, () => 7, bad)
-      : fromSequence(kernel, bad, () => assert.fail("started after failure"));
+      ? fromSequence(kernel, signal => { previous = signal; return 7; }, fail)
+      : fromSequence(kernel, fail, () => assert.fail("started after failure"));
     await assert.rejects(task.result, expected);
+    assert.equal(active.aborted, true);
+    if (index) assert.equal(previous.aborted, false);
     released(task, 3, index + 1);
   }
 }

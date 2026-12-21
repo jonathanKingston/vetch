@@ -122,7 +122,7 @@ def main():
     parser.add_argument("bundle", type=Path, help="pinned Aeneas bundle")
     parser.add_argument("--output", type=Path, help="fresh directory to keep artifacts")
     parser.add_argument("--both-profiles", action="store_true", help="also replay with the ordinary shared profile")
-    parser.add_argument("--check-upstream", type=Path, metavar="BUNDLE", help="isolated Charon 0.1.341 cross-check")
+    parser.add_argument("--check-upstream", type=Path, metavar="BUNDLE", help="isolated Charon 0.1.341 or 0.1.343 cross-check")
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--proofs", action="store_true", help="require all export certificates and protocol theorems")
     group.add_argument("--proof-case", action="append", choices=FIXTURES, help="check one protocol, repeatable")

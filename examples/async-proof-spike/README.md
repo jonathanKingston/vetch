@@ -68,12 +68,15 @@ if (typeof document !== "undefined") {
 
 The single-receiver Rust continuation adds one with wrapping arithmetic. A host
 operation delivers an unsigned 32-bit value, so `0xffffffff` becomes zero.
-`fromPromise` passes an `AbortSignal` to its start function. A rejected promise
-cancels the frame and propagates the error. Cancellation aborts the request
-and suppresses queued and late callbacks. `fetchLength` accepts a URL or a
-`Request`. It combines the request’s own signal with the task signal using
-`AbortSignal.any`. Either one can abort the fetch. A user-supplied operation
-that ignores its signal may keep running in the host.
+`fromPromise` passes an `AbortSignal` to its start function. A thrown error,
+a rejected promise or an invalid payload cancels the frame, aborts the active
+signal and propagates the error. This lets a sibling request in `Promise.all`
+stop even after the group rejects. Explicit cancellation also aborts the
+active signal and suppresses queued and late callbacks.
+
+`fetchLength` accepts a URL or a `Request`. It combines the request’s own signal
+with the task signal using `AbortSignal.any`. Either one can abort the fetch. A
+user-supplied operation that ignores its signal may keep running in the host.
 
 `fromSequence` starts each operation only after its receiver registers.
 The second start follows delivery and consumption of the first result. Each
@@ -178,11 +181,12 @@ profile. [The two-receiver oracle](sequence_trace.rs) adds a fourth event,
 exercises all 21,845 histories through length seven with four input pairs
 and [compares](sequence_compare.mjs) both argument order and drop counts.
 Together these yield **166,100 histories per profile**. The variants suite
-adds 20,560 native observations, including
-renames and arithmetic around `await`. Live Chromium checks timer disposal,
-HTTP errors, late fulfillment, cancellation after signal and an actual
-connection closed before the response finishes. It also runs a fetch followed
-by a timer and cancels each stage independently.
+adds 24,672 native observations, including renames, arithmetic around `await`
+and a mixed receiver crate whose ordered subtraction detects swapped operands.
+Live Chromium checks timer disposal, HTTP errors, late fulfillment,
+cancellation after signal and an actual connection closed before the response
+finishes. It also runs a fetch followed by a timer and cancels each stage
+independently.
 
 For all seven examples, the strict proof batch checks 23 exports and
 41 semantic edits. It replays frontend lowering, regenerates the Aeneas model
@@ -214,19 +218,22 @@ successfully even for partial data. Always inspect `has_errors`.
 | --- | ---: | ---: | ---: |
 | Pinned Charon 0.1.336 | 10/10 clean | 0/42 | 0/28 |
 | Isolated Charon 0.1.341 | 10/10 clean | 0/42 | 28/28 |
+| Isolated Charon 0.1.343 | 10/10 clean | 0/42 | 28/28 |
 
-Counts include structured and unstructured extraction. The newer LLBC schema
-changes how names are represented. Its paired Aeneas still rejects the
+Counts include structured and unstructured extraction. Both newer LLBC schemas
+use linked definition paths. Both paired Aeneas versions reject the
 generated task-context conversion in `Future::poll`, even without an await.
 The compiler refuses partial extraction. It never erases a transmute or
 feeds a newer LLBC schema to the pinned decoder.
 
-For independent evidence only, unpack the
-[2026-12-14 release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.14-b89ab1e)
-in another directory. The Linux x86-64 archive used here had SHA-256
-`c7f37e5b603cc3c8051f91eb0f2a2a52fc3980d58c838622ea7bc2ef25108061`.
-It uses the same `nightly-2026-11-25` Rust toolchain. Keep the pinned
-bundle in `AENEAS_DIR`.
+To run the independent checks, unpack one of the following Linux x86-64
+archives into a separate `UPSTREAM` directory. Both use the existing
+`nightly-2026-11-25` Rust toolchain. Leave the pinned bundle in `AENEAS_DIR`.
+
+| Release | Charon | Archive SHA-256 |
+| --- | --- | --- |
+| [December 14](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.14-b89ab1e) | 0.1.341 | `c7f37e5b603cc3c8051f91eb0f2a2a52fc3980d58c838622ea7bc2ef25108061` |
+| [December 21](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.21-6aaefc2) | 0.1.343 | `95f26748677273e24d451bc9e2e02367343121b0a6011b6f842f9f166b40ee97` |
 
 ```sh
 python3 tools/verify_async.py "$AENEAS_DIR" --check-upstream "$UPSTREAM"
@@ -236,8 +243,12 @@ python3 examples/async-proof-spike/check-extraction.py \
 
 The optional [checker](../../tools/validate_async_llbc.py) compares optimized
 coroutines against a second extraction derived from the plan, including
-frame layout, poll calls, cleanup and drop edges. It rejects 62 corrupted
-inputs in the seven-example replay.
+frame layout, poll calls, cleanup and drop edges. The seven examples have
+62 corruption tests with 0.1.341. With 0.1.343 the reader preserves every
+declaration index, including unused slots. It also rejects 14 edits to the
+slot wrappers. The canonical comparison checks the complete wire document
+after masking source locations, comments and text. To run all 240 extraction
+checks in one pass, repeat `--upstream` with the second bundle.
 
 A separate [poll comparison](../../tools/check_async_bridge.py) executes
 the extracted upstream constructors, reachable polls and local child polls
@@ -279,8 +290,10 @@ still starts at that synchronous model.
 
 This [separate experiment](first-poll/check.py) only accepts the exact
 Linux x86-64 extractions of [noawait](noawait.rs) and [ready](ready.rs).
-Use the two bundles above with the pinned Lean libraries already built.
-Choose a fresh output directory.
+Keep the pinned Lean libraries in `AENEAS_DIR` and choose either
+upstream bundle from the table above.
+Each pair has separate executable, input and derived LLBC digests.
+Choose a fresh output directory for each run.
 
 ```sh
 python3 examples/async-proof-spike/first-poll/check.py \

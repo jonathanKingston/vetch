@@ -17,7 +17,7 @@ class AsyncLlbcTests(unittest.TestCase):
         self.table = {"crate_name": evidence.CRATE, "preset": "Aeneas",
                       "runtime_checks": {"overflow_checks": True}, "files": [self.file],
                       "fun_decls": []}
-        self.doc = {"charon_version": evidence.VERSION, "has_errors": False,
+        self.doc = {"charon_version": "0.1.341", "has_errors": False,
                     "translated": self.table}
         self.plan = {"schema": 1, "source_sha256": hashlib.sha256(self.text.encode()).hexdigest(),
                      "tasks": [{"name": "add", "input": "x", "kind": "noawait", "ops": []}],
@@ -51,6 +51,49 @@ class AsyncLlbcTests(unittest.TestCase):
         for change in ({"has_errors": True}, {"has_errors": 0}, {"charon_version": "0.1.336"}):
             with self.assertRaisesRegex(ValueError, "expected a complete"):
                 evidence.reference_source({**self.doc, **change}, self.plan)
+
+    def indexed(self):
+        self.doc["charon_version"] = evidence.INDEXED
+        self.table.update(type_decls=[], trait_decls=[], trait_impls=[], global_decls=[])
+        name = {"Untagged": {"parent": None, "elem": {"Ident": ["add", 0]}}}
+        self.table["fun_decls"] = [
+            {"Err": {"reason": "NotUsed", "name": name}},
+            {"Ok": {"def_id": 1, "item_meta": {"name": name, "has_errors": False}}},
+        ]
+        return self.table["fun_decls"]
+
+    def test_indexed_view_preserves_wire_indices_and_raw_reference(self):
+        slots = self.indexed()
+        before = evidence.semantic_document(self.doc)
+        view = evidence.declarations(self.doc)
+        self.assertIsNone(view["fun_decls"][0])
+        self.assertIs(evidence.declaration(view, "Fun", 1), slots[1]["Ok"])
+        with self.assertRaisesRegex(ValueError, "invalid Fun declaration"):
+            evidence.declaration(view, "Fun", 0)
+        self.assertEqual(before, evidence.semantic_document(self.doc))
+        view["fun_decls"][1]["body"] = {"Return": []}
+        self.assertNotEqual(before, evidence.semantic_document(self.doc))
+        del slots[1]["Ok"]["body"]
+        slots[0]["Err"]["reason"] = "Failed"
+        self.assertNotEqual(before, evidence.semantic_document(self.doc))
+
+    def test_indexed_errors_and_mixed_schemas_are_not_empty_slots(self):
+        slots = self.indexed()
+        item = slots[1]["Ok"]
+        for bad in [None, {}, item, {"Ok": item, "Err": None}, {"Err": {"reason": "NotUsed"}},
+                    {"Err": {"reason": "Failed", "name": {}}}, {"Ok": {**item, "def_id": True}},
+                    {"Ok": {**item, "def_id": 0}}, {"Ok": {**item, "item_meta": {"has_errors": True}}}]:
+            with self.subTest(slot=bad), self.assertRaises(ValueError):
+                slots[1] = bad
+                evidence.declarations(self.doc)
+        slots[1] = {"Ok": item}
+        self.table["item_names"] = []
+        with self.assertRaisesRegex(ValueError, "mixed upstream"):
+            evidence.declarations(self.doc)
+        self.doc["charon_version"] = "0.1.341"
+        self.table["fun_decls"] = [None, item]
+        with self.assertRaisesRegex(ValueError, "unresolved Fun"):
+            evidence.declaration(evidence.declarations(self.doc), "Fun", 1)
 
     def test_only_source_trivia_is_ignored_in_the_reference_comparison(self):
         self.table["fun_decls"].append({"span": 1, "body": {"SetDiscriminant": [0, 3]}})

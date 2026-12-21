@@ -14,19 +14,33 @@ HERE = Path(__file__).resolve().parent
 # The complete x86_64-unknown-linux-gnu input and output, including layout,
 # cleanup and statement identities. No source or LLBC is accepted via the CLI.
 CASES = {
-    "noawait": ("add",
-                "082f96c93da7be913c7042a1d4466230efdcff8f664ff12a5e142433b4c8f960",
-                "e52037584a8f78e7e8e574798665f5cedddcdf2e514381ab318db993b9095432",
-                "53c47c93c3f0e550d5a62a3833e43450c5dfe95cde63067bb7de3572ba1fd5d7"),
-    "ready": ("awaiting",
-              "67f20f28b9db3c1806f2d00aae2bdc6e643f9760993460b739da5d4b5b98b315",
-              "1030ef0cb983ab684f0daeeed72287e949ce56b880ee22d6a3acc1d05d5deb92",
-              "d4a025cc1aeb47af0f87f5d05437c192bb2f2dc5a7c4408b1c955d859988ec18"),
+    "noawait": ("add", "082f96c93da7be913c7042a1d4466230efdcff8f664ff12a5e142433b4c8f960"),
+    "ready": ("awaiting", "67f20f28b9db3c1806f2d00aae2bdc6e643f9760993460b739da5d4b5b98b315"),
 }
-BUNDLE = {
-    "charon": "981750778910fb06c2e28a4514403944b0a25ff58773866181dc068f3e3c546b",
-    "charon-driver": "58804d71478bac56f8a8a1b1313998a14470bbd2fa824b0e04916e58944af62d",
-    "aeneas": "c01a9e63597b8a6bbcacfd1c5b1a2f4750cce87bcce9b3eca206bc76f37ce5f2",
+LLBC = {
+    "0.1.341": {
+        "noawait": ("e52037584a8f78e7e8e574798665f5cedddcdf2e514381ab318db993b9095432",
+                    "53c47c93c3f0e550d5a62a3833e43450c5dfe95cde63067bb7de3572ba1fd5d7"),
+        "ready": ("1030ef0cb983ab684f0daeeed72287e949ce56b880ee22d6a3acc1d05d5deb92",
+                  "d4a025cc1aeb47af0f87f5d05437c192bb2f2dc5a7c4408b1c955d859988ec18"),
+    },
+    "0.1.343": {
+        "noawait": ("ec0a61fd8a5945700c8e2c62f2bd336a1750230e9ddb4d38f268c5a562515c92",
+                    "9b586555b2dddc2eb15fdbeb22fadf2518ec24c3d5f9ecc3d5891d506751c48a"),
+        "ready": ("522549947d98beeb54de7665e197ae09d536d75b212d5058de3b234f9307ed15",
+                  "43d2ae6237aa5b1b51b484c6edc91d17dc0a7a7dafbdeeec2c48bccec650f8fc"),
+    },
+}
+# Each triple fixes Charon, its compiler driver and the paired Aeneas.
+BUNDLES = {
+    ("981750778910fb06c2e28a4514403944b0a25ff58773866181dc068f3e3c546b",
+     "58804d71478bac56f8a8a1b1313998a14470bbd2fa824b0e04916e58944af62d",
+     "c01a9e63597b8a6bbcacfd1c5b1a2f4750cce87bcce9b3eca206bc76f37ce5f2"):
+        ("0.1.341", "f981ec142c425fd41aa6b1087112af0cb55c9409", "nightly-2026.12.14-b89ab1e"),
+    ("1eda60cf6e35188a06f00d26e2b615cfa3a85cb4999d5d926011186a20105ac7",
+     "dbc9425a21a4eafddcb737a30ed2718c18f738468e39cee0a2863cd9ab6b456c",
+     "3cf2e22d6c8a8c596505ad5587c7f42dec2a457fd028cf350141f749cb6baad3"):
+        ("0.1.343", "bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9", "nightly-2026.12.21-6aaefc2"),
 }
 RUST = ["--edition=2024", "-Funsafe-code", "-Coverflow-checks=on"]
 FOUNDATIONS = "depends on axioms: [propext, Classical.choice, Quot.sound]"
@@ -49,7 +63,7 @@ def run(folder, label, *command, status=0, **extra):
 
 
 def extract(folder, upstream, case):
-    name, source, *_ = CASES[case]
+    name, source = CASES[case]
     original = (HERE.parent / f"{case}.rs").read_bytes()
     require(sha256(original).hexdigest() == source, "unexpected source revision")
     (folder / "original.rs").write_bytes(original)
@@ -92,13 +106,16 @@ def statements(node):
         yield from statements(child)
 
 
-def derive(case, raw):
+def derive(case, raw, version):
     """Two explicitly unproved assumptions restricted to the recorded inputs."""
-    _, _, before, after = CASES[case]
+    before, after = LLBC[version][case]
     require(sha256(raw).hexdigest() == before, "unreviewed first-poll LLBC")
     doc = json.loads(raw)
-    require(doc["charon_version"] == "0.1.341" and doc["has_errors"] is False, "partial extraction")
-    body = doc["translated"]["fun_decls"][22]["body"]["Structured"]["body"]
+    require(doc["charon_version"] == version and doc["has_errors"] is False, "partial extraction")
+    driver = doc["translated"]["fun_decls"][22]
+    if version == "0.1.343":
+        driver = driver["Ok"]
+    body = driver["body"]["Structured"]["body"]
     nodes = dict(statements(body))
     ready = case == "ready"
     init, tag, add = (16, 70, 67) if ready else (13, 35, 32)
@@ -166,10 +183,10 @@ def verify(folder, libraries, changed):
         require(output.splitlines() == expected, f"unexpected axioms in {source}, see {folder}")
 
 
-def check(folder, upstream, case, libraries):
+def check(folder, upstream, case, version, libraries):
     folder.mkdir()
     raw = extract(folder, upstream, case)
-    model, changed = derive(case, raw)
+    model, changed = derive(case, raw, version)
     aeneas = [upstream / "aeneas", "-backend", "lean", "-checks", "-eval-drops",
               "-no-progress-bar", "-sequential", "-print-error-emitters", "-split-files", "-warnings-as-errors"]
     (folder / "raw").mkdir()
@@ -201,13 +218,19 @@ def check(folder, upstream, case, libraries):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("pinned", type=Path, help="project bundle with built Lean libraries")
-    cli.add_argument("upstream", type=Path, help="isolated December 14 Linux x86_64 bundle")
+    cli.add_argument("upstream", type=Path, help="isolated December 14 or 21 Linux x86_64 bundle")
     cli.add_argument("output", type=Path, help="fresh output directory")
     args = cli.parse_args()
     root, upstream = args.output.resolve(), args.upstream.resolve()
-    for binary, expected in BUNDLE.items():
-        require(sha256((upstream / binary).read_bytes()).hexdigest() == expected, f"wrong {binary}")
+    hashes = tuple(sha256((upstream / name).read_bytes()).hexdigest()
+                   for name in ("charon", "charon-driver", "aeneas"))
+    require(hashes in BUNDLES, "unexpected Charon and Aeneas bundle")
+    version, revision, release = BUNDLES[hashes]
     root.mkdir(parents=True)
+    require(run(root, "charon", upstream / "charon", "version").strip() == f"{version} ({revision})",
+            "unexpected Charon revision")
+    require(run(root, "aeneas", upstream / "aeneas", "-version").strip() == f"aeneas {release}",
+            "unexpected Aeneas release")
     require(run(root, "rustc", "rustc", "--version").strip() == "rustc 1.102.0-nightly (739adecd4 2026-11-24)",
             "unexpected Rust compiler")
     project = args.pinned.resolve() / "backends/lean"
@@ -215,7 +238,7 @@ def main():
     libraries = run(root, "libraries", "lake", "--dir", project, "--keep-toolchain", "env", "printenv",
                     "LEAN_PATH", LEAN_PATH="").strip()
     for name in CASES:
-        check(root / name, upstream, name, libraries)
+        check(root / name, upstream, name, version, libraries)
 
 
 if __name__ == "__main__":

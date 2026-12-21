@@ -3,14 +3,14 @@
 
 Each bundle runs 80 Charon probes over one ordinary control and seven async
 Rust programs, five MIR choices, and structured LLBC plus unstructured ULLBC.
-The optional second bundle brings the total to 160. Each fixture also goes
+Each optional upstream bundle adds another 80 probes. Each fixture also goes
 directly to the matching Aeneas Lean backend using its optimized LLBC.
 
 The expected failures are part of this check. Charon can publish partial
 output with exit status zero. Aeneas can write Lean despite reporting errors.
 Neither counts as success. Exit status 1 means a tool failed unexpectedly or
 the observed support boundary changed. No Lean kernel runs, toolchain installs
-or permanent build products are needed. Both bundles must use the installed
+or permanent build products are needed. All bundles must use the installed
 nightly-2026-11-25 Rust toolchain.
 
 Run from the repository root with AENEAS_DIR set to the pinned bundle.
@@ -31,11 +31,15 @@ import tempfile
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "tools"))
+from validate_async_llbc import INDEXED, REVISIONS, declarations
+
 RUST = "nightly-2026-11-25"
 ENV = dict(os.environ, RUSTUP_TOOLCHAIN=RUST, RUSTUP_AUTO_INSTALL="0")
 BUNDLES = {
     "pinned": ("0.1.336", "e24d723784bbaf54f33165d3b50ef1fe056de168", "nightly-2026.12.06-7d2dc39"),
-    "upstream": ("0.1.341", "f981ec142c425fd41aa6b1087112af0cb55c9409", "nightly-2026.12.14-b89ab1e"),
+    "upstream": ("0.1.341", REVISIONS["0.1.341"], "nightly-2026.12.14-b89ab1e"),
+    "indexed": (INDEXED, REVISIONS[INDEXED], "nightly-2026.12.21-6aaefc2"),
 }
 FIXTURES = ("ordinary", "noawait", "ready", "pending", "wake_once", "suspended", "controlled", "sequence")
 STAGES = ("default", "built", "promoted", "elaborated", "optimized")
@@ -118,7 +122,7 @@ def probe(work, role, bundle, inputs, name, stage, fmt):
         if reason not in result.stdout:
             raise ValueError(f"{label} unexpected partial extraction\n{result.stdout[-1000:]}")
     else:
-        local = [f for f in table["fun_decls"] if f and f["item_meta"]["is_local"]]
+        local = [f for f in declarations(doc)["fun_decls"] if f and f["item_meta"]["is_local"]]
         if (len(local) < (1 if name == "ordinary" else 2)
                 or any(f["item_meta"]["has_errors"] is not False or not isinstance(f["body"], dict)
                        or set(f["body"]) != {FORMATS[fmt]} for f in local)):
@@ -159,18 +163,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--aeneas-dir", type=Path, default=os.environ.get("AENEAS_DIR"),
                         help="pinned 2026-12-06 bundle, defaults to AENEAS_DIR")
-    parser.add_argument("--upstream", type=Path, help="also check the paired 2026-12-14 bundle")
+    parser.add_argument("--upstream", action="append", type=Path, default=[],
+                        help="also check the 2026-12-14 or 2026-12-21 bundle (repeatable)")
     parser.add_argument("--json", action="store_true", help="print per-probe results as JSON on stdout")
     args = parser.parse_args()
     if not args.aeneas_dir:
         parser.error("pass --aeneas-dir or set AENEAS_DIR")
     bundles = {"pinned": args.aeneas_dir.resolve()}
-    if args.upstream:
-        bundles["upstream"] = args.upstream.resolve()
     report = {}
     try:
         with tempfile.TemporaryDirectory(prefix="vetch-async-matrix-") as temp:
             work = Path(temp)
+            for folder in args.upstream:
+                bundle = folder.resolve()
+                version = run(work, [bundle / "charon", "version"]).stdout.strip()
+                role = "indexed" if version.startswith(INDEXED + " ") else "upstream"
+                if role in bundles:
+                    raise ValueError(f"duplicate {role} bundle")
+                bundles[role] = bundle
             for role, bundle in bundles.items():
                 check_bundle(work, role, bundle)
             inputs = typecheck(work)

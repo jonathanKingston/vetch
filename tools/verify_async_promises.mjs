@@ -1,6 +1,7 @@
 // Deterministic host-boundary checks on a real emitted Receiver kernel.
 // Live HTTP stream teardown is checked separately in Chromium.
 import assert from "node:assert/strict";
+import { setTimeout as wait } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { fromPromise, afterTimer, fetchLength } from "../examples/async-proof-spike/browser.mjs";
 
@@ -100,6 +101,29 @@ for (const start of [
   await assert.rejects(rejected.result, cause => cause === error);
   released(rejected, 3);
 }
+// A fail-fast group need not wait for its remaining host operations.
+// A listener on the supplied signal must be able to stop the sibling.
+for (const kind of ["throw", "reject", "undefined", "invalid"]) {
+  let active, sibling;
+  const failed = fromPromise(kernel, signal => {
+    active = signal;
+    sibling = wait(60000, 0, { signal, ref: false }).catch(reason => reason);
+    if (kind === "throw") throw error;
+    if (kind === "invalid") return -1;
+    const rejected = Promise.reject(kind === "undefined" ? undefined : error);
+    return Promise.all([sibling, rejected]).then(() => 0);
+  });
+  const cause = await failed.result.then(() => assert.fail("expected failure"), reason => reason);
+  if (kind === "invalid") assert(cause instanceof RangeError);
+  else assert.equal(cause, kind === "undefined" ? undefined : error);
+  released(failed, 3);
+  assert.equal(active.aborted, true);
+  if (kind === "undefined") assert.equal(active.reason.name, "AbortError");
+  else assert.equal(active.reason, cause);
+  const stopped = await sibling;
+  assert.equal(stopped.name, "AbortError");
+  assert.equal(stopped.cause, active.reason);
+}
 const once = fromPromise(kernel, () => ({
   then(resolve, reject) { resolve(41); reject(error); resolve(99); throw error; },
 }));
@@ -176,6 +200,14 @@ const frozen = fromPromise(kernel, signal => {
 assert(frozen.cancel());
 await assert.rejects(frozen.result, reason => reason instanceof TypeError || reason.name === "AbortError");
 released(frozen, 3);
+
+// A failure to notify the signal cannot overwrite the operation's error.
+const refusedAbort = fromPromise(kernel, signal => {
+  Object.freeze(signal);
+  return Promise.reject(error);
+});
+await assert.rejects(refusedAbort.result, cause => cause === error);
+released(refusedAbort, 3);
 
 const first = Promise.withResolvers();
 const second = Promise.withResolvers();
