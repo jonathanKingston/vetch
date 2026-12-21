@@ -16,6 +16,7 @@ EDITS = {
 DIRECT = {
     "not_i32": ("[.i32]", " ^ ", " & ", ("wrong",)),
     "shl_i32": ("[.i32, .u32]", " << ", " >>> ", ("wrong", "upper")),
+    "shr_i32": ("[.i32, .u32]", " >> ", " >>> ", ("wrong", "upper")),
     "shr_by_i32": ("[.u32, .i32]", " >>> ", " << ", ("wrong", "upper", "negative")),
 }
 LABELS = {"wrong": "wrong result", "upper": "shift by 32 accepted", "negative": "negative shift accepted"}

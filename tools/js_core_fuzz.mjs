@@ -632,10 +632,10 @@ let first = null;
   const batch = REJECTED.map(([, text]) => ({
     modules: [['main.mjs', text], ['./scalar.mjs', scalarText]], entry: 'main.mjs', export: 'entry', args: [], fuel: 1000,
   }));
-  // Signed Number shifts parse, but only nonnegative BigInts with counts
-  // below 64 have a modeled >>. Pass a real view so a.length itself succeeds.
+  // BigInt >> only models nonnegative operands with a count below 64.
+  // The Number shift probes are mandatory comparisons in the dense suite.
   const unmodeled = [
-    ['a.length >> 1', 1], ['-8 >> 1', -4],
+    ['(0n - 1n) >> 1n', -1n], ['8n >> (0n - 1n)', 16n],
     ['1n >> 64n', 0n], ['1n << 64n', 18446744073709551616n],
     ['Number(9007199254740993n)', 9007199254740992],
     ['Number(18446744073709551615n)', 18446744073709551616],
@@ -658,9 +658,8 @@ let first = null;
   }
 }
 
-// Every pair of these operands under & | ^ << and >>>, then turned back into a u32
-// as the emitter prints it: ToInt32 / ToUint32 wrap, sign bits, and shift
-// counts at and past 32.
+// Every operand pair under & | ^ << >> and >>>, plus the emitter's u32
+// conversions. Exercise ToInt32 / ToUint32, sign bits and counts at and past 32.
 function bitwiseGrid() {
   const values = ['0', '1', '5', '31', '32', '33', '255', '65535', '2147483647', '2147483648', '4294967295',
     '4294967296', '4294967297', '9007199254740991', '9007199254740992', '(0 - 1)', '(0 - 2147483648)',
@@ -669,7 +668,7 @@ function bitwiseGrid() {
   for (const x of values) {
     const row = [];
     for (const y of values) {
-      for (const op of ['&', '|', '^', '>>>', '<<']) row.push(`${x} ${op} ${y}`);
+      for (const op of ['&', '|', '^', '>>>', '>>', '<<']) row.push(`${x} ${op} ${y}`);
       row.push(`(${x} & ${y}) >>> 0`, `(${x} | ${y}) >>> 0`, `(${x} ^ ${y}) >>> 0`, `(${x} << ${y}) >>> 0`);
     }
     bodies.push(`return [${row.join(', ')}];`);
@@ -724,7 +723,7 @@ const dense = [
   'return [Math.floor(a[0] / 2), Math.floor(a[1] / a[0]), Math.floor(7 / 7), Math.floor(0 / 3), Math.floor(4294967295 / 4294967295)];',
   'return [a[0] & 4, a[1] | 9, a[0] ^ a[1], 1 & 2 | 4 ^ 6, 7 ^ 2 & 3, (6 | 1) === 7, (5 & 1) === 1];',
   'return [(1 | 2) === 3, 1 + 2 >>> 1, 8 >>> 1 + 1, 3 < 8 >>> 1, 6 >>> 1 >>> 1, (a[0] & 255) === a[0]];',
-  'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1]];',
+  'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1], a.length >> 1, -8 >> 1, -3 >> 1, 2147483648 >> -1];',
   'return [8n >> 1n + 1n === 2n, 1n << 63n >> 62n === 2n, 1n < 5n >> 1n];',
   ...bigIntShifts(),
   'let x = 7; x += 3; x += 1; return x;',

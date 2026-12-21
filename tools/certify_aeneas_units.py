@@ -162,7 +162,7 @@ FIXTURES = [
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
     ("SignedBitwise", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["and_i32", "or_i32", "xor_i32"]),
-    ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_by_i32"]),
+    ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"]),
     ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["equal_i32", "i32_to_u32", "u32_to_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",

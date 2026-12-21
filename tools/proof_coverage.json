@@ -1,5 +1,5 @@
 {
-  "certified_percent": 67.7,
+  "certified_percent": 67.9,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -13,9 +13,6 @@
       "unsupported_add",
       "unsupported_signed",
       "unsupported_usize"
-    ],
-    "tools/bit_ops.rs": [
-      "shr_i32"
     ],
     "tools/branching.rs": [
       "classify"

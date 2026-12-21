@@ -745,8 +745,9 @@ class SignedWordTests(unittest.TestCase):
     def test_each_signed_shift_guard_has_its_own_control(self):
         direct = harness.certify_signed
         text = ("if ($s1 < 0 || $s1 >= 32) { throw 0; }\nconst $s2 = $s3 << $s1;\n"
+                "if ($s7 < 0 || $s7 >= 32) { throw 0; }\nconst $s8 = $s9 >> $s7;\n"
                 "if ($s4 < 0 || $s4 >= 32) { throw 0; }\nconst $s5 = $s6 >>> $s4;\n")
-        for fn, rhs in (("shl_i32", "$s1"), ("shr_by_i32", "$s4")):
+        for fn, rhs in (("shl_i32", "$s1"), ("shr_i32", "$s7"), ("shr_by_i32", "$s4")):
             edits = {case: mutated for case, _, mutated in direct.edits(fn, text)}
             self.assertEqual(edits[f"upper_{fn}"], text.replace(rhs + " >= 32", rhs + " >= 33"))
             if fn == "shr_by_i32":
@@ -761,10 +762,10 @@ class SignedWordTests(unittest.TestCase):
         direct = harness.certify_signed
         fixture, = harness.selected_fixtures(["CheckedBits"])
         exports = fixture[4]
-        self.assertEqual(exports, ["not_i32", "shl_i32", "shr_by_i32"])
+        self.assertEqual(exports, ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"])
         proof, reports = direct.certificate(ROOT / "tools/signed_words", exports, False)
-        cases = ["wrong_not_i32", "wrong_shl_i32", "upper_shl_i32", "wrong_shr_by_i32",
-                 "upper_shr_by_i32", "negative_shr_by_i32"]
+        cases = ["wrong_not_i32", "wrong_shl_i32", "upper_shl_i32", "wrong_shr_i32", "upper_shr_i32",
+                 "wrong_shr_by_i32", "upper_shr_by_i32", "negative_shr_by_i32"]
         self.assertEqual(len(reports), 1 + 2 * len(exports) + 2 * len(cases))
         for fn in exports:
             self.assertIn(f"theorem checked_{fn} : {fn}_agreement Actual.program", proof)

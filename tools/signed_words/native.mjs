@@ -13,7 +13,7 @@ const cases = [];
 for (const fn of exports) {
   const fromU32 = fn === "u32_to_i32" || fn === "shr_by_i32";
   const unary = ["u32_to_i32", "i32_to_u32", "not_i32"].includes(fn);
-  const unsignedCount = fn === "shl_i32";
+  const unsignedCount = fn === "shl_i32" || fn === "shr_i32";
   const rhs = unsignedCount ? [...counts, 4294967295]
     : fn === "shr_by_i32" ? [-2147483648, -1, ...counts, 2147483647] : signed;
   for (const a of fromU32 ? unsigned : signed) {
