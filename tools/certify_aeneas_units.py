@@ -949,9 +949,12 @@ def require_kernel_refusal(checked, certificate, label, *, guard=None, require_g
     diagnostic = require_rejection(checked, label)
     # Require the exact symbolic execution, translation or byte guard proof.
     # A parser, import or exact-byte error is not a refuted translation.
-    lines = certificate.read_text().splitlines()
-    failures = list(re.finditer(r"^(.+?\.lean):(\d+):\d+: error:", diagnostic, re.M))
-    if not failures or diagnostic.count("error:") != len(failures):
+    # Lean counts LF-delimited source lines and reports both ordinary and
+    # named errors. An unrelated error(lean.unknownIdentifier) invalidates
+    # the proof even if a genuine kernel mismatch follows it.
+    lines = certificate.read_bytes().decode("utf-8").replace("\r\n", "\n").split("\n")
+    failures = list(re.finditer(r"^(.+?\.lean):(\d+):(\d+): error:", diagnostic, re.M))
+    if not failures or len(re.findall(r"error(?:\([^\n)]*\))?:", diagnostic)) != len(failures):
         raise AssertionError(f"{label}: unexpected certificate errors\n{diagnostic}")
     guard_refused = False
     for i, failure in enumerate(failures):
@@ -959,7 +962,10 @@ def require_kernel_refusal(checked, certificate, label, *, guard=None, require_g
         end = failures[i + 1].start() if i + 1 < len(failures) else len(diagnostic)
         if Path(failure[1]).resolve() != certificate.resolve() or not 3 <= number <= len(lines):
             raise AssertionError(f"{label}: unexpected proof failure site\n{diagnostic}")
-        tactic = lines[number - 1].strip()
+        line = lines[number - 1]
+        if int(failure[3]) != len(line) - len(line.lstrip()):
+            raise AssertionError(f"{label}: unexpected proof failure column\n{diagnostic}")
+        tactic = line.strip()
         theorem = lines[number - 3]
         message = diagnostic[failure.end():end]
         if translation and (len(failures) != 1 or not theorem.startswith(f"theorem e0_{translation}_checks :")):
@@ -987,11 +993,15 @@ def require_kernel_refusal(checked, certificate, label, *, guard=None, require_g
                 and GUARD_REJECTION.search(message)):
             guard_refused = True
             continue
-        claim = re.fullmatch(r"theorem e0_\w+_(computes|checks) :.*", theorem)
+        export = re.escape(certificate.stem.removeprefix("G"))
+        claim = re.fullmatch(rf"theorem e0_{export}_(computes|checks) :.*", theorem)
         mismatch = KERNEL_REJECTION.match(message)
         if (tactic != "decide_closed_kernel" or not claim or not mismatch
                 or (claim[1] == "computes") != mismatch[1].startswith("Option.map")):
             raise AssertionError(f"{label}: expected a kernel refutation of the translation\n{diagnostic}")
+        if claim[1] == "computes" and not re.match(
+                rf'\s+1000\s+(?:program|iprog)\s+"[^"\n]+"\s+"{export}"\s+\[', message[mismatch.end():]):
+            raise AssertionError(f"{label}: symbolic execution of a different export\n{diagnostic}")
     if require_guard and not guard_refused:
         raise AssertionError(f"{label}: guard disagreement was not proved")
 
@@ -1109,6 +1119,17 @@ def check_mutation_batch(env, paths):
     return results
 
 
+def mutation_obligations(path):
+    """Only the reflected JS literal and its character list may change."""
+    before, start, rest = path.read_bytes().partition(b"\ndef javascript0 : String := ")
+    _, end, after = rest.partition(b"\n\ntheorem characters_match0 : ")
+    if not start or not end:
+        raise AssertionError(f"{path}: missing reflected byte binding")
+    # checked_fixture independently checks both declarations and their
+    # binding to the browser file with reflected_binding and the kernel.
+    return before, after
+
+
 class FixtureProofs:
     """One ordered batch per fixture, with a private module directory per edit."""
 
@@ -1142,14 +1163,22 @@ class FixtureProofs:
                                  f"{fn}Artifact", str(out / f"{fn}Artifact.lean"), str(out / f"{fn}.json"),
                                  str(out / f"{fn}.manifest.json"), js.name, js.name, str(js), js.name])
             generate_reflected(root, env, Path(scratch), requests)
-            for (_, _, source_env, edited), group in groupby(tasks, key=lambda task: task[0]):
+            reference = None
+            for (out, fn, source_env, edited), group in groupby(tasks, key=lambda task: task[0]):
                 jobs = list(group)
+                if batch_mutations and edited:
+                    for _, proof, _ in jobs:
+                        if reference != (out, fn, source_env, mutation_obligations(proof)):
+                            raise AssertionError(
+                                f"{fn}: mutation changed the verified certificate outside its JS literals")
                 size = MAX_MUTATIONS_PER_KERNEL if batch_mutations and edited else 1
                 for offset in range(0, len(jobs), size):
                     batch = jobs[offset:offset + size]
                     if len(batch) == 1:
                         _, proof, check = batch[0]
                         check(prepared=proof)
+                        if batch_mutations and not edited:
+                            reference = (out, fn, source_env, mutation_obligations(proof))
                         continue
                     failures = check_mutation_batch(source_env, [proof for _, proof, _ in batch])
                     for (_, proof, check), result in zip(batch, failures, strict=True):

@@ -610,6 +610,7 @@ class AeneasUnitTests(unittest.TestCase):
             check(computes + checks)
             check(computes.replace("canon\n            ", "canon "))
             for bad in (computes.replace("symExport", "symExportOther"),
+                        computes.replace('"difference"', '"other"'),
                         computes.replace("Tree.canon", "Tree.other"),
                         computes.replace("canon\n", "canon\nunexpected\n"),
                         computes.replace(":3:2:", ":6:2:"), computes + "out of memory\n"):
@@ -640,6 +641,14 @@ class AeneasUnitTests(unittest.TestCase):
             ]:
                 with self.subTest(code=code, message=message), self.assertRaises(AssertionError):
                     check(code, message)
+
+            # Lean treats U+2028 and lone CR within a comment as part of the line.
+            original = cert.read_text()
+            for separator in ("\u2028", "\r"):
+                cert.write_text(f"-- JS separator{separator}in one line\n" + original)
+                check(1, error.replace(":3:2:", ":4:2:"))
+                with self.assertRaises(AssertionError):
+                    check(1, error.replace(":3:2:", ":5:2:"))
 
     def test_only_the_selected_record_claim_can_reject_a_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
