@@ -521,15 +521,26 @@ test('combined Option captures bind current model and positive source bytes',()=
    sourceSha256:textMapValues.positiveSourceSha256}},refusals:shiftRefusals,
  });
  assert.deepEqual(Object.keys(shifted.models).sort(),Object.keys(vec.models).sort());
+ // Replaying narrowLong preserves the source, adapter ledgers and four diagnostics.
+ const shiftLink=hash(readCapture('u64-shift-loop-replay'));
+ assert.equal(shiftLink,'d9eca8374590b71477b6e1de7683fb00b32b2745467017e75ce97230a7efb66d');
+ const narrow=JSON.parse(readCapture('narrow-long-loop-replay'));
+ assert.deepEqual(narrow,{...shifted,sourceBase:'e79b32926aa78b59633584d33df90b372b0e7e4d',
+  previousSha256:shiftLink,models:narrow.models});
+ assert.deepEqual(Object.keys(narrow.models).sort(),Object.keys(shifted.models).sort());
  for(const [model,row] of Object.entries(replay.models)){
   const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
   // The parse-text and format-text links rewrite AeneasScalar and
   // AeneasEncoding; the decimal-text link (to_string) only AeneasScalar.
   // Earlier links keep their captured bytes.
-  assert.equal(shifted.models[model].sourceSha256,active,model);
+  const priorShift=shifted.models[model].sourceSha256;
   assert.match(shifted.models[model].compiledSha256,/^[0-9a-f]{64}$/);
-  if(model==='AeneasScalar')assert.notEqual(active,vec.models[model].sourceSha256,model);
-  else assert.equal(vec.models[model].sourceSha256,active,model);
+  if(model==='AeneasScalar')assert.notEqual(priorShift,vec.models[model].sourceSha256,model);
+  else assert.equal(priorShift,vec.models[model].sourceSha256,model);
+  assert.equal(narrow.models[model].sourceSha256,active,model);
+  assert.match(narrow.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+  if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(active,priorShift,model);
+  else assert.equal(active,priorShift,model);
   if(['AeneasScalar','AeneasEncoding'].includes(model)){
    assert.notEqual(active,parse.models[model].sourceSha256,model);
    assert.notEqual(parse.models[model].sourceSha256,format.models[model].sourceSha256,model);
