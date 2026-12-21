@@ -54,7 +54,8 @@ partial def exprOk : Json → Bool
   | .arr #[.str "u64_literal", _] => true
   | .arr #[.str "enum_literal", _, _] => true
   | .arr #[.str "not", a] | .arr #[.str "bit_not", a] | .arr #[.str "enum_tag", _, a] => exprOk a
-  | .arr #[.str "cast", .str t, a] => (t == "usize" || t == "u32" || t == "u8") && exprOk a
+  | .arr #[.str "cast", .str t, a] => (t == "usize" || t == "u32" || t == "u8" || t == "u64") && exprOk a
+  | .arr #[.str "narrow_long", .str t, a] => (t == "u32" || t == "u8") && exprOk a
   | .arr #[.str "byte_slice_len", .arr #[.str "param", _]] => true
   | .arr #[.str "field", _, _, b] => placeOk b
   | .arr #[.str t, a, b] =>
@@ -98,7 +99,8 @@ partial def boundOk : Json → Bool
   | .arr #[.str "shl", a, b] | .arr #[.str "shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "u8_add", a, b] | .arr #[.str "u8_sub", a, b] | .arr #[.str "u8_mul", a, b]
   | .arr #[.str "u8_div", a, b] | .arr #[.str "u8_rem", a, b] => exprOk a && exprOk b
-  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b]
+  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b] | .arr #[.str "u64_mul", a, b]
+  | .arr #[.str "u64_wrapping_mul", a, b] | .arr #[.str "u64_xor", a, b]
   | .arr #[.str "u64_shl", a, b] | .arr #[.str "u64_shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "loop", _, _, .arr init, body] => init.all exprOk && stepOk body
   | .arr #[.str "call", .str _, .arr args] => args.all exprOk
@@ -123,7 +125,8 @@ partial def treeOk : Json → Bool
   | .arr #[.str "shl", a, b] | .arr #[.str "shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "u8_add", a, b] | .arr #[.str "u8_sub", a, b] | .arr #[.str "u8_mul", a, b]
   | .arr #[.str "u8_div", a, b] | .arr #[.str "u8_rem", a, b] => exprOk a && exprOk b
-  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b]
+  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b] | .arr #[.str "u64_mul", a, b]
+  | .arr #[.str "u64_wrapping_mul", a, b] | .arr #[.str "u64_xor", a, b]
   | .arr #[.str "u64_shl", a, b] | .arr #[.str "u64_shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "u32_to_string", a] => exprOk a
   | .arr #[.str "i32_to_string", .arr #[.str "param", .num _]] => true
@@ -715,7 +718,7 @@ def mapCertFor? (art entry exported callee : String) (index : Nat) (R W : Nat)
   let id := ident index exported
   let program := s!"{art}.program{index}"
   let source := s!"{art}.source_eq{index}"
-  let probe := s!"def probe : Preflight.Check := fun program _ =>\n  Preflight.maps program {R} {W} fun iprog =>\n    "
+  let probe := s!"def probe : Preflight.Check := fun program _ =>\n  Preflight.maps AeneasJsCoreMaps.storeAt program {R} {W} fun iprog =>\n    "
   if ps.isEmpty && result == .str "text_map" then
     if preflight then
       return (probe ++ s!"if AeneasJsCoreMaps.newMapShape iprog {e} {x} {R} then \"ok\" else \"mismatch\"\n", [])

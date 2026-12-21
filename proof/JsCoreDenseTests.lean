@@ -127,4 +127,72 @@ example : (limbProgram (chars! "((a & 65534) * b + ((a >>> 16) * b << 16)) >>> 0
 example : (limbProgram (chars! "((a & 65535) * b + ((a >>> 16) * a << 16)) >>> 0")).bind limbTree =
     none := by decide +kernel
 
+-- (2^32 - 1)(2^32 + 1) = u64::MAX exactly. Raising the smaller factor
+-- and lowering the larger by one instead produces the first overflowing value.
+private def bigProduct (bound args : List Char) := parseProgramChars [("entry",
+  chars! "function mul(a, b) { const s = a * b; if (s > " ++ bound ++
+  chars! ") { throw new Error(\"Rust panic\"); } else {} return s; }" ++
+  chars! "export function test() { return mul(" ++ args ++ chars! "); }")]
+
+private def maxProduct := bigProduct (chars! "18446744073709551615n") (chars! "4294967295n,4294967297n")
+private def tooBig := bigProduct (chars! "18446744073709551615n") (chars! "4294967296n,4294967296n")
+private def widened := bigProduct (chars! "18446744073709551616n") (chars! "4294967296n,4294967296n")
+
+example : maxProduct.bind result = some (.big 18446744073709551615) := by decide +kernel
+example : ((maxProduct.bind limbTree).map Tree.canon) =
+    some (.arith .mul (.big 4294967295) (.big 4294967297)) := by decide +kernel
+example : checked .mul (some (.big 4294967296)) (some (.big 4294967296)) = .panic := by rfl
+example : (tooBig.map fun p => match callExport 100 p "entry" "test" [] with
+  | .error .thrown => true | _ => false) = some true := by decide +kernel
+example : widened.bind result = some (.big 18446744073709551616) := by decide +kernel
+example : widened.bind limbTree = none := by decide +kernel
+
+-- The upper 32 bits matter for both of these BigInt results.
+private def bigOperation (expr : List Char) := parse
+  (chars! "const a = 18446744073709551615n; const b = 2n; return " ++ expr ++ chars! ";")
+
+private def wrapProduct := bigOperation (chars! "a * b % 18446744073709551616n")
+example : wrapProduct.bind result = some (.big 18446744073709551614) := by decide +kernel
+example : (wrapProduct.bind limbTree).map Tree.canon =
+    some (.ret (.rem (.sum .mul (.big 18446744073709551615) (.big 2)) (.big 18446744073709551616))) :=
+  by decide +kernel
+example : (bigOperation (chars! "a * b % 18446744073709551615n")).bind limbTree = none := by decide +kernel
+example : (bigOperation (chars! "a * b")).bind limbTree = none := by decide +kernel
+
+private def bigXor := bigOperation (chars! "a ^ b")
+example : bigXor.bind result = some (.big 18446744073709551613) := by decide +kernel
+example : (bigXor.bind limbTree).map Tree.canon =
+    some (.ret (.bit .xor (.big 18446744073709551615) (.big 2))) := by decide +kernel
+example : (bigOperation (chars! "a ^ 2")).bind limbTree = none := by decide +kernel
+
+-- Converting to Number before reducing the BigInt would lose low bits.
+private def lifted := parse (chars! "return BigInt(4294967295);")
+example : lifted.bind result = some (.big 4294967295) := by decide +kernel
+example : lifted.bind limbTree =
+    some (.ret (.toBig (.lit 4294967295))) := by decide +kernel
+example : (parse (chars! "const BigInt = 0; return BigInt(1);")).isNone := by decide +kernel
+example : (parse (chars! "return BigInt(0 - 1);")).bind result = some (.big (-1)) := by decide +kernel
+example : (parse (chars! "return BigInt(0 - 1);")).bind limbTree = none := by decide +kernel
+example : (parse (chars! "return Number(9007199254740992n);")).bind result =
+    some (.num 9007199254740992) := by decide +kernel
+example : (parse (chars! "return Number(9007199254740993n);")).map (fun p =>
+    match callExport 100 p "entry" "test" [] with
+    | .error .stuck => true | _ => false) = some true := by decide +kernel
+
+private def truncateWord (m k : List Char) := parseProgramChars [("entry",
+  chars! "function narrow(n) { if (typeof n === \"bigint\") { const r = n % " ++ m ++
+  chars! "; return Number(r); } else {} return n % " ++ k ++
+  chars! "; } export function test() { return narrow(18446744073709551615n); }")]
+
+private def lowByte := truncateWord (chars! "256n") (chars! "256")
+private def lowWord := truncateWord (chars! "4294967296n") (chars! "4294967296")
+example : lowByte.bind result = some (.num 255) := by decide +kernel
+example : lowWord.bind result = some (.num 4294967295) := by decide +kernel
+example : lowByte.bind limbTree =
+    some (.ret (.narrowBig 256 (.big 18446744073709551615))) := by decide +kernel
+example : lowWord.bind limbTree =
+    some (.ret (.narrowBig 4294967296 (.big 18446744073709551615))) := by decide +kernel
+example : (truncateWord (chars! "255n") (chars! "255")).bind limbTree = none := by decide +kernel
+example : (truncateWord (chars! "256n") (chars! "4294967296")).bind limbTree = none := by decide +kernel
+
 end JsCore.DenseTests

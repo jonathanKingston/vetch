@@ -1,4 +1,4 @@
-// Scalar `const` items in the default emitter.
+// Local and associated scalar constants lowered through shared Core.
 
 const LIMIT: u32 = 10;
 const DOUBLE: u32 = LIMIT * 2;
@@ -39,4 +39,24 @@ pub fn masked(value: u32) -> u32 {
 
 pub fn tier(value: u32) -> u32 {
     if value > Tier::TOP { Tier::TOP } else { value }
+}
+
+pub fn max_distance(value: u32) -> u32 {
+    u32::MAX - value
+}
+
+pub fn bit_index(value: u32) -> u32 {
+    if value < u32::BITS { value } else { u32::MIN }
+}
+
+pub fn byte_limit(high: bool) -> u8 {
+    if high { u8::MAX } else { u8::MIN }
+}
+
+pub fn long_limit(high: bool) -> u64 {
+    if high { u64::MAX } else { u64::MIN }
+}
+
+pub fn bit_width(byte: bool) -> u32 {
+    if byte { u8::BITS } else { u64::BITS }
 }

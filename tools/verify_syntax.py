@@ -15,14 +15,15 @@ import verify
 # scanner, browser, certificate and other dist-dependent checks in the full gate.
 CASES = (
     "generated_scalars", "checked_add", "branching", "signed_float", "bit_ops",
-    "wrapping_checked", "compare_not", "u8_ops", "u64_ops", "byte_index", "const_items",
-    "ranges", "iterators", "closures", "format_macro", "collections", "text_maps",
-    "integer_to_string", "unwrap", "payload_enum", "record_proto", "result_try", "str_parse",
+    "wrapping_checked", "compare_not", "assertions", "u8_ops", "u64_ops", "byte_empty", "byte_index", "const_items",
+    "ranges", "iterators", "closures", "shared_closures", "format_macro", "collections", "shared_vectors", "text_maps",
+    "integer_to_string", "unwrap", "option_predicates", "ord_methods", "payload_enum",
+    "record_proto", "result_try", "str_parse",
     "generics", "numeric_enum", "try_from_enum", "typed_host", "host_callbacks",
-    "unsupported",
+    "unsupported", "compositions",
 )
 UNIT_EMIT = {"branching", "signed_float", "bit_ops", "wrapping_checked", "generics"}
-UNIT_CHECK = UNIT_EMIT | {"collections", "integer_to_string", "str_parse"}
+UNIT_CHECK = UNIT_EMIT | {"collections", "integer_to_string", "str_parse", "u64_ops"}
 
 
 def prepare(root, bundle, cases):
@@ -41,7 +42,7 @@ def prepare(root, bundle, cases):
 
 
 def run_case(name, root, bundle, env, temp):
-    if name == "generated_scalars":
+    if name in {"generated_scalars", "compositions", "shared_vectors", "shared_closures"}:
         getattr(verify, f"verify_{name}")(root, bundle, env, temp)
     elif name == "checked_add":
         module = verify.emit_fixture("checked_add", bundle, env, temp)

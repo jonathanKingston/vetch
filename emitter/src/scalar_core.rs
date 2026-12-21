@@ -954,6 +954,16 @@ impl Lower<'_> {
         if let Some(op) = self.records.wrapping.operation(call) {
             return self.wrapping_operation(op, call, env, out);
         }
+        if let Some(from) = self.records.widening_from(call)? {
+            self.check_unwind_storage(call)?;
+            let (value, source) = self.operand(&call.call.args[0], env, out)?;
+            let target = c::UInt::U64;
+            let result = c::Type::UInt(target);
+            if source != from || self.locate(&call.dest)?.2 != result {
+                return Err("unsigned widening operand or destination mismatch".into());
+            }
+            return Ok((self.push(c::Operation::Cast { value, target }, out), result));
+        }
         if let Some(method) = self.records.word_method(call)? {
             return self.lower_word_method(method, call, env, out);
         }
@@ -2062,11 +2072,11 @@ impl Lower<'_> {
                 let c::Type::UInt(target) = target else {
                     return Err("unsigned cast requires an unsigned target".into());
                 };
-                if target == c::UInt::U64 || source == c::Type::UInt(c::UInt::U64) {
-                    return Err("unsigned casts involving u64 are unsupported".into());
-                }
-                if !matches!(source, c::Type::UInt(_)) {
+                let c::Type::UInt(from) = source else {
                     return Err("unsigned cast requires an unsigned source".into());
+                };
+                if !from.accepts_cast(target) {
+                    return Err("unsupported fixed u64 cast".into());
                 }
                 Ok((
                     self.push(c::Operation::Cast { value, target }, out),
@@ -2911,6 +2921,7 @@ fn scan_at(
             l::StatementKind::Call(call) if option_drops.host_text_target(call).is_some() => {}
             l::StatementKind::Call(call) => {
                 if records.word_method(call)?.is_none()
+                    && records.widening_from(call)?.is_none()
                     && records.extraction(call)?.is_none()
                     && !records.vectors.validate_len_call(call)?
                     && !records.vectors.validate_wire_index(call)?

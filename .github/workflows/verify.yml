@@ -158,6 +158,7 @@ jobs:
       - name: Test pinned toolchain and coverage checks
         run: |
           python3 -m unittest discover -s tools -p 'test_toolchain_preflight.py' -v
+          python3 -m unittest discover -s tools -p 'test_composition_coverage.py' -v
 
       - name: Run tooling unit tests
         run: node --test tools/*.test.mjs tools/bench/consistency.test.mjs

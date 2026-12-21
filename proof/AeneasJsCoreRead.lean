@@ -390,7 +390,7 @@ theorem readE_sound (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) :
   | .resultOk .., _, hs, _, _ => by simp [readE] at hs
   | .resultErr .., _, hs, _, _ => by simp [readE] at hs
   | .signedLiteral .., _, hs, _, _ => by simp [readE] at hs
-  | .some .., _, hs, _, _ => by simp [readE] at hs
+  | .some .., _, hs, _, _ | .narrowLong .., _, hs, _, _ => by simp [readE] at hs
 
 end
 
@@ -424,7 +424,7 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> cases hb : evalE ctx JL b <;> rw [ha, hb] at h <;>
       first | (simp at h; done) | (rw [iha _ ha, ihb _ hb]; exact h)
-  | not a iha | toU32 a iha =>
+  | not a iha | toU32 a iha | toBig a iha | narrowBig _ a iha =>
     intro w h
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> rw [ha] at h <;>

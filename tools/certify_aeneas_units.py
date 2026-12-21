@@ -58,6 +58,10 @@ FIXTURES = [
      ["rotate", "flip", "classify", "record", "calls", "captured", "nested", "guarded", "snapshot"]),
     ("Options", "tools/llbc_optional_scalar_fixture.rs", "optional_scalar_fixture", "OptionSource",
      ["read", "wrap", "either"]),
+    ("OptionPredicates", "tools/option_predicates.rs", "option_predicates", "OptionPredicateSource",
+     ["present", "absent", "copied"]),
+    ("OrdMethods", "tools/ord_methods.rs", "ord_methods", "OrdMethodsSource",
+     ["min_u32", "max_u32", "clamp_u32"]),
     ("ByteMatches", "tools/aeneas_byte_matches_fixture.rs", "aeneas_byte_matches_fixture", "ByteMatchSource",
      ["boundary", "grouped", "returning", "looping", "local"]),
     ("DefaultLoops", "tools/default_emitter_fixture.rs", "default_emitter_fixture", "DefaultSource",
@@ -70,7 +74,13 @@ FIXTURES = [
     ("CheckedAdd", "tools/checked_add.rs", "checked_add", "CheckedAddSource", ["checked_add"]),
     ("CompareNot", "tools/compare_not.rs", "compare_not", "CompareNotSource",
      ["le_u32", "ge_u32", "not", "outside", "clamp"]),
-    ("ConstItems", "tools/const_items.rs", "const_items", "ConstItemsSource", ["capped", "enabled", "tier"]),
+    # The public arguments are u32. Only the two local casts depend on the target.
+    ("CompareNotUsize", "tools/compare_not.rs", "compare_not", "CompareNotSource",
+     ["ge_usize", "gt_usize"]),
+    ("Assertions", "tools/assertions.rs", "assertions", "AssertionsSource",
+     ["assert_below", "debug_enabled", "unreachable_code"]),
+    ("ConstItems", "tools/const_items.rs", "const_items", "ConstItemsSource",
+     ["capped", "doubled", "enabled", "tier", "max_distance", "bit_index", "byte_limit", "long_limit", "bit_width"]),
     ("Enums", "tools/llbc_fieldless_enum_fixture.rs", "fieldless_enum_fixture", "EnumSource",
      ["zero", "empty_filter", "owned_zero", "refuse_drop"]),
     ("Unsigned", "tools/aeneas_unsigned_fixture.rs", "aeneas_unsigned_fixture", "UnsignedSource",
@@ -91,7 +101,7 @@ FIXTURES = [
     ("TryFrom", "tools/try_from_enum.rs", "try_from_enum", "TryFromSource",
      ["classify", "remapped"], ["--scalar-enum-match"]),
     # Payload enums inside a function, lowered to tagged records (`tag` + one slot per field),
-    # taken and returned at the boundary as the default emitter's `{ $tag: "Variant", field: value }`.
+    # taken and returned at the boundary as `{ $tag: "Variant", field: value }`.
     # `pair` (two payload arguments, nine dispatch arms) exhausts the kernel's memory for now.
     ("PayloadEnum", "tools/payload_enum.rs", "payload_enum", "PayloadSource",
      ["tagged_size", "shape", "perimeter", "reshape"], ["--scalar-enum-match"]),
@@ -99,6 +109,8 @@ FIXTURES = [
      ["sum_or", "sum_code", "is_zero"]),
     ("Unwrap", "tools/unwrap.rs", "unwrap", "UnwrapSource",
      ["parse_unwrap", "parse_expect", "parse_or"]),
+    ("DefaultUnwrap", "tools/unwrap.rs", "unwrap", "UnwrapSource",
+     ["half_unwrap", "half_expect", "half_or"]),
     ("ResultTry", "tools/result_try.rs", "result_try", "ResultTrySource",
      ["recover", "checked_sub", "chain"]),
     ("BitOps", "tools/aeneas_bit_ops_fixture.rs", "aeneas_bit_ops_fixture", "BitOpsSource",
@@ -107,24 +119,31 @@ FIXTURES = [
      ["and_u32", "or_u32", "xor_u32", "not_u32", "low_byte", "shl_u32", "shr_u32", "pack"]),
     ("Wrapping", "tools/wrapping_checked.rs", "wrapping_checked", "WrappingSource",
      ["wrapping_add_u32", "wrapping_sub_u32", "wrapping_shl_u32", "wrapping_shr_u32"]),
-    # The u8 comparisons of a default-emitter fixture (#437 certifies the rest
-    # through the default emitter).
+    ("DefaultWrapping", "tools/wrapping_checked.rs", "wrapping_checked", "DefaultWrappingSource",
+     ["wrapping_mul_u32"]),
+    # The u8 comparisons use shared Aeneas lowering. The other comparisons use LLBC.
     ("CompareNotU8", "tools/compare_not.rs", "compare_not", "CompareNotSource",
      ["le_u8", "lt_u8"]),
     ("Moves", "tools/aeneas_text_moves.rs", "moves", "MoveSource", ["keep", "plus", "minus"]),
     ("Bytes", "tools/aeneas_literal_bytes.rs", "bytes", "ByteSource",
      ["bytes_head", "second", "large", "at_max", "table_const", "table_arg"]),
+    ("ByteEmpty", "tools/byte_empty.rs", "byte_empty", "ByteEmptySource", ["byte_empty"]),
+    # The generic agreement claim excludes out-of-bounds errors. Each emitter
+    # applies export_bad_offset to its own parsed bytes in a separate proof.
+    ("ByteIndex", "tools/byte_index.rs", "byte_index", "ByteIndexSource", ["read_byte"]),
     ("U8Ops", "tools/u8_ops.rs", "u8_ops", "U8OpsSource",
      ["id_u8", "widen_u8", "narrow_u32", "less_u8", "at_most_u8", "same_u8", "larger_u8",
       "add_u8", "sub_u8", "spread_u8", "mul_u8", "div_u8", "rem_u8"]),
     ("U64Ops", "tools/u64_ops.rs", "u64_ops", "U64OpsSource",
      ["id_u64", "less_u64", "at_most_u64", "same_u64", "larger_u64", "add_u64", "sub_u64", "spread_u64",
-      "add_literal_u64"]),
+      "add_literal_u64", "shl_u64", "shr_u64", "shl_literal_u64", "shr_literal_u64", "mul_u64",
+      "wrapping_mul_u64", "xor_u64",
+      "byte_to_u64", "word_to_u64", "u64_to_byte", "u64_to_word", "byte_from", "word_from", "upper_product"]),
     ("Generics", "tools/generics.rs", "generics", "GenericsModel",
      ["pick_u32", "pick_bool", "sides_total", "square_total", "rect_total", "mixed", "scores", "chosen_total",
       "swapped_left", "swapped_flag", "tiles"],
      ["--inline-record-calls"]),
-    # The default emitter's own monomorphisation (emitter/src/monomorphise.rs).
+    # Shared LLBC monomorphisation, independent of the Aeneas-side specialisation above.
     # Struct receivers: the emitter calls `area()` twice where Aeneas binds it once,
     # which the checker reads through `Tree.reuse`. `tiles` (a branching helper
     # called twice) is not covered yet.
@@ -135,7 +154,8 @@ FIXTURES = [
     ("GenericDispatch", "tools/aeneas_generics_fixture.rs", "aeneas_generics_fixture", "GenericDispatch",
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
-    ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource", ["direct", "captured"]),
+    ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
+     ["direct", "captured", "bumped", "selected_bump"]),
     # Record parameters cross the boundary as objects of their named fields; the
     # emitter guards each field and copies it into the internal record.
     ("RecordParams", "tools/record_params.rs", "record_params", "RecordParamsSource",
@@ -151,14 +171,17 @@ FIXTURES = [
     ("StrParse", "tools/str_parse.rs", "str_parse", "StrParseSource", ["parse_u32", "parse_i32"], ["--parse-text"]),
 ]
 
-# Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
+# Both drivers use shared Core and compact control flow. These fixtures start from LLBC.
 DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
+                   "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps", "FormatMacro", "StrParse"}
+                   "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
-PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls"}
+# For pointer-aware exports use the very same LLBC bytes for Aeneas and emitted JS.
+PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls", "ByteEmpty",
+                     "ByteIndex", "CompareNotUsize", "DefaultWrapping"}
 
 GROUPS = FIXTURES
 DEFAULT_GROUPS = DEFAULT_EMITTER
@@ -304,16 +327,16 @@ EQUIVALENT = {
 # result mutations (returned comparisons and projections) have priority.
 CONSTANT_RESULT_CONTROLS = {
     "DefaultLoops": {"pick", "clamp", "rotate", "flip", "classify", "calls"},
-    "CompareNot": {"clamp"},
+    "CompareNot": {"clamp"}, "ConstItems": {"doubled", "max_distance", "bit_index"},
     "Iterators": {"halves"}, "BitOpsArith": {"mul_u32"},
     "U8Ops": {"id_u8", "widen_u8", "larger_u8", "add_u8", "sub_u8", "spread_u8", "mul_u8"},
     "U64Ops": {"id_u64", "larger_u64", "add_u64", "sub_u64", "spread_u64", "add_literal_u64"},
-    **dict.fromkeys(("GuardOrder", "CheckedAdd", "Closures",
+    **dict.fromkeys(("GuardOrder", "CheckedAdd", "Assertions", "Closures", "ByteIndex",
                      "DefaultGenerics", "ClosureCalls", "FormatMacro")),
 }
 LITERAL_CONTROLS = {
-    "GuardOrder": {"comparison_order"}, "Iterators": None,
-    "ConstItems": {"capped", "tier"},
+    "OptionPredicates": {"copied"}, "GuardOrder": {"comparison_order"}, "Iterators": None,
+    "ConstItems": {"capped", "tier", "bit_index", "byte_limit", "bit_width"},
     "DefaultGenerics": {"sides_total"}, "TextMaps": {"definition_slot"},
 }
 
@@ -345,6 +368,11 @@ DEFAULT_MUTATIONS = {
     "u64 guard widened": (r"> 18446744073709551615n\)(?= \{\s*throw new RangeError)", "> 18446744073709551616n)"),
     "u64 sum bound widened": (r"> 18446744073709551615n\)(?= \{\s*throw new Error)", "> 18446744073709551616n)"),
     "u64 difference bound moved": (r"< 0n\)(?= \{\s*throw new Error)", "< 1n)"),
+    "u64 shift bound widened": (r"64n <= (\$\w+)", r"65n <= \1"),
+    "u64 shift bound narrowed": (r"64n <= (\$\w+)", r"63n <= \1"),
+    "u64 shift count masked before guard": (r"64n <= (\$\w+)", r"64n <= (\1 % 64n)"),
+    "u64 shift modulus changed": (r"% 18446744073709551616n", "% 18446744073709551615n"),
+    "u64 shift direction changed": (r" (<<|>>) ", lambda m: " >> " if m[1] == "<<" else " << "),
     "u64 sum made difference": (r"= (\$\w+) \+ (\$\w+);(?=\s*if \(\$\w+ > 18446744073709551615n)", r"= \1 - \2;"),
     "u64 literal changed": (r"(const \$\w+ = )(\d+)n;", lambda m: f"{m[1]}{int(m[2]) + 1}n;"),
     "format separator changed": (r'"} × "', '"} + "'),
@@ -368,11 +396,19 @@ def result_mutation(name, fn):
     if name == "Branching" and fn in {"equal_u32", "different_u32", "equal_bool", "different_bool"}:
         label = "equality flipped"
         before, after = ("===", "!==") if fn.startswith("equal") else ("!==", "===")
-    elif (name, fn) == ("CompareNot", "ge_u32"):
+    elif (name, fn) in {("CompareNot", "ge_u32"), ("CompareNotUsize", "ge_usize")}:
         label, before, after = "comparison made strict", ">=", ">"
+    elif (name, fn) == ("CompareNotUsize", "gt_usize"):
+        label, before, after = "comparison made inclusive", ">", ">="
     else:
         return None
     return label, rf"(const (\$\w+) = \$\w+) {before} (\$\w+;)(?=\s*return \2;)", rf"\1 {after} \3"
+
+
+U64_EXTEND = {"byte_to_u64", "byte_from", "word_to_u64", "word_from"}
+U64_CONVERSIONS = U64_EXTEND | {"u64_to_byte", "u64_to_word", "upper_product"}
+U64_CORRESPONDENCE = {"zero extended instead of operand", "narrowing width changed",
+                      "upper product changed to square", "upper product shifted by 31"}
 
 
 def default_edits(name, fn, text):
@@ -387,8 +423,40 @@ def default_edits(name, fn, text):
             raise AssertionError(f"{name}.{fn}: expected one target for {label}, found {count}")
         edits[label] = changed
 
+    if name == "U64Ops" and fn in U64_CONVERSIONS:
+        if fn in {"byte_to_u64", "byte_from"}:
+            unique("u8 guard widened", *DEFAULT_MUTATIONS["u8 guard widened"])
+        elif fn in {"word_to_u64", "word_from", "upper_product"}:
+            unique("u32 guard widened", r"> 0xffffffff\)(?= \{\s*throw new RangeError)", "> 0x100000000)")
+        else:
+            unique("u64 guard widened", *DEFAULT_MUTATIONS["u64 guard widened"])
+        if fn in U64_EXTEND:
+            unique("zero extended instead of operand", r"return BigInt\(\$\w+\);", "return BigInt(0);")
+        else:
+            # Change both arms to a complete supported helper. Only the
+            # result-width correspondence should fail, not symbolic execution.
+            m, other = (256, 4294967296) if fn == "u64_to_byte" else (4294967296, 256)
+            unique("narrowing width changed", rf"% {m}n;(?:[^%]*?)% {m};",
+                   lambda match: match[0].replace(f"% {m}", f"% {other}"))
+            if fn == "upper_product":
+                unique("upper product changed to square",
+                       r"(= \$\w+_checkedMulU64\()(\$\w+), \$\w+\);", r"\1\2, \2);")
+                unique("upper product shifted by 31", r"= 32n;", "= 31n;")
+            else:
+                unique("BigInt remainder returned", r"return Number\((\$\w+)\);", r"return \1;")
+        return edits.items()
+
     if mutation := result_mutation(name, fn):
         unique(*mutation)
+        return edits.items()
+
+    if (name, fn) == ("DefaultWrapping", "wrapping_mul_u32"):
+        # Require the exact two-limb expression and the same operands in both products.
+        product = r"\((\$\w+) & 65535\) \* (\$\w+) \+ \(\(\1 >>> 16\) \* \2 << 16\) >>> 0;"
+        unique("low product mask narrowed", product, lambda m: m[0].replace(" & 65535)", " & 65534)"))
+        unique("rounded product", product, r"\1 * \2 >>> 0;")
+        unique("product changed to square", product,
+               r"(\1 & 65535) * \1 + ((\1 >>> 16) * \1 << 16) >>> 0;")
         return edits.items()
 
     for label, (pattern, replacement) in DEFAULT_MUTATIONS.items():
@@ -403,14 +471,22 @@ def default_edits(name, fn, text):
                 continue
             if fn in {"rotate", "classify"}:  # Short symbols on compact loops.
                 pattern = r"(= \$\w+\(\$\w+, )1\);"
-        if label == "loop bound" and not (name == "DefaultLoops" and fn != "clamp"):
+        if label == "loop bound" and not ((name == "DefaultLoops" and fn != "clamp")
+                                           or (name, fn) == ("Assertions", "debug_enabled")):
             continue
-        if label == "divisor changed" and name != "Iterators" and fn != "even":
+        if label == "divisor changed" and name not in {"Iterators", "DefaultUnwrap"} and fn != "even":
             continue
         if name == "U8Ops" and label == "subtract made add":
             label = "u8 subtraction made addition"
         if name == "U8Ops" and fn == "mul_u8" and label == "u8 add bound widened":
             label = "u8 product bound widened"
+        if (name, fn) == ("U64Ops", "wrapping_mul_u64") and label == "u64 shift modulus changed":
+            label = "u64 wrapping product modulus changed"
+        if (name, fn) == ("U64Ops", "mul_u64"):
+            if label == "u64 sum bound widened":
+                label = "u64 product bound widened"
+            elif label == "multiplication made addition":
+                label = "u64 product made sum"
         if name == "U64Ops" and label == "comparison flipped":
             label = "u64 relation flipped"
         if label == "u64 literal changed" and name != "U64Ops":
@@ -419,6 +495,10 @@ def default_edits(name, fn, text):
         if count and edited != text:
             edits[label] = edited
     required = set()
+    if name == "ClosureCalls" and fn in {"bumped", "selected_bump"}:
+        required.update({"checked add dropped", "returned a constant"})
+        if fn == "selected_bump":
+            required.add("condition negated")
     if name == "DefaultLoops":
         if fn != "clamp":
             required.add("step changed")
@@ -428,6 +508,31 @@ def default_edits(name, fn, text):
             required.update({"checked add dropped", "condition negated"})
         if fn == "classify":
             unique("literal changed", r"(if \(\$\w+ === )0\)", r"\g<1>3)")
+    if name == "Assertions":
+        # An arithmetic helper's panic precedes the assertion in assert_below.
+        panic = 'throw new Error("Rust panic");'
+        before, found, after = text.rpartition(panic)
+        if not found:
+            raise AssertionError(f"{name}.{fn}: missing assertion panic")
+        edits["assertion panic dropped"] = before + "return 0;" + after
+        if fn == "unreachable_code":
+            unique("assertion polarity reversed", r"if \((!?)(\$\w+)\)",
+                   lambda m: f"if ({'' if m[1] else '!'}{m[2]})")
+            edits.pop("condition negated", None)
+    if name == "OrdMethods":
+        if fn == "clamp_u32":
+            unique("clamp check dropped", r'if \(\$\w+\) \{\s*throw new Error\("Rust panic"\);\s*\}', "")
+            unique("clamp bound swapped", r"(\$\w+_slot = )\$\w+(?=;\s*break [^;]+;\s*\}\s*const \$\w+ = \$\w+ > (\$\w+);)", r"\1\2")
+        else:
+            unique("chosen arms swapped", r"(\$\w+_slot = )(\$\w+)(;\s*break [^;]+;\s*\}\s*\1)(\$\w+);", r"\1\4\3\2;")
+    if name == "ByteEmpty":
+        unique("empty threshold changed", r"(\.length;\s*const \$\w+ = )0;", r"\g<1>1;")
+        unique("empty predicate reversed", r"= (\$\w+) === (\$\w+);", r"= \1 !== \2;")
+        unique("byte guard dropped", r'if \(!\((\$\w+) instanceof Uint8Array\) \|\| \1\.length > 0xffffffff\) '
+                                     r'\{\s*throw new TypeError\("Expected a Rust byte slice"\);\s*\}', "")
+    if name == "ByteIndex":
+        unique("byte offset ignored", r"= (\$\w+)\[\$\w+\];", r"= \1[0];")
+        unique("bounds check weakened", r"if \((\$\w+) >= (\$\w+)\.length\)", r"if (\1 > \2.length)")
     if name == "VecMacro":
         if fn == "list":
             unique("vector order", r"(return \[\s*)(\$\w+)(,\s*)(\$\w+)(,\s*\2\s*\];)", r"\1\4\3\2\5")
@@ -436,6 +541,29 @@ def default_edits(name, fn, text):
             unique("empty vector", r"return \[\];", "return [0];")
         else:
             unique("repeat value", r"(\.fill\(\$\w+\)\)\()\$\w+, ", r"\g<1>0, ")
+    if name == "DefaultUnwrap":
+        none_arm = r"(if \(!\(\$\w+ !== null\)\) \{\s*)"
+        if fn == "half_or":
+            unique("fallback changed", none_arm + r"return \$\w+;", r"\1return 0;")
+        else:
+            unique("None panic dropped", none_arm + r'throw new Error\("Rust panic"\);', r"\1return 0;")
+    if name == "OptionPredicates":
+        if fn == "copied":
+            unique("copy made None", r"((\$\w+) = \$\w+_kernel\(\$\w+, \$\w+\);\s*const \$\w+ = )\2;", r"\1null;")
+        else:
+            unique("null test flipped", r"\$\w+ === null", lambda m: m[0].replace("===", "!=="))
+    if name == "ConstItems":
+        constants = {
+            "doubled": [("DOUBLE", "2", "3")],
+            "max_distance": [("u32::MAX", "0xffffffff", "0xfffffffe")],
+            "bit_index": [("u32::BITS", "32", "31"), ("u32::MIN", "0", "1")],
+            "byte_limit": [("u8::MAX", "255", "254"), ("u8::MIN", "0", "1")],
+            "long_limit": [("u64::MAX", "18446744073709551615n", "18446744073709551614n"),
+                           ("u64::MIN", "0n", "1n")],
+            "bit_width": [("u8::BITS", "8", "7"), ("u64::BITS", "64", "65")],
+        }
+        for label, before, after in constants.get(fn, ()):
+            unique(label + " changed", rf"(const \$\w+ = ){before};", rf"\g<1>{after};")
     if name == "TextMaps":
         if fn == "definitions":
             required.update({"new map made weak", "new map not stored"})
@@ -454,6 +582,20 @@ def default_edits(name, fn, text):
             required.update({"u8 product bound widened", "multiplication made addition"})
     if name == "U64Ops":
         required.add("u64 guard widened")
+        if fn == "wrapping_mul_u64":
+            required.add("u64 wrapping product modulus changed")
+            unique("u64 wrapping product uses left twice", r"= (\$\w+) \* \$\w+ % 18446744073709551616n;",
+                   r"= \1 * \1 % 18446744073709551616n;")
+        if fn == "xor_u64":
+            unique("u64 xor uses left twice", r"= (\$\w+) \^ \$\w+;", r"= \1 ^ \1;")
+            unique("u64 xor changed to or", r"= (\$\w+) \^ (\$\w+);", r"= \1 | \2;")
+        if fn == "mul_u64":
+            required.update({"u64 product made sum", "u64 product bound widened"})
+        if fn.startswith(("shl_", "shr_")):
+            required.update({"u64 shift bound widened", "u64 shift bound narrowed",
+                             "u64 shift count masked before guard", "u64 shift direction changed"})
+        if fn.startswith("shl_"):
+            required.add("u64 shift modulus changed")
         if "literal" in fn:
             required.add("u64 literal changed")
     if name == "IntegerToString":
@@ -476,7 +618,7 @@ def default_edits(name, fn, text):
 
 # These fixtures require the original target header as well as the exact
 # LLBC and Lean text. RunAeneasScalar checks the platform width itself.
-BYTE_SOURCES = {"tools/aeneas_literal_bytes.rs"}
+BYTE_SOURCES = {"tools/aeneas_literal_bytes.rs", "tools/byte_empty.rs", "tools/byte_index.rs"}
 TEXT_MOVES = {("tools/aeneas_text_moves.rs", "keep")}
 
 # The scalar-only companion uses the general symbolic executor. Every
@@ -1022,21 +1164,37 @@ def prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, ex
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
     generated.write_text(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))
+    normalize_loan = name == "ClosureCalls" and exports == ["selected_bump"]
+    if normalize_loan:
+        # Keep Aeneas' original definition, including the higher-order writeback.
+        # Append an equality proof the exporter checks and the artifact must use.
+        proof = (root / "tools/fixtures/selected_bump.lean.in").read_text()
+        with generated.open("a") as model:
+            model.write("\n" + proof)
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
-    needs_target = source in TARGET64_SOURCES
+    # CompareNot and CompareNotU8 share this source without widening to usize.
+    usize_comparison = name == "CompareNotUsize"
+    needs_target = usize_comparison or source in TARGET64_SOURCES
     target_flags, bindings = target64(out, name, llbc) if needs_target else ([], {})
+    # For direct LLBC emission retain expected hashes before running the Aeneas exporter.
+    expected_target = (json.loads((out / "target.json").read_text())
+                       if needs_target and name in PER_EXPORT_AENEAS else None)
     requests, artifacts = [], []
     for fn in exports:
         move = (source, fn) in TEXT_MOVES
-        bound = source in BYTE_SOURCES or move or (source, fn) in RECORDS
+        bound = usize_comparison or source in BYTE_SOURCES or move or (source, fn) in RECORDS
         unit, artifact = out / f"{fn}.json", out / f"{fn}Artifact.lean"
         # The text-map mode reads the target header before its flags.
         modes = ([*target_flags, *flags] if source in TEXT_MAP_SOURCES
                  else [*flags, *(target_flags if bound else [])])
+        if normalize_loan:
+            modes.append("--normalized-root")
         requests.append([name, f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *modes])
         artifacts.append((fn, move, bound, unit, artifact))
     export_trees(root, env, requests)
     for fn, move, bound, unit, artifact in artifacts:
+        if expected_target is not None and json.loads(unit.read_bytes()).get("source_target") != expected_target:
+            raise AssertionError(f"{name}.{fn}: exported source target does not match the LLBC and Lean inputs")
         if not preflight:
             run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
                  "-o", out / f"{fn}Artifact.olean", artifact], env)
@@ -1050,14 +1208,15 @@ def prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, ex
     return llbc, env
 
 
-def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False):
+def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False,
+            require_claims=False, byte_index=False):
     certificate = driver(root, env, out, fn, js, extra)
-    checked = kernel(env, out, certificate)
+    checked = kernel(env, out, certificate, module=out / "Gread_byte.olean" if byte_index else None)
     if checked.returncode != 0:
         raise AssertionError(f"{label} certificate failed (exit {checked.returncode})\n"
                              f"{checked.stdout}{checked.stderr}")
     claims = ["agrees"]
-    if move or field:
+    if move or field or require_claims:
         claims.append("rejects")
     if shared:
         claims.append("shared")
@@ -1066,6 +1225,16 @@ def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=Fals
         raise AssertionError(f"{label}: incomplete source-bound boundary proof")
     if literal and f"'G{fn}.e0_{fn}_short' depends on axioms:" not in checked.stdout:
         raise AssertionError(f"{label}: short-slice proof missing")
+    if byte_index:
+        # Import only the freshly checked positive certificate for this module.
+        proof = root / "proof/AeneasDefaultIndex.lean"
+        local = dict(env, LEAN_PATH=f"{out}:{env.get('LEAN_PATH', '')}")
+        bounds = kernel(local, proof.parent, proof)
+        if (bounds.returncode != 0 or bounds.stderr or "sorryAx" in bounds.stdout or any(
+                f"'{claim}' depends on axioms:" not in bounds.stdout
+                for claim in ("AeneasJsCoreCheck.export_bad_offset", "Gread_byte.index_bounds"))):
+            raise AssertionError(f"{label}: default byte bounds proof failed (exit {bounds.returncode})\n"
+                                 f"{bounds.stdout}{bounds.stderr}")
     print(f"{label}: certified", flush=True)
 
 
@@ -1128,6 +1297,12 @@ def certify_dispatch_control(root, env, out, js, text):
 
 def malformed_default(name, fn, text):
     """Keep syntax controls separate from kernel refutations of valid JavaScript."""
+    if name in {"ByteEmpty", "ByteIndex"}:
+        bad, count = re.subn(r"(function \$\w+\()(\$\w+)(?=[^)]*\) \{\s*if \(!\(\2 instanceof Uint8Array\))",
+                             r"\1\2, \2", text)
+        if count != 1:
+            raise AssertionError(f"{fn}: expected one byte guard formal")
+        return bad, "duplicate byte guard formal"
     if name == "Iterators":
         # parity_code uses only remainder. Duplicate a declaration already in
         # this module instead of assuming both division and remainder exist.
@@ -1213,7 +1388,11 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
             bindings.write_text(json.dumps({"exports": {fn: fn}, "imports": {}}))
             js = out / f"{fn}.mjs"
             run([default_emitter, llbc, js, bindings])
-            positive(root, env, out, f"{name}.{fn} (shared LLBC)", fn, js)
+            positive(root, env, out, f"{name}.{fn} (shared LLBC)", fn, js,
+                    require_claims=(source in BYTE_SOURCES or name in {"CompareNotUsize", "DefaultWrapping"}
+                                    or (name == "U64Ops" and fn in U64_CONVERSIONS |
+                                        {"mul_u64", "wrapping_mul_u64", "xor_u64"})),
+                    byte_index=(name, fn) == ("ByteIndex", "read_byte"))
             certified.append(fn)
             text = js.read_text()
             if malformed := malformed_default(name, fn, text):
@@ -1222,7 +1401,12 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
             if not edits:
                 raise AssertionError(f"{name}.{fn}: no active default-emitter mutations")
             for label, mutated in edits:
-                mutation(root, env, out, label, fn, js, text, mutated)
+                # These replacements are supported operations. They must fail at correspondence.
+                mutation(root, env, out, label, fn, js, text, mutated,
+                         require_translation=label in U64_CORRESPONDENCE | {
+                             "product changed to square", "u64 product made sum",
+                             "u64 wrapping product uses left twice", "u64 xor uses left twice",
+                         })
                 refused.append([fn, label])
     return {"fixture": name, "exports": certified, "mutations": refused}
 

@@ -388,6 +388,128 @@ example : (run (2^64) (2^64) (fun b => shifted false b 6 != some 2)
 
 end ByteCount
 
+/-! ## First matching byte
+
+This model starts with an immutable byte slice and a pure predicate. The
+trace records the byte and index of each read. A successful comparison
+returns before the checked increment. The model does not check the LLBC
+translation, the printed JavaScript, a host object or an Aeneas extraction. -/
+namespace BytePosition
+
+open ByteCount (Byte)
+
+/-- `size` is the modulus of the target usize. An error names the index
+whose increment would overflow. -/
+def run (size : Nat) (test : Byte → Bool) (xs : List Byte) (i : Nat) :
+    List (Byte × Nat) × Except Nat (Option Nat) :=
+  if hi : i < xs.length then
+    let x := xs[i]
+    if test x then ([(x, i)], .ok (some i))
+    else if i + 1 < size then
+      let rest := run size test xs (i + 1)
+      ((x, i) :: rest.1, rest.2)
+    else ([(x, i)], .error i)
+  else ([], .ok none)
+termination_by xs.length - i
+
+variable {size i : Nat} {test : Byte → Bool} {xs : List Byte}
+
+theorem empty (size : Nat) (test : Byte → Bool) :
+    run size test [] 0 = ([], .ok none) := by
+  simp [run]
+
+/-- On a hit the advance check is unreachable, even at the maximum index. -/
+theorem hit_before_advance (hi : i < xs.length) (hit : test xs[i] = true) :
+    run size test xs i = ([(xs[i], i)], .ok (some i)) := by
+  rw [run, dite_eq_left hi]
+  simp [hit]
+
+/-- The suffix specification uses Lean's independent optional index.
+`findIdx` returns the length on a miss, so `take` then includes all bytes. -/
+private theorem suffix (hs : xs.length < size) (ys : List Byte) (split : xs.drop i = ys) :
+    run size test xs i =
+      ((ys.take (ys.findIdx test + 1)).zipIdx i, .ok ((ys.findIdx? test).map (i + ·))) := by
+  induction ys generalizing i with
+  | nil =>
+    have stop : ¬ i < xs.length := by
+      have := congrArg List.length split
+      simp at this
+      omega
+    simp [run, stop]
+  | cons x ys ih =>
+    have hi : i < xs.length := by
+      have := congrArg List.length split
+      simp at this
+      omega
+    rw [List.drop_eq_getElem_cons hi] at split
+    obtain ⟨rfl, rest⟩ := List.cons.inj split
+    cases hit : test xs[i] with
+    | true =>
+      rw [hit_before_advance hi hit]
+      simp [hit, List.findIdx_cons, List.findIdx?_cons]
+    | false =>
+      rw [run, dite_eq_left hi]
+      have next : i + 1 < size := by omega
+      specialize ih (i := i + 1) rest
+      cases find : ys.findIdx? test <;>
+        simp [hit, next, ih, List.findIdx_cons, List.findIdx?_cons, find,
+          Nat.add_assoc, Nat.add_comm 1]
+
+/-- For a u32-bounded length every attempted increment fits any target
+with at least 32 bits. The return value and the full trace are determined. -/
+theorem from_zero (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    run size test xs 0 =
+      ((xs.take (xs.findIdx test + 1)).zipIdx 0, .ok (xs.findIdx? test)) := by
+  simpa using suffix (test := test) (i := 0) (Nat.lt_of_lt_of_le hs hw) xs (by simp)
+
+theorem widen (hs : xs.length < 2^32) :
+    run (2^32) test xs 0 = run (2^64) test xs 0 := by
+  rw [from_zero hs (by decide), from_zero hs (by decide)]
+
+/-- A returned index is exactly the least in-bounds index passing the test. -/
+theorem first_match (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    (run size test xs 0).2 = .ok (some i) ↔
+      ∃ hi : i < xs.length, test xs[i] = true ∧
+        ∀ j (hj : j < i), test (xs[j]'(Nat.lt_trans hj hi)) = false := by
+  rw [from_zero hs hw]
+  simp only [Except.ok.injEq, List.findIdx?_eq_some_iff_getElem, Bool.not_eq_true]
+
+/-- Read through the first hit exactly once, with no later byte in the trace. -/
+theorem early_exit (hs : xs.length < 2^32) (hw : 2^32 ≤ size)
+    (hit : (run size test xs 0).2 = .ok (some i)) :
+    (run size test xs 0).1 = (xs.take (i + 1)).zipIdx 0 := by
+  rw [from_zero hs hw] at hit ⊢
+  have found : xs.findIdx? test = some i := Except.ok.inj hit
+  rw [(List.findIdx?_eq_some_iff_findIdx_eq.mp found).2]
+
+theorem no_match (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    run size test xs 0 = (xs.zipIdx 0, .ok none) ↔ ∀ x ∈ xs, test x = false := by
+  rw [from_zero hs hw]
+  constructor
+  · intro miss
+    exact List.findIdx?_eq_none_iff.mp (Except.ok.inj (congrArg Prod.snd miss))
+  · intro miss
+    rw [List.findIdx_eq_length_of_false miss, List.take_of_length_le (Nat.le_succ _),
+      List.findIdx?_eq_none_iff.mpr miss]
+
+-- A reduced modulus exposes the order of comparison and checked advance.
+example : run 2 (· == 7) [5, 7, 7] 0 =
+    ([(5, 0), (7, 1)], .ok (some 1)) := by simp [run]
+example : run 2 (· == 7) [5, 6, 7] 0 =
+    ([(5, 0), (6, 1)], .error 1) := by simp [run]
+example : run (2^64) (· != 7) [7, 7, 8, 9] 0 =
+    ([(7, 0), (7, 1), (8, 2)], .ok (some 2)) := by simp [run]
+
+#print axioms empty
+#print axioms hit_before_advance
+#print axioms from_zero
+#print axioms widen
+#print axioms first_match
+#print axioms early_exit
+#print axioms no_match
+
+end BytePosition
+
 #print axioms next_back_agrees
 #print axioms next_back_inclusive_agrees
 #print axioms next_back_in_bounds

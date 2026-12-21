@@ -12,7 +12,8 @@ differ from the parse:
   insertion never applies.
 * Numerals are canonical decimal (optionally with an unsigned exponent, `1e3`)
   or `0x` hexadecimal integers of at most `2^53`. Fractions, signed exponents,
-  separators, legacy octal and BigInt are rejected.
+  separators and legacy octal are rejected. BigInt literals use only
+  canonical decimal digits followed by `n`.
 * Strings are double-quoted without escapes or line breaks.
 * Only ASCII identifiers. Reserved words, contextual keywords and the modeled
   globals cannot be bound. Computed keys must be a literal string naming a
@@ -186,7 +187,7 @@ def reserved : List String :=
     "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while",
     "with", "yield", "let", "static", "implements", "interface", "package",
     "private", "protected", "public", "await", "async", "of", "as", "from", "get",
-    "set", "eval", "arguments", "undefined", "NaN", "Infinity", "Number",
+    "set", "eval", "arguments", "undefined", "NaN", "Infinity", "Number", "BigInt",
     "Uint8Array", "Array", "Error", "TypeError", "RangeError", "Object", "globalThis", "Math",
     "__proto__", "constructor", "prototype"]
 
@@ -518,6 +519,10 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
         let (b, rest) ← unary f rest
         let rest ← punct ")" rest
         return (.floorDiv a b, rest)
+    | ⟨.ident "BigInt", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
+        let (e, rest) ← expr f rest
+        let rest ← punct ")" rest
+        return (.toBigInt e, rest)
     | ⟨.ident "Number", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
         let (e, rest) ← expr f rest
         let rest ← punct ")" rest
@@ -795,6 +800,7 @@ def globalE (gs : List Name) : Nat → Expr → Option Expr
     | .bin op l r => do return .bin op (← globalE gs f l) (← globalE gs f r)
     | .and l r => do return .and (← globalE gs f l) (← globalE gs f r)
     | .or l r => do return .or (← globalE gs f l) (← globalE gs f r)
+    | .toBigInt a => do return .toBigInt (← globalE gs f a)
     | .toNumber a => do return .toNumber (← globalE gs f a)
     | .isWellFormed a => do return .isWellFormed (← globalE gs f a)
     | .isArray a => do return .isArray (← globalE gs f a)

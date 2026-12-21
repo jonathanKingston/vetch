@@ -373,7 +373,9 @@ function stmt(cx, depth) {
         return [`if (${c}) {`, ...indent(yes), '} else {', ...indent(no), '}'];
       },
       () => {
-        // Bounded loop: the counter is incremented first and never assigned elsewhere.
+        // Keep loop progress independent of the assignment operator under test.
+        // An incorrect += can otherwise stick at two for 20,000 iterations.
+        // The generated bodies and a separate dense case exercise +=.
         const counter = cx.program.name('i');
         const label = chance(0.7) ? `$loop${cx.program.labels++}` : null;
         const limit = 1 + int(5);
@@ -383,7 +385,7 @@ function stmt(cx, depth) {
         const head = `${label ? `${label}: ` : ''}while (${counter} < ${limit}) {`;
         // Trace lines before and after the body show which iterations ran and
         // how far each got, so a jump to the wrong place is observable.
-        return [`let ${counter} = 0;`, head, `  ${counter} += 1;`,
+        return [`let ${counter} = 0;`, head, `  ${counter} = ${counter} + 1;`,
           `  ${cx.trace} = ${cx.trace} + ${1 + int(99)};`, ...indent(body),
           `  ${cx.trace} = ${cx.trace} + ${100 + int(900)};`, '}',
           `${cx.trace} = ${cx.trace} - ${1 + int(9)};`];
@@ -496,6 +498,9 @@ const REJECTED = [
   ['hex BigInt', wrap('  return 0x1n;')],
   ['BigInt with a leading zero', wrap('  return 01n;')],
   ['BigInt fraction', wrap('  return 1.5n;')],
+  ['shadowed BigInt', wrap('  const BigInt = a; return BigInt(1);')],
+  ['BigInt with two arguments', wrap('  return BigInt(1, 2);')],
+  ['bare BigInt', wrap('  return BigInt;')],
   ['inexact numeral', wrap('  return 9007199254740993;')],
   ['empty hex', wrap('  return 0x;')],
   ['string escape', wrap('  return "a\\n";')],
@@ -632,6 +637,9 @@ let first = null;
   const unmodeled = [
     ['a.length >> 1', 1], ['-8 >> 1', -4],
     ['1n >> 64n', 0n], ['1n << 64n', 18446744073709551616n],
+    ['Number(9007199254740993n)', 9007199254740992],
+    ['Number(18446744073709551615n)', 18446744073709551616],
+    ['(0n - 1n) ^ 5n', -6n],
   ];
   for (const [expr] of unmodeled) {
     batch.push({modules: [['main.mjs', wrap(`return ${expr};`)]], entry: 'main.mjs',
@@ -646,7 +654,7 @@ let first = null;
   for (const [i, [expr, value]] of unmodeled.entries()) {
     const index = REJECTED.length + i;
     assert.deepEqual(await runNode(batch[index]), { value: encode(value) }, expr);
-    if (answers[index].fault !== 'stuck') failures.push(`expected stuck: ${expr}`);
+    assert.equal(answers[index].fault, 'stuck', `expected stuck: ${expr}`);
   }
 }
 
@@ -719,6 +727,11 @@ const dense = [
   'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1]];',
   'return [8n >> 1n + 1n === 2n, 1n << 63n >> 62n === 2n, 1n < 5n >> 1n];',
   ...bigIntShifts(),
+  'let x = 7; x += 3; x += 1; return x;',
+  'return [BigInt(0), BigInt(255), BigInt(4294967295), BigInt(a[0]), BigInt(9007199254740992)];',
+  'return [Number(0n), Number(4294967295n), Number(9007199254740992n), Number(0n - 1n)];',
+  'const x = 18446744073709551615n; return [Number(x % 256n), Number(x % 4294967296n), x ^ 4294967295n];',
+  'const x = BigInt(4294967295); return [x * x % 18446744073709551616n, (x * x >> 32n) ^ 0n];',
   // Negative number literals and the i32 guard's Object.is(v, -0).
   'return [-1, 2 - -1, -2147483648, -5 * 3, (-5) * 3, -4294967295 + 1, -1 < 0, a[0] - -1, -0x80000000, -9007199254740991];',
   'const x = a[0]; const y = 0 - 1; const z = -2147483648; return [Object.is(x, -0), Object.is(y, -0), Object.is(z, -0), Object.is(a, -0)];',

@@ -1,52 +1,183 @@
-# Opt-in Rust feature composition checks
+# Rust feature composition checks
 
-The default emitter supports counted `while` loops, `if`, integer `match` and
-direct calls separately. Does it also preserve the behavior when two of these
-interact? This is a small exploratory sample, not a
-claim that every composition or these particular emitted bytes are certified.
+The syntax suite and the full `tools/verify.py` gate compare twelve small Rust
+programs with JavaScript from the default emitter in Node. The sample covers
+counted `while` loops, `if`, integer `match`, direct calls and combinations of
+these features. Each program supplies five native results. Both default
+and compact local names are checked against the same LLBC and native run,
+for 120 comparisons per runtime. Each mode also refuses one unsupported signature.
+These comparisons do not generate Lean certificates.
 
-Run from a checkout with the existing pinned Charon bundle, a built default
-emitter from that checkout, and its generated scalar runtime. The regular
-quickstart or `tools/compile_crate.sh` produces the latter two; this spike does
-not rebuild or download them.
+Run just this group with the pinned Charon bundle. Add more `--case` options
+to share one emitter build across groups.
+
+```sh
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case compositions
+```
+
+For detailed logs, run the standalone driver with the shared emitter
+built by the command above.
 
 ```sh
 python3 tools/check_feature_compositions.py \
-  --charon /path/to/pinned/aeneas-bundle/charon \
+  --charon "$AENEAS_DIR/charon" \
   --emitter target/emitter/debug/llbc-emit-js \
-  --scalar /path/to/generated/scalar.mjs \
   --out /tmp/vetch-composition-new
 ```
 
-Use `--chrome /path/to/chrome-headless-shell` to run the same local check in
-Chromium as well as Node. Output must be a new directory; logs and
-`result.json` remain there. On a platform with a sandboxed command runner,
+The full verification gate also runs these cases in Chromium. To include
+the same browser check in a standalone run, add `--chrome /path/to/chrome-headless-shell`. Choose a new output directory for the logs and
+`result.json`. On a platform with a sandboxed command runner,
 the Chromium check needs access to a localhost listener and a browser process.
 
 - Four separate control programs exercise the constituent features, plus a
   control for a signed helper result feeding a branch without a loop.
-- Five independent programs combine supported features: a counted loop with a
-  branch, a match, or a helper call; a signed helper result choosing the branch
-  within a loop; and a match arm calling a helper. Bounded inputs exercise zero
+- Five programs combine control flow and calls. Three use a counted loop with a branch, a
+  match, or a helper call. One uses a signed helper result to choose a branch
+  inside a loop. Another calls a helper in a match arm. Bounded inputs exercise zero
   iterations, the negative/positive sign transition, and each match arm.
+- Two more programs read a value before a mutable borrow in the other
+  operand. The first detects rereading the local after the call. The second
+  detects a spurious overflow on a sum that should equal `u32::MAX`.
 - Native Rust must match handwritten expectations first. Then the exact
   emitted modules must agree with those native observations.
-- A Rust program with a documented unsupported `usize` public parameter must
-  get the named emitter refusal, not a setup/extraction or execution failure.
-- A deliberate incorrect result in the Node comparison must be reported as
-  wrong output, not an emitter refusal or runtime exception.
+- The unsupported `usize` input must reach the emitter, exit with status 1
+  and produce only the exact expected diagnostic on stderr. Both the module
+  and the declaration file must be absent.
+- A deliberately incorrect result in Node must trigger the expected
+  wrong-output diagnostic for the specific input.
 
-This script isn't wired into CI. It does not generate Lean certificates or
-interpret a successful comparison as proof coverage.
+## Differential byte iterator checks
 
-## Measured warm runs
+Run both byte groups with the shared emitter and the locked Rust oracle.
+
+```sh
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case byte_empty --case crates
+```
+
+The [composition generator](verify_byte_predicates.py) combines `any` and
+`all` with 16 predicates. Six more expressions exercise `filter(...).count()`
+with `|&&b| b` or `|b| **b` and a byte literal. Four of those expressions
+shift first, using `i32`, `u8`, `u32` and `usize` constants in the range 0–7.
+Six `position` expressions find the first byte equal or unequal to a literal
+or a borrowed `u8` capture. They exercise both parameter orders.
+Each target gets a single 44-export extraction. The same independent
+[native oracle](crate-parity/src/bin/byte-predicates.rs) supplies expected
+results for host and wasm32 LLBC. Node executes the JavaScript from both.
+
+| Receiver | Predicate families | Expressions | Comparisons per target |
+| --- | --- | ---: | ---: |
+| `&[u8]` | Six comparisons with a captured `u8`, byte literals, narrowing `u32` and `char` captures, ASCII membership, uppercase and lowercase | 26 | 54,288 |
+| `&[u8]` | Filtered counts with direct, left-shifted and right-shifted comparisons | 6 | 12,528 |
+| `&[u8]` | First matching index with literal and captured byte tests | 6 | 12,528 |
+| `&str` via `as_bytes()` | Byte equality with a literal or captured `u8`, ASCII digit | 6 | 18,432 |
+
+Of these 97,776 comparisons per target, 7,248 call the locked
+`nom 7.1.3` implementations of `FindToken`. For index results 6,264 call
+`memchr 2.8.4` and 6,264 call `nom`’s `InputIter::position`. The expected
+JavaScript result is `null` or `{ value: index }`. The first match stops
+the traversal, including at index zero. The checked increment runs only
+after a miss with `index < length`, so it fits a 32-bit `usize` even for
+the largest admitted slice.
+The shared emitter receives composed Rust expressions. These comparisons
+do not add package exports to the fixed survey. The checks also cover
+TypeScript signatures, early exit with observable reads, subarrays, empty
+inputs, malformed JavaScript inputs and 16 corrupted LLBC witnesses.
+The reduced extraction also compiles a needle-first search in isolation,
+so the full module’s text inputs cannot mask a routing error.
+
+Separately, [crate parity](crate_parity.py) compiles the original
+`bytecount 0.6.9` functions `naive_count`, `naive_count_32` and
+`naive_num_chars`. The two folds account for 133,632 comparisons across
+261 slices and all 256 needles. The filtered count adds 261 comparisons.
+It counts bytes outside the UTF-8 continuation range, even on malformed
+input. [Adversarial controls](verify_byte_folds.py) exercise overflow,
+change the shift and comparison, and corrupt dispatch, closure and
+borrow evidence.
+
+The [Lean model](../proof/ScalarIterators.lean) proves the order of reads,
+count through the first overflow, checked byte shifts and the specialized
+`naive_num_chars` predicate for a loop with stable reads. In particular,
+the predicate counts non-continuation bytes. Treating the count as the
+number of Unicode scalars requires valid UTF-8.
+
+The emitted iterator checks remain **differential only**. The pinned Aeneas
+extraction declares slice-iterator `any`, `all` and `fold` as axioms.
+It also leaves `Filter`, `Iterator::filter` and `Filter::count` opaque.
+The text view and the four ASCII methods are also opaque. The `char` to
+`u8` conversions currently stop extraction with `Unreachable`.
+The separate `byte_empty` certificate covers the slice emptiness query
+alone. None of these compositions contributes to the Lean coverage count.
+
+## Differential character checks
+
+[The character fixture](char_loops.rs) has 21 public functions. The
+`collections` group compares each full module against native Rust on host
+and wasm32 LLBC. The two targets account for 3,658 comparisons, including
+panics and long strings. A fresh `chars()` iterator supports selected
+`next()` and `next_back()` observations, literal and range patterns,
+`if let`, and Option tests and defaults. A returned `char` is one Unicode
+scalar in a JavaScript string. A returned `Option<char>` is `null` or
+`{ value: string }`. The current reverse traversal scans forward to the
+last scalar. The [tests](verify_char_predicates.py) also reject stale
+method identities, invalid projections and changed cleanup edges.
+
+The `crates` group compares four Oxc predicates on all 1,112,064 Unicode
+scalars. It also checks the private `next_chr` helper from `syn` 2.0.119
+and 3.0.10. Both locked archives must contain the same function body.
+The oracle compiles the original helper. Only the isolated extraction adds
+`pub`. Empty text and every scalar followed by `X` give 2,224,130 native
+comparisons across both targets. This exercises one function from the two
+releases. The fixed crate survey and proof counts are unchanged.
+
+## Historical timings for the ten-program sample
 
 On `897244af` on Apple Silicon, the expanded suite ran 50 native comparisons
-per runtime; all ten emitted files matched byte-for-byte across four fresh
+per runtime. All ten emitted files matched byte-for-byte across four fresh
 output directories. No composition was refused or produced a mismatch.
 
 With prebuilt tools, two Node-only runs took 5.6 and 6.4 seconds total, and two
 Node+Chromium runs took 6.7 and 6.8 seconds. One warm rerun of the smaller
 suite on the same machine took 4.1 seconds (Node) and 5.5 seconds (both),
 roughly 1–2 seconds less. These timings exclude installing tools or building
-the emitter. Prefer reusing an existing build if this ever runs in CI.
+the emitter.
+
+## Supplemental inventory
+
+List the checks for six Rust sources and the generated byte predicates.
+The JSON report includes each function name and any local LLBC or scalar-unit
+proof registration. These read-only commands run no Rust, JavaScript or Lean
+checks. Use the syntax command for execution evidence.
+
+```sh
+python3 -B tools/composition_coverage.py
+python3 -B tools/composition_coverage.py --json
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" \
+  --case byte_empty --case collections --case shared_closures --case shared_vectors
+```
+
+| Syntax case | Exercise | LLBC targets |
+| --- | --- | --- |
+| `byte_empty` | Live `any`, `all` and `filter(...).count()` compositions from [the generator](verify_byte_predicates.py) | Host and wasm32 |
+| `collections` | [Character iteration and single observations](char_loops.rs) against native Rust | Host and wasm32 |
+| `shared_closures` | [Closure copies](closure_copies.rs) selected by [the harness](verify_closures_shared.py) | Host |
+| `shared_vectors` | [Mutable vector](cli_equivalence/mutable_vector.rs) includes [slot](cli_equivalence/mutable_slot.rs) and [field](cli_equivalence/mutable_fields.rs) cases. [Fresh loops](cli_equivalence/vector_loops.rs) share the native comparison path. | Host and wasm32 |
+
+Node executes the emitted JS for each target against a host Rust oracle.
+A separate [native driver](verify_shared_vectors.py) checks the renamed
+`vector_loops.rs::plain` export on both targets, including overflow.
+The inventory counts public functions once in the file
+where they are declared. It does not expand `include!` or count an
+additional declaration when `collections` also exercises slots and fields.
+
+The [local proof ledger](proof_coverage.py) has its own scope. A registration
+requires a successful certificate run before it can support a proof claim.
+Separate commands exercise dependency comparisons, the three mask certificates
+and async protocols. The last two require a prepared Lean backend. Async
+proofs cover the generated synchronous task model and its emitted JavaScript.
+
+```sh
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case crates
+python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" --fixture MinimalLexical
+python3 tools/verify_async.py "$AENEAS_DIR" --both-profiles --proofs --mutations
+```

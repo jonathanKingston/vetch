@@ -289,3 +289,69 @@ pub(super) fn short_circuit(plan: &Plan<'_>, predicate: Predicate) -> Result<Fun
         blocks,
     })
 }
+
+/// A hit bypasses the increment and exits with the current index. Only
+/// i < len reaches NEXT, so the checked i + 1 also fits wasm32 usize.
+pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function> {
+    use core_ir::OptionPayload;
+    const HIT: BlockId = BlockId(5);
+    const PAYLOAD: OptionPayload = OptionPayload::UInt(UInt::Usize);
+    let mut b = Builder::default();
+    let (slice, probe, op) = match (plan.capture, predicate) {
+        (Capture::None, Predicate::Literal(op, value)) => (
+            b.arg(Type::ByteSlice),
+            b.literal(UInt::U8, value.into()),
+            op,
+        ),
+        (Capture::Byte, Predicate::Capture(op)) => {
+            if plan.consumer.needle_first() {
+                let needle = b.arg(BYTE);
+                (b.arg(Type::ByteSlice), needle, op)
+            } else {
+                (b.arg(Type::ByteSlice), b.arg(BYTE), op)
+            }
+        }
+        _ => return Err(super::BAD.into()),
+    };
+    if !matches!(op, Comparison::Equal | Comparison::NotEqual) {
+        return Err(super::BAD.into());
+    }
+    let parameters = b.parameters.iter().map(|(_, t)| *t).collect();
+    let cursor = Cursor::start(&mut b, slice, probe);
+    let start = b.finish(Terminator::Jump(cursor.edge(TEST, &[])));
+
+    let cursor = Cursor::params(&mut b);
+    let condition = cursor.has_byte(&mut b);
+    let test = b.finish(Terminator::Branch {
+        condition,
+        yes: cursor.edge(APPLY, &[]),
+        no: Edge {
+            target: DONE,
+            arguments: vec![],
+        },
+    });
+
+    let cursor = Cursor::params(&mut b);
+    let byte = cursor.read(&mut b);
+    let condition = b.compare(BYTE, op, byte, cursor.probe);
+    let apply = b.finish(Terminator::Branch {
+        condition,
+        yes: Edge {
+            target: HIT,
+            arguments: vec![cursor.index],
+        },
+        no: cursor.edge(NEXT, &[]),
+    });
+    let next = Cursor::params(&mut b).next(&mut b, &[]);
+
+    let none = b.emit(Operation::OptionNone(PAYLOAD));
+    let exhausted = b.finish(Terminator::Return(none));
+    let index = b.arg(SIZE);
+    let some = b.emit(Operation::OptionSome(index));
+    let found = b.finish(Terminator::Return(some));
+    Ok(Function {
+        parameters,
+        result: Type::Option(PAYLOAD),
+        blocks: vec![start, test, apply, next, exhausted, found],
+    })
+}

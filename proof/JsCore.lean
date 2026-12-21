@@ -14,7 +14,7 @@ labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
 `return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
 `Uint8Array` length and indexing,
 `+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
-`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
+`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, exact `BigInt(x)` and `Number(x)` conversions, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
 
@@ -33,7 +33,7 @@ particular:
   a method call on a non-string receiver stuck.
 * Locals may not shadow one another, so block scoping is the prefix of the
   local list that existed when the block started.
-* The globals `undefined`, `Number`, `Uint8Array`, `Error`, `TypeError` and
+* The globals `undefined`, `Number`, `BigInt`, `Uint8Array`, `Error`, `TypeError` and
   `RangeError` are assumed to be the unmodified built-ins.
 
 Early (load-time) errors that JavaScript reports for this syntax are checked
@@ -106,7 +106,7 @@ inductive Expr where
   | bin (op : BinOp) (left right : Expr)
   | and (left right : Expr)
   | or (left right : Expr)
-  /-- `Number(arg)`: only a number argument is modeled (it is returned as is). -/
+  /-- `Number(arg)` accepts an existing number or an exactly representable BigInt. -/
   | toNumber (arg : Expr)
   | isWellFormed (receiver : Expr)
   | isArray (arg : Expr)
@@ -129,6 +129,8 @@ inductive Expr where
   `len` copies of `value`, for a length that is an array index count
   (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
   | arrayFill (value len : Expr)
+  /-- `BigInt(arg)` on integer Numbers in the exact range. -/
+  | toBigInt (arg : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -417,6 +419,9 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .add, .big x, .big y => .ok (.big (x + y))
   | .sub, .big x, .big y => .ok (.big (x - y))
   | .mul, .big x, .big y => .ok (.big (x * y))
+  -- Nonnegative BigInts use all bits of both operands, without a Number conversion.
+  | .bxor, .big x, .big y =>
+    if 0 ≤ x ∧ 0 ≤ y then .ok (.big (Nat.xor x.toNat y.toNat)) else .error .stuck
   | .rem, .big x, .big y => if 0 ≤ x ∧ 0 < y then .ok (.big (x % y)) else .error .stuck
   -- This subset only needs non-negative BigInts and counts below 64.
   -- Unlike a Number shift, the BigInt shift itself never truncates to a word.
@@ -572,6 +577,7 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         let (v, h) ← evalExpr f p path ls h a
         match v with
         | .num n => return (.num n, h)
+        | .big n => return (← exact n, h)
         | _ => .error .stuck
     | .isWellFormed a => do
         let (v, h) ← evalExpr f p path ls h a
@@ -624,6 +630,11 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
           if 0 ≤ k ∧ k < 4294967296 then
             .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
           else .error .stuck
+        | _ => .error .stuck
+    | .toBigInt a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .num n => if -exactLimit ≤ n ∧ n ≤ exactLimit then return (.big n, h) else .error .stuck
         | _ => .error .stuck
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)

@@ -24,6 +24,7 @@ mod string_builders;
 pub mod text_maps;
 mod text_values;
 pub mod word_vectors;
+pub use crate::scalar_core::slice_iterators::bytes::position_candidate as byte_position;
 pub use returned_text::compile_returned_text;
 pub use string_arguments::char_predicates::candidate as char_predicate;
 pub use string_arguments::results::compile_aeneas_text_results;

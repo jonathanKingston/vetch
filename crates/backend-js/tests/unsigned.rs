@@ -300,7 +300,7 @@ fn all_unsigned_casts_comparisons_copies_and_literals_match_native_and_core() {
                     let expected = match target {
                         UInt::U8 => (n as u8) as u64,
                         UInt::U32 => (n as u32) as u64,
-                        UInt::U64 => unreachable!("u64 casts are unsupported"),
+                        UInt::U64 => unreachable!("fixed u64 has a separate BigInt test"),
                         UInt::Usize => {
                             if profile == PointerWidth::Bits32 {
                                 (n as u32) as u64
@@ -827,25 +827,100 @@ fn fixed_u64_is_bigint_even_for_small_literals_and_32_bit_targets() {
           }
         "#,
         );
-        for target in [UInt::U8, UInt::U32, UInt::Usize] {
-            for (a, b) in [(UInt::U64, target), (target, UInt::U64)] {
-                let cast = function(
-                    vec![t(a)],
-                    t(b),
-                    vec![i(
-                        1,
-                        Operation::Cast {
-                            value: v(0),
-                            target: b,
-                        },
-                    )],
+        for (a, b) in [
+            (UInt::U64, UInt::Usize),
+            (UInt::Usize, UInt::U64),
+            (UInt::U64, UInt::U64),
+        ] {
+            let cast = function(
+                vec![t(a)],
+                t(b),
+                vec![i(
                     1,
-                );
-                assert!(matches!(
-                    cast.validate(profile),
-                    Err(ValidationError::InvalidCast)
-                ));
-            }
+                    Operation::Cast {
+                        value: v(0),
+                        target: b,
+                    },
+                )],
+                1,
+            );
+            assert!(matches!(
+                cast.validate(profile),
+                Err(ValidationError::InvalidCast)
+            ));
         }
+    }
+}
+
+#[test]
+fn fixed_u64_casts_and_products_retain_every_bit_on_both_targets() {
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let long = t(UInt::U64);
+        let mut functions = vec![];
+        for (from, target) in [
+            (UInt::U8, UInt::U64),
+            (UInt::U32, UInt::U64),
+            (UInt::U64, UInt::U8),
+            (UInt::U64, UInt::U32),
+        ] {
+            let cast = Operation::Cast {
+                value: v(0),
+                target,
+            };
+            functions.push(function(vec![t(from)], t(target), vec![i(1, cast)], 1));
+        }
+        for overflow in [Overflow::Checked, Overflow::Wrapping] {
+            let op = Operation::Binary {
+                ty: UInt::U64,
+                op: Arithmetic::Mul,
+                left: v(0),
+                right: v(1),
+                overflow,
+            };
+            functions.push(function(vec![long, long], long, vec![i(2, op)], 2));
+        }
+        let xor = Operation::Xor64 {
+            left: v(0),
+            right: v(1),
+        };
+        functions.push(function(vec![long, long], long, vec![i(2, xor)], 2));
+        let names = ["byte", "word", "low8", "low32", "product", "wrap", "xor"]
+            .map(String::from)
+            .to_vec();
+        let module = backend_js::lower_unit(&unit(functions, names, profile)).unwrap();
+        run(
+            module.source(),
+            r#"
+          const max = 2n ** 64n - 1n;
+          assert.equal(m.byte(255), 255n);
+          assert.equal(m.word(4294967295), 4294967295n);
+          for (const x of [0n, 1n, 255n, 256n, 2n**32n, 2n**53n+1n, max-1n, max]) {
+            assert.equal(m.low8(x), Number(x & 255n));
+            assert.equal(m.low32(x), Number(x & 0xffffffffn));
+            for (const y of [0n, 1n, 2n, 2n**32n, max]) {
+              assert.equal(m.xor(x, y), x ^ y);
+              assert.equal(m.wrap(x, y), BigInt.asUintN(64, x * y));
+              if (x * y > max) assert.throws(() => m.product(x, y), /^Error: Rust panic$/);
+              else assert.equal(m.product(x, y), x * y);
+            }
+          }
+          let touched = false;
+          const bad = { [Symbol.toPrimitive]() { touched = true; return 1; } };
+          for (const n of [-1n, max+1n, 0, -0, 1, "1", true, null, Symbol(), bad]) {
+            assert.throws(() => m.low8(n), RangeError);
+            assert.throws(() => m.low32(n), RangeError);
+            for (const f of [m.product, m.wrap, m.xor]) {
+              assert.throws(() => f(n, 1n), RangeError);
+              assert.throws(() => f(1n, n), RangeError);
+            }
+          }
+          for (const n of [-1, 2**32, 0n, 1n, "1", true, null, Symbol(), bad]) {
+            assert.throws(() => m.byte(n), RangeError);
+            assert.throws(() => m.word(n), RangeError);
+          }
+          assert.throws(() => m.byte(256), RangeError);
+          assert.equal(touched, false);
+        "#,
+        );
     }
 }

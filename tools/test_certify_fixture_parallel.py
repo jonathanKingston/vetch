@@ -18,6 +18,170 @@ import certify_aeneas_units as harness
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class U64ConversionTests(unittest.TestCase):
+    word = 'if ($x > 0xffffffff) { throw new RangeError("Expected a Rust u32"); }'
+    byte = 'if ($x > 255) { throw new RangeError("Expected a Rust u8"); }'
+    long = 'if ($x > 18446744073709551615n) { throw new RangeError("Expected a Rust u64"); }'
+    narrow = ('if (typeof $x === "bigint") { const $r = $x % 256n; return Number($r); } '
+              'else {} return $x % 256;')
+
+    def check_edits(self, name, source, *labels):
+        edits = dict(harness.default_edits("U64Ops", name, source))
+        self.assertEqual(set(edits), set(labels))
+        self.assertEqual(len(set(edits.values())), len(labels))
+        for label, changed in edits.items():
+            with self.subTest(name=name, edit=label):
+                self.assertNotEqual(source, changed)
+                with self.assertRaisesRegex(AssertionError, "expected one target"):
+                    harness.default_edits("U64Ops", name, source + source)
+        return edits
+
+    def test_widening_cast_and_from_use_the_same_checked_bodies(self):
+        self.assertEqual(len(harness.U64_CONVERSIONS), 7)
+        for name in ("byte_to_u64", "byte_from", "word_to_u64", "word_from"):
+            guard = self.byte if name.startswith("byte") else self.word
+            operand = "zero extended instead of operand"
+            edits = self.check_edits(name, guard + "return BigInt($x);",
+                                     "u8 guard widened" if name.startswith("byte") else "u32 guard widened",
+                                     operand)
+            self.assertEqual(edits[operand], guard + "return BigInt(0);")
+            self.assertIn(operand, harness.U64_CORRESPONDENCE)
+
+    def test_narrowing_swaps_both_arithmetic_paths(self):
+        narrow = self.narrow
+        wide = narrow.replace("256", "4294967296")
+        for name, old, changed in [("u64_to_byte", narrow, wide), ("u64_to_word", wide, narrow)]:
+            edits = self.check_edits(name, self.long + old,
+                                     "u64 guard widened", "narrowing width changed", "BigInt remainder returned")
+            self.assertEqual(edits["narrowing width changed"], self.long + changed)
+            self.assertEqual(edits["BigInt remainder returned"], self.long + old.replace("Number($r)", "$r"))
+        with self.assertRaisesRegex(AssertionError, "narrowing width"):
+            harness.default_edits("U64Ops", "u64_to_byte", self.long + narrow.replace("256n", "255n"))
+
+    def test_upper_product_needs_activity_in_both_operands_and_the_shift(self):
+        text = (self.word + self.narrow.replace("256", "4294967296") +
+                "const $m = $abc_checkedMulU64($a, $b); const $k = 32n;")
+        edits = self.check_edits("upper_product", text, "u32 guard widened", "narrowing width changed",
+                                 "upper product changed to square", "upper product shifted by 31")
+        self.assertEqual(edits["upper product changed to square"], text.replace("$a, $b", "$a, $a"))
+        self.assertEqual(edits["upper product shifted by 31"], text.replace("32n", "31n"))
+        self.assertLessEqual(edits.keys() - {"u32 guard widened"}, harness.U64_CORRESPONDENCE)
+        with self.assertRaisesRegex(AssertionError, "square"):
+            harness.default_edits("U64Ops", "upper_product", text.replace("$a, $b", "$a, $a"))
+
+
+class CheckedU64MulTests(unittest.TestCase):
+    text = ('const $s = $a * $b; if ($s > 18446744073709551615n) { throw new Error("Rust panic"); } '
+            'if ($x > 18446744073709551615n) { throw new RangeError("Expected a Rust u64"); }')
+
+    def test_checked_product_needs_both_guards_and_operation(self):
+        def edits(text):
+            return dict(harness.default_edits("U64Ops", "mul_u64", text))
+
+        controls = {
+            "u64 product made sum": self.text.replace(" * ", " + "),
+            "u64 product bound widened": self.text.replace("18446744073709551615n", "18446744073709551616n", 1),
+            "u64 guard widened": self.text.replace("615n) { throw new Range", "616n) { throw new Range"),
+        }
+        self.assertEqual(edits(self.text), controls)
+        for label, changed in controls.items():
+            with self.subTest(label=label), self.assertRaisesRegex(AssertionError, label):
+                edits(changed)
+
+    def test_shared_u64_operations_require_correspondence_failures(self):
+        guard = 'if ($x > 18446744073709551615n) { throw new RangeError("Expected a Rust u64"); }'
+        cases = [
+            ("mul_u64", self.text, "u64 product made sum", " * ", " + "),
+            ("wrapping_mul_u64", "const $s = $a * $b % 18446744073709551616n; " + guard,
+             "u64 wrapping product uses left twice", "$b", "$a"),
+            ("xor_u64", "const $s = $a ^ $b; " + guard, "u64 xor uses left twice", "$b", "$a"),
+        ]
+        self.assertIn("U64Ops", harness.DEFAULT_EMITTER)
+        for fn, text, label, before, after in cases:
+            with self.subTest(fn=fn), tempfile.TemporaryDirectory() as folder:
+                [fixture] = harness.selected_fixtures([f"U64Ops.{fn}"])
+                out = Path(folder)
+                (out / "U64Ops").mkdir()
+                probe = harness.certificate_preflight.Group(harness.BYTE_MUTATIONS)
+
+                def emit(command, *_):
+                    if command[0] == "shared":
+                        command[2].write_text(text)
+
+                with patch.object(harness, "prepare", return_value=(None, {})), patch.object(harness, "run", emit):
+                    harness.certify_fixture(ROOT, out, out, "compact", "shared", {}, out, fixture, probe=probe)
+                [model] = probe.models
+                self.assertIn((label, text.replace(before, after), {"mismatch"}), model.cases)
+                self.assertEqual(len(model.cases), 4)
+                with self.assertRaises(AssertionError):
+                    harness.default_edits("U64Ops", fn, text.replace(before, after))
+
+
+class WrappingMulTests(unittest.TestCase):
+    text = "const $c = ($a & 65535) * $b + (($a >>> 16) * $b << 16) >>> 0;"
+
+    def edits(self, text):
+        return dict(harness.default_edits("DefaultWrapping", "wrapping_mul_u32", text))
+
+    def test_exact_shape_and_independent_controls(self):
+        self.assertEqual(self.edits(self.text), {
+            "low product mask narrowed": self.text.replace("65535", "65534"),
+            "rounded product": "const $c = $a * $b >>> 0;",
+            "product changed to square": self.text.replace("$b", "$a"),
+        })
+        long_name = self.text.replace("$a", "$s65535_left")
+        self.assertEqual(self.edits(long_name)["low product mask narrowed"],
+                         long_name.replace(" & 65535)", " & 65534)"))
+        for text in (self.text + self.text, self.text.replace("$b", "$a"),
+                     self.text.replace("* $b <<", "* $c <<"), self.text.replace("16", "17"),
+                     self.text.replace("65535", "65534"), "const $c = $a * $b >>> 0;"):
+            with self.subTest(text=text), self.assertRaisesRegex(AssertionError, "expected one target"):
+                self.edits(text)
+
+    def test_product_square_requires_translation_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Gmul.lean"
+
+            def check(claim, prop, count=1):
+                path.write_text(f"theorem e0_{claim} : {prop}\n  x := by\n  decide_closed_kernel\n")
+                error = (f"{path}:3:2: error: (kernel) application type mismatch id (Eq.refl true) "
+                         f"argument has type true = true but function has type decide ({prop} x) = true\n")
+                with patch.object(harness, "require_rejection", return_value=error * count):
+                    harness.require_kernel_refusal(None, path, "square", translation="mul")
+
+            check("mul_checks", "AeneasJsCoreCheck.chkTop")
+            for args in (("other_checks", "AeneasJsCoreCheck.chkTop"),
+                         ("mul_checks", "AeneasJsCoreCheck.chkTop", 2),
+                         ("mul_computes", "Option.map Tree.canon (symExport program)")):
+                with self.subTest(args=args), self.assertRaisesRegex(AssertionError, "named correspondence"):
+                    check(*args)
+
+    def test_separate_shared_registration_and_preflight(self):
+        name, fn = "DefaultWrapping", "wrapping_mul_u32"
+        [fixture] = harness.selected_fixtures([f"{name}.{fn}"])
+        self.assertIn(name, harness.DEFAULT_EMITTER)
+        self.assertIn(name, harness.PER_EXPORT_AENEAS)
+        self.assertNotIn(fn, harness.selected_fixtures(["Wrapping"])[0][4])
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            unit = out / name / fn
+            unit.mkdir(parents=True)
+            llbc = unit / "DefaultWrapping.llbc"
+            probe = harness.certificate_preflight.Group(harness.BYTE_MUTATIONS)
+
+            def emit(command):
+                self.assertEqual(command[:2], ["shared", llbc])
+                command[2].write_text(self.text)
+
+            with patch.object(harness, "prepare", return_value=(llbc, {})) as prepare, \
+                    patch.object(harness, "run", emit):
+                harness.certify_fixture(ROOT, out, out, "compact", "shared", {}, out, fixture, probe=probe)
+            self.assertEqual(prepare.call_args.kwargs["start_from"], fn)
+            [model] = probe.models
+            self.assertEqual(model.cases[-1], ("product changed to square", self.text.replace("$b", "$a"),
+                                                {"mismatch"}))
+
+
 class TraitMutationTests(unittest.TestCase):
     def test_each_subtraction_change_runs_once(self):
         text = "const $v4 = $v2 - $v1; if ($v4 < 0) {}"
@@ -188,6 +352,115 @@ class ExportBatchTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaisesRegex(AssertionError, "failed|output"):
                 self.exercise(entries=valid[:1] if changes.get("singleton") else valid, **changes)
 
+    def test_target_binding_only_for_usize_comparisons_and_byte_reads(self):
+        for selector, bound, changed in [
+            ("CompareNot.ge_u32", False, None), ("CompareNotU8.lt_u8", False, None),
+            ("CompareNotUsize.ge_usize", True, None), ("CompareNotUsize.gt_usize", True, None),
+            ("ByteIndex.read_byte", True, None), ("ByteEmpty.byte_empty", True, None),
+            ("CompareNotUsize.ge_usize", True, "llbc_sha256"), ("ByteIndex.read_byte", True, "lean_sha256"),
+        ]:
+            with self.subTest(selector=selector, changed=changed), tempfile.TemporaryDirectory() as directory:
+                fixture, = harness.selected_fixtures([selector])
+                name, fn = selector.split(".")
+                out = Path(directory)
+                module, llbc = out / f"{name}.lean", out / f"{name}.llbc"
+                module.write_text("module\n")
+                llbc.write_text(json.dumps({"translated": {
+                    "target_information": [{"key": "test", "value": {"target_pointer_size": 8}}],
+                    "type_decls": [],
+                }}))
+
+                def export(root, env, requests):
+                    request, = requests
+                    header = out / "target.json"
+                    flags = ["--source-target64", header, llbc, module] if bound else []
+                    self.assertEqual(request[5:], ["--closed-calls", *flags])
+                    self.assertEqual(header.exists(), bound)
+                    unit = {"functions": [{"parameters": [], "result": "bool"}]}
+                    if bound:
+                        target = json.loads(header.read_text())
+                        self.assertEqual(target["llbc_sha256"], sha256(llbc.read_bytes()).hexdigest())
+                        self.assertEqual(target["lean_sha256"], sha256(module.read_bytes()).hexdigest())
+                        if changed:
+                            # Even a matching replacement on disk cannot change the expected digest.
+                            target[changed] = "0" * 64
+                            header.write_text(json.dumps(target))
+                        unit["source_target"] = target
+                    request[2].write_text(json.dumps(unit))
+                    request[3].touch()
+
+                with patch.object(harness, "run"), patch.object(harness, "export_trees", export):
+                    if changed:
+                        with self.assertRaisesRegex(AssertionError, "exported source target"):
+                            harness.prepare(ROOT, out, {}, out, out, *fixture, start_from=fn)
+                        self.assertFalse((out / f"{fn}.manifest.json").exists())
+                        continue
+                    harness.prepare(ROOT, out, {}, out, out, *fixture, start_from=fn if bound else None)
+                manifest = json.loads((out / f"{fn}.manifest.json").read_text())
+                if bound:
+                    self.assertEqual(manifest["source_artifacts"], {
+                        "module_name": name, "llbc": llbc.read_text(), "lean_module": module.read_text()})
+                else:
+                    self.assertNotIn("source_artifacts", manifest)
+
+    def test_default_target_requires_agreement_and_rejection_claims(self):
+        for selector in ("CompareNotUsize.ge_usize", "ByteIndex.read_byte"):
+            fixture, = harness.selected_fixtures([selector])
+            name, fn = selector.split(".")
+            with tempfile.TemporaryDirectory() as directory:
+                out = Path(directory)
+                (out / name / fn).mkdir(parents=True)
+                for claim in ("agrees", "rejects"):
+                    marker = f"'G{fn}.e0_{fn}_{claim}' depends on axioms: [propext]"
+                    checked = subprocess.CompletedProcess([], 0, marker, "")
+                    with self.subTest(selector=selector, claim=claim), patch.object(harness, "run"), \
+                            patch.object(harness, "prepare", return_value=(out / "input.llbc", {})), \
+                            patch.object(harness, "driver"), patch.object(harness, "kernel", return_value=checked):
+                        with self.assertRaisesRegex(AssertionError, "incomplete source-bound"):
+                            harness.certify_fixture(ROOT, out, out, "compact", "default", {}, out, fixture)
+
+    def test_byte_index_checks_bounds_on_the_fresh_positive_module(self):
+        fixture, = harness.selected_fixtures(["ByteIndex.read_byte"])
+        bounds = ("AeneasJsCoreCheck.export_bad_offset", "Gread_byte.index_bounds")
+        for fault in (None, "missing", "stale", *bounds, "sorryAx"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
+                base = Path(directory)
+                out = base / "ByteIndex/read_byte"
+                out.mkdir(parents=True)
+                module = out / "Gread_byte.olean"
+                if fault == "stale":
+                    module.touch()
+                certificate = out / "Gread_byte.lean"
+
+                def invoke(cmd, env=None, check=False):
+                    if cmd[0] == "emit":
+                        cmd[2].write_text("function $guard($a, $i) { if (!($a instanceof Uint8Array)) throw 0; "
+                                          "if ($i >= $a.length) throw 0; const $v = $a[$i]; return $v; }")
+                        return
+                    if cmd[-1] == certificate:
+                        self.assertEqual(cmd[-3:], ["-o", module, certificate])
+                        if fault != "missing":
+                            module.write_bytes(b"fresh")
+                        claims = ("Gread_byte.e0_read_byte_agrees", "Gread_byte.e0_read_byte_rejects")
+                    else:
+                        self.assertEqual(cmd[-1], ROOT / "proof/AeneasDefaultIndex.lean")
+                        self.assertNotIn("-o", cmd)
+                        self.assertEqual(env["LEAN_PATH"], f"{out}:checker")
+                        claims = bounds
+                    axiom = "sorryAx" if claims == bounds and fault == "sorryAx" else "propext"
+                    text = "".join(f"'{c}' depends on axioms: [{axiom}]\n" for c in claims if c != fault)
+                    return subprocess.CompletedProcess(cmd, 0, text, "")
+
+                reason = "certificate module" if fault in ("missing", "stale") else "bounds proof"
+                expected = self.assertRaisesRegex(AssertionError, reason) if fault else contextlib.nullcontext()
+                with patch.object(harness, "run", invoke), patch.object(harness, "driver", return_value=certificate), \
+                        patch.object(harness, "prepare", return_value=(out / "input.llbc", {"LEAN_PATH": "checker"})), \
+                        patch.object(harness, "reject_malformed"), patch.object(harness, "refuted"), \
+                        contextlib.redirect_stdout(io.StringIO()), expected:
+                    result = harness.certify_fixture(ROOT, base, base, "compact", "emit", {}, base, fixture)
+                    self.assertEqual(result["mutations"], [["read_byte", "byte offset ignored"],
+                                                           ["read_byte", "bounds check weakened"]])
+
     def test_reject_bad_requests_before_launch(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(harness, "run") as launch:
             out = Path(directory)
@@ -216,18 +489,18 @@ class PreflightTests(unittest.TestCase):
 
     def run_cli(self, results="ok\nparse\nmismatch\nguard\n", *, driver=None):
         args = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
-                "--preflight", *(["--lake-driver", str(driver)] if driver else []), "--only", "Iterators.parity_code"]
-        source = ('function $u_checkU32($x) { return $x; }\n'
-                  'function $u_checkedRemU32($x, $y) { return $x % $y; }\n'
-                  'const $n = 2; const $b = $u_checkedRemU32($x, $n); if ($b) { return $n; }')
+                "--preflight", *(["--lake-driver", str(driver)] if driver else []), "--only", "ByteEmpty.byte_empty"]
+        source = ('function $guard($x) { if (!($x instanceof Uint8Array) || $x.length > 0xffffffff) {\n'
+                  'throw new TypeError("Expected a Rust byte slice"); } }\n'
+                  'const $n = $x.length; const $z = 0; const $b = $n === $z; return $b;')
         invoked = []
 
         def prepare(*positional, **kwargs):
             self.assertTrue(kwargs["preflight"])
-            self.assertEqual(kwargs["start_from"], "parity_code")
+            self.assertEqual(kwargs["start_from"], "byte_empty")
             folder = positional[4]
             folder.mkdir(parents=True)
-            return folder / "Iterators.llbc", {}
+            return folder / "ByteEmpty.llbc", {}
 
         def run(command, env=None):
             if command[0] == Path("llbc"):
@@ -238,20 +511,20 @@ class PreflightTests(unittest.TestCase):
             if "--preflight" in command:
                 row, = json.loads(command[-1].read_text())
                 self.assertEqual(row[0], "Model0")
-                self.assertEqual(row[2], "parity_codeArtifact")
-                self.assertEqual(row[-3], "parity_code.mjs")
+                self.assertEqual(row[2], "byte_emptyArtifact")
+                self.assertEqual(row[-3], "byte_empty.mjs")
                 Path(row[1]).write_text("def Model0.probe := fun _ _ => \"ok\"\n")
                 return subprocess.CompletedProcess(command, 0, "", "")
             self.assertEqual(command[-2].name, "Preflight.lean")
             imports = re.findall(r"^import (\S+)$", command[-2].read_text(), re.M)
             self.assertEqual(set(imports), {"JsCoreParse", "AeneasJsCoreCheck", "Lean.Data.Json"})
             checks = json.loads(command[-1].read_text())
-            self.assertEqual(len(checks), 6)
-            self.assertEqual([c["model"] for c in checks], [0] * 6)
+            self.assertEqual(len(checks), 5)
+            self.assertEqual([c["model"] for c in checks], [0] * 5)
             texts = [Path(c["path"]).read_text() for c in checks]
-            self.assertEqual(len(set(texts)), 6)
+            self.assertEqual(len(set(texts)), 5)
             self.assertEqual(texts[0], source)
-            self.assertEqual(texts[1].count("function $u_checkedRemU32("), 2)
+            self.assertIn("function $guard($x, $x)", texts[1])
             return subprocess.CompletedProcess(command, 0, results, "")
 
         with patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": "1"}), patch.object(sys, "argv", args), \
@@ -267,8 +540,8 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(any(self.root.rglob("*.olean")))
 
     def test_diagnostics_only_consume_fresh_inputs_and_all_controls(self):
-        self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\nmismatch\n")
-        self.assertIn("Preflight passed for 1 exports and 5 edits or controls", self.output.getvalue())
+        self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\n")
+        self.assertIn("Preflight passed for 1 exports and 4 edits or controls", self.output.getvalue())
         self.assertNotIn("exports certified", self.output.getvalue())
 
     def test_only_preflight_can_use_the_rehashed_lake_driver(self):
@@ -288,7 +561,7 @@ class PreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "cannot produce a certification manifest"):
                 self.run_cli(driver=driver)
         with patch.dict(os.environ, LEAN_PATH=str(current)):
-            self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\nmismatch\n", driver=driver)
+            self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\n", driver=driver)
             argv = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
                     "--lake-driver", str(driver)]
             with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
@@ -373,9 +646,8 @@ class AeneasFixtureSchedulerTests(unittest.TestCase):
                 staged.append(module)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
-            def fixture(root, bundle, target, emitter, default_emitter, env, driver_dir, case, *, registry=None):
+            def fixture(root, bundle, target, emitter, default_emitter, env, driver_dir, case):
                 nonlocal counter
-                self.assertEqual(callable(registry), case[1] is None)
                 self.assertEqual(staged, [Path(driver_dir) / "ValidateAeneasJsMain.olean"])
                 self.assertTrue(staged[0].is_file())
                 name, _, _, _, exports, *_ = case
@@ -432,12 +704,12 @@ class AeneasFixtureSchedulerTests(unittest.TestCase):
                          set(names))
 
     def test_export_selectors_preserve_order_flags_and_whole_fixtures(self):
-        selectors = ["ConstItems.capped", "VecMacro.empty", "Moves.minus", "Branching.equal_bool",
+        selectors = ["ConstItems.max_distance", "VecMacro.empty", "Moves.minus", "Branching.equal_bool",
                      "Moves.keep", "VecMacro.list", "Branching", "Moves.minus", "Branching"]
         full = {f[0]: f for f in harness.GROUPS}
         all_exports = [f"{name}.{fn}" for name, fixture in full.items() for fn in fixture[4]]
         expected = [("Moves", ["keep", "minus"]), ("Branching", full["Branching"][4]),
-                    ("VecMacro", ["list", "empty"]), ("ConstItems", ["capped"])]
+                    ("VecMacro", ["list", "empty"]), ("ConstItems", ["max_distance"])]
         for fixture, (name, exports) in zip(harness.selected_fixtures(selectors), expected, strict=True):
             self.assertEqual(fixture, (*full[name][:4], exports, *full[name][5:]))
         serial = self.run_scheduler(1, selectors)
@@ -462,7 +734,10 @@ class AeneasFixtureSchedulerTests(unittest.TestCase):
     def test_selecting_one_export_keeps_the_original_source_granularity(self):
         out = Path("out")
         for selector, start in (("Moves.plus", None), ("VecMacro.list", None),
-                                ("ConstItems.capped", "capped")):
+                                ("ConstItems.max_distance", "max_distance"),
+                                ("CompareNotUsize.ge_usize", "ge_usize"),
+                                ("CompareNotUsize.gt_usize", "gt_usize"),
+                                ("ByteIndex.read_byte", "read_byte")):
             with self.subTest(selector=selector), patch.object(
                     harness, "prepare", side_effect=RuntimeError("stop at extraction")) as prepare:
                 fixture, = harness.selected_fixtures([selector])

@@ -24,6 +24,20 @@ pub(super) fn language_trait<'a>(
         .then_some(d)
 }
 
+pub(super) fn position_option(source: &l::Source) -> Option<usize> {
+    let n = l::option_schema::identify(source).ok()??;
+    let t = &source.translated;
+    let declaration = t.type_decls.get(n)?.as_ref()?;
+    let path = foreign(
+        &declaration.item_meta,
+        "core::option::Option",
+        Some("Option"),
+        Some("Option"),
+    )?;
+    indexed(t, json!({"Type":n}), &path)?;
+    (declaration.def_id == n).then_some(n)
+}
+
 fn clause(n: usize, referent: &Value) -> Value {
     json!({"clause_id":n,"origin":"WhereClauseOnFn","trait_":{"regions":[],"outlives":[],"skip_binder":referent}})
 }
@@ -104,7 +118,7 @@ impl Plan<'_> {
         let subst = if matches!(self.consumer, Consumer::Fold(_)) {
             self.fold_method(f, required, target, types)?
         } else {
-            self.short_method(f, required, target, types)?
+            self.short_method(f, owner, required, target, types)?
         };
         if prefix != d["item_meta"]["name"].as_array()?.as_slice()
             || prefix.last()?["Impl"]["Trait"]["impl_trait"]["Untagged"]["skip_binder"]
@@ -182,10 +196,36 @@ impl Plan<'_> {
     fn short_method(
         &self,
         f: &l::Declaration,
+        iterator: &l::TraitDeclaration,
         required: &Value,
         target: &Value,
         types: &Value,
     ) -> Option<Value> {
+        let parameter = if matches!(self.consumer, Consumer::Position { .. }) {
+            let meta = serde_json::from_value(required["skip_binder"]["item_meta"].clone()).ok()?;
+            foreign(
+                &meta,
+                "core::iter::traits::iterator::Iterator::position",
+                None,
+                None,
+            )?;
+            let mut params = empty();
+            params["types"] = json!([
+                {"index":0,"name":"Self","variance":"Unknown"},
+                {"index":1,"name":"Self_Item","variance":"Invariant"}
+            ]);
+            if iterator.details.get("src")? != "Normal"
+                || iterator.details.get("is_auto")? != false
+                || iterator.details.get("is_unsafe")? != false
+                || iterator.details.get("implied_clauses")? != &json!([])
+                || iterator.details.get("generics")? != &params
+            {
+                return None;
+            }
+            "P"
+        } else {
+            "F"
+        };
         let callable = |operation: &Value, item: &Value| {
             reference(
                 self.callable,
@@ -195,7 +235,7 @@ impl Plan<'_> {
         let slot = |decl: &Value, item: &Value, is_trait: bool| {
             let mut params = empty();
             params["regions"] = json!([lifetime(0, "Covariant", true)]);
-            params["types"] = json!([{"index":0,"name":"F","variance":if is_trait{"Contravariant"}else{"Unknown"}}]);
+            params["types"] = json!([{"index":0,"name":parameter,"variance":if is_trait{"Contravariant"}else{"Unknown"}}]);
             if is_trait {
                 params["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":variable(0)},bound(1,0)]}]);
             }
@@ -227,11 +267,14 @@ impl Plan<'_> {
         let mut params = generics(false, false, true);
         params["types"]
             .as_array_mut()?
-            .push(json!({"index":1,"name":"F","variance":"Contravariant"}));
+            .push(json!({"index":1,"name":parameter,"variance":"Contravariant"}));
         params["trait_clauses"] = json!([clause(0, &callable(&variable(1), &types[1]))]);
         parameters(json!(f.generics), params)?;
         let sig = |r: &Value, receiver: &Value, op: &Value| {
-            signature(&[&borrow(r, receiver, "Mut"), op], &boolean())
+            signature(
+                &[&borrow(r, receiver, "Mut"), op],
+                &self.consumer.short_output(),
+            )
         };
         (required["skip_binder"]["signature"]
             == sig(&bound(0, 0), &variable(0), &variable_at(0, 0))

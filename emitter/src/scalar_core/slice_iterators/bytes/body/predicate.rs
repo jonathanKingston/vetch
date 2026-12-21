@@ -37,10 +37,13 @@ impl Plan<'_> {
         let (iter_call, apply_call) = self.calls(d, start, apply)?;
         let bytes = slice(&byte());
         let input = shared(&region(), &self.input_type());
-        let mut types = vec![boolean(), input.clone()];
-        if let Some(capture) = self.capture.ty() {
-            types.push(capture);
-        }
+        let mut types = vec![self.consumer.short_output()];
+        types.extend(self.parameters(&region()));
+        let (data, capture) = if self.consumer.needle_first() {
+            (2, 1)
+        } else {
+            (1, 2)
+        };
         let receiver = types.len();
         let it = receiver + 1;
         let view = it + 1;
@@ -70,13 +73,13 @@ impl Plan<'_> {
             steps.extend([
                 live(result),
                 live(text),
-                reborrow(l(text), l(1), &self.input_type()),
+                reborrow(l(text), l(data), &self.input_type()),
                 call(l(result), &target, &[moved(l(text))]),
                 reborrow(l(view), l(result), &bytes),
                 dead(text),
             ]);
         } else {
-            steps.push(reborrow(l(view), l(1), &bytes));
+            steps.push(reborrow(l(view), l(data), &bytes));
         }
         let unit =
             json!({"Const":{"Untagged":{"kind":{"Adt":[null,[]]},"ty":tuple(self.tuple,&[])}}});
@@ -95,7 +98,7 @@ impl Plan<'_> {
                 live(state + 1),
                 set(
                     l(state + 1),
-                    json!({"Ref":{"place":l(2),"kind":"Shared","ptr_metadata":unit}}),
+                    json!({"Ref":{"place":l(capture),"kind":"Shared","ptr_metadata":unit}}),
                 ),
             ]);
             fields.push(moved(l(state + 1)));

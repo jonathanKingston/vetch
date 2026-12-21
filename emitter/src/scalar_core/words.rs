@@ -1,8 +1,9 @@
-//! Width-checked unsigned LLBC arithmetic and u32 bitwise operators.
+//! Width-checked unsigned LLBC arithmetic and bitwise operators.
 use super::{Env, Lower, Result, c, l};
 
 const U8: c::Type = c::Type::UInt(c::UInt::U8);
 const U32: c::Type = c::Type::UInt(c::UInt::U32);
+const U64: c::Type = c::Type::UInt(c::UInt::U64);
 const USIZE: c::Type = c::Type::UInt(c::UInt::Usize);
 
 pub(super) fn constant(value: u32) -> c::Value {
@@ -34,10 +35,13 @@ pub(super) fn count(rhs: &l::Operand) -> Option<u32> {
 
 pub(super) fn accepts(op: &l::BinaryOp, a: &l::Operand, b: &l::Operand) -> bool {
     use l::BinaryOp::*;
-    let Ok(left @ (U8 | U32 | USIZE)) = super::ty(a.ty()) else {
+    let Ok(left @ (U8 | U32 | U64 | USIZE)) = super::ty(a.ty()) else {
         return false;
     };
     let rhs = super::ty(b.ty()).ok() == Some(left);
+    if left == U64 {
+        return rhs && matches!(op, Mul(l::Overflow::Panic) | BitXor);
+    }
     match op {
         Mul(l::Overflow::Panic) | Div(l::Overflow::Panic) | Rem(l::Overflow::Panic) => rhs,
         BitAnd | BitOr | BitXor => left == U32 && rhs,
@@ -66,6 +70,7 @@ impl Lower<'_> {
         let width = match (lt, rt) {
             (U8, U8) => c::UInt::U8,
             (U32, U32) => c::UInt::U32,
+            (U64, U64) => c::UInt::U64,
             (USIZE, USIZE) => c::UInt::Usize,
             _ => return Err("word operation requires equal unsigned widths".into()),
         };
@@ -80,6 +85,7 @@ impl Lower<'_> {
         let operation = match op {
             l::BinaryOp::BitAnd => bits(c::WordOp::And),
             l::BinaryOp::BitOr => bits(c::WordOp::Or),
+            l::BinaryOp::BitXor if lt == U64 => c::Operation::Xor64 { left, right },
             l::BinaryOp::BitXor => bits(c::WordOp::Xor),
             l::BinaryOp::Shl(l::Overflow::Panic) => bits(c::WordOp::Shl),
             l::BinaryOp::Shr(l::Overflow::Panic) => bits(c::WordOp::Shr),

@@ -28,7 +28,8 @@ literal. The exporter reads it as that literal and the source proof unfolds it. 
 private def literalConst? (declName : Name) : MetaM (Option Expr) := do
   let some (.defnInfo info) := (← getEnv).find? declName | return none
   let v := info.value.consumeMData
-  if info.levelParams.isEmpty && (head v ``Aeneas.Std.U32.ofNat 2 || head v ``Aeneas.Std.U8.ofNat 2 ||
+  if info.levelParams.isEmpty && (head v ``Aeneas.Std.U64.ofNat 2 ||
+      head v ``Aeneas.Std.U32.ofNat 2 || head v ``Aeneas.Std.U8.ofNat 2 ||
       v == mkConst ``Bool.true || v == mkConst ``Bool.false) then return some v
   return none
 private structure RecordField where
@@ -552,6 +553,7 @@ private def operandType (ctx : List (Option (ScalarExpr × Scalar))) (value : Sc
   | .longLiteral _ => return .u64
   | .longCmp .. => return .bool
   | .cast target _ => return target
+  | .narrowLong target _ => return target
   | .byteSliceLength _ | .vectorLength _ _ => return .usize
   | .none payload => return .option payload
   | .some value => return .option (← operandType ctx value)
@@ -931,8 +933,29 @@ private partial def expression (ctx : List (Option (ScalarExpr × Scalar))) (fue
     let value ← expression ctx (fuel-1) args[2]! (some .i32)
     unless (← operandType ctx value) == .i32 do throwError "expected an i32 operand"
     return .cast .u32 value
+  -- The two standard From functions are definitionally the same zero
+  -- extension as a cast. Check their actual argument types before reifying.
+  if head e ``Aeneas.Std.core.convert.num.FromU64U8.from 1 ||
+      head e ``Aeneas.Std.core.convert.num.FromU64U32.from 1 then
+    let src : Scalar := if head e ``Aeneas.Std.core.convert.num.FromU64U8.from 1 then .u8 else .u32
+    let value ← expression ctx (fuel-1) e.getAppArgs[0]! (some src)
+    unless expected.all (· == .u64) && (← operandType ctx value) == src do
+      throwError "unexpected unsigned From conversion"
+    return .cast .u64 value
   if head e ``Aeneas.Std.UScalar.cast 3 then
     let args := e.getAppArgs
+    let long := mkConst ``Aeneas.Std.UScalarTy.U64
+    if args[0]! == long || args[1]! == long then
+      let widening := args[1]! == long
+      let short := if widening then args[0]! else args[1]!
+      let small ← if short == mkConst ``Aeneas.Std.UScalarTy.U8 then pure Scalar.u8
+        else if short == mkConst ``Aeneas.Std.UScalarTy.U32 then pure Scalar.u32
+        else throwError "expected a u64 cast to or from u8 or u32"
+      let (src, dst) := if widening then (small, Scalar.u64) else (Scalar.u64, small)
+      let value ← expression ctx (fuel-1) args[2]! (some src)
+      unless expected.all (· == dst) && (← operandType ctx value) == src do
+        throwError "unexpected u64 conversion type"
+      return if widening then .cast .u64 value else .narrowLong dst value
     if (← read).textMaps && args[0]! == mkConst ``Aeneas.Std.UScalarTy.Usize &&
         args[1]! == mkConst ``Aeneas.Std.UScalarTy.U32 then
       return .cast .u32 (← expression ctx (fuel-1) args[2]! (some .usize))
@@ -2006,6 +2029,22 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
     let subject ← expression ctx fuel ua[2]! (some resTy)
     let default ← expression (none :: ctx) fuel ua[3]! (some okTy)
     return .matchResult subject (.ret (.local locals)) (.ret default)
+  -- Pure terminal u64 operations. Their source equations still check the exact Rust operands.
+  if returning && !(← read).wordBits && expected == some .u64 then
+    let op : Option (LongOp × Nat) :=
+      if head e ``Aeneas.Std.core.num.U64.wrapping_mul 2 then some (.wrappingMul, 0) else
+      if head e ``HXor.hXor 6 then some (.xor, 4) else
+      none
+    if let some (op, i) := op then
+      if op = .xor then
+        let u64 := mkConst ``Aeneas.Std.U64
+        unless (← isDefEq a[0]! u64) && (← isDefEq a[1]! u64) && (← isDefEq a[2]! u64) do
+          throwError "u64 xor type mismatch"
+      let left ← expression ctx (fuel-1) a[i]! (some .u64)
+      let right ← expression ctx (fuel-1) a[i+1]! (some .u64)
+      unless (← operandType ctx left) == .u64 && (← operandType ctx right) == .u64 do
+        throwError "u64 operation operand type mismatch"
+      return .longArith op left right
   if returning then return .ret (← expression ctx fuel e expected)
   -- `Ord::clamp` on u32 asserts `low <= high`, then picks `low`, `high` or the value.
   if head e ``Aeneas.Std.core.cmp.impls.OrdU32.clamp 3 then
@@ -2341,14 +2380,15 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
       unless (← operandType ctx left) == .u8 && (← operandType ctx right) == .u8 do
         throwError "checked u8 arithmetic operand type mismatch"
       return .byteArith op left right
-  -- Checked `u64` `+ -`.
-  if head e ``HAdd.hAdd 6 || head e ``HSub.hSub 6 then
+  -- Checked `u64` `+ - *`.
+  if head e ``HAdd.hAdd 6 || head e ``HSub.hSub 6 || head e ``HMul.hMul 6 then
     if (← isDefEq a[0]! (mkConst ``Aeneas.Std.U64)) && (← isDefEq a[1]! (mkConst ``Aeneas.Std.U64)) then
       let left ← expression ctx fuel a[4]! (some .u64)
       let right ← expression ctx fuel a[5]! (some .u64)
       unless (← operandType ctx left) == .u64 && (← operandType ctx right) == .u64 do
         throwError "checked u64 arithmetic operand type mismatch"
-      return .longArith (if head e ``HAdd.hAdd 6 then .add else .sub) left right
+      let op : LongOp := if head e ``HAdd.hAdd 6 then .add else if head e ``HSub.hSub 6 then .sub else .mul
+      return .longArith op left right
   if head e ``HAdd.hAdd 6 || head e ``HSub.hSub 6 then
     unless (← isDefEq a[0]! (mkConst ``Aeneas.Std.U32)) && (← isDefEq a[1]! (mkConst ``Aeneas.Std.U32)) do
       throwError "checked arithmetic is currently limited to u32"
@@ -2581,6 +2621,7 @@ private def termExpr : ScalarExpr → String
   | .signedLiteral n _ => s!"(.signedLiteral ({n}) (by decide))"
   | .byteLiteral v => s!"(.byteLiteral ⟨{v.val}, by decide⟩)"
   | .cast target value => s!"(.cast {typeTerm target} {termExpr value})"
+  | .narrowLong target value => s!"(.narrowLong {typeTerm target} {termExpr value})"
   | .byteSliceLength slice => s!"(.byteSliceLength {termExpr slice})"
   | .vectorLength element vector => s!"(.vectorLength {elementTerm element} {termExpr vector})"
   | .enumResultOk id value => s!"(.enumResultOk {id} {termExpr value})"
@@ -2670,7 +2711,10 @@ private def term : Tree → String
     let operation := match op with
       | .add => ".add"
       | .sub => ".sub"
+      | .mul => ".mul"
       | .shift d => s!"(.shift .{d.tag})"
+      | .wrappingMul => ".wrappingMul"
+      | .xor => ".xor"
     s!"(.longArith {operation} {termExpr a} {termExpr b})"
   | .mapContains m k => s!"(.mapContains {termExpr m} {termExpr k})"
   | .mapLen m => s!"(.mapLen {termExpr m})"
@@ -4654,6 +4698,7 @@ private partial def bytesExpr (e : ScalarExpr) : StateM EncodingState String := 
     | .lessEqual a b => pure ("encodeExpr_lessEqual_bytes", [← bytesExpr a, ← bytesExpr b])
     | .greaterEqual a b => pure ("encodeExpr_greaterEqual_bytes", [← bytesExpr a, ← bytesExpr b])
     | .cast _ value => pure ("encodeExpr_cast_bytes", [← bytesExpr value])
+    | .narrowLong _ value => pure ("encodeExpr_narrowLong_bytes", [← bytesExpr value])
     | .byteSliceLength slice => pure ("encodeExpr_byteSliceLength_bytes", [← bytesExpr slice])
     | .vectorLength _ vector => pure ("encodeExpr_vectorLength_bytes", [← bytesExpr vector])
     | .optionalU32Some value => pure ("encodeExpr_optionalU32Some_bytes", [← bytesExpr value])
@@ -4790,7 +4835,10 @@ private partial def sourceOperand (records : Array RecordInfo) (params locals : 
   | .byteLiteral n => s!"({n.val}#u8)"
   | .byteSliceLength slice => "(Aeneas.Std.Slice.len " ++ sourceOperand records params locals slice ++ ")"
   | .vectorLength _ vector => "(Aeneas.Std.alloc.vec.Vec.len " ++ sourceOperand records params locals vector ++ ")"
-  | .cast target value => "(Aeneas.Std.UScalar.cast " ++ (match target with | .u8 => ".U8" | .u32 => ".U32" | .usize => ".Usize" | _ => "unsupported") ++ " " ++ sourceOperand records params locals value ++ ")"
+  | .cast target value | .narrowLong target value =>
+    "(Aeneas.Std.UScalar.cast " ++ (match target with
+      | .u8 => ".U8" | .u32 => ".U32" | .u64 => ".U64" | .usize => ".Usize" | _ => "unsupported") ++
+      " " ++ sourceOperand records params locals value ++ ")"
   | .boolean b => if b then "true" else "false"
   | .equal a b => "(" ++ sourceOperand records params locals a ++ " == " ++ sourceOperand records params locals b ++ ")"
   | .different a b => "(" ++ sourceOperand records params locals a ++ " != " ++ sourceOperand records params locals b ++ ")"
@@ -6012,7 +6060,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
     let inlinedRules := state.inlined.map fun inlinedDecl => "_root_." ++ inlinedDecl.toString
     let simps := negationSimps ++ [program] ++ callRules.flatten ++ inlinedRules ++
       (if state.reassociated then ["Aeneas.Std.bind_assoc"] else []) ++
-      (if state.substitutedOk then ["Aeneas.Std.bind_ok"] else []) ++ ["evalCalls","evalArguments","evalExpr","equalValues","evalCondition","castValue",
+      (if state.substitutedOk then ["Aeneas.Std.bind_ok"] else []) ++ ["evalCalls","evalArguments","evalExpr","equalValues","evalCondition","castValue","narrowLongValue",
       "AeneasScalar.WordOp.apply","evalWrapping","evalShift","AeneasScalar.ShiftOp.apply","AeneasScalar.LongCmp.apply","AeneasScalar.LongOp.apply",
       "Aeneas.Std.lift","massert","bne","Bool.beq_eq_decide_eq","pure_tc_eq","bind_tc_eq","UScalar.eq_equiv_bv_eq","AeneasScalar.u32_cases","AeneasScalar.u8_cases","AeneasScalar.unit_eta"] ++
       (if wordBits && signedMatch entry.result entry.tree then ["IScalar.eq_equiv_bv_eq", "AeneasScalar.i32_cases"] else []) ++
@@ -6679,7 +6727,7 @@ private def exportOne (args : List String) (sourceEnv : Option Environment := no
   let source := "_root_." ++ rootText ++ " " ++ String.intercalate " " names
   let paramsTerm := "[" ++ String.intercalate "," (params.map typeTerm) ++ "]"
   let matcherCode := if matchers.isEmpty then "" else "scalar_expand_matchers _root_." ++ rootText ++ "\n  "
-  let simpCode := matcherCode ++ "scalar_finish [program, eval, evalWith, evalExpr, AeneasScalar.WordOp.apply, evalWrapping, evalShift, AeneasScalar.ShiftOp.apply, AeneasScalar.LongCmp.apply, AeneasScalar.LongOp.apply, equalValues, evalCondition, massert, bne, Bool.beq_eq_decide_eq, _root_." ++ rootText ++ ", pure_tc_eq, bind_tc_eq, UScalar.eq_equiv_bv_eq, AeneasScalar.u32_cases, AeneasScalar.u8_cases" ++ "]"
+  let simpCode := matcherCode ++ "scalar_finish [program, eval, evalWith, evalExpr, castValue, narrowLongValue, AeneasScalar.WordOp.apply, evalWrapping, evalShift, AeneasScalar.ShiftOp.apply, AeneasScalar.LongCmp.apply, AeneasScalar.LongOp.apply, equalValues, evalCondition, massert, bne, Bool.beq_eq_decide_eq, _root_." ++ rootText ++ ", pure_tc_eq, bind_tc_eq, UScalar.eq_equiv_bv_eq, AeneasScalar.u32_cases, AeneasScalar.u8_cases" ++ "]"
   -- Keep the source and exact include_str claims unchanged. Simplify the
   -- tree into string fragments before asking the kernel to compare bytes.
   -- Whole-document rfl duplicates the reduction of nested branch encoders.

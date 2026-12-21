@@ -70,7 +70,7 @@ class SyntaxBatchTests(unittest.TestCase):
         self.assertTrue(all(not folder.exists() for folder in folders.values()))
 
     def test_isolated_core_comparisons_build_the_checker_without_the_unit_emitter(self):
-        for name in ("collections", "integer_to_string", "str_parse"):
+        for name in ("collections", "integer_to_string", "str_parse", "u64_ops"):
             with self.subTest(name=name), patch.object(syntax, "extraction_env", return_value={}), \
                     patch.object(TIMINGS, "run") as build:
                 syntax.prepare(validate.ROOT, Path(self.base[-1]), [name])
@@ -150,7 +150,7 @@ class CertificateBatchTests(unittest.TestCase):
         for args in [["certificates"], [*self.base, "--fixture", "unknown"],
                      [*self.base, "--fixture", "CheckedAdd.missing"],
                      [*self.base, "--fixture", "CheckedAdd,Sections"],
-                     [*self.base, "--case", "iterators"], ["rust", "--fixture", "CheckedAdd"]]:
+                     [*self.base, "--case", "assertions"], ["rust", "--fixture", "CheckedAdd"]]:
             with self.subTest(args=args), patch.object(validate, "execute") as execute:
                 with self.assertRaises(SystemExit) as error:
                     validate.main(args)

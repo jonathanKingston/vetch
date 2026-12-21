@@ -190,9 +190,13 @@ pub(crate) enum CastKind {
     NumberU8,
     WideU8,
     WideU32,
+    ToU64,
 }
 
 pub(crate) fn cast_kind(source: UInt, target: UInt, profile: PointerWidth) -> Option<CastKind> {
+    if target == UInt::U64 {
+        return Some(CastKind::ToU64);
+    }
     let source = bits(source, profile);
     let target = bits(target, profile);
     if source <= target {
@@ -214,6 +218,14 @@ pub(crate) fn cast_helper(
     kind: CastKind,
 ) -> Result<Stmt, BuildError> {
     let value = module.symbol("value")?;
+    if kind == CastKind::ToU64 {
+        let result = Expr::bigint_from_unsigned(&value);
+        return Ok(Stmt::function(
+            name,
+            vec![value],
+            vec![Stmt::return_(result)],
+        ));
+    }
     let modulus = if kind == CastKind::WideU32 {
         1u64 << 32
     } else {

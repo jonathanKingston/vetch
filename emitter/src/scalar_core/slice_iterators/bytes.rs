@@ -3,7 +3,8 @@
 //! and the closure before compiling the body to an ordinary typed loop.
 //! The Iter is fresh and private. Shared input aliases cannot escape the
 //! function. The only accepted callbacks are one comparison or standard
-//! ASCII class for any/all, a checked comparison increment for fold, or
+//! ASCII class for any/all, a literal or captured byte equality test for
+//! position, a checked comparison increment for fold, or
 //! one optionally shifted byte comparison for filter followed by count.
 mod authority;
 mod body;
@@ -94,6 +95,7 @@ enum Consumer {
     FilterCount,
     Any,
     All,
+    Position { option: usize, needle_first: bool },
 }
 impl Consumer {
     fn name(self) -> &'static str {
@@ -102,6 +104,7 @@ impl Consumer {
             Self::FilterCount => "filter",
             Self::Any => "any",
             Self::All => "all",
+            Self::Position { .. } => "position",
         }
     }
     fn path(self) -> &'static str {
@@ -110,6 +113,23 @@ impl Consumer {
             Self::FilterCount => "core::iter::traits::iterator::Iterator::filter",
             Self::Any => "core::slice::iter::impl::any",
             Self::All => "core::slice::iter::impl::all",
+            Self::Position { .. } => "core::slice::iter::impl::position",
+        }
+    }
+    fn needle_first(self) -> bool {
+        matches!(
+            self,
+            Self::Position {
+                needle_first: true,
+                ..
+            }
+        )
+    }
+    // Iterator::position returns an index, while its callback still returns bool.
+    fn short_output(self) -> Value {
+        match self {
+            Self::Position { option, .. } => nominal(option, &usize_type()),
+            _ => boolean(),
         }
     }
     fn result(self) -> Value {
@@ -164,15 +184,22 @@ impl Plan<'_> {
             None => slice(&byte()),
         }
     }
-    fn check_signature(&self, d: &l::Declaration) -> Result<()> {
-        let mut inputs = vec![shared(&free(0), &self.input_type())];
+    fn parameters(&self, region: &Value) -> Vec<Value> {
+        let mut inputs = vec![shared(region, &self.input_type())];
         if let Some(arg) = self.capture.ty() {
             inputs.push(arg);
+            if self.consumer.needle_first() {
+                inputs.swap(0, 1);
+            }
         }
+        inputs
+    }
+    fn check_signature(&self, d: &l::Declaration) -> Result<()> {
+        let inputs = self.parameters(&free(0));
         let result = if matches!(self.consumer, Consumer::Fold(_) | Consumer::FilterCount) {
             usize_type()
         } else {
-            boolean()
+            self.consumer.short_output()
         };
         if d.signature != signature(&inputs.iter().collect::<Vec<_>>(), &result) {
             return Err(BAD.into());
@@ -181,13 +208,27 @@ impl Plan<'_> {
     }
 }
 
+/// Route a single byte search through the same checked collection frontend
+/// as a mixed module. A hint never admits a call, body or Option input.
+pub fn position_candidate(source: &l::Source, d: &l::Declaration) -> bool {
+    let output = &d.signature["output"];
+    let Some(n) = id(&output["Untagged"]["Adt"]["id"]) else {
+        return false;
+    };
+    *output == nominal(n, &usize_type())
+        && candidate(source, d)
+        && authority::position_option(source) == Some(n)
+}
+
 pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
     let Some(steps) = d.body["Structured"]["body"]["statements"].as_array() else {
         return false;
     };
     let first = &d.signature["inputs"][0]["Untagged"]["Ref"][1];
     let bytes = *first == slice(&byte());
-    (bytes || first["Untagged"]["Adt"]["builtin"] == "Str")
+    let needle_first = d.signature["inputs"][0] == byte()
+        && d.signature["inputs"][1]["Untagged"]["Ref"][1] == slice(&byte());
+    (bytes || needle_first || first["Untagged"]["Adt"]["builtin"] == "Str")
         && steps.iter().any(|s| {
             id(&s["kind"]["Call"]["call"]["func"]["Regular"]["kind"]["Fun"])
                 .and_then(|n| source.translated.fun_decls.get(n))
@@ -208,7 +249,11 @@ pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
                     krate.ident() == Some("core")
                         && slice.ident() == Some("slice")
                         && iter.ident() == Some("iter")
-                        && matches!(method.ident(), Some("fold" | "any" | "all"))
+                        && if method.ident() == Some("position") {
+                            bytes || needle_first
+                        } else {
+                            !needle_first && matches!(method.ident(), Some("fold" | "any" | "all"))
+                        }
                 })
         })
 }
@@ -287,11 +332,17 @@ pub(crate) fn lower(
             Some("fold") if *ty == usize_type() => Consumer::Fold(UInt::Usize),
             Some("any") => Consumer::Any,
             Some("all") => Consumer::All,
+            Some("position") if prefix.is_empty() => Consumer::Position {
+                option: authority::position_option(source).ok_or(METHOD)?,
+                needle_first: d.signature["inputs"][0] == byte(),
+            },
             _ => return Err(METHOD.into()),
         };
         let capture = match d.signature["inputs"].as_array().ok_or(BAD)?.as_slice() {
             [_] => Capture::None,
+            [_, _] if consumer.needle_first() => Capture::Byte,
             [_, t] if *t == byte() => Capture::Byte,
+            _ if matches!(consumer, Consumer::Position { .. }) => return Err(BAD.into()),
             [_, t] if *t == word() => Capture::Word,
             [_, t] if t["Untagged"]["Scalar"] == "Char" => Capture::Char,
             _ => return Err(BAD.into()),
@@ -330,6 +381,10 @@ pub(crate) fn lower(
                 lower::function(width, initial, op)
             }
             Consumer::Fold(_) | Consumer::FilterCount => return Err(BAD.into()),
+            Consumer::Position { .. } => {
+                plan.short_root(d, None, start, call)?;
+                lower::position(&plan, plan.short_predicate(body)?)?
+            }
             Consumer::Any | Consumer::All => {
                 plan.short_root(d, prefix.first().copied(), start, call)?;
                 let predicate = plan.short_predicate(body)?;
