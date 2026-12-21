@@ -89,3 +89,32 @@ exit 1
   assert.match(ordinary.stderr, /full diagnostic/);
   assert.equal(readFileSync(log, 'utf8'), evidence);
 });
+
+test('positive exports get fresh preloaded requests and refusals keep the standalone CLI', t => {
+  const out = mkdtempSync(join(tmpdir(), 'aeneas-export-'));
+  t.after(() => rmSync(out, {recursive: true, force: true}));
+  mkdirSync(join(out, 'backends/lean/.lake/packages'), {recursive: true});
+  // Inspect the invocation even when the executable is unavailable. A launch
+  // failure must never count as a successful export or an expected refusal.
+  const lean = join(out, 'missing-lean');
+  const f = functionalFixture({root: out, stage: out, bundle: out, lean, out});
+  const files = [];
+  for (const stem of ['first', 'second']) {
+    const args = f.exportArgs('Source.Funs', ['Model.read', 'Model.write'], stem, ['--scalar-results']);
+    assert.throws(() => f.run(stem, lean, args), /process failed to start/);
+    const [warning, root, file] = f.receipt.commands.at(-1).argv;
+    assert.equal(warning, '-DwarningAsError=true');
+    assert(root.startsWith('--root='));
+    const path = root.slice('--root='.length);
+    files.push(file);
+    assert.equal(file, join(path, 'ExportOne.lean'));
+    const source = readFileSync(file, 'utf8');
+    assert.match(source, /^import «Source»\.«Funs»$/m);
+    assert(!source.includes('Model.read'));
+    assert.deepEqual(JSON.parse(readFileSync(join(path, 'request.json'))), args.slice(3));
+    const failure = f.invoke(stem + '-refusal', lean, args);
+    assert(failure.error);
+    assert.deepEqual(f.receipt.commands.at(-1).argv, args);
+  }
+  assert.notEqual(files[0], files[1]);
+});
