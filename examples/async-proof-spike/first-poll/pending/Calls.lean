@@ -28,12 +28,16 @@ theorem polls (x : U32) (start resume : Bool) :
     let trace := Verification.expected x start resume
     String.ofList characters = javascript ∧
     parseProgramChars [(path, characters)] = some program ∧
+    Control.replay originalProgram start resume =
+      some (Control.visible stop, (original stop).ops.flatMap Block.lines) ∧
+    Control.replay derivedProgram start resume =
+      some (Control.visible stop, (derived stop).ops.flatMap Block.lines) ∧
     run x start resume (original stop).ops = some (.done stop.tag x trace) ∧
     run x start resume (derived stop).ops = some (.done stop.tag x trace) ∧
     observe.observe x start resume = .ok trace ∧ agrees x trace := by
-  obtain ⟨raw, model, observer⟩ := reduce_poll x start resume
+  obtain ⟨rawPath, modelPath, raw, model, observer⟩ := reduce_poll x start resume
   obtain ⟨wait, complete, fresh, pending, done, closed⟩ := controls
-  refine ⟨exact_file, parses, raw, model, observer, ?_⟩
+  refine ⟨exact_file, parses, rawPath, modelPath, raw, model, observer, ?_⟩
   cases start with
   | false => exact ⟨fresh, closed⟩
   | true => cases resume with

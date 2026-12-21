@@ -560,10 +560,11 @@ These shell durations appear only in the log. CI uploads
 the JSON report beside the verification log even when verification fails.
 Timings measure validation overhead.
 
-The Pinned Linux verification job prints a heartbeat for in-flight timed commands
-(`VETCH_VERIFY_HEARTBEAT_SECONDS`), plus started/finished build phases and a completed
-group count during live-index checks. The heartbeat signals only that a command is still
-running. The group count applies only to live-index.
+Both pinned Linux jobs print a heartbeat for in-flight timed commands
+(`VETCH_VERIFY_HEARTBEAT_SECONDS`) and report build phase boundaries. The main job
+also counts completed groups during live-index checks. The heartbeat only
+confirms that the process is still running. Use group counts or the saved
+timings to assess progress.
 For the scalar/word/tagged fixture drivers, an expected Lean rejection gets a one-line
 pass only after checking the intended theorem and rejection. Their full diagnostics
 are retained in `expected-lean-rejections.log` in the normal verification artifact.
@@ -591,8 +592,11 @@ any later incremental Lean build or bounded parallelism work.
 
 ### Per-command diagnostic profiles
 
-The complete Linux gate exports `VALIDATION_PROFILE_JSONL` and preserves the
-append-only schema-1 `certificate-timings.jsonl` with its normal verification log.
+Both pinned jobs set `VALIDATION_PROFILE_JSONL` and preserve append-only schema-1
+profiles alongside their logs. Use `certificate-timings.jsonl` for the main job
+and `certificate-shard-timings.jsonl` for certificate mutations and fixture groups.
+With two workers, fixture groups overlap. Use their parent command's
+elapsed time for the wall-clock cost of that stage.
 The source-certificate phase wraps each existing top-level Lean/Node/Python
 command without changing its arguments, order, working directory or environment.
 Compilation-unit successful subprocess calls also record durations. Expected
