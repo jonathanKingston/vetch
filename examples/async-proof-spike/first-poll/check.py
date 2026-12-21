@@ -105,9 +105,14 @@ def extract(folder, upstream, case):
         # standalone poll bodies. The real destructor remains reachable.
         flags.extend(["--include=core::pin::helper::PinHelper", "--opaque=subject::original::_::poll",
                       "--opaque=subject::original::with_pending::_::poll"])
-    run(folder, "extract", upstream / "charon", "rustc", "--preset=aeneas", "--mir=optimized",
-        "--sysroot=default", "--no-dedup-serialized-ast", *flags, "--collect-instantiated-layouts",
-        "--dest-file=Raw.llbc", "--", *RUST, "--crate-type=lib", "--extern", "subject=libsubject.rlib", "observe.rs")
+    charon = [upstream / "charon", "rustc", "--preset=aeneas", "--mir=optimized",
+              "--sysroot=default", "--no-dedup-serialized-ast", *flags, "--collect-instantiated-layouts"]
+    observe = ["--", *RUST, "--crate-type=lib", "--extern", "subject=libsubject.rlib", "observe.rs"]
+    run(folder, "extract", *charon, "--dest-file=Raw.llbc", *observe)
+    if case == "pending":
+        # Independent layout evidence only. Aeneas cannot translate this union.
+        run(folder, "wrappers", *charon, "--include=core::mem::maybe_uninit::MaybeUninit",
+            "--include=core::mem::manually_drop::ManuallyDrop", "--dest-file=Wrappers.llbc", *observe)
     run(folder, "oracle", "rustc", *RUST, "--extern", "subject=libsubject.rlib", "oracle.rs")
     run(folder, "compare", "./oracle")
     return (folder / "Raw.llbc").read_bytes()
@@ -265,6 +270,12 @@ def check(folder, upstream, case, version, libraries):
     folder.mkdir()
     raw = extract(folder, upstream, case)
     model, changed = derive(case, raw, version)
+    if case == "pending":
+        from pending.slots import check_wrappers
+        witness = (folder / "Wrappers.llbc").read_bytes()
+        require(sha256(witness).hexdigest() == "ee1997119936612d244adf35326b88e613b01051d8daa87e8cf2de3e7e907bdf",
+                "unreviewed wrapper evidence")
+        check_wrappers(raw, json.loads(witness))
     aeneas = [upstream / "aeneas", "-backend", "lean", "-checks", "-eval-drops",
               "-no-progress-bar", "-sequential", "-print-error-emitters", "-split-files", "-warnings-as-errors"]
     (folder / "raw").mkdir()
