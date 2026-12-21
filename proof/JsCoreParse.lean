@@ -59,7 +59,7 @@ def hexValue (c : Char) : Option Nat :=
 def maxLiteral : Nat := 9007199254740992
 
 def puncts3 : List String := ["===", "!==", ">>>"]
-def puncts2 : List String := ["<=", ">=", "&&", "||", "+=", "-=", "<<"]
+def puncts2 : List String := ["<=", ">=", "&&", "||", "+=", "-=", "<<", "=>"]
 def puncts1 : List Char := ['(', ')', '{', '}', '[', ']', ',', ';', '.', ':', '=', '<', '>', '+', '-', '!', '%', '&', '|', '^', '?', '*']
 
 def takeWhile' (p : Char → Bool) : List Char → List Char × List Char
@@ -432,6 +432,10 @@ def suffixes : Nat → Expr → Tokens → Option (Expr × Tokens)
       match punct "." ts, punct "[" ts with
       | some (⟨.ident "isWellFormed", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.punct ")", _⟩ :: rest), _ =>
           suffixes f (.isWellFormed e) rest
+      | some (⟨.ident "charCodeAt", _⟩ :: ⟨.punct "(", _⟩ :: rest), _ => do
+          let (i, ts) ← expr f rest
+          let ts ← punct ")" ts
+          suffixes f (.charCodeAt e i) ts
       | some (⟨.ident "get", _⟩ :: ⟨.punct "(", _⟩ :: rest), _ => do
           let (args, rest) ← exprList f ")" rest
           suffixes f (.mapCall .get e args) rest
@@ -458,6 +462,17 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
     | ⟨.num n, _⟩ :: rest => some (.lit (.num n), rest)
     | ⟨.str s, _⟩ :: rest => some (.lit (.str s), rest)
     | ⟨.big n, _⟩ :: rest => some (.lit (.big n), rest)
+    -- `((v, n) => Array(n).fill(v))(a, b)`: the only arrow function read.
+    | ⟨.punct "(", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.ident v, _⟩ :: ⟨.punct ",", _⟩ :: ⟨.ident n, _⟩ ::
+        ⟨.punct ")", _⟩ :: ⟨.punct "=>", _⟩ :: ⟨.ident "Array", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.ident n', _⟩ ::
+        ⟨.punct ")", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "fill", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.ident v', _⟩ ::
+        ⟨.punct ")", _⟩ :: ⟨.punct ")", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
+        if v = n ∨ v' ≠ v ∨ n' ≠ n ∨ reserved.contains v ∨ reserved.contains n then none else
+        let (a, rest) ← expr f rest
+        let rest ← punct "," rest
+        let (b, rest) ← expr f rest
+        let rest ← punct ")" rest
+        return (.arrayFill a b, rest)
     | ⟨.punct "(", _⟩ :: rest => do
         let (e, rest) ← expr f rest
         let rest ← punct ")" rest
@@ -791,6 +806,8 @@ def globalE (gs : List Name) : Nat → Expr → Option Expr
     | .cond c y n => do return .cond (← globalE gs f c) (← globalE gs f y) (← globalE gs f n)
     | .floorDiv a b => do return .floorDiv (← globalE gs f a) (← globalE gs f b)
     | .mapCall op r args => do return .mapCall op (← globalE gs f r) (← globalEs gs f args)
+    | .charCodeAt a i => do return .charCodeAt (← globalE gs f a) (← globalE gs f i)
+    | .arrayFill a n => do return .arrayFill (← globalE gs f a) (← globalE gs f n)
 def globalEs (gs : List Name) : Nat → List Expr → Option (List Expr)
   | 0, _ => none
   | _ + 1, [] => some []
