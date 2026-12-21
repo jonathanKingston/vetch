@@ -37,7 +37,8 @@ deps=$(
 )
 export LEAN_PATH="$stage:$deps"
 for name in ScalarEmitter LlbcCheckedAdd ScalarBranching AeneasNominal AeneasSourceTarget \
-        AeneasBorrowedText AeneasWrappingNeg AeneasCheckedNeg AeneasScalar AeneasPrivateDecoders AeneasVectorRemove \
+        AeneasBorrowedText TextParse AeneasDecimal AeneasTextMap AeneasFormat AeneasParse \
+        AeneasWrappingNeg AeneasCheckedNeg AeneasScalar AeneasPrivateDecoders AeneasVectorRemove \
         AeneasVectorAppend AeneasFrontRemoval AeneasEncoding AeneasScalarMatcher \
         AeneasCalls AeneasLoopState AeneasLoopResult AeneasFunctionalLoops \
         AeneasScalarTactics ExportAeneasScalar; do

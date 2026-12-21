@@ -1801,6 +1801,21 @@ class ProofAreaTests(unittest.TestCase):
             self.assertTrue(local <= seen, model)
             seen.add(model)
 
+    def test_focused_aeneas_exporter_stages_local_imports_in_order(self):
+        script = ci_areas.ROOT / "tools/cli_equivalence/aeneas_features/check.sh"
+        steps = script.read_text().split("for name in ", 1)[1].split("; do", 1)[0]
+        modules = steps.replace("\\", " ").split()
+        self.assertEqual(modules[-1], "ExportAeneasScalar")
+        files = {path.stem for path in (ci_areas.ROOT / "proof").glob("*.lean")}
+        staged = set()
+        for name in modules:
+            self.assertIn(name, files)
+            self.assertNotIn(name, staged)
+            missing = {dep for dep in files - staged
+                       if f"proof/{name}.lean" in self.importers.get(dep, ())}
+            self.assertFalse(missing, f"{name} needs {sorted(missing)} before it")
+            staged.add(name)
+
     def test_static_batches_match_headers_and_emit_local_imports(self):
         files = {path.stem for path in (ci_areas.ROOT / "proof").glob("*.lean")}
         emitted, seen = set(), set()
