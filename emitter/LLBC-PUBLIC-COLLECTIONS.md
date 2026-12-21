@@ -1,7 +1,8 @@
 # Public conditional vector updates
 
-The experimental LLBC external route accepts two checked forms on a writable
-nominal record. The original emitter stays the default.
+The shared LLBC external-view route accepts two checked forms on a writable
+nominal record. The [default compiler](src/shared_cli.rs) can select it
+for an unhosted owned-collection request such as the Todo model.
 
 * `(&mut R, bool) -> bool` walks a vector field, assigning one Boolean field on
   each row whose current value differs from the argument.
@@ -27,9 +28,9 @@ Neither a mutable handle nor an untyped late field value may be returned.
 
 ## Reproduce
 
-Use the workspace's pinned extraction of `src/todo.rs`, the existing legacy
-Todo module and scalar dependency, and the native executable built from
-`tools/todo_native.rs`.
+Use `scalar-unit-emit` as `$EMITTER`, the pinned extraction of `src/todo.rs`,
+the reference module `target/legacy-reference/dist/todo.mjs` with its sibling
+scalar dependency, and the native executable from `tools/todo_native.rs`.
 
 ```sh
 node tools/llbc_public_collections.mjs "$EMITTER" "$TODO_LLBC" "$TODO_JS" "$TODO_NATIVE" "$TSC"
@@ -39,10 +40,12 @@ The script selects each operation separately and both together with
 `new_model`, using `--host-bindings ... --wire-views --external-views`.
 It compares ordinary histories against Rust and the legacy module and
 compares live alias, getter and exception histories against legacy JS.
-It checks strict declarations, repeated bytes, malformed source and host
-policies, and refusal without external admission. The existing
-`fresh_set_all` tests also exercise the public Core entry on a second layout.
+It checks strict declarations, repeated bytes and malformed source and
+host policies. The no-flag unit command must reproduce both single-root
+pairs. A wire-only request still refuses the public references.
+The `fresh_set_all` tests exercise a second layout.
 
-A hand-written Lean model of this (`proof/LlbcPublicCollections.lean`)
-was removed in the December 2026 proof cleanup because it was not tied to the Rust source, LLBC or emitted JavaScript; it is in git history. Standalone dispatch,
-text edits, read-only projections and restore still need separate admission.
+The former standalone Lean model was removed during proof cleanup. It
+lacked a connection to Rust, LLBC or emitted JavaScript. Standalone dispatch,
+text edits, read-only projections and restore have separate tests in the
+[whole-module inventory](../tools/verify_retirement.mjs).

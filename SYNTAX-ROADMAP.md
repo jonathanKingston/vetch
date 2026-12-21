@@ -1,0 +1,224 @@
+# Toward full Rust support in Vetch
+
+**The shared emitter is the compiler.** Run the same LLBC → Core → Oxc
+pipeline for ordinary builds, syntax tests and crate comparisons. For
+translation validation use the exact emitted bytes of the supported
+shared profile. The old emitter is a differential oracle only. A failed
+compilation must fail visibly without producing a replacement module.
+
+Two priorities run in parallel. Preserve correct results and public
+interfaces as Rust coverage grows, and deliver a safe subset of
+[async Rust](examples/async-proof-spike/README.md) with real browser
+operations. See [Rust support](RUST-SUPPORT.md) for what works and
+[focused verification](CI.md#fast-development-feedback-and-timings) for
+local commands.
+
+## What would 100% mean?
+
+Rustc parses, expands macros, type-checks and checks borrows. Charon extracts
+typed LLBC. Vetch has to select the right declarations, lower their operations,
+preserve evaluation order and ownership, and expose a usable JS and TypeScript
+interface. A valid spelling can work on one receiver, target or backend and fail
+on another. Two different spellings can lower to the same LLBC.
+
+Track each **source program × target × shared profile × binding policy** once. Keep
+separate results for each stage below. A later stage can be unavailable even
+when an earlier one succeeds.
+
+| Stage | Evidence to retain | What counts as a failure |
+| --- | --- | --- |
+| Rust and Charon | Pinned toolchain, edition, features, overflow policy, requested roots, successful LLBC | Invalid test input, extraction errors, missing roots or a timeout. Classify separately from compiler refusals. |
+| Admission and emission | All expected exports, valid ES module, matching strict TypeScript declarations | Ordinary unsupported-feature diagnostic, crash, invalid JS, extra export, lost rename or wrong signature |
+| Behavior | Native results, panics, observable writes and boundary checks on identical inputs. Add Chromium for browser paths. | Wrong result or exception, mutation or evaluation-order difference, nontermination |
+| Translation validation | Named source model, emitter, exact JS bytes, kernel result, bad translations refuted | Missing or stale evidence, wrong proof failure, unverified output or an accepted bad edit |
+
+For any advertised profile, publish the full list of in-scope positive cases
+before measuring it. The release target is every case passing the applicable
+stages, including agreed compositions and boundaries, with no silent fallback.
+Track required refusals separately and require the intended diagnostic with
+no partial emitter output. A missing dependency or crashed checker is a failed
+run. Keep newly discovered *valid* unsupported cases on the backlog. Do not
+remove them to improve a percentage.
+
+A claim about the whole Rust language would additionally need an edition and
+target policy, a grammar and standard-library inventory, and a specified ABI
+and execution model for every remaining category. We have no such denominator
+today. The existing fixture, shared-interface and DOM counts answer different
+questions.
+
+## Order of work
+
+| Priority | Work | Acceptance test |
+| --- | --- | --- |
+| **0. Preserve executable behavior** | Keep the shared default for crate builds, the CLI and browser workloads. Fix any wrong result, panic, ownership or exported-type regression before admitting more inputs. | Run the old positive inventory through shared emission, check public names and arities, strict TypeScript, native values and writes before panic. The [retirement checks](tools/retirement.json) add independent differential evidence. Keep malformed inputs and forbidden aliases as negative controls. |
+| **1A. Safe async Rust** | Advance from ready values to real suspension and resumption, retained state, replacement wakers and cancellation. Exercise promises, timers and fetch. | Match the actual Rust `Future`, prove the lowered state transitions and result against exact shared JavaScript, and require cancellation to release the active operation. Keep the native coroutine extraction experiment isolated from the production pins. |
+| **1B. Borrowed bytes, text and iterators** | Build on `fold`, `any`, `all`, `filter().count()` and first/last Unicode scalars. Next target `position`, `map`, `collect` and byte-indexed UTF-8 views. | Start with bytecount and nom. Include empty inputs, invalid boundaries, multi-byte text, changed captures, early exit and width-sensitive overflow. Replay the same LLBC in native comparisons and eligible proofs. |
+| **2. Public paths and scalar widths** | Resolve active module visibility and unambiguous re-exports. Add checked casts, wider intermediate arithmetic, `From` conversions and constant tables. | Unblock phf_shared and vsimd one definition at a time. Check declaration identity, masks, shift counts and precision at 32/53/64-bit boundaries on host and wasm32 LLBC. Reject private or renamed paths without evidence. |
+| **3. Compositions and ownership** | Cover borrowed outputs with explicit lifetimes, nested records, vectors, recoverable errors, `?`, closure captures, reference writeback and generic helpers. | Compare matched branches, error propagation, output shape, state after failure and cleanup with Rust. Use the scanner, TodoMVC, typed DOM and [composition inventory](tools/feature-compositions.md) as independent consumers. |
+| **4. Whole libraries** | Grow from selected definitions to complete Cargo libraries under named feature sets. Separate macro and extraction costs from unsupported LLBC. | Account for every public root, including re-exports. Record extraction time, peak memory, module size, declarations and native parity. A selected function cannot stand in for the entire crate. |
+| **5. Remaining semantics** | Specify dynamic dispatch, escaping closures, general destructors, borrowing across arbitrary awaits, unwinding, threads, atomics and platform-specific APIs. Review unsafe code separately. | Require a workload, an ABI, an ownership and effects model, and explicit positive and negative criteria before enabling each family. |
+
+### Async milestones and blockers
+
+1. [Ready](examples/async-proof-spike/ready.rs) and no-await functions are
+   lazy. The first poll completes without waking.
+2. [Pending](examples/async-proof-spike/pending.rs), [self-wake](examples/async-proof-spike/wake_once.rs),
+   indefinitely suspended and [externally signalled](examples/async-proof-spike/controlled.rs)
+   tasks exercise real pending polls and explicit drop. The browser tests
+   cover rejected promises, timer removal and in-flight HTTP cancellation.
+3. [Two consecutive awaits](examples/async-proof-spike/sequence.rs) keep a
+   `u32` value across the second suspension. Verify receiver identity,
+   replacement registrations and release of an unpolled receiver on cancel.
+4. Before broadening the grammar, connect the original coroutine to the
+   lowered model, including cleanup. Pinned Charon 0.1.336 reports partial
+   extraction. An isolated 0.1.341 extracts elaborated and optimized MIR
+   but its paired Aeneas rejects a task-context conversion. Today the
+   checked source frontend lowers a closed subset to synchronous Rust first.
+   Lean starts with that model. The native and browser checks exercise the
+   unproved source transformation and real scheduler separately.
+
+## Evidence behind the priorities
+
+The initial audit used commit `01248866` and the pinned toolchains. These
+deliberately difficult samples overlap and overrepresent boundaries. The
+counts are snapshots of the named experiments, with no weighting by crate
+popularity. Never add them together as a syntax score.
+
+| Initial sample | Observations | Implication |
+| --- | --- | --- |
+| 524 isolated scalar programs | 187 admitted at baseline. All 57,680 baseline default observations agreed with Rust. Compact local naming exposed a mutable-borrow discrepancy. | Exercise reassignment and writeback in each naming mode. |
+| 291 collection and text programs | 170 admitted at baseline. There were 2,295 wrong observations in 54,545 comparisons. | Compare post-call state even if the operation panics. |
+| 271 language idioms | 111 agreed, 159 were refused and one emitted an incorrect record at baseline. | Probe JS property names, nested fields and interactions between features. |
+| 24 selected functions across 10 packages | Seven emitted at baseline. The shared survey now emits and links 17, with all 18 groups successfully extracted. | Retain a reason for each remaining refusal and look through it to the next blocker. |
+| 335 original public fixture functions | 199 distinct proof registrations at baseline. | Preserve registrations, record actual proof completion separately, and require semantic mutations. |
+
+The original probes inform prioritization. The maintained tests include
+reduced regressions for closure writeback, the original `evens` loop,
+`__proto__` as an own property, mismatched declarations and invalid LLBC.
+Replaying 37 original positive builds with the shared compiler matched all
+264 reference export names and arities. This comparison alone says nothing
+about method bodies.
+
+### Proof backlog
+
+The local ledger registers **238 of 365** public fixture functions (65.2%).
+It includes 120 shared LLBC entries and 128 shared Aeneas scalar-unit
+entries with 10 overlaps. The historical labels `default` and `compact`
+describe frontend groups. Both use the shared compact-control backend for
+these certificates. Of 127 unregistered functions, 86 fall into five
+groups. Start with signed and floating-point operations (30), wrapping
+and checked methods (18), collections (17), closures (12) and iterators
+(9). Prioritize silent precision loss and missed panics within each group.
+
+Run `python3 tools/proof_coverage.py --json` for current registrations and
+`python3 tools/composition_coverage.py` for supplemental runtime cases.
+The MinimalLexical masks, async kernels, 204 DOM names and composition
+checks have separate inventories. Registration is a test plan. Each
+proof result needs a fresh kernel run and its own expected refusal evidence.
+
+### Cross-check with real crates
+
+```sh
+# Start after the pinned setup in CI.md. The emitter build populates Cargo's cache.
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case examples --case crates
+python3 tools/probe_crates.py --aeneas-dir "$AENEAS_DIR" > target/crate-probes.json
+python3 tools/probe_crates.py --aeneas-dir "$AENEAS_DIR" --crate bytecount --crate minimal-lexical
+```
+
+`examples` checks 12,055 calls across three local Cargo libraries using
+their actual editions, including 336 expected panics. `crates` builds the
+[native oracle](tools/crate-parity) with locked, offline dependencies.
+The 150,960 comparisons exercise 18 unmodified functions in six packages.
+They include 1,792 nom predicate calls, 512 vsimd calls, 196 Oxc string pairs, 222
+minimal-lexical masks (28 panics), 14,096 phf_shared displacements, 249 ptrhash checks and
+133,632 bytecount folds plus 261 filtered counts. The [Unicode checks](tools/verify_char_predicates.py)
+also extract four pure predicates directly from two checksummed Oxc sources
+and compare each on every Unicode scalar, 4,448,256 comparisons in total.
+They also check the same private `syn::lit::next_chr` body in two locked
+releases. Empty input and every scalar followed by `X` on the host and
+wasm32 add 2,224,130 comparisons. These isolated definitions are separate
+from the Cargo-root count.
+
+`python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" --fixture MinimalLexical`
+runs the native checks again and sends the same three-export module and
+its LLBC to the proof pipeline. Each mask has its own certificate and two
+semantic edits. The native and proof checks include `lower_n_halfway`, which
+calls `nth_bit`. This extra function is outside the fixed 24-function survey.
+The two `PhfPtrhash` exports have a separate certificate group that checks
+feature-gated Cargo evidence.
+
+The separate [survey](tools/probe_crates.py) uses the versions and checksums in
+`emitter/Cargo.lock`. It passes definition paths directly to Charon, including
+paths behind re-exports. These probes measure selected call graphs and
+emission. They do not assert that `compile_crate.sh --start-from` admits every
+such path, that a whole package compiles or that an emitted function has a
+proof. A normal compiler refusal is recorded in the JSON. A broken extraction,
+invalid module or harness error fails the command.
+
+| Package and version | Emitted / selected | What worked or first blocked emission |
+| --- | ---: | --- |
+| nom 7.1.3 | 7/7 | All seven `character` predicates on the entire byte domain |
+| oxc_data_structures 0.162.0 | 1/1 | `str::const_str_eq` with UTF-8 byte views, using the `str` feature |
+| bytecount 0.6.9 | 3/4 | `naive_count`, `naive_count_32` and `naive_num_chars` work. Optimized `count` stops at closure handling and also uses raw word loads. |
+| minimal-lexical 0.2.1 | 2/2 | `lower_n_mask` and `nth_bit` with assertions and `u64` shifts |
+| phf_shared 0.14.0 | 3/3 | `displace`, `ptrhash::fast_reduct32` and `ptrhash::hash_pilot`. The latter two require matching Cargo package and feature evidence. |
+| percent-encoding 2.3.2 | 0/2 | `percent_encode_byte` stops at range handling and also needs a static table and an unchecked conversion. `percent_decode_str` needs a borrowed slice region and iterator result. |
+| vsimd 0.8.0 | 1/1 | `hex::unhex` reads a computed `&[u8; 256]` table. Both target widths cover every byte. |
+| unicode-ident 1.0.27 | 0/2 | Both XID predicates stop at storage planning. They also need `u128`, tables and an unchecked lookup. |
+| fastrand 2.5.0 | 0/1 | The `get_seed` re-export is unproven. Thread-local state also needs an explicit model. |
+| oxc_span 0.162.0 | 0/1 | `min_edit_distance` stops at vector index and allocator instantiation. |
+
+### Why start with bounded indices and iterators?
+
+Both bytecount folds run through same-name re-exports. A bounded JS number
+needs proof that *every intermediate* is safe. A result bound alone misses
+programs such as `(len + 0xffff_ffffusize) - 0xffff_ffffusize`. At length
+one, the addition overflows on wasm32 but succeeds on the 64-bit host.
+Aeneas leaves these iterator calls opaque. A native comparison does not
+prove that an arbitrary iterator satisfies this bound. The
+[Lean iterator model](proof/ScalarIterators.lean) proves that the indexed
+loop returns the count or stops at the first overflow. It also checks
+byte shifts and the non-continuation-byte predicate in `naive_num_chars`.
+The model assumes stable loads and a pure predicate. The link from
+opaque Rust library operations to this model remains open.
+
+An exploratory Syn scan of 1,890 Rust source files in 105 locked packages
+found 345 `map`, 204 `collect`, 102 `any`, 54 `all`, 52 `filter`, 35 `position`
+and 27 `fold` calls in contiguous chains from iterator-like producers.
+These are syntax counts. The scan includes inactive feature branches,
+does no type resolution and misses macro expansion and chains split across
+variables. Use it to pick follow-up samples, then confirm on actual LLBC.
+
+Unsliced extraction is a distinct cost. In one exploratory run nine of ten
+libraries extracted before a 120-second per-package timeout, with nom timing
+out. phf_shared produced about 1.09 GB of LLBC unsliced and 244–274 kB per
+selected graph. A selected-root success should always retain its selection
+and feature list.
+
+## How to land the next feature
+
+Keep the real caller and the smallest failing Rust example. Add native
+boundary values, an invalid JS input, an adjacent unsupported case and a
+malformed LLBC check. A wrong value, panic, write or drop in admitted code
+blocks widening the grammar.
+
+```sh
+# Edit loop. Select as many related cases as needed. The compiler builds once.
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case iterators --case closures --case collections
+python3 tools/validate.py async --aeneas-dir "$AENEAS_DIR"
+python3 tools/validate.py lean-models --model ScalarIterators --model CoreByteBoundsReuse
+
+# Batch and get a focused rerun command for each failing group.
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --jobs 2 --timings-json target/syntax.json
+python3 tools/validate.py certificate-preflight --aeneas-dir "$AENEAS_DIR" --fixture ClosureCalls
+python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" --fixture ClosureCalls.selected_bump --fixture MinimalLexical
+python3 tools/verify_async.py "$AENEAS_DIR" --proof-case sequence --mutations
+```
+
+A preflight diagnoses extraction, generation and execution problems without
+certifying an export. Reuse compiled checker libraries, then regenerate the
+selected artifacts, proofs and negative controls. Keep two workers at most
+for the heavy proofs and try one on a memory-constrained host. Fix failed
+groups, repeat the batch, then run the [full gate](CI.md#reproduce-on-linux-x86-64)
+including browser, declaration, mutation and reproducibility checks. Record
+time and memory alongside outcomes so a faster cycle cannot hide lost checks.

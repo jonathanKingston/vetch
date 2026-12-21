@@ -1,12 +1,15 @@
 # Shared LLBC unsigned scalar admission
 
-The opt-in complete shared-unit frontend now lowers Rust `u8`, `u32` and `usize`
-values through the existing Core types and #58 unsigned backend. This includes
-exact literals, copies/moves, unsigned casts and all six comparisons, alongside
-the existing Boolean control flow, closed calls, loops and immutable record
-fields/results. No Core types or JavaScript representation rules are redefined.
-The legacy emitter and its selected `scalar_core::lower` kernel retain their
-previous u32/Boolean/Unit admission. The Aeneas frontend is unchanged.
+The shared LLBC frontend handles unsigned values for the application
+compiler and direct compilation units. The original `u8`, `u32` and
+`usize` profile covered exact literals, copies, moves, casts and all six
+comparisons. This document records that profile and its historical checks.
+
+The application compiler now also admits supported `u64` inputs and
+results as BigInt, plus `usize` results. The direct unit supports
+pointer-width-specific `usize` inputs as well. See the [u64 comparisons](../tools/u64_ops.mjs),
+[checked pointer-width operations](../tools/iterators.mjs) and
+[current boundary inventory](SHARED-CONFORMANCE.md).
 
 ## Explicit source target
 
@@ -23,7 +26,7 @@ Unsigned literals carry both a width tag and a declared type. Admission requires
 them to agree, accepts decimal digits only, parses without floating conversion,
 and checks the full source-width bound before lowering. Casts are LLBC
 `UnaryOp(Cast(target), operand)` operations and lower to existing Core casts.
-Signed/floating/pointer casts and other unsigned widths remain unsupported.
+This profile covers unsigned casts. [Signed and float casts](LLBC-SIGNED-FLOAT.md) have separate checks.
 `Le`/`Ge` are decoded explicitly rather than assuming Charon rewrites them.
 
 ## Public boundary and declarations
@@ -39,13 +42,13 @@ including record fields and results. These TypeScript types describe primitive
 representations; runtime guards enforce integer ranges and canonicalization.
 Public record parameters remain outside the admitted boundary.
 
-## Preserved refusals
+## Original admission limits
 
-Only existing checked u32 addition/subtraction are admitted. u8/usize arithmetic,
-wrapping operations, other arithmetic, usize literal-switch forms,
-references/storage and unsupported effects refuse. Boolean/u8/u32 switches remain
-available; typed u8 switches are the separate parity slice documented in
-`LLBC-U8-SWITCHES.md`. Arrays, bytes/slices as collections and source U64 are not introduced.
+The initial profile admitted checked u32 addition and subtraction.
+It excluded u8 and usize arithmetic, wrapping operations, usize literal
+switches, references, storage and other effects. Separate checks now
+cover [byte switches](LLBC-U8-SWITCHES.md), [fixed arrays](LLBC-FIXED-ARRAY.md)
+and newer arithmetic profiles.
 
 Before CFG reachability filtering, a typed preflight checks original rvalues
 against declared locals. It reuses the ordinary rvalue admissibility checks with

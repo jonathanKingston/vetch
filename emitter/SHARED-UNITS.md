@@ -9,8 +9,10 @@ its supported signatures and operations. A future Wasm backend would consume
 this unit directly, independently of Oxc. No Wasm backend is implemented here.
 
 `scalar-unit-emit FRONTEND INPUT MANIFEST.json OUTPUT.mjs` selects `llbc` or
-`aeneas`. Frontend selection happens before backend invocation. The existing
-`llbc-emit-js` CLI and default application imports are unchanged.
+`aeneas`. Frontend selection happens before backend invocation. The
+[application compiler](src/main.rs) selects the shared LLBC frontend
+from three positional paths. The `--shared` switch retains a separate
+explicit binding policy. Both use Core and Oxc.
 
 A manifest selects roots and names their exports, for example:
 
@@ -20,9 +22,10 @@ A manifest selects roots and names their exports, for example:
 
 Selected roots occupy the initial function IDs; LLBC appends reachable private dependencies. Exports may refer only to selected roots. Multiple exports may refer to the same
 function. This is an explicit application configuration, not a compiler rewrite
-of mutable functions. The counter manifests expose the pure kernel under both
-demo export names; the counter certificate checks agreement with both source
-entry points. Legacy record/reference emission remains separate.
+of mutable functions. The [single-root LLBC](../scalar-counter-unit.json)
+and [Aeneas](../aeneas-counter-unit.json) comparison manifests expose the
+pure kernel under both demo names. The [browser manifest](../shared-llbc-counter.json)
+selects two roots, including the actual `update_mut` wrapper.
 
 ## Whole-module JavaScript construction
 
@@ -42,7 +45,7 @@ does not distinguish zero signs. Declared arguments are checked in order;
 missing arguments reject and extra JS arguments are ignored. Checked arithmetic
 throws `Error("Rust panic")`. These contracts assume the standard builtins.
 
-Current backend admission is u32/Boolean/Unit/record Core with arbitrary typed intraprocedural edges, closed calls, checked add/sub,
+The initial scalar profile covered u32/Boolean/Unit/record Core with typed intraprocedural edges, closed calls, checked add/sub,
 comparisons, literals/copies/not, branches/jumps, explicit traps and returns. Forward-only functions emit a function
 per block; functions containing a backward edge use one local dispatch loop with
 immutable block constants and simultaneous argument snapshots. Both retain
@@ -124,9 +127,10 @@ reference lowering. Existing block/depth limits remain admission restrictions.
 ## Validation and proof limits
 
 The standard build adds separate `counter-unit-llbc.mjs` and
-`counter-aeneas.mjs` modules, declarations, and `counter-aeneas.json`. Existing
-pages continue importing the default counter. Functional verification loads both
-new modules; TypeScript checks their declarations.
+`counter-aeneas.mjs` modules, declarations and `counter-aeneas.json`.
+The pages import `counter.mjs`, installed from `counter-shared-llbc.mjs`.
+Functional verification also loads the comparison modules and checks
+their TypeScript declarations.
 
 `AeneasScalar.lean` defines a small functional evaluator and general return/branch
 facts. The untrusted exporter writes a separate certificate whose kernel-checked
@@ -199,8 +203,8 @@ Calls read all scalar operands from the saved caller environment before assignin
 the destination. Private Unit arguments and checked effects are retained. Unwind
 bodies must consist only of known-local StorageDead statements followed by one
 UnwindResume; arbitrary cleanup, panic replacement or recovery refuses. The legacy
-single-function scalar API still refuses contextual calls. Production defaults
-continue to use the existing emitter.
+single-function scalar API still refuses contextual calls. The default
+compiler uses checked compilation units for closed calls.
 
 The standard verifier freshly extracts `tools/call_frontend_fixture.rs`, compares
 95 observations among independent native Rust, closed-unit Core execution and
@@ -425,8 +429,8 @@ These are functional tests, not browser timing measurements.
 An empty Rust struct is extracted as a named reducible Unit alias. Without
 nominal source metadata that erased type still refuses. The optional nominal
 metadata path below preserves its `{}` boundary shape; ordinary primitive Unit
-functions retain their unit result. References, arrays/collections and the
-production default switch remain outstanding.
+functions retain their unit result. References and collections have
+separate admission and [conformance checks](SHARED-CONFORMANCE.md).
 
 The new source certificates relate the functional evaluator to the actual Lean
 functions under explicit encodings. They do not prove the Rust decoder or Core
@@ -752,8 +756,8 @@ IR tests in the preceding section do not establish source coverage.
 This closes the automatic-source-certificate gap for these admitted loop
 shapes. It does not prove actual TypeFacts, Rust extraction, Core/Oxc lowering,
 JavaScript printing, native arithmetic, heap behavior or minifier preservation.
-The production emitter remains the default. No compiler Python is introduced;
-the existing Python build/verification tooling remains separate.
+The default compiler uses the shared LLBC path. Python coordinates build
+and verification steps.
 
 
 Aeneas may fold conditional panics into pure compound guards. The exporter
@@ -817,8 +821,7 @@ in addition to the coherent swap, unused-overflow and Boolean-guard mutations.
 
 Source-to-canonical-IR certificates are not a proof of extraction, actual Rust
 TypeFacts, heap/alias or Core/Oxc/printer/native JavaScript preservation. Those
-bridges remain open. No benchmark or complete Rust-to-JavaScript verification is
-claimed; production defaults remain unchanged.
+bridges remain open. The loop checks make no performance claim.
 
 
 The private integration port based on `0b4e7f1` has only source reconciliation

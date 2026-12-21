@@ -4,8 +4,9 @@
 
 The opt-in checked assembly emits `mount`, `on_event` and `unmount` in one
 Core/Oxc module from the original pinned TodoMVC source. The JavaScript uses
-the original checked DOM host module. The production browser continues to build
-the current application through the existing emitter.
+the original checked DOM host module. The [browser build](tools/build.sh)
+installs the revised application from the shared LLBC/Core/Oxc path.
+The original application is a separate pinned comparison.
 [Original source pin](tools/fixtures/original-todo-revision)
 
 The repository verification covers the production application and the pinned

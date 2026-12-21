@@ -1,76 +1,108 @@
-# Production CLI and package comparison
+# CLI parity and diagnostic checks
 
-This is a separate, opt-in companion to [the #213 inventory](../verify_retirement.mjs).
-The ordinary command is still `llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json`.
-It takes three positional paths. Production profiles, renames and selection
-live in the JSON. The independent `scalar-unit-emit llbc` command uses an
-explicit roots manifest followed by the output path and optional host flags.
+The [default compiler](../../emitter/src/main.rs) accepts three positional
+paths and lowers LLBC through shared Core and Oxc. The `--shared` switch
+selects an older, explicit binding policy on the same backend. This audit
+compares that policy with direct compilation units and a separate legacy
+reference. The counts below describe those three audit inputs. The
+[syntax suite](../verify_syntax.py) exercises the default compiler separately.
+
+## Choose a command
+
+| Command | Purpose |
+| --- | --- |
+| `llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json` | Compile an application or library with the current selection and host rules. |
+| `llbc-emit-js --shared INPUT.llbc OUTPUT.mjs BINDINGS.json` | Exercise the compatibility adapter. Its explicit options include paired compilation, host policies and canonical output. |
+| `scalar-unit-emit llbc INPUT.llbc MANIFEST.json OUTPUT.mjs` | Select roots and exports directly, including each export’s function ID. |
+| `llbc-emit-js-legacy-reference` | Generate differential controls. Cargo requires the [`legacy-reference` feature](../../emitter/Cargo.toml) to build this binary. |
+
+The default command never launches the reference or retries an error with
+the historical printer. The [package comparison](../cli_equivalence/README.md)
+also builds a separate compiler from a pinned Git tree. These two reference
+builds have different provenance and some diagnostics differ.
 
 ## Run locally
 
-Use a native 64-bit checkout with the project's pinned Rust, wasm32 target,
-Charon bundle, Lean and Node. Have the locked Cargo caches, the Git commit in
-`tools/fixtures/original-todo-revision` and the dependencies from
-`npm ci --include=dev` available. Run from the repository root. Supply an
-isolated Cargo directory and a new output directory, with its parent present.
+Use the pinned Rust toolchain, wasm32 target, Charon bundle, Lean and Node
+on a 64-bit host. Prepare the locked Cargo cache, the commit listed in
+[original-todo-revision](../fixtures/original-todo-revision) and dependencies
+from `npm ci --include=dev`. Run from the repository root with an isolated
+Cargo target and a new run directory whose parent exists.
 
 ```sh
 node --test tools/cli_parity/checks.test.mjs
 bash tools/cli_parity/run.sh "$AENEAS_DIR" "$ISOLATED_TARGET" "$NEW_RUN"
 ```
 
-The second command includes the fast tests. It builds offline with one Cargo job,
-extracts both real targets and both browser workspaces, regenerates checked
-runtime inputs and writes `$NEW_RUN/audit/report.json` only after all checks
-pass. No package is published. The command also produces a self-contained
-counter site under `audit/site` and separate original and revised TodoMVC
-`dist` directories for each CLI. `audit/{original,revised}/site` holds each
-unmodified TodoMVC page with the bundled application and locked CSS assets.
-The harness uses fresh scratch files only. Nothing is installed in project
-`dist`, passed to a browser or published.
+The [runner](run.sh) includes the fast tests. It builds offline with one
+Cargo job, extracts both target widths and both browser workspaces, and
+regenerates the checked runtime inputs. It writes `$NEW_RUN/audit/report.json`
+after the checks pass. The counter site lives under `audit/site`. Each
+TodoMVC revision has a separate `audit/{original,revised}/site` with its
+bundled application and locked CSS. This local audit stages files without
+installing them into the repository’s `dist` or starting Chromium.
 
-## Try the adapter
+## Try the default compiler
 
-The two production inputs share one bindings file. The opt-in command checks
-its complete symbol inventory across the pair. Use a new output directory.
-
-```sh
-mkdir "$NEW_RUN/pair"
-"$NEW_RUN/bin/llbc-emit-js" --shared \
-  "$NEW_RUN/inputs/counter.llbc" "$NEW_RUN/pair/counter.mjs" bindings.json \
-  --with "$NEW_RUN/inputs/host.llbc" "$NEW_RUN/pair/host.mjs" \
-  --host-bindings counter-host-bindings.json
-```
-
-For a single module omit `--with` and provide only the applicable bindings.
-For example, the counter alone uses `{"exports":{"update_count":"update"}}`.
-The host requires explicit reviewed authority. The production import table
-alone cannot authorize a host call. The adapter delegates declaration and
-signature checks to the existing static-text resolver and requires every
-configured capability to be used. It accepts one hosted unit per invocation.
-
-Only public, unambiguous crate-level normal functions are eligible. A
-single-module `export_only` list uses Rust names before renaming. Unknown,
-duplicate, empty, private or excluded selections and unused renames fail.
-Selecting a subset retains the shared compiler's reachable-dependency scope.
-The adapter does not audit all unselected bodies.
-A callable `then` export is unsafe for dynamic import and is refused.
-The adapter builds the entire requested set before opening files. It requires
-new `.mjs` and `.d.mts` paths and removes its own files on ordinary write
-errors. Publication across multiple files has no crash-atomicity guarantee.
-The old CLI retains its original write behavior.
-
-## Opt in to canonical output
-
-The additional `--canonical-output` flag goes immediately after the bindings
-path. It accepts the shared backend's local names, formatting and embedded
-arithmetic in place of the requested legacy output form. Plain `--shared`
-continues to reject non-default profiles. Neither command retries compilation
-under another policy. The default three-path CLI has no new flags.
+The runner leaves usable inputs and binaries. Use new output names for
+each request. The default compiler emits a JavaScript module and its
+sibling `.d.mts` file.
 
 ```sh
 emit="$NEW_RUN/bin/llbc-emit-js"
 i="$NEW_RUN/inputs"
+out="$NEW_RUN/default"
+mkdir "$out"
+"$emit" "$i/counter.llbc" "$out/counter.mjs" bindings.json
+"$emit" "$i/host.llbc" "$out/host.mjs" bindings.json
+"$emit" "$i/todo.llbc" "$out/todo.mjs" todo-bindings.json
+```
+
+The exact [project bindings](../../bindings.json) span separate counter
+and host invocations. For the hosted input the compiler checks the embedded
+[counter policy](../../counter-host-bindings.json), source declaration
+identities and signatures. Arbitrary imports in a custom table cannot grant
+host access. The [registry](../../emitter/src/shared_profiles.rs) also
+recognizes reviewed DOM, optional-text and named callback policies.
+
+For an ordinary unhosted scalar module, `{}` is a valid starting table.
+`export_only` lists Rust function names before renaming. `exports` maps
+those names to JavaScript exports. A selected function may call retained
+private helpers. Unknown selections and duplicate public names fail, as
+does a callable export named `then`, which would interfere with dynamic
+import. See [shared conformance](../../emitter/SHARED-CONFORMANCE.md) for
+the limits of each interface.
+
+## Try the adapter
+
+The compatibility adapter checks the entire binding table across one or
+two inputs. In this request the two modules share one table and one
+explicit host policy.
+
+```sh
+mkdir "$NEW_RUN/pair"
+"$emit" --shared "$i/counter.llbc" "$NEW_RUN/pair/counter.mjs" bindings.json \
+  --with "$i/host.llbc" "$NEW_RUN/pair/host.mjs" \
+  --host-bindings counter-host-bindings.json
+```
+
+For one adapter input, omit `--with` and supply only the bindings used by
+that module. The counter alone needs `{"exports":{"update_count":"update"}}`
+to retain its public name. The adapter checks unambiguous crate-level
+normal functions. It permits `export_only` on a single input and rejects
+unconsumed renames or imports. Only one hosted unit may consume the explicit
+authority. The adapter checks every requested module before opening files.
+On an ordinary write failure it removes its own new files and preserves
+preexisting files. Publication across files is not crash-atomic.
+
+## Opt in to canonical output
+
+Put `--canonical-output` immediately after the bindings path in an adapter
+command. This allows extended profiles and shared output spelling. Plain
+`--shared` rejects add-only, scalar-root and local formatting options.
+The no-flag compiler accepts its own extended profiles without this switch.
+
+```sh
 out="$NEW_RUN/canonical"
 mkdir "$out"
 "$emit" --shared "$i/scanner-host.llbc" "$out/scanner.mjs" scanner-bindings.json --canonical-output
@@ -89,74 +121,64 @@ printf '%s\n' '{"owned_collections":true}' > "$out/values.json"
   --canonical-output --owned-payloads
 ```
 
-The DOM example emits the module pair. The staged application also needs the
-generated adapter, entry point and, for the revised application, Web IDL module.
-[dom.mjs](dom.mjs) checks the dependency closure and recreates both bundles.
-
-| Request | Canonical contract |
+| Adapter request | What the audit checks |
 | --- | --- |
-| `readable_locals`, `compact_locals` | Each combination selects the same ordinary shared output. This adapter has no compact backend. |
-| `checked_add_only` | A single complete unhosted module. Check the closed Core operation subset in [shared_profiles.rs](../../emitter/src/shared_profiles.rs). Only checked u32 addition is allowed as arithmetic. Reject partial selection, private normal functions and other operations. No scalar helper import is needed. |
-| `scalar_core_root` | Require one selected public 64-bit scalar root and check it with the existing scalar frontend. Compile the entire selection as one unit. The mutable counter remains a separate real root. Hybrid source spelling and bytes remain unavailable. |
-| Scalar signatures | Plain shared admission covers u32, bool, byte slices, unit and supported record layouts. Canonical admission also allows i32 and f64. Both keep the public u8/usize refusal. |
-| `--owned-payloads` | Require `owned_collections` and an unhosted single module. Use the unit's own codecs and declarations. The payload backend's keyword binding refusal remains in force. |
-| `--host-bindings POLICY --wire-views --external-views` | Require `owned_collections` and one module. For unhosted live views require exactly the empty imports and signatures table. For hosts require one of the two reviewed Lean-generated table byte digests. The request must agree on imports, signatures, callback state, selection and export names. The existing resolver checks actual LLBC signatures. |
+| `readable_locals`, `compact_locals` | The audit binary uses one ordinary backend build. Local flags do not link extra code generators into it. |
+| `checked_add_only` | One complete unhosted module with only checked u32 addition as arithmetic. Reject partial selection, private normal functions and other operations. |
+| `scalar_core_root` | Check a selected public scalar root on a 64-bit target. Emit the entire selection together, including the real mutable counter root. |
+| Scalar signatures | Plain admission covers u32, bool, byte slices, unit and supported record layouts. Canonical admission adds i32 and f64. The adapter’s public unsigned restrictions differ from those of the default compiler. |
+| `--owned-payloads` | One unhosted module with `owned_collections`. Check the payload codecs and declarations. |
+| `--host-bindings POLICY --wire-views --external-views` | One module with `owned_collections`. Require the empty imports and signatures table for unhosted views. Hosted DOM views require one of two reviewed table digests and agreement on imports, signatures, callback state, selection and export names. |
 
-Both external tables are explicit inputs. The digest pins identify authority
-only. No source, output or workload name selects a policy. Changes to either
-generated table require independent review before updating the pins. The
-revised authority includes two unused capabilities. Comparing the complete
-table preserves those entries without synthesizing calls. Static text imports
-still use the separate, byte-checked counter policy.
+The DOM example produces the module pair. A browser application also needs
+the generated adapter, entry point and, for the revised application, Web IDL
+module. [dom.mjs](dom.mjs) checks these dependencies and recreates both
+bundles. The revised policy includes two unused capabilities. The comparison
+keeps those entries without synthesizing calls. Changes to a generated table
+require review before changing its pin.
 
 ## Interpreting a run
 
-At the integrated base `e7c0a080`, the original 221 commands produced
-76 output sets and 145 refusals. The expanded matrix has 389 commands,
-148 emissions and 241 required refusals. The original output sets remain
-byte-identical. Ten opt-in diagnostics changed for recognized profile keys,
-explicit authority and usage. The totals count commands across all three
-entry points, including intentionally unsupported inputs.
+The strict [matrix](verify.mjs) covers 515 invocations, including repeated
+profiles and unsupported inputs. The 152 emissions and 363 refusals break
+down as follows.
 
-[profiles.mjs](profiles.mjs) adds canonical invocations and compares JS
-and declarations to the direct unit reference. All 228 adapter commands
-also run with an empty PATH in a standalone Rust executable linked against
-the same Cargo libraries without the legacy CLI or printer. It must reproduce
-both files or the exact refusal. The ten output collision controls are
-reported separately from semantic rejections.
+| Command | Emissions | Refusals |
+| --- | ---: | ---: |
+| `llbc-emit-js --shared` including canonical cases | 54 | 174 |
+| `scalar-unit-emit llbc` | 37 | 161 |
+| `llbc-emit-js-legacy-reference` | 61 | 28 |
 
-| Input or option | Required observation |
+Each of the 228 adapter invocations also runs with an empty `PATH` in an
+[isolated Rust executable](isolate.mjs). Its dependency trace includes
+the shared adapter and excludes the CLI driver and old printer. It must
+reproduce both files or the exact refusal. The [profile checks](profiles.mjs)
+record ten additional output collision tests separately.
+
+| Area | Regression controls |
 | --- | --- |
-| Counter and npm host | Exact reviewed pairs, real two-root and three-root modules, strict TS, native and seeded comparisons, signed zero, guard and setter failure order, and later clicks in Node. |
-| Aliases and selections | All 52 unit aliases, genuine mutable wrapper, reserved names on the production adapter and named host imports. The legacy keyword declarations produce TS1359. Compare the new aliases with valid unrenamed declarations. Refuse missing, repeated, partial, unsafe and excluded bindings. |
-| Scanner and guard order | Both pointer widths, exact scanner hashes, 4,247 native histories per target and eight changing lengths. Check the real runtime imports and all eight combinations on checked addition and guards. The 17,580-byte shared scanner exceeds the 2,048-byte budget. Never stage this diagnostic as a production replacement. |
-| Integrated modules | Check all 115 exports of nine arithmetic, branch, generic, enum and payload inputs against the existing #213 inventory and strict bidirectional TS. Project only relevant bindings for single-module calls. The common counter mappings remain invalid on unrelated modules. |
-| Standalone Todo and JSON | Eight public standalone roots with explicit live views, native histories and exact declarations. Nested JSON roots lack public ancestry evidence. Keep the adapter refusal and the independent explicit ten-root unit test. |
-| Original and revised TodoMVC | Generated authority, declaration equality to direct output, strict two-way TS against legacy, exact file sets, imports, repeatable bundles and page assets. Test altered policies, selections, callback state and LLBC host signatures. Other named callback and typed Option hosts remain blocked. |
-| Invalid inputs | Require exit 1, exact stderr, empty stdout and neither output. Spawn errors, signals, resource failures, unexpected diagnostics or partial artifacts fail the run. Check existing JS and declaration paths and a repeated destination across a pair. |
+| Counter and host | Exact reviewed pairs, real two-root and three-root modules, strict TS, native and seeded histories, signed zero, guard and setter failure order, and later clicks. |
+| Aliases and selections | All 52 unit aliases, reserved names, named host imports and missing, repeated, partial or unsafe selections. The legacy keyword declaration has TS1359. Shared aliases are checked against valid declarations. |
+| Scanner and guards | Both pointer widths, 4,247 native histories per target, eight changing lengths and all eight checked-add and guard combinations. The 17,580-byte ordinary audit output exceeds the 2,048-byte budget. The browser build uses a separately checked compact-control module. |
+| Integrated modules | Strict two-way TS checks for 115 exports of nine arithmetic, branch, generic, enum and payload inputs. Each adapter job gets only its own bindings. |
+| Todo and JSON | Eight standalone roots with explicit live views, native histories and declarations. The compatibility adapter rejects nested JSON roots. The direct unit test covers all ten roots. |
+| Original and revised TodoMVC | Generated authority, strict declaration compatibility, exact imports, repeat bundles and page assets. Mutations challenge signatures, selections, callback state and host policy. |
+| Invalid inputs | Exit 1, exact stderr, empty stdout and neither output. Spawn errors, signals, unexpected diagnostics and partial artifacts fail the run. The closure fixture distinguishes unsupported closure arguments, missing explicit authority and the legacy closure rejection. |
 
 ## Integration and proof boundary
 
-The integrated [verification driver](../verify.py) already invokes this
-directory's script after the #213 inventory and explicit unit checks.
-Keep the paired CLI source changes, [isolated build](isolate.mjs) and
-tests together. No common inventory or CI edits are needed. Review changed
-diagnostics or hashes against fresh sources and retain the independent
-legacy references.
+[Full verification](../verify.py) runs this audit after the [18-module
+inventory](../verify_retirement.mjs). The [package comparison](../cli_equivalence/README.md)
+then reuses these inputs with a pinned independent compiler. The [fast syntax
+checks](../verify_syntax.py) exercise the default compiler separately.
 
-The audit compiles the scalar Lean dependencies, compares generated Rust
-bindings, parses the emitted counter with JsCore and regenerates the complete
-#217 source certificate. It checks its SHA-256 against the kernel-checked
-round-one artifact. This establishes reproducibility of those bytes. The
-full kernel replay with CounterSpec and the thirteen negative controls still
-belong to the pinned proof build. That certificate covers the two counter
-exports under JsCore assumptions. It gives no general proof of the adapter,
-host, TS declarations, scanner, bundles or browser execution. Matching the
-[scanner bytes](../../SHARED-SCANNER-PROOF.md) connects this run to the prior
-restricted dispatch proof for stable byte views. The harness does not replay
-that proof. The standalone Todo and payload behavioral limits in their own
-gates still apply.
-
-Before any production decision, retain the complete pinned Linux workflow,
-native and Core comparisons, Lean proofs and mutations, scanner size budget,
-and actual Chromium and matched-browser gates for the counter and both apps.
+The audit compiles scalar Lean dependencies, checks generated Rust bindings,
+parses the counter with JsCore and regenerates its source certificate. Its
+digest must match the [checked artifact](../../proof/generated/SharedLlbcCounterArtifact.lean).
+Full kernel replay with CounterSpec and the thirteen negative controls
+belongs to the proof build. The certificate covers two counter functions
+under JsCore assumptions. The [scanner proof](../../SHARED-SCANNER-PROOF.md)
+has its own byte and stable-view assumptions. Neither certificate verifies
+general CLI behavior, host implementations, TypeScript, bundles or browser
+execution. The full gate retains native comparisons, Lean mutations, the
+scanner budget and Chromium replays.

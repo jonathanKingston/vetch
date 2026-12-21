@@ -126,15 +126,15 @@ npm ci --ignore-scripts
 bash tools/deploy-smoke/build-counter.sh /absolute/path/to/charon /absolute/path/to/scalar.mjs
 ```
 
-This builds the two locked emitter binaries, extracts fresh LLBC from Rust,
-emits the legacy counter, host, shared LLBC counter and declarations under
-`target/`, then runs the browser replay in a temporary site. It uses the real
+This builds the shared compilers and a separate reference binary, extracts
+fresh LLBC and emits both counters, the shared host and declarations under
+`target/`. The replay runs in a temporary site. It uses the real
 `browser/index.html`, `browser/main.mjs`, host and d3-format. It does not run
 the full Lean verifier or change installed outputs.
 
-For a complete **legacy** package built by `tools/build.sh` with
-`counter-shared-llbc.*` and `counter-aeneas.*` alongside `counter.*`, also
-exercise the Aeneas scalar counter.
+After `tools/build.sh`, the replay reads the installed shared pair from
+`dist/` and the reference pair from `target/legacy-reference/dist/`.
+The full build adds the Aeneas scalar counter.
 
 ```sh
 npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" --aeneas
@@ -149,7 +149,7 @@ import and fetches the declaration in that same page with ordinary cache
 semantics. It exercises both buttons at every step. No routing hooks, cache
 clears, URL version changes or reload overrides are used.
 
-To reproduce the negative controls against the same legacy package, run
+To reproduce the negative controls against the same build, run
 each command separately. Both must exit nonzero at the shared step with
 `stale served` for the named file. Each makes one mutable URL fresh for ten
 minutes while replacing both files normally.
@@ -159,9 +159,7 @@ npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.mjs
 npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.d.mts
 ```
 
-The local smoke stages pairs directly. Before a default change, qualify the
-real installer recovery and counter-only selection from #323 and #338 (or
-their merged equivalents), including interrupted publication, and repeat
-against the deployed cache policy with the final served bytes. A full
-shared TodoMVC build and the opt-in Aeneas scanner require their own package
-checks. Retain the legacy replay while that backend is supported.
+The local smoke stages pairs directly in the temporary site.
+`tools/test_install_backend.py` covers interrupted publication and removal
+of the former `dist/default` directory. The installed app always uses the
+shared backend.

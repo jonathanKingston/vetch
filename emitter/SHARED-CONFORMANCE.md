@@ -1,46 +1,95 @@
 # Shared-backend workload and conformance inventory
 
-Production continues to use the existing emitter. Shared paths are opt-in.
-Workload success, complete admission/boundary conformance, Python-tooling removal,
-and general formal preservation are separate milestones.
+The [application compiler](src/main.rs) lowers Charon LLBC through checked
+Core programs and the Oxc JavaScript backend. The [crate wrapper](../tools/compile_crate.sh)
+uses the same compiler with `backend-js/compact-control`. The [browser build](../tools/build.sh)
+accepts `JS_BACKEND=shared` or an unset variable. It installs shared output
+for the counter, host, scanner, standalone Todo model and revised TodoMVC.
 
-The [shared LLBC compatibility inventory](../tools/retirement.json) records
-whole modules and individually selected exports for 18 existing positive
-fixtures. Its [driver](../tools/verify_retirement.mjs) requires the production
-export list, a matching JS and TypeScript interface on each admitted selection,
-and an exact, ordinary failure with no artifacts for each documented gap.
-The five additional negative fixtures must stay rejected. Keep those separate
-from supported programs awaiting implementation. Move an item to the emit
-group with its semantic checks. A successful import alone establishes no
-behavioral equivalence. The full gate saves hashes and diagnostics in
-`target/retirement-*/report.json`.
+Cargo’s [`legacy-reference` feature](Cargo.toml) enables the separate
+`llbc-emit-js-legacy-reference` binary for differential checks. The full
+build preserves its comparison files under `target/legacy-reference/dist`.
+Application compilation never falls back to that printer. The historical
+CLI comparison also builds a separately pinned [Git archive](../tools/cli_equivalence/archive_oracle.sh).
 
-The ordinary flagless `scalar-unit-emit llbc` selection yields 148 of 148
-individual interfaces and 18 of 18 whole modules. When the scalar admission
-refuses an unhosted module, the command tries two existing routes in order and
-emits the first that admits it: the [checked live payload route](../LLBC-LIVE-PAYLOADS.md)
-for modules whose selected roots use local payload enums, tuples or `Result`
-(it keeps the existing emitter's repeated observations), then the standalone
-external-view route for exported mutable record roots such as TodoMVC's
-(identical bytes to `--host-bindings` with an empty table plus `--wire-views
---external-views`). Everything the scalar admission accepts keeps its bytes,
-and a module every route refuses reports the scalar refusal. Across separately authorized profiles
-the same fixtures reach 148 of 148 and 18 of 18. The [reviewed three-argument
-package and fixed language cohorts](../tools/cli_equivalence/inventory/README.md)
-use separate invocations and authority. These counts measure emission and declaration compatibility.
-The standalone live Todo checks use separate external authority and stay out
-of the ordinary root count.
+## Which interface is being measured?
 
-* The [browser counter replay](../tools/verify_shared_counter.py) serves
-  the original browser files and pinned npm formatter. Only the two
-  shared modules and their declarations enter its dist directory. The
-  [counter certificate](../proof/generated/SharedLlbcCounterArtifact.lean)
-  covers the emitted update functions. The host has separate typed import,
-  native, bounds, error and browser checks. Its reviewed
-  [import policy](../counter-host-bindings.json) must agree with the
-  production binding names. Untyped bindings remain insufficient.
+| Interface | Scope of the evidence |
+| --- | --- |
+| `llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json` | Current unflagged compiler. The [syntax driver](../tools/verify_syntax.py) compares supported fixtures and crates with native results. |
+| `llbc-emit-js --shared …` | Compatibility adapter with explicit authority. The [strict audit](../tools/cli_parity/README.md) counts 515 adapter, direct unit and reference commands, including expected failures. |
+| `scalar-unit-emit llbc INPUT MANIFEST.json OUTPUT.mjs` | Direct unit compilation with named roots and exports. The [compatibility inventory](../tools/retirement.json) covers 18 whole modules and 148 individual exports. |
+| `scalar-unit-emit aeneas …` | Functional programs exported from Lean. Each selected profile checks its own document, source assumptions and supported boundary. |
+| [Three linked CLI packages](../tools/cli_equivalence/README.md) | Explicit, standalone and reviewed policies across 149 historical requests. A separate reviewed-package inventory contains 923 requests over 268 inputs. |
+
+These counts overlap and measure different properties. In particular, an
+accepted module and a matching declaration do not establish behavior for
+all inputs. A certificate for one module does not extend to all successful
+requests or to another profile’s JavaScript.
+
+### Application compiler
+
+The [binding selector](src/shared_cli.rs) checks public Rust names before
+applying JavaScript renames. The [crate path check](src/public_roots.rs)
+can restrict a Charon `--start-from` extraction to the requested names
+even when the extraction retains public callees. The wrapper passes those
+paths with `--selected-roots`. Its certification flow uses
+`--export-inventory` to record source IDs, Rust names and JavaScript
+names. Host imports require matching [reviewed policies](src/shared_profiles.rs)
+and source evidence. A file path or an arbitrary binding table cannot
+authorize foreign calls.
+
+Unhosted admission includes checked scalar operations, selected nominal
+records, generic specializations, payloads and a growing set of collection
+operations. The validators inspect the selected LLBC types, operations,
+ownership and cleanup. For example, `u64` crosses this boundary as a
+range-checked BigInt. A `usize` result uses the LLBC target width, so the
+same function can have different representations on host64 and wasm32.
+The [unsigned tests](../tools/u64_ops.mjs), [iteration tests](../tools/iterators.mjs)
+and [vector controls](../tools/verify_shared_vectors.py) exercise these
+distinctions. Supported shapes do not imply support for every method or
+combination of types.
+
+Use a small batch while developing, then rerun the relevant integrated
+checks. The syntax command can repeat `--case` and does not invoke Lean
+or certify the emitted JavaScript.
+
+```sh
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" \
+  --case const_items --case generics --case iterators --case crates
+```
+
+### Direct LLBC inventory
+
+The [driver](../tools/verify_retirement.mjs) requires all 18 modules and
+148 individual selections, checks export names and two-way TypeScript
+compatibility against a separate reference, and keeps five negative
+fixtures. Each refusal must have the intended cause and leave no output.
+The hosted `render` selection requires the typed counter policy. Untyped
+bindings are a negative control. The full gate saves hashes and diagnostics
+in `target/retirement-*/report.json`.
+
+With no additional flags the [unit command](src/bin/scalar-unit-emit.rs)
+first checks scalar admission. For a refused unhosted LLBC unit it can
+check the [live payload profile](../LLBC-LIVE-PAYLOADS.md) for tuples,
+local payload enums and `Result`, then the standalone external-view
+profile for supported mutable records. These are shared validators.
+If all refuse, the command reports the scalar diagnostic. The inventory
+also runs separate explicit payload and external-view selections. Those
+checks exercise another boundary without increasing the 148-root count.
+
+## Differential and behavioral evidence
+
+* The [counter replay](../tools/verify_shared_counter.py) uses the original
+  browser files and pinned npm formatter. The [shared LLBC certificate](../proof/generated/SharedLlbcCounterArtifact.lean)
+  covers two distinct roots from [the counter manifest](../shared-llbc-counter.json).
+  `counter.mjs`, `counter-core.mjs` and `counter-shared-llbc.mjs` share those
+  bytes after [installation](../tools/install_backend.py). The host has
+  separate typed import, native, bounds, error and browser checks.
 * [Unsigned word operations](../tools/verify_shared_words.mjs) cover twelve
-  exports, including checked multiply, division, remainder and shifts.
+  exports including checked multiply, division, remainder and shifts.
+  Independent [u64 checks](../tools/u64_ops.mjs) include out-of-range
+  values and shift counts above the Number precision limit.
 * [Signed and float operations](LLBC-SIGNED-FLOAT.md) include all 30
   signed/float exports, seven signed word exports and both signed generic
   selections. Their [differential](../tools/verify_shared_signed_float.mjs)
@@ -57,64 +106,63 @@ of the ordinary root count.
 * [Private record branches](../tools/verify_shared_branching.mjs) exercise
   the effectful match subject, returning and panicking arms, and short-circuit
   calls.
+* [Private arrays](../tools/verify_llbc_local_arrays.mjs) compare 201
+  local and 160 temporary array cases per target on host64 and wasm32.
+  Default and canonical JS and declaration bytes must match. The tests
+  also compare native results, Core trap order, historical behavior,
+  signed zero, argument checks and 31 malformed inputs.
 * [Generic calls](../tools/verify_shared_generics.mjs) cover twelve exports
-  together, including bounded specialization, local trait dispatch and private
-  immutable receivers. The [source equations](../proof/SharedGenerics.lean)
-  assume silent repeated reads. The signed checks cover the other two roots.
-* [Live record updates](LLBC-PUBLIC-COLLECTIONS.md) exercise two conditional
-  updates under explicit external admission. Standalone dispatch, edits and
-  readonly snapshots remain separate gaps.
+  together, including bounded specialization, local trait dispatch and
+  private immutable receivers. The [source equations](../proof/SharedGenerics.lean)
+  assume silent repeated reads. The signed checks cover two further roots.
+* [Live record updates](LLBC-PUBLIC-COLLECTIONS.md) test conditional
+  writes and removal with changing getters, aliases and failures.
+  Whole-module and individual-root selection are verified separately.
 
-| Workload | Observed status | Next actual blocker / acceptance |
-| --- | --- | --- |
-| Unchanged `src/scanner.rs`, LLBC/Core/Oxc | Compiles; separate 300-case and 4,247-history cohorts pass, including native/Core/legacy/JS comparisons, TS and one fresh browser document | The observed changing-own-length gap is fixed by conservative dominating-bound reuse; eight Node/browser controls and a separate fresh 4,247-history cohort pass. Complete combined gate/publication remain required, with broader boundary/edge coverage still distinct. |
-| Same scanner, Aeneas/Core/Oxc | The unchanged scanner exports and lowers through Core/Oxc on its explicit 64-bit source target. Its source and byte certificate checked in one cohort. A separate runtime cohort passed all 4,247 histories, 6,526 Core transitions, eight getter cases, strict TypeScript and Chromium. | Run the combined source, provenance, behavior and browser gates on the integration tree before merging. The Rust-to-extraction and Core-to-JavaScript proof bridges remain open. |
-| Unchanged `src/todo.rs`, LLBC/Core/Oxc | The plain shared CLI emits `new_model`. Seven other individual roots and the whole eight-export module still refuse. | Plain public reference admission and storage operations remain open. Track external-view tests separately. |
-| Original browser TodoMVC, LLBC/Core/Oxc | The three original Rust exports compile together from the revision in [the fixture pin](../tools/fixtures/original-todo-revision). The [pinned gate](../CI.md) compares freshly emitted output with the existing emitter in Chromium and checks the declarations. | The revised production app remains on its separate existing path. |
-| Revised browser TodoMVC, LLBC/Core/Oxc | The [two-export fixture](../tools/verify_revised_app.mjs) compiles unchanged mount and unmount with seven private callback targets. It checks repeat JS and declarations, strict TypeScript, the real browser replay, the renderer and seven [callback histories](../tools/revised-app/checks.mjs) against production. | The registered constructor observes a fresh read-only snapshot before publication. Callbacks retain the mutable App identity. The normalized Lean models assume validated source schedules and codecs. Full translation preservation and performance review are open. |
-| Revised browser TodoMVC, Aeneas/Core/Oxc | The [private integration check](../tools/verify_aeneas_revised_source.mjs) regenerates both roots, seven named handlers and the JSON loops. Kernel-checked application roles and teardown drive assembly alongside the original Charon closure. Repeat builds and the separate LLBC build must match byte for byte. The full gate checks strict TypeScript and both revised Chromium histories. | Charon remains necessary for live storage, helper bodies, failing effects and host authority. Standard-library and DOM imports remain assumptions. The private test driver does not expand ordinary Aeneas admission or prove general translation preservation. |
-| Unchanged `src/todo.rs`, Aeneas/Core/Oxc | The generated Lean elaborates. `new_model` and `dispatch` refuse with `Vec<Task>` as their first unsupported functional type. | Add the typed owned-vector and composite-record semantics those actual roots require. |
-| Original browser TodoMVC, Aeneas/Core/Oxc | The [retained application check](../tools/verify_aeneas_todo_retained.sh) assembles all three exports with no fallback, using checked source, host and closure witnesses for this revision. Chromium replay and all 13 ABI controls agree with the existing emitter. Strict TypeScript and repeat emission pass. | The [pinned CI gate](../CI.md) regenerates the scoped witness set and runs the complete original app. General source and target preservation remain open. |
+## Browser and application workloads
 
-The real observed scanner exotic-input counterexample uses a view `[35,32]`
-with an own length getter yielding `[2,2,0]` and repeating the last value.
-The existing optimized scanner returns `{phase:1,headings:0}` after three reads;
-the initial shared output throws `Rust panic`. A second `[2,2,2,0]` sequence also
-produces differing results. These initial failures are retained. Generic bounds reuse at `2fa75b0` now
-matches both outcomes/read counts and six further getter controls. It retains
-the existing public policy and failure order; unproved paths fall back to the
-original check. This does not establish complete exotic-input coverage.
+| Workload | Scope and remaining obligations |
+| --- | --- |
+| `src/scanner.rs` through LLBC | The browser module and declarations must match the compact-control replay. The [scanner gate](SCANNER-SHARED.md) includes 4,247 native histories, 6,526 Core transitions, eight changing-length controls, strict TypeScript, size and Chromium checks. |
+| Scanner through Aeneas | Separate 64-bit extraction, source and byte certificates, behavior and browser checks. These do not cover the general Rust-to-extraction or Core-to-JavaScript translation. |
+| `src/todo.rs` through LLBC | The shared build emits the complete eight-export model. The direct inventory covers each root, the whole module and the ten-root JSON fixture. Explicit external views have their own authority checks. |
+| [Original TodoMVC](../tools/fixtures/original-todo-revision) through LLBC | The three original exports compile together from the pinned revision. The browser replay and declaration comparison retain this application as a separate workload. |
+| [Revised TodoMVC](../tools/verify_revised_app.mjs) through LLBC | The installed app uses `mount`, `unmount` and seven private callback targets. Replay checks repeated JS and declarations, strict TypeScript, rendering and [callback histories](../tools/revised-app/checks.mjs). Callbacks retain the mutable App identity. |
+| [Revised TodoMVC through Aeneas](../tools/verify_aeneas_revised_source.mjs) | The private integration check combines application roles, teardown and Charon closure evidence. Repeat builds must match the LLBC output. Charon remains necessary for storage, effects, helpers and host authority. |
+| Standalone Todo through Aeneas | The ordinary functional scalar profile encounters `Vec<Task>` in the model. A specialized application assembly does not make arbitrary public vectors of composite records admissible. |
+| [Original TodoMVC through Aeneas](../tools/verify_aeneas_todo_retained.sh) | The retained check uses source, host and closure witnesses, then exercises Chromium, 13 ABI controls, strict TypeScript and repeat emission. Its assumptions apply to this pinned revision. |
 
-Remaining existing-emitter coverage includes owned vectors/composite recursive
-values; Unicode strings/str; Option/Result data; numeric enums/TryFrom; public
-mutable references; nested borrowing, movement, aliasing and failure-state
-semantics; host DOM imports and callback lifetimes; and untested admission,
-budget, declaration and boundary cases. Fixed private arrays do not establish
-Vec, public slice or source-write support. Accepted P production semantics must
-stay distinct from the broader G experimental LLBC policies.
-
-Aeneas success projections alone do not establish heap state after a failing
-mutation. Effect/state provenance or an error carrying the preceding state is
-needed before those mutable operations can be admitted. Target-dependent usize
-must come from actual source metadata and an explicitly compatible Lean model,
-never the compiler host's width.
-
-There is no shared Core-to-Wasm backend yet. Existing native-Rust Wasm controls
-are independent reference controls. Compiler implementation uses Rust/Lean/Oxc;
-Python validation/orchestration tooling remains. Small checked model facts,
-source/byte certificates and passing tests do not close actual frontend,
-TypeFact/alias/heap, JS representation, Oxc printing or minifier proof bridges.
-
-Ready foundations are merged only after their dependency-ready combined tree
-passes the full gate. Prepared arrays/storage/reference work stays draft until
-its actual consumer and acceptance are demonstrated. Production default changes
-also require complete conformance, review and scoped performance evidence.
-
-The pinned original browser TodoMVC LLBC SHA-256 is
+The original browser LLBC has SHA-256
 `079a2d0fa9c6e0ea2f4b9efd59cfb6d1ddbde3ec854da9b47221b26af444aeba`.
-The earlier refusal probes for this extraction remain in
-`todo-full-workspace-gap-03`. The completed browser runs are functional
-comparisons for the original workload. This inventory reports no timings.
+Earlier refusal probes for that extraction are recorded in
+`todo-full-workspace-gap-03`.
+
+### What remains outside the evidence
+
+A scanner regression illustrates why output counts alone are insufficient.
+For a view `[35,32]` with an own length getter returning `[2,2,0]` and
+then repeating the last value, the historical optimized scanner returned
+`{phase:1,headings:0}` after three reads. Earlier shared output panicked.
+The `[2,2,2,0]` schedule exposed a second difference. The guarded-read
+checks now cover those schedules and six more. Reuse requires a proved
+receiver and bound. Other accesses retain their own checks. Arbitrary
+exotic inputs still require separate analysis.
+
+The remaining work includes additional Rust types and syntax combinations,
+nested borrowing and movement, aliasing after partial writes, host callback
+lifetimes and broader source and output guarantees. An Aeneas success
+projection alone cannot describe heap state after a failing mutation.
+The effect model or error path must account for preceding writes.
+
+There is no Core-to-Wasm backend. Native Rust Wasm tests provide independent
+controls. Python coordinates tests and builds. The compiler and proof
+components use Rust, Oxc and Lean. Model lemmas, exact byte certificates
+and workload tests leave general frontend preservation, heap and alias
+semantics, JS representations, printing, bundling and minification open.
+The [CI gate](../CI.md) combines these checks. The profiles below record
+their individual assumptions and historical results.
+
+## Aeneas profile details
 
 ### Aeneas read-only field decisions
 
@@ -234,8 +282,8 @@ accepts only a typed zero followed by parameter zero for this unary shape.
 The bit-vector lemmas cover the explicit model. Matching a foreign
 declaration to this model is a separate assumption. The fixture retains
 the original module, refuses unbound declarations and replacement bodies,
-and checks coherent source forgeries and stale bytes for each width. The
-ordinary Rust emitter and default compiler selection remain unchanged.
+and checks coherent source forgeries and stale bytes for each width.
+These linked declarations belong to the Aeneas profile.
 
 The [checked model](../proof/AeneasCheckedNeg.lean) uses signed checked
 subtraction from zero. For the minimum i32 it returns `None`. All other
@@ -304,7 +352,7 @@ original Charon graph. It refuses a second source read of a repeated
 binding. The emitted kernel reads the live tag after validation, observes
 only the selected fields, and constructs a fresh output. A changed
 getter that supplies an invalid tag or integer after validation is
-rejected more strictly than in the existing emitter.
+rejected more strictly than in the historical reference.
 
 Lean checks the functional match, its callee and the serialized input.
 The live property schedule, Rust layout and Oxc output are checked by
@@ -741,7 +789,7 @@ copy, unwinds and release. Core's nested read schedule checks the first
 bound before capturing the row and checks its length before the second
 lookup. The [browser replay](../tools/aeneas_nested_vector_checks.mjs)
 checks aliasing, reentrancy, wide reported lengths and exception prefixes.
-The existing emitter can return a malformed late element where the shared
+The historical reference can return a malformed late element where the shared
 backends reject it. Deeper vectors and dynamic selectors remain outside
 this path.
 
@@ -1490,7 +1538,7 @@ observers still get stricter checks than in the old emitter.
 This profile uses paired Charon and Aeneas inputs. The individual Lean
 theorems cover functional programs and their exact JSON documents.
 Module assembly, the live checks and JavaScript printing are separately
-tested. The production command continues to select the original emitter.
+tested. This paired Aeneas check is separate from the default LLBC compiler.
 
 ### Live unary payload matches
 
@@ -2127,8 +2175,8 @@ The source, callee and exact IR document checks cover 14 roots and eight
 helpers. The [native and browser comparison](../tools/aeneas_generic_module_cases.mjs)
 also tests fresh record identity and overflow. The generic JavaScript
 checker cannot certify the recursive record call tree. Its current
-parser also rejects the combined JavaScript module. Ordinary public
-compiler invocation and default selection are unchanged.
+parser also rejects the combined JavaScript module. This restriction
+belongs to the generic JavaScript checker.
 
 ### Selected local roots in a complete LLBC file
 
@@ -2162,7 +2210,7 @@ still requires the separate original Charon guard and target witness.
 This path does not admit outer-loop exits, infinite loops or floating
 arithmetic. Selecting those roots still passes their bodies to extraction,
 where unsupported operations fail. A selected subset cannot certify an
-entire module. The default command and its acceptance rules are unchanged.
+entire module. The no-flag application compiler uses the LLBC frontend.
 
 ## Aeneas literal replacement
 
@@ -2190,7 +2238,7 @@ It checks the original input, callee and source claims, exact functional
 bytes, coherent forgeries, stale proofs, invalid UTF-8, alias and trait
 refusals, native Rust and Core observations and repeat generation.
 The [package comparison](../tools/aeneas_text_moves_compare.mjs) checks
-the frozen production CLI and the standalone shared LLBC package, including
+the pinned historical CLI and the standalone shared LLBC package, including
 strict declarations. The older explicit `--shared` invocation refused
 this full input in the local replay. Browser coverage uses all three
 independent outputs. Exact functional byte claims end at the exported
