@@ -20,6 +20,10 @@ const option = name => { const i = args.indexOf(`--${name}`); return i < 0 ? und
 // Target the getField clause without changing the identical Map-method guard.
 const fieldEnd = '\n  | _ => .error .stuck\n\ndef setFieldIn';
 const MUTANTS = [
+  ['signed right shift inserts zero bits',
+    'ofInt32Bits (toUint32 x) >>> (toUint32 y % 32)', '(toUint32 x) >>> (toUint32 y % 32)'],
+  ['signed remainder rounds down for a negative dividend',
+    'bitwise Nat.lor (x.tmod y) 0', 'bitwise Nat.lor (x % y) 0'],
   ['<= behaves as <', '| .le, .num x, .num y => .ok (.bool (decide (x ≤ y)))', '| .le, .num x, .num y => .ok (.bool (decide (x < y)))'],
   ['!== behaves as ===', '| .strictNe, x, y => .ok (.bool (decide (x ≠ y)))', '| .strictNe, x, y => .ok (.bool (decide (x = y)))'],
   ['- swaps operands', '| .sub, .num x, .num y => exact (x - y)', '| .sub, .num x, .num y => exact (y - x)'],
