@@ -84,6 +84,18 @@ noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) 
       | some (.byte x), some (.byte y) => do return .byte (← op.apply x y) | _, _ => .fail .undef
   | .longArith op a b => match evalExpr params locals a, evalExpr params locals b with
       | some (.long x), some (.long y) => do return .long (← op.apply x y) | _, _ => .fail .undef
+  | .mapContains m k => evalMapContains (evalExpr params locals m) (evalExpr params locals k)
+  | .mapLen m => evalMapLen (evalExpr params locals m)
+  | .mapInsert product m k v =>
+    evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
+  | .mapNew => .ok (.textMap [])
+  | .format template args => evalFormat template (args.map (evalExpr params locals))
+  | .parseOr sg text fb => evalParseOr sg (evalExpr params locals text) (evalExpr params locals fb)
+  | .vectorList element values => match evalArguments params locals values with
+      | some vs => .ok (.vector element vs)
+      | none => .fail .undef
+  | .vectorRepeat element value count =>
+    evalVectorRepeat element (evalExpr params locals value) (evalExpr params locals count)
 noncomputable def evalStepCalls (calls : CallResolver) (params locals : List Value) :
     LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with

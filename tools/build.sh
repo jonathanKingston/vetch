@@ -2,7 +2,7 @@
 set -euo pipefail
 
 app=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-node --test "$app/tools/aeneas_staged_replay.test.mjs" "$app/tools/aeneas_store_pairs.test.mjs"
+node --test "$app/tools/aeneas_staged_replay.test.mjs" "$app/tools/aeneas_store_pairs.test.mjs" "$app/tools/aeneas_functional_fixture.test.mjs"
 node --test "$app/tools/scanner_unit_freshness.test.mjs" "$app/tools/aeneas_byte_matches.test.mjs" "$app/tools/llbc_u8_switch_tools.test.mjs" "$app/tools/aeneas_unsigned_controls.test.mjs" "$app/tools/aeneas_vector_checks.test.mjs" "$app/tools/aeneas_enum_checks.test.mjs" "$app/tools/aeneas_return_checks.test.mjs" "$app/tools/aeneas_completion.test.mjs" "$app/tools/lean_rejection.test.mjs" "$app/tools/record_rejection_checks.test.mjs" "$app/tools/aeneas_certificate.test.mjs" "$app/tools/loop_rejection_checks.test.mjs" "$app/tools/closed_call_certificate.test.mjs" "$app/tools/aeneas_loop_rejections.test.mjs" "$app/tools/loop_certificate.test.mjs" "$app/tools/product_certificate.test.mjs" "$app/tools/product_alias_checks.test.mjs" "$app/tools/exporter_reuse.test.mjs" "$app/tools/llbc_unsigned_tools.test.mjs" "$app/tools/llbc_unsigned_outputs.test.mjs"
 node "$app/tools/scanner_slice_refusals.mjs" --self-test
 node --test "$app/tools/todo_shared_browser_fixture.test.mjs"
@@ -25,10 +25,10 @@ case ${VETCH_BUILD_SHARD:-all} in
     all | main | certs) ;;
     *) echo "VETCH_BUILD_SHARD must be all, main or certs" >&2; exit 2 ;;
 esac
-if [[ ${JS_BACKEND:-default} != default && ${JS_BACKEND:-default} != shared ]]; then
-    echo "JS_BACKEND must be default or shared" >&2
-    exit 2
-fi
+case ${JS_BACKEND:-counter} in
+    default | counter | shared) ;;
+    *) echo "JS_BACKEND must be default, counter or shared" >&2; exit 2 ;;
+esac
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$app/rust-toolchain.toml")
 lean_version=$(cat "$app/lean-toolchain")
 
@@ -47,6 +47,7 @@ artifacts=(counter-aeneas.mjs counter-aeneas.d.mts counter-aeneas.json counter-u
     counter-shared-llbc.mjs counter-shared-llbc.d.mts counter-core.mjs counter-core.d.mts counter.mjs counter.d.mts host.mjs host.d.mts scalar.mjs scalar-add.mjs
     scanner.mjs scanner.d.mts todo.mjs todo.d.mts todo-dom.mjs todo-dom.d.mts
     dom-checked.mjs dom-idl.mjs todo-entry.mjs todo-app.mjs)
+echo "[validation] start build core models and runtime"
 TIMEFORMAT="[validation] build core models and runtime: %3R s"
 time (
     cd "$app"
@@ -227,6 +228,7 @@ time (
     # Browser runtime, guard and storage proofs (a proof area: tools/ci_areas.py).
     bash tools/proof_areas/browser-proofs.sh check "$staged"
 )
+echo "[validation] start build extraction and JavaScript"
 TIMEFORMAT="[validation] build extraction and JavaScript: %3R s"
 time (
     cd "$app"
@@ -1057,6 +1059,7 @@ mkdir -p "$staged/proof/generated" "$staged/dist"
 for artifact in "${artifacts[@]}"; do
     if [[ $artifact != counter-aeneas.* ]]; then mv "$staged/$artifact" "$staged/dist/"; fi
 done
+echo "[validation] start build source certificates and fixtures"
 TIMEFORMAT="[validation] build source certificates and fixtures: %3R s"
 time (
     cd "$aeneas/backends/lean"
@@ -1104,8 +1107,12 @@ time (
         check lean -j1 -DwarningAsError=true --root="$2/tools/fixtures" "$2/tools/fixtures/JsCoreScopeProbe.lean"
         # The symbolic executor for emitted exports and its soundness proof.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreMono.olean" "$2/proof/JsCoreMono.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/TextParse.olean" "$2/proof/TextParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalar.olean" "$2/proof/JsCoreScalar.lean"
+        # `$parse_decimal` and `$parsed_or`, proved once against JsCore.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreParseHelper.olean" "$2/proof/JsCoreParseHelper.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSym.olean" "$2/proof/JsCoreSym.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymMaps.olean" "$2/proof/JsCoreSymMaps.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymSound.olean" "$2/proof/JsCoreSymSound.lean"
         check lean -j1 -DwarningAsError=true --root="$2/proof" "$2/proof/JsCoreDenseTests.lean"
         check node "$2/tools/js_core_fuzz.mjs" --cases 0 --seed 1 --scalar "$1/dist/scalar.mjs" \
@@ -1120,6 +1127,10 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasNominal.olean" "$2/proof/AeneasNominal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSourceTarget.olean" "$2/proof/AeneasSourceTarget.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasBorrowedText.olean" "$2/proof/AeneasBorrowedText.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextMap.olean" "$2/proof/AeneasTextMap.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFormat.olean" "$2/proof/AeneasFormat.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasParse.olean" "$2/proof/AeneasParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalar.olean" "$2/proof/AeneasScalar.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreScalar.olean" "$2/proof/AeneasJsCoreScalar.lean"
         # Proved once: the Lean reading of any Aeneas scalar tree evaluates like the tree.
@@ -1167,6 +1178,8 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasLoop.olean" "$2/proof/AeneasLoop.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalarFuel.olean" "$2/proof/JsCoreScalarFuel.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreCheck.olean" "$2/proof/AeneasJsCoreCheck.lean"
+        # Proved once: the checker for functions taking a BTreeMap<String, u32> token is sound.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreMaps.olean" "$2/proof/AeneasJsCoreMaps.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreDecide.olean" "$2/proof/JsCoreDecide.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFunctionalLoops.olean" "$2/proof/AeneasFunctionalLoops.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalarTactics.olean" "$2/proof/AeneasScalarTactics.lean"
@@ -1199,7 +1212,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/CounterSpec.olean" "$2/proof/CounterSpec.lean"
         # Bind the oracle to the files it will occupy after backend selection.
         counter_dir=dist
-        if [[ ${JS_BACKEND:-default} == shared ]]; then
+        if [[ ${JS_BACKEND:-counter} != default ]]; then
             counter_dir=dist/default
             mkdir "$1/$counter_dir"
             cp "$1/dist/counter.mjs" "$1/dist/scalar.mjs" "$1/$counter_dir/"
@@ -1438,5 +1451,15 @@ if [[ -n ${AENEAS_TODO_SHARED_BROWSER_OUTPUT:-} ]]; then
         "$AENEAS_TODO_SHARED_BROWSER_OUTPUT" aeneas
 fi
 
-python3 "$app/tools/install_backend.py" "${JS_BACKEND:-default}" "$app" "$staged" \
+# Preserve the JS_BACKEND=default inputs before installing the selected pair.
+# Verification uses a fresh retirement directory for each run.
+backend=${JS_BACKEND:-counter}
+if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
+    baseline="$LLBC_RETIREMENT_INPUTS/benchmark-default"
+    mkdir "$baseline"
+    cp "$staged/dist/"{todo-app,scanner,scalar-add,counter,scalar}.mjs "$baseline/"
+    printf '%s\n' "$backend" > "$baseline/selected-backend"
+fi
+
+python3 "$app/tools/install_backend.py" "$backend" "$app" "$staged" \
     "${LLBC_REVISED_BROWSER_OUTPUT:-$staged/revised-app}" "${artifacts[@]}"

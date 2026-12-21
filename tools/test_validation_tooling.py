@@ -481,6 +481,21 @@ class TimingTests(unittest.TestCase):
             self.assertFalse(Path(marker).exists())
             self.assertEqual(json.loads(profile.read_text())["status"], "failed")
 
+    def test_heartbeat_stops_before_finish_and_preserves_exit(self):
+        script = str(validate.ROOT / "tools/validation_timing.py")
+        result = subprocess.run(
+            [sys.executable, script, "--", sys.executable, "-c",
+             "import time; time.sleep(2.1); print('child finished'); raise SystemExit(7)"],
+            env=dict(os.environ, VETCH_VERIFY_HEARTBEAT_SECONDS="1"),
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 7)
+        lines = result.stdout.splitlines()
+        self.assertIn("[validation] running", lines[1])
+        self.assertIn("elapsed", lines[1])
+        self.assertIn("child finished", lines[2:-1])
+        self.assertTrue(lines[-1].startswith("[validation] failed command:"))
+
     @unittest.skipUnless(os.name == "posix", "Unix signal identity")
     def test_command_wrapper_preserves_signal_identity(self):
         import signal
@@ -587,7 +602,7 @@ class FocusedTests(unittest.TestCase):
 
     def test_full_gate_keeps_all_integration_checks(self):
         events = []
-        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_u8_ops", "verify_u64_ops", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_collections", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_generics", "verify_differential", "verify_scanner", "verify_compact_scanner",
+        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_u8_ops", "verify_u64_ops", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_format_macro", "verify_collections", "verify_text_maps", "verify_integer_to_string", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_str_parse", "verify_generics", "verify_differential", "verify_scanner", "verify_compact_scanner",
                    "verify_typed_host", "verify_host_callbacks", "verify_numeric_enum", "verify_try_from_enum",
                    "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart", "verify_certify_crate", "verify_explicit_units", "verify_browser", "verify_shared_counter_browser",
                    "verify_dom_examples", "verify_shared_todo_browser",
@@ -613,6 +628,7 @@ class FocusedTests(unittest.TestCase):
             fixture = llbc_call.args[2]
             [build] = [call for call in run.call_args_list if call.args[0][:2] == ["bash", "tools/build.sh"]]
             build_env = build.kwargs["env"]
+            self.assertEqual(build_env.get("JS_BACKEND"), os.environ.get("JS_BACKEND"))
             aeneas_browser = aeneas_call.args[2]
             self.assertEqual(aeneas_call.args[3], "aeneas")
             self.assertEqual(aeneas_browser.parent.parent, root / "target/browser-fixtures/todo-shared-aeneas")
@@ -694,6 +710,51 @@ class FocusedTests(unittest.TestCase):
                 with redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "stop"):
                     verify.main()
             self.assertEqual(json.loads(report.read_text())["records"][-1]["status"], "failed")
+
+
+class BenchmarkSelectionTests(unittest.TestCase):
+    def test_legacy_row_is_independent_of_installed_counter(self):
+        for mode in ("default", "counter", "shared"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                dist, inputs = root / "dist", root / "inputs"
+                baseline = inputs / "benchmark-default"
+                revised = root / "revised"
+                for folder in (dist, baseline, revised / "dist"):
+                    folder.mkdir(parents=True)
+                (baseline / "selected-backend").write_text(mode)
+                (inputs / "scanner-unit-llbc.mjs").write_text("shared scanner")
+                (revised / "dist/todo-app.mjs").write_text("shared Todo")
+                for name in ("todo-app", "counter", "scalar", "scalar-add", "scanner"):
+                    for folder in (baseline, dist):
+                        (folder / f"{name}.mjs").write_text(name)
+                for suffix in ("mjs", "d.mts"):
+                    (dist / f"counter-shared-llbc.{suffix}").write_text("shared " + suffix)
+                if mode != "default":
+                    (dist / "default").mkdir()
+                    for name in ("counter.mjs", "scalar.mjs"):
+                        (dist / "default" / name).write_bytes((dist / name).read_bytes())
+                    for suffix in ("mjs", "d.mts"):
+                        (dist / f"counter.{suffix}").write_text("shared " + suffix)
+                if mode == "shared":
+                    (dist / "todo-app.mjs").rename(dist / "default/todo-app.mjs")
+                    (dist / "todo-app.mjs").write_text("shared Todo")
+                with patch.object(verify, "ROOT", root), patch.object(subprocess, "run") as run, \
+                        patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                    verify.benchmark_backends("chrome", False, revised, inputs)
+                    bench = root / "target/bench"
+                    for name in ("counter", "todo-app", "scanner"):
+                        self.assertEqual((bench / "default" / f"{name}.mjs").read_text(), name)
+                    self.assertEqual((bench / "shared/scanner.mjs").read_text(), "shared scanner")
+                    self.assertEqual((bench / "shared/counter.mjs").read_text(), "shared mjs")
+                    if mode != "default":
+                        (dist / "counter.d.mts").write_text("legacy")
+                        with self.assertRaisesRegex(SystemExit, "Installed counter"):
+                            verify.benchmark_backends("chrome", False, revised, inputs)
+                    (baseline / "counter.mjs").write_text("wrong")
+                    with self.assertRaisesRegex(SystemExit, "Changed JS_BACKEND"):
+                        verify.benchmark_backends("chrome", False, revised, inputs)
+                    run.assert_called_once()
 
 
 class SharedCounterTests(unittest.TestCase):

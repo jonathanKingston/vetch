@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
-import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
+import {mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {absent, hash, load, matchPair, moduleAt, pair, read, refusal, root, save} from './cli_parity/checks.mjs';
 import * as cases from './aeneas_scalar_results_cases.mjs';
@@ -127,9 +127,9 @@ const forged = direct
   .replace('encodeExpr_resultErr_bytes', 'encodeExpr_resultOk_bytes');
 complete('coherent', save(join(wrong, 'Coherent.lean'), withoutSourceProofs(forged)), 'callee-only');
 const path = save(join(wrong, 'Forged.lean'), forged);
-falseClaim(kernel('Forged', path), 'changed Rust Result', path, direct ? 'source_eq1' : 'source_eq0');
+f.checkFalseClaim('Forged', 'changed Rust Result', path, direct ? 'source_eq1' : 'source_eq0');
 const stale = save(join(wrong, 'Stale.lean'), proof);
-falseClaim(kernel('Stale', stale), 'stale Result bytes', stale, 'json_matches');
+f.checkFalseClaim('Stale', 'stale Result bytes', stale, 'json_matches');
 
 if (!direct) {
   const dir = file('recovery');
@@ -141,7 +141,7 @@ if (!direct) {
     '.literal ⟨1001, by decide⟩', '["literal",1000]', '["literal",1001]');
   complete('coherent-recovery', save(join(dir, 'Bytes.lean'), withoutSourceProofs(altered)), 'callee-only');
   const changed = save(join(dir, 'Changed.lean'), altered);
-  falseClaim(kernel('changed-recovery', changed), 'changed error addition', changed, 'source_eq1');
+  f.checkFalseClaim('changed-recovery', 'changed error addition', changed, 'source_eq1');
 
   // The second producer now gets a different in-scope, typed argument.
   // Rebuilding every byte witness isolates the failure at the caller.
@@ -154,7 +154,7 @@ if (!direct) {
     '["param",2]', '["param",0]');
   complete('coherent-chain', save(join(swapped, 'Bytes.lean'), withoutSourceProofs(different)), 'callee-only');
   const wrongCall = save(join(swapped, 'Changed.lean'), different);
-  falseClaim(kernel('changed-chain', wrongCall), 'changed second input', wrongCall, 'source_eq2');
+  f.checkFalseClaim('changed-chain', 'changed second input', wrongCall, 'source_eq2');
 
   const nested = file('nested');
   mkdirSync(nested);
@@ -164,7 +164,7 @@ if (!direct) {
   const flagProof = mutateProgramCertificate(proof, 3, '.boolean true', '.boolean false', from, to);
   complete('coherent-nested', save(join(nested, 'Bytes.lean'), withoutSourceProofs(flagProof)), 'callee-only');
   const changedFlag = save(join(nested, 'Changed.lean'), flagProof);
-  falseClaim(kernel('changed-nested', changedFlag), 'changed nested error', changedFlag, 'source_eq3');
+  f.checkFalseClaim('changed-nested', 'changed nested error', changedFlag, 'source_eq3');
 
   // Keep every byte consistent with the forged converter. The source
   // failure must be on the actual private implementation, not its caller.
@@ -177,7 +177,7 @@ if (!direct) {
     '.literal ⟨2, by decide⟩', oldOffset, newOffset);
   complete('coherent-offset', save(join(conversion, 'Bytes.lean'), withoutSourceProofs(bumped)), 'callee-only');
   const offsetProof = save(join(conversion, 'Changed.lean'), bumped);
-  falseClaim(kernel('changed-offset', offsetProof), 'changed private conversion', offsetProof, 'source_eq5');
+  f.checkFalseClaim('changed-offset', 'changed private conversion', offsetProof, 'source_eq5');
 }
 
 const selection = {roots, exports: names.map((name, i) => ({name, function: i})), boundary: 'checked_rust_scalars'};

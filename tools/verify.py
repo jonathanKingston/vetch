@@ -234,17 +234,30 @@ def verify_revised_todo_browser(chrome, no_sandbox, fixture, frontend="llbc"):
 
 @timed("backend size and speed comparison")
 def benchmark_backends(chrome, no_sandbox, revised, retirement):
-    """Informational: compare the shipped default-emitter modules with the
-    shared backend's checked equivalents. See BENCHMARKS.md. No thresholds."""
+    """Keep the historical JS_BACKEND=default row independent of the installed backend."""
     dist = ROOT / "dist"
-    if (dist / "default").is_dir():
-        raise SystemExit("Benchmark the default JS_BACKEND build")
+    baseline = retirement / "benchmark-default"
+    selected = (baseline / "selected-backend").read_text().strip()
+    fallback = dist / "default"
+    if selected not in ("default", "counter", "shared") or fallback.exists() != (selected != "default"):
+        raise SystemExit("Unexpected benchmark backend layout")
+    legacy = {}
+    for name in ("todo-app.mjs", "scanner.mjs", "scalar-add.mjs", "counter.mjs", "scalar.mjs"):
+        source = baseline / name
+        saved = ((selected != "default" and name in ("counter.mjs", "scalar.mjs"))
+                 or (selected == "shared" and name == "todo-app.mjs"))
+        if source.read_bytes() != ((fallback if saved else dist) / name).read_bytes():
+            raise SystemExit(f"Changed JS_BACKEND=default benchmark input: {name}")
+        legacy[name] = source
+    if selected != "default":
+        for ext in ("mjs", "d.mts"):
+            if (dist / f"counter.{ext}").read_bytes() != (dist / f"counter-shared-llbc.{ext}").read_bytes():
+                raise SystemExit(f"Installed counter.{ext} differs from the shared counter")
+    print(f"Installed JS_BACKEND={selected}. Benchmark rows: default (legacy), shared (synthetic).")
     output = ROOT / "target/bench"
     shutil.rmtree(output, ignore_errors=True)
     variants = {
-        "default": {"todo-app.mjs": dist / "todo-app.mjs", "scanner.mjs": dist / "scanner.mjs",
-                    "scalar-add.mjs": dist / "scalar-add.mjs", "counter.mjs": dist / "counter.mjs",
-                    "scalar.mjs": dist / "scalar.mjs"},
+        "default": legacy,
         "shared": {"todo-app.mjs": revised / "dist/todo-app.mjs",
                    "scanner.mjs": retirement / "scanner-unit-llbc.mjs",
                    "counter.mjs": dist / "counter-shared-llbc.mjs"},
@@ -262,7 +275,7 @@ def benchmark_backends(chrome, no_sandbox, revised, retirement):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as out:
-            out.write("## Default emitter vs shared backend\n\n" + (output / "report.md").read_text())
+            out.write("## Legacy (JS_BACKEND=default) vs synthetic shared backend\n\n" + (output / "report.md").read_text())
 
 
 def run_llbc_source_stage(bundle, native_env, script, directory, extra=(), inputs=()):
@@ -507,6 +520,68 @@ def verify_collections(bundle, rust_env, temp):
          "tools/collections_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/collections.mjs", native, output])
 
+    output = emit_fixture("vec_macro", bundle, rust_env, temp)
+    native = temp / "vec-macro-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_macro_native.rs", "-o", native], env=rust_env)
+    cases = subprocess.check_output([native], text=True)
+    run(["node", "--input-type=module", "-e", """
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        import { pathToFileURL } from 'node:url';
+        const {list, repeated, empty} = await import(pathToFileURL(process.argv[1]));
+        for (const row of readFileSync(0, 'utf8').trim().split('\\n')) {
+            const [a, n, ...expected] = JSON.parse(row);
+            const make = () => [list(a, n), repeated(a, n), empty()];
+            const first = make();
+            assert.deepEqual(first, expected);
+            for (const values of first) values.push(42);
+            assert.deepEqual(make(), expected);
+        }
+    """, output], input=cases, text=True)
+
+
+@timed("opaque string-keyed definition maps")
+def verify_text_maps(bundle, rust_env, temp):
+    bindings = temp / "text-map-bindings.json"
+    bindings.write_text('{"owned_collections":true}')
+    output = temp / "text_maps.mjs"
+    native = temp / "text-maps-native"
+    llbc = extract_fixture("text_maps", bundle, rust_env, temp)
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, output, bindings])
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/text_maps_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/text_maps.mjs", native, output])
+    for name, diagnostic in [
+        ("text_map_order", 'foreign Rust call "first_key_value"'),
+        ("text_map_value", "unsupported: unsupported owned record"),
+        ("text_map_owned_input", "public map parameters must be borrowed"),
+        ("text_map_alias", "only one borrowed opaque map is allowed"),
+    ]:
+        verify_rejection(name, diagnostic, bundle, rust_env, temp, bindings=bindings)
+
+
+@timed("integer to_string")
+def verify_integer_to_string(bundle, rust_env, temp):
+    output = emit_fixture("integer_to_string", bundle, rust_env, temp)
+    native = temp / "integer-to-string-native"
+    subprocess.run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+                    "tools/integer_to_string_native.rs", "-o", native], cwd=ROOT, check=True, env=rust_env)
+    cases = subprocess.check_output([native], text=True)
+    subprocess.run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const api = await import(pathToFileURL(process.argv[1]));
+        for (const line of readFileSync(0, "utf8").trim().split("\\n")) {
+            const [fn, input, expected] = line.split(" ");
+            assert.equal(api[fn](Number(input)), expected, line);
+        }
+        assert.throws(() => api.signed_decimal(2147483648), RangeError);
+        assert.throws(() => api.unsigned_decimal(-1), RangeError);
+    """, output], input=cases, text=True, check=True)
+
 
 @timed("closures and Option combinators")
 def verify_closures(bundle, rust_env, temp):
@@ -536,6 +611,44 @@ def verify_payload_enum(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/payload_enum_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/payload_enum.mjs", native, output])
+
+
+@timed("str::parse")
+def verify_str_parse(bundle, rust_env, temp):
+    output = emit_fixture("str_parse", bundle, rust_env, temp)
+    native = temp / "str-parse-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, text=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/str_parse_native.rs", "-o", native], env=rust_env)
+    texts = ["", "+", "-", "+-1", "-+2", "++3", "--4", " 1", "1 ", "1\n", "1\r\n",
+             "1_0", "0x10", "2.0", "3e5", "１２", "١", "1🍃", "9" * 400, "0" * 400 + "1"]
+    for number in (0, 1, 17, 2**31 - 1, 2**31, 2**31 + 1, 2**32 - 1, 2**32, 2**53 + 1):
+        texts.extend(prefix + str(number) for prefix in ("", "+", "-", "00", "+00", "-00"))
+    expected = run([native, *texts], stdout=subprocess.PIPE).stdout
+    actual = run(["node", "--input-type=module", "-e", """
+        import { pathToFileURL } from "node:url";
+        import { readFileSync } from "node:fs";
+        import assert from "node:assert/strict";
+        const {parse_u32, parse_i32} = await import(pathToFileURL(process.argv[1]));
+        for (const text of JSON.parse(readFileSync(0, "utf8"))) {
+          for (const fallback of [0, 17]) {
+            const unsigned = parse_u32(text, fallback);
+            const signed = parse_i32(text, fallback === 0 ? 0 : -fallback);
+            assert(!Object.is(signed, -0));
+            console.log(unsigned, signed);
+          }
+        }
+    """, output], input=json.dumps(texts), stdout=subprocess.PIPE).stdout
+    if actual != expected:
+        raise AssertionError("str::parse disagrees with native Rust")
+    unsupported = temp / "parse_bool.rs"
+    unsupported.write_text('pub fn parse_bool(s: &str) -> bool { s.parse::<bool>().unwrap_or(false) }')
+    verify_rejection("parse_bool", 'parse_bool: foreign Rust call "parse"',
+                     bundle, rust_env, temp, source=unsupported)
+    exposed = temp / "expose_parse_error.rs"
+    exposed.write_text('pub fn expose(s: &str) -> Result<u32, std::num::ParseIntError> { s.parse() }')
+    verify_rejection("expose_parse_error", "expose: owned records must be local",
+                     bundle, rust_env, temp, source=exposed)
 
 
 @timed("Result and ?")
@@ -582,6 +695,27 @@ def verify_generics(bundle, rust_env, temp):
         ("dyn_trait", "dyn_trait::measure: dyn Trait is outside the subset"),
     ]:
         verify_rejection(name, diagnostic, bundle, rust_env, temp)
+
+
+@timed("format macro")
+def verify_format_macro(bundle, rust_env, temp):
+    output = emit_fixture("format_macro", bundle, rust_env, temp)
+    native = temp / "format-macro-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "tools/format_macro_native.rs", "-o", native], env=rust_env)
+    cases = run([native], text=True, capture_output=True).stdout
+    run(["node", "--input-type=module", "-e", r"""
+        import { strictEqual } from "node:assert";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const {format_label} = await import(pathToFileURL(process.argv[1]));
+        const cases = readFileSync(0, "utf8").trimEnd().split("\n");
+        strictEqual(cases.length, 144);
+        for (const line of cases) {
+            const [n, count, active, name, expected] = line.split("\t");
+            strictEqual(format_label(+n, +count, active === "true", name), expected);
+        }
+    """, output], input=cases, text=True)
 
 
 @timed("branching")
@@ -1077,10 +1211,14 @@ def verify_all(args):
         verify_ranges(bundle, native_env, temp)
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
+        verify_format_macro(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
+        verify_text_maps(bundle, native_env, temp)
+        verify_integer_to_string(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
+        verify_str_parse(bundle, native_env, temp)
         verify_generics(bundle, native_env, temp)
         verify_differential(bundle, native_env, temp)
         verify_scanner(bundle, native_env, temp)

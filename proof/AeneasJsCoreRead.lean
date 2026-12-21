@@ -52,6 +52,8 @@ def Enc (ctx : Ctx) : AValue → Value → Prop
   | .enumeration _ x, w => w = .num x.val
   -- A `u64` is a BigInt.
   | .long x, w => w = .big x.val
+  -- A `String` is a JavaScript string of the same characters.
+  | .string s, w => w = .str s
   | _, _ => False
 
 theorem enc_num {ctx : Ctx} {v : AValue} {w : Value} {n : Nat} (he : Enc ctx v w) (hn : numOf v = some n) :
@@ -212,6 +214,10 @@ theorem cast_u32_u8_val (x : U8) : (UScalar.cast .U32 x).val = x.val := by
 theorem cast_u32_u32_val (x : U32) : (UScalar.cast .U32 x).val = x.val := by
   simp [UScalar.cast_val_eq]
 
+theorem cast_u32_usize_val (x : Usize) (h : (x.val : Int) ≤ u32Max) : (UScalar.cast .U32 x).val = x.val := by
+  simp only [UScalar.cast_val_eq]; unfold u32Max at h
+  apply Nat.mod_eq_of_lt; simp [UScalarTy.numBits]; omega
+
 theorem cast_u8_u32_val (x : U32) : ((UScalar.cast .U8 x).val : Int) = (x.val : Int) % 256 := by
   simp [UScalar.cast_val_eq]
 
@@ -338,8 +344,11 @@ theorem readE_sound (hP : ArgsRel ctx P) (hL : LocalsRel ctx JL env L) :
       | none => simp [hva] at hv
       | some va =>
         obtain ⟨wa, ewa, ea⟩ := readE_sound hP hL a s hs va hva
-        cases va <;> simp [hva, AeneasScalar.castValue] at hv <;> subst hv <;> simp [Enc] at ea <;> subst ea
-        all_goals exact ⟨_, ewa, by simp [Enc, cast_u32_u32_val, cast_u32_u8_val, cast_usize_val, u32_val_le]⟩
+        cases va <;> simp [hva, AeneasScalar.castValue] at hv <;> subst hv <;> simp [Enc] at ea <;>
+          (try obtain ⟨ea, hle⟩ := ea) <;> (try subst ea)
+        all_goals refine ⟨_, ewa, ?_⟩
+        all_goals simp [Enc, cast_u32_u32_val, cast_u32_u8_val, cast_usize_val, u32_val_le]
+        all_goals (simp only [u32Max] at hle; omega)
   | .byteSliceLength x, s, hs, v, hv => by
     cases x <;> try (simp [readE] at hs; done)
     rename_i i
@@ -409,7 +418,8 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> cases hb : evalE ctx JL b <;> rw [ha, hb] at h <;>
       first | (simp [equalValues] at h; done) | (rw [iha _ ha, ihb _ hb]; exact h)
-  | plus a b iha ihb | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb =>
+  | plus a b iha ihb | rem a b iha ihb | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb
+  | concat a b iha ihb =>
     intro w h
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> cases hb : evalE ctx JL b <;> rw [ha, hb] at h <;>
@@ -419,6 +429,23 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> rw [ha] at h <;>
       first | (simp at h; done) | (rw [iha _ ha]; exact h)
+  | parseOr sg a b iha ihb =>
+    intro v h
+    simp only [evalE] at h ⊢
+    cases ha : evalE ctx JL a with
+    | none => simp [ha] at h
+    | some va =>
+      rw [iha va ha]; rw [ha] at h
+      cases va with
+      | str t =>
+        simp only at h ⊢
+        by_cases hl : (utf16 t).length < 9007199254740992
+        · rw [ite_eq_left hl] at h ⊢
+          cases hp : TextParse.parse sg (utf16 t) with
+          | some n => simp only [hp] at h ⊢; exact h
+          | none => simp only [hp] at h ⊢; exact ihb v h
+        · rw [ite_eq_right hl] at h; cases h
+      | _ => simp at h
   | byteLen i => intro w h; simpa [evalE] using h
   | null => intro w h; simpa [evalE] using h
   | undef => intro w h; simpa [evalE] using h
@@ -432,6 +459,8 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
     cases he : evalE ctx JL e <;> rw [he] at h
     · cases hb : bytesOf ctx i <;> rw [hb] at h <;> simp at h
     · rw [ih _ he]; exact h
+  | mapHas _ _ _ _ _ | mapGet _ _ _ _ _ | mapSize _ _ _ =>
+    intro w h; exact JsCore.Scalar.evalE_append ctx JL X _ w h
 
 theorem localsRel_pure {ctx : Ctx} {JL : List Value} {env : List SExpr} {L : List AValue}
     (h : LocalsRel ctx JL env L) {s : SExpr} {v : AValue} {w : Value}

@@ -6,7 +6,7 @@ import {join,resolve} from 'node:path';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
-import {falseClaim,mutateProgramCertificate,withoutSourceProofs} from './aeneas_certificate.mjs';
+import {mutateProgramCertificate,withoutSourceProofs} from './aeneas_certificate.mjs';
 import {absent,hash,load,matchPair,moduleAt,pair,read,refusal,root,save} from './cli_parity/checks.mjs';
 import {allNames,check,checkAll,checkOne,commands,expected,individual,names} from './aeneas_tagged_results_cases.mjs';
 
@@ -101,10 +101,10 @@ for (const [stem,index,before,after] of [['changed-limit',1,100,101],['changed-e
     '.literal ⟨'+after+', by decide⟩',from,to);
   complete(stem+'-coherent',save(join(folder,'Coherent.lean'),withoutSourceProofs(forged)),5,'callee-only');
   const wrong=save(join(folder,'Forged.lean'),forged);
-  falseClaim(kernel(stem+'-forged',wrong),stem,wrong,'source_eq'+index);
+  f.checkFalseClaim(stem+'-forged', stem, wrong, 'source_eq'+index);
   if(index===1) {
     const path=save(join(folder,'Stale.lean'),proof);
-    falseClaim(kernel(stem+'-stale',path),'stale tagged Result bytes',path,'json_matches');
+    f.checkFalseClaim(stem+'-stale', 'stale tagged Result bytes', path, 'json_matches');
   }
 }
 const stale=file('scalar-binding');
@@ -113,7 +113,7 @@ const digest=header.llbc_sha256;
 assert.equal(wide.split(digest).length,2);
 save(join(stale,'unit4.json'),wide.replace(digest,'0'.repeat(64)));
 const path=save(join(stale,'Stale.lean'),read(file('unit4.lean')));
-falseClaim(kernel('stale-binding',path),'stale scalar Result header',path,'json_matches');
+f.checkFalseClaim('stale-binding', 'stale scalar Result header', path, 'json_matches');
 const last=xs=>xs.at(-1);
 const controls=[
   ['group-empty',g=>g.tagged_indices=[]],

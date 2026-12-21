@@ -137,6 +137,34 @@ The Ubuntu runner image, system libraries, rustup bootstrap supplied by the runn
 and remote package services remain environmental dependencies: this is a pinned,
 repeatable verification recipe, not a hermetic or bit-reproducible OS image.
 
+### Certificate preflight
+
+Run this from the PR checkout with Python 3.11+ and an unpacked bundle.
+Use the same shell for the check and the build. The example assumes the
+bundle's Lean dependencies are prepared and the output directory is fresh.
+
+```sh
+bundle=../aeneas-bundle
+fixture=tools/fixtures/certify-crate
+python3 -B tools/toolchain_preflight.py "$bundle" &&
+  bash tools/compile_crate.sh --certify "$bundle" "$fixture" "$fixture/bindings.json" out/fixture.mjs
+```
+
+The first command reads the same local pins as the upstream watch. It
+checks the active Rust compiler, Cargo, components and installed targets,
+Charon's nightly and LLBC revision, Aeneas, Lean and Lake. It compares
+tracked Cargo and npm lockfile SHA-256s to this PR's HEAD, including staged
+edits. It prints the bundle's Lake manifest digest for comparison across
+checkouts. Node and Python differences from CI are informational for this
+local compiler check. The fixture can still report unverified exports.
+
+On failure, stop before proof work. Check the intended revision and use
+the matching toolchain and bundle. Review dependency changes explicitly.
+Never rewrite locks, change the compilation target or downgrade pins to
+get a cache hit. Compare digests across PRs alongside host, target, profile,
+features and flags. Matching pins alone cannot establish that a compiled
+cache is safe to reuse or that an export is certified.
+
 ## Dependency updates
 
 - **Dependabot** (`.github/dependabot.yml`) opens weekly, grouped PRs for the
@@ -386,6 +414,15 @@ for core models/runtime, extraction/JavaScript and source certificates/fixtures.
 These shell durations remain in the log, not as separate JSON records. CI uploads
 the JSON report beside the verification log even when verification fails.
 Timings describe validation overhead, not generated-program performance.
+
+The Pinned Linux verification job prints a heartbeat for in-flight timed commands
+(`VETCH_VERIFY_HEARTBEAT_SECONDS`), plus started/finished build phases and a completed
+group count during live-index checks. The heartbeat says a command is still
+running, not that it is advancing, and the group count applies only to live-index.
+For the scalar/word/tagged fixture drivers, an expected Lean rejection gets a one-line
+pass only after checking the intended theorem and rejection. Their full diagnostics
+are retained in `expected-lean-rejections.log` in the normal verification artifact.
+Unexpected output still appears in the main verification log.
 
 ## Dependency cache boundaries
 
