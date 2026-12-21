@@ -110,6 +110,45 @@ def _verify_ptrhash(run, bundle, emitter, temp):
         raise ValueError("Unexpected detached ptrhash admission result")
 
 
+def _hint_subset(run, bundle, emitter, temp):
+    """Keep the hint proof independent of the unrelated text implementation."""
+    roots = [f"oxc_data_structures::branch_hints::{fn}" for fn in ("likely", "unlikely")]
+    llbc = temp / "oxc-hints.llbc"
+    bindings = temp / "oxc-hints.json"
+    run([bundle / "charon", "cargo", "--preset=aeneas", "--sysroot=default",
+         "--no-dedup-serialized-ast", *(f"--start-from={r}" for r in roots), f"--dest-file={llbc}",
+         "--", "--lib", "-p", "oxc_data_structures", "--locked", "--offline"])
+    if extraction_arities(llbc, "oxc_data_structures", roots) != {"likely": 1, "unlikely": 1}:
+        raise ValueError("Unexpected Oxc branch hint signatures")
+    bindings.write_text(json.dumps({"export_only": ["likely", "unlikely"]}))
+    run([emitter, llbc, temp / "oxc-hints.mjs", bindings])
+
+
+def _hint_mutations(document):
+    """A call spelled cold_path is insufficient evidence to discard its effects."""
+    table = document["translated"]
+    functions = table["fun_decls"]
+    switch, = (s["Switch"] for s in _statements(functions, "likely") if "Switch" in s)
+    site, = (s["kind"]["Call"] for b in switch["branches"] for s in b["statements"] if "Call" in s["kind"])
+    target = site["call"]["func"]["Regular"]
+    index = target["kind"]["Fun"]
+    declaration = functions[index]
+    name, = (item for item in table["item_names"] if item["key"] == {"Fun": index})
+    dest = site["dest"]["ty"]["Untagged"]["Adt"]
+    unit = table["type_decls"][dest["id"]]
+    yield from _changes((
+        ("identity", name["value"][-1]["Ident"], 0, "spin_loop"),
+        ("disambiguator", declaration["item_meta"]["name"][-1]["Ident"], 1, 1),
+        ("unsafe", declaration["signature"], "is_unsafe", True),
+        ("input", declaration["signature"], "inputs", [site["dest"]["ty"]]),
+        ("abi", declaration["signature"], "abi", "C"),
+        ("generic", target["generics"], "types", [site["dest"]["ty"]]),
+        ("dispatch", declaration, "src", "Global"),
+        ("unit", unit, "src", "Normal"),
+        ("argument", site["call"], "args", [{"Move": site["dest"]}]),
+    ))
+
+
 def _wrapping_mutations(document):
     """Challenge private Wrapping<u32> identity, dispatch and repeated calls."""
     table = document["translated"]
@@ -143,11 +182,12 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
 
     _verify_ptrhash(run, bundle, emitter, temp)
 
-    # Charon selects the original package definitions. Only Oxc's str-only
-    # build is extracted in full. No extraction includes our native oracle.
+    # Only Oxc's str + branch_hints build is extracted in full. Keep all
+    # three public definitions together. No extraction includes the native oracle.
     for package, module, expected in (
         ("nom", "nom::character", dict.fromkeys(NOM_PREDICATES, 1)),
-        ("oxc_data_structures", "oxc_data_structures::str", {"const_str_eq": 2}),
+        ("oxc_data_structures", "oxc_data_structures",
+         {"str::const_str_eq": 2, "branch_hints::likely": 1, "branch_hints::unlikely": 1}),
         ("minimal-lexical", "minimal_lexical::mask", dict.fromkeys(MASKS, 1)),
         ("phf_shared", "phf_shared", {"displace": 4}),
         ("bytecount", "bytecount::naive", {"naive_count": 2, "naive_count_32": 2, "naive_num_chars": 1}),
@@ -157,6 +197,7 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
         llbc = temp / f"{package}.llbc"
         bindings = temp / f"{package}.json"
         roots = [f"{module}::{name}" for name in expected]
+        expected = {path.split("::")[-1]: arity for path, arity in expected.items()}
         selectors = [] if package == "oxc_data_structures" else [f"--start-from={r}" for r in roots]
         run([bundle / "charon", "cargo", "--preset=aeneas", "--sysroot=default",
              "--no-dedup-serialized-ast", *selectors, f"--dest-file={llbc}",
@@ -165,6 +206,12 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
             raise ValueError(f"Unexpected Rust signatures for {package}")
         bindings.write_text(json.dumps({"exports": {n: n for n in expected}, "imports": {}}))
         run([emitter, llbc, temp / f"{package}.mjs", bindings])
+        if package == "oxc_data_structures":
+            _hint_subset(run, bundle, emitter, temp)
+            folder = temp / "hint-mutations"
+            folder.mkdir()
+            _check_mutations(root, env, folder, llbc, bindings, _hint_mutations,
+                             emitter=emitter, kind="branch hint", diagnostic="invalid core::hint::cold_path evidence")
         if package == "percent-encoding":
             verify_text_tables(root, bundle, env, temp, emitter, extraction_arities)
         if package == "vsimd":

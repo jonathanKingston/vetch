@@ -1350,6 +1350,7 @@ fn lower_selected<'source>(
                 || (private_words && wrapping.discover(&source.translated, call)?)
                 || extractions.discover(&records, call)?
                 || records.word_method(call)?.is_some()
+                || records.cold_path(call)?
                 || records.widening_from(call)?.is_some()
                 || appends.field(call).is_some()
                 || records.vectors.validate_len_call(call)?
