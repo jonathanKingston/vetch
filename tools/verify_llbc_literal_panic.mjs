@@ -89,7 +89,8 @@ requireProcessSuccess(run(process.execPath, [tsc, '--strict', '--noEmit', '--tar
     '--module', 'NodeNext', consumer]), 'literal panic TypeScript declarations');
 
 function inspect(document) {
-    const functions = llbcDecls(document.translated.fun_decls);
+    const slots = document.translated.fun_decls;
+    const functions = llbcDecls(slots);
     const selected = functions.find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === 'check');
     const body = selected.body.Structured;
     const branch = body.body.statements.find(s => s.kind.Switch).kind.Switch.branches
@@ -99,7 +100,7 @@ function inspect(document) {
     const constructorDecl = functions.find(f => f?.def_id === constructor.call.func.Regular.kind.Fun);
     const panicDecl = functions.find(f => f?.def_id === panic.call.func.Regular.kind.Fun);
     const formattingType = llbcDecls(document.translated.type_decls).find(t => t?.def_id === constructor.dest.ty.Untagged.Adt.id);
-    return {functions, body, branch, constructor, panic, constructorDecl, panicDecl, formattingType};
+    return {slots, body, branch, constructor, panic, constructorDecl, panicDecl, formattingType};
 }
 
 function refuses(label, diagnostic, input, root = 'check') {
@@ -128,10 +129,10 @@ const controls = [
     ['wrong-format-type', 'literal panic requires the exact standard formatting arguments type', ({formattingType}) => {
         formattingType.item_meta.lang_item = null;
     }],
-    ['duplicate-panic-identity', 'literal panic requires unique standard formatting declarations', ({functions, panicDecl}) => {
+    ['duplicate-panic-identity', 'literal panic requires unique standard formatting declarations', ({slots, panicDecl}) => {
         const duplicate = structuredClone(panicDecl);
-        duplicate.def_id = Math.max(...functions.filter(Boolean).map(f => f.def_id)) + 1;
-        functions.push(duplicate);
+        duplicate.def_id = slots.length;
+        slots.push({Ok: duplicate});
     }],
     ['wrong-body-region', regions, ({panic, body}) => {
         panic.call.func.Regular.generics.regions[0].Body = body.bound_body_regions;
@@ -165,6 +166,7 @@ const controls = [
 for (const [name, diagnostic, mutate] of controls) {
     const document = structuredClone(confirmed);
     mutate(inspect(document));
+    assert.notDeepEqual(document, confirmed, name);
     const input = join(out, name + '.llbc');
     writeFileSync(input, JSON.stringify(document));
     refuses(name, diagnostic, input);
