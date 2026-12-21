@@ -971,6 +971,7 @@ def finishRet : Out → Option Tree
     | some ⟨.record, fs⟩ => match scalarFields fs with
       | some sf => some (.record sf)
       | none => .obj <$> objFields sh 1000 fs
+    | some ⟨.dense, fs⟩ => .dense <$> scalarFields fs
     | _ => none
   | _ => none
 
@@ -983,6 +984,27 @@ def finishLeaf (o : Out) : Option Tree := do
     | some l => some (.wrote l.store l.param l.writes t)
   | _ => none
 
+/-- A body ending `x = ((v, n) => Array(n).fill(v))(a, b); return x;`: the
+statements before, `x`, `a` and `b`. -/
+def fillTail? (body : List Stmt) : Option (List Stmt × Name × Expr × Expr) :=
+  match body.reverse with
+  | .ret (some (.var y)) :: .assign (.var x) .set (.arrayFill a b) :: rpre =>
+    if x = y then some (rpre.reverse, x, a, b) else none
+  | _ => none
+
+/-- How the statements before such a tail end: normally, with no caller `Map`
+written, `x` a non-constant local, `a` a scalar and `b` a `u32`. -/
+def fillLeaf (x : Name) (a b : Expr) : Out → Option Tree
+  | .next st => match st.heap.log with
+    | some _ => none
+    | none => do
+      let _ ← lookupS st.env x
+      let _ ← storeS st.env x .havoc
+      let .scalar sa _ ← pureE st.env st.heap a | none
+      let .scalar sb .u32 ← pureE st.env st.heap b | none
+      some (.fill sa sb)
+  | _ => none
+
 def finishTree : STree Out → Option Tree := finishWith finishLeaf
 
 /-- The tree computed by the function `path` exports as `exported`, whose
@@ -993,8 +1015,13 @@ def symExport (k : Nat) (p : Program) (path : String) (exported : Name) (tys : L
   let fn ← m.function? localName
   if fn.params.length = tys.length ∧ distinct fn.params = true then
     let rest ← checkGuards p path fn.params fn.params tys fn.body
-    let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ rest
-    finishTree t
+    match fillTail? rest with
+    | some (pre, x, a, b) =>
+      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ pre
+      finishWith (fillLeaf x a b) t
+    | none =>
+      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ rest
+      finishTree t
   else none
 
 /-! ## A normal form for trees -/

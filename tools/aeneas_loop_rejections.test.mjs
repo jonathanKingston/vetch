@@ -527,21 +527,43 @@ test('combined Option captures bind current model and positive source bytes',()=
  assert.equal(parse.models.AeneasUnsigned.sourceSha256,format.models.AeneasUnsigned.sourceSha256);
  for(const model of ['AeneasScalar','AeneasEncoding','AeneasUnsigned'])assert.match(parse.models[model].compiledSha256,/^[0-9a-f]{64}$/);
  const parseReplay=JSON.parse(readCapture('decisions-parse-loop-replay'));
- assert.equal(hash(readCapture('parse-text-loop-replay')),'e406512235152d6cb052903054683912255817d3dc795a15d2430873ae9cc524');
  assert.equal(hash(readCapture('decisions-parse-loop-replay')),'e8429eac628ed065b57179b72eeecabe9a7deade16ec073af0aa21a82a17f773');
  assert.deepEqual(parseReplay,{...formatReplay,sourceBase:'4b6dcf7fb213c64713495d2674802ef96daa98c9',otherParent:'1976f6e954a28781a3dc5a7a9d26b1bc43e1ca41',
   previousSha256:hash(readCapture('decisions-format-loop-replay')),mainSha256:hash(readCapture('parse-text-loop-replay')),
   models:parseReplay.models});
  assert.deepEqual(Object.keys(parseReplay.models).sort(),Object.keys(formatReplay.models).sort());
+ const vec=JSON.parse(readCapture('vec-macro-loop-replay'));
+ const parseLink=hash(readCapture('parse-text-loop-replay'));
+ assert.equal(parseLink,'e406512235152d6cb052903054683912255817d3dc795a15d2430873ae9cc524');
+ // Adding Tree.vectorList/vectorRepeat leaves both adapter refusals
+ // byte-identical to the u64-values receipt again (re-captured).
+ assert.deepEqual(vec,{...parse,sourceBase:'1415fa7f2635fe3954b91bba186d419a67ae5487',
+  previousSha256:parseLink,models:vec.models,vecMacroRefusalsMatch:'u64-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(vec.models).sort(),Object.keys(parse.models).sort());
+ for(const model of Object.keys(vec.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
+  assert.deepEqual(vec.models[model],parse.models[model],model);
+ for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(vec.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ const vecReplay=JSON.parse(readCapture('decisions-vec-loop-replay'));
+ assert.equal(hash(readCapture('vec-macro-loop-replay')),'56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70');
+ assert.equal(hash(readCapture('decisions-vec-loop-replay')),'3c9a09dfe603a7cdedb0274e2f4b327452ee325bc85ace7d384a5c7de14c9623');
+ assert.deepEqual(vecReplay,{...parseReplay,sourceBase:'4562758d2b6fd0eca489d91b9bb77a2b95574d44',otherParent:'b8caf482f1ea56a115bf38b5547b67f8e09ef129',
+  previousSha256:hash(readCapture('decisions-parse-loop-replay')),mainSha256:hash(readCapture('vec-macro-loop-replay')),
+  models:vecReplay.models});
+ assert.deepEqual(Object.keys(vecReplay.models).sort(),Object.keys(parseReplay.models).sort());
  for(const [model,row] of Object.entries(replay.models)){
   const active=joined64.models[model].sourceSha256;
   const mapSource=combinedReplay.models[model].sourceSha256;
   const formatSource=format.models[model].sourceSha256;
   const latestSource=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
   const parseSource=parse.models[model].sourceSha256;
-  assert.equal(parseReplay.models[model].sourceSha256,latestSource,model);
+  const vecSource=vec.models[model].sourceSha256;
+  assert.equal(vecReplay.models[model].sourceSha256,latestSource,model);
+  assert.match(vecReplay.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+  assert.equal(latestSource,model==='AeneasSourceTarget'?mapSource:vecSource,model);
+  if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(vecSource,parseSource,model);
+  else assert.equal(vecSource,parseSource,model);
   assert.match(parseReplay.models[model].compiledSha256,/^[0-9a-f]{64}$/);
-  assert.equal(latestSource,model==='AeneasSourceTarget'?mapSource:parseSource,model);
+  assert.equal(parseReplay.models[model].sourceSha256,model==='AeneasSourceTarget'?mapSource:parseSource,model);
   if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(parseSource,formatSource,model);
   else assert.equal(parseSource,formatSource,model);
   assert.match(formatReplay.models[model].compiledSha256,/^[0-9a-f]{64}$/);

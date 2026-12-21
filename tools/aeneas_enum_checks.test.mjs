@@ -811,6 +811,19 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-parse-enum-replay.json',import.meta.url))),{
   ...JSON.parse(fs.readFileSync(decisionsFormat)),sourceBase:'4b6dcf7fb213c64713495d2674802ef96daa98c9',otherParent:'1976f6e954a28781a3dc5a7a9d26b1bc43e1ca41',
   previousSha256:hash(decisionsFormat),mainSha256:hash(parsePin),
+  exporterSha256:'96e4fa0303154b3bd57c535e3ab35bac8ff0f024273f5cfb9a88627e100ce295',
+ });
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/vec-macro-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(parsePin)),sourceBase:'1415fa7f2635fe3954b91bba186d419a67ae5487',previousSha256:hash(parsePin),
+  exporterSha256:'c94609263e1de3d154ac495e755716d88be532d6d44a6cd7e83aa6719ab6b189',
+ });
+ const decisionsParse=new URL('./fixtures/decisions-parse-enum-replay.json',import.meta.url);
+ const vecPin=new URL('./fixtures/vec-macro-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsParse),'4986d48fde031c927001de36a5b011839fade5814dc47a0a92debe46a1e06f32');
+ assert.equal(hash(vecPin),'50cce82bfe2492883355a515643e9cff4c2e73b8a60ebdb66cc9fae2591f16e7');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-vec-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(decisionsParse)),sourceBase:'4562758d2b6fd0eca489d91b9bb77a2b95574d44',otherParent:'b8caf482f1ea56a115bf38b5547b67f8e09ef129',
+  previousSha256:hash(decisionsParse),mainSha256:hash(vecPin),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

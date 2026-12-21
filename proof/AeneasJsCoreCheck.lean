@@ -1641,6 +1641,11 @@ def chkT (tab : Tab) (cal : Callee) (penv : List Ent) (fs : List SExpr) :
   -- `x.to_string()` of an `i32` parameter is JavaScript `"" + x` too.
   | _, _, .text (.decimal true) a, .ret s => eqc ((signedParam? penv a).map (SExpr.concat (.str ""))) s
   | env, n, .parseOr sg a fb, j => chkParse penv env n sg a fb j
+  -- `vec![a, b]` is the array literal `[a, b]`.
+  | env, _, .vectorList _ es, .dense flds =>
+    flds.map Prod.fst == (List.range flds.length).map toString && eqcs (readEs penv env es) (flds.map Prod.snd)
+  -- `vec![v; n]` is `Array(n).fill(v)`.
+  | env, _, .vectorRepeat _ v c, .fill sv sc => eqc (readE penv env v) sv && eqc (readE penv env c) sc
   | _, _, _, _ => false
 
 /-- Enum match arms against `if (s === t0) A0 else if ... else An`: the last arm
@@ -1865,6 +1870,9 @@ def VRel (tab : Tab) (ctx : Ctx) (v : AValue) : Outcome → Prop
       fs = ("$tag", .str nm) :: ws ∧ ws.map Prod.fst = fl.map Prod.fst ∧
       List.Forall₂ (fun p x => Enc ctx x p.2) ws xs)
   | .obj rv => RVRel tab ctx v (.obj rv) ∨ Packed ctx v rv
+  -- A vector is a fresh dense array of its elements.
+  | .dense fs => ∃ el vals, v = .vector el vals ∧ fs.map Prod.fst = (List.range vals.length).map toString ∧
+      List.Forall₂ (fun p x => Enc ctx x p.2) fs vals
   | _ => False
 
 /-- A loop step: `continue` is `next` with the new state, `done` is `exit` with a
@@ -4217,6 +4225,29 @@ theorem chkParse_sound (tab : Tab) (calls : AeneasScalar.CallResolver) {ctx : Ct
     · rw [hyv]
     · exact parseOr_eval _ JL true t1 f _ _ (hte g) hl (by rw [← hff, evalE_fuel, hw'])
 
+theorem dense_fields {ctx : Ctx} {JL : List Value} : ∀ {flds : List (Name × SExpr)} {vs : List AValue},
+    List.Forall₂ (Den ctx JL) (flds.map Prod.snd) vs →
+    ∃ ws, evalFieldsE ctx JL flds = some ws ∧ ws.map Prod.fst = flds.map Prod.fst ∧
+      List.Forall₂ (fun p x => Enc ctx x p.2) ws vs
+  | [], [], _ => ⟨[], rfl, rfl, .nil⟩
+  | (k, s) :: rest, v :: vs, h => by
+    simp only [List.map_cons, List.forall₂_cons] at h
+    obtain ⟨⟨w, hw, e⟩, r⟩ := h
+    obtain ⟨ws, h1, h2, h3⟩ := dense_fields r
+    exact ⟨(k, w) :: ws, by simp [evalFieldsE, hw, h1], by simp [h2], .cons e h3⟩
+  | [], _ :: _, h => by simp at h
+  | _ :: _, [], h => by simp at h
+
+theorem evalFieldsE_fuel (ps : Ctx) (g : Nat) (ls : List Value) :
+    ∀ flds : List (Name × SExpr), evalFieldsE { ps with fuel := g } ls flds = evalFieldsE ps ls flds
+  | [] => rfl
+  | (k, e) :: rest => by simp only [evalFieldsE, evalE_fuel, evalFieldsE_fuel ps g ls rest]
+
+theorem forall2_fill {ctx : Ctx} {x : AValue} {w : Value} (e : Enc ctx x w) :
+    ∀ l : List Nat, List.Forall₂ (fun p x' => Enc ctx x' p.2) (l.map fun i => (toString i, w)) (List.replicate l.length x)
+  | [] => .nil
+  | _ :: l => .cons e (forall2_fill e l)
+
 section
 variable (tab : Tab) (calls : AeneasScalar.CallResolver) (ctx : Ctx) (cal : Callee)
   (hcal : CalSound ctx tab.lax calls cal) (hfn : FnsOk tab calls)
@@ -4493,6 +4524,53 @@ theorem chkT_sound : ∀ (t : AeneasScalar.Tree) (penv : List Ent) (env : List E
   | .parseOr sg a fb, penv, env, JL, P, L, j, fs, h, hP, hL, hF => by
     simp only [chkT] at h
     exact chkParse_sound tab calls h hP hL
+  | .vectorList el es, penv, env, JL, P, L, j, fs, h, hP, hL, hF => by
+    cases j <;> try (simp [chkT] at h; done)
+    rename_i flds
+    simp only [chkT, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨hk, he⟩ := h
+    simp only [AeneasScalar.evalCalls]
+    cases hv : AeneasScalar.evalArguments P L es with
+    | none => exact sim_undef _ _ _
+    | some vs =>
+      have F := readEs_sound_c hP hL he hv
+      have hlen : flds.length = vs.length := by simpa using F.length_eq
+      obtain ⟨ws, hws, hkeys, hrel⟩ := dense_fields F
+      refine ⟨fun y hy => ?_, fun e he' => by simp at he'⟩
+      simp only [Result.ok.injEq] at hy; subst hy
+      refine ⟨.dense ws, ⟨el, vs, rfl, by rw [hkeys, hk, hlen], hrel⟩, 0, fun f _ => ?_⟩
+      show evalT _ _ _ = _
+      simp only [evalT, evalFieldsE_fuel, hws]
+  | .vectorRepeat el v c, penv, env, JL, P, L, j, fs, h, hP, hL, hF => by
+    cases j <;> try (simp [chkT] at h; done)
+    rename_i sv sc
+    simp only [chkT, Bool.and_eq_true] at h
+    obtain ⟨hv1, hc1⟩ := h
+    simp only [AeneasScalar.evalCalls]
+    cases hx : AeneasScalar.evalExpr P L v with
+    | none => simp only [AeneasScalar.evalVectorRepeat]; exact sim_undef _ _ _
+    | some x =>
+    cases hn : AeneasScalar.evalExpr P L c with
+    | none => simp only [AeneasScalar.evalVectorRepeat]; exact sim_undef _ _ _
+    | some nv =>
+    cases nv <;> try (simp only [AeneasScalar.evalVectorRepeat]; exact sim_undef _ _ _)
+    rename_i n
+    obtain ⟨wx, ex, encx⟩ := readE_sound_c hP hL hv1 hx
+    obtain ⟨wn, en, encn⟩ := readE_sound_c hP hL hc1 hn
+    simp only [Enc] at encn; subst encn
+    have hb : (n.val : Int) < 4294967296 := by have := n.hmax; simp [U32.max] at this ⊢; omega
+    refine ⟨fun y hy => ?_, fun e he' => by simp [AeneasScalar.evalVectorRepeat] at he'⟩
+    simp only [AeneasScalar.evalVectorRepeat, Result.ok.injEq] at hy; subst hy
+    refine ⟨.dense ((List.range ((n.val : Int).toNat)).map fun i => (toString i, wx)),
+      ⟨el, _, rfl, ?_, ?_⟩, 0, fun f _ => ?_⟩
+    · simp [List.map_map, Function.comp_def]
+    · have := forall2_fill (ctx := ctx) encx (List.range n.val)
+      simpa using this
+    · show evalT _ _ _ = _
+      simp only [evalT, evalE_fuel, ex, en]
+      split
+      · rfl
+      · rename_i hno; exact absurd ⟨by omega, hb⟩ hno
   | .matchOption subj no yes, penv, env, JL, P, L, j, fs, h, hP, hL, hF => by
     cases subj <;> try (simp [chkT] at h; done)
     rename_i i
@@ -5031,7 +5109,10 @@ def Returns (tab : Tab) (v : AValue) (w : Value) (h : Heap) : Prop :=
   (∀ x, v = .long x → w = .big x.val) ∧
   -- A `String` is the JavaScript string of the same characters.
   (∀ t, v = .string t → w = .str t) ∧
-  (∀ x : I32, v = .signed x → w = .num x.val)
+  (∀ x : I32, v = .signed x → w = .num x.val) ∧
+  -- A `Vec` is a fresh dense array of the same elements.
+  (∀ el vals, v = .vector el vals → ∃ a fs, w = .ref a ∧ h[a]? = some (.dense fs) ∧
+    fs.map Prod.fst = (List.range vals.length).map toString ∧ List.Forall₂ (fun p x => SameScalar x p.2) fs vals)
 
 theorem enc_bool {ctx : Ctx} {v : AValue} {w : Value} {b : Bool} (he : Enc ctx v w) (hb : v = .boolean b) :
     w = .bool b := by subst hb; simpa [Enc] using he
@@ -5058,6 +5139,8 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
           h[a]? = some (.record fs)
       | .obj rv => ∃ f h w, callExport f prog path exported inp = .ok (w, h) ∧
           RValAt h (.obj rv) w
+      | .dense fs => ∃ f h a, callExport f prog path exported inp = .ok (.ref a, h) ∧
+          h[a]? = some (.dense fs)
       | .panic => ∃ f, callExport f prog path exported inp = .error .thrown
       | _ => True := by
     intro f
@@ -5078,10 +5161,12 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
           fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
           fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv',
-          fun x' hv' => by cases hv'; rfl⟩⟩
+          fun x' hv' => by cases hv'; rfl,
+            fun el vals hv' => by simp at hv'⟩⟩
       refine ⟨fu, w, hh, hcall, ⟨fun x hx => enc_num q hx, fun b hb => enc_bool q hb, fun id vs hv' => ?_,
         fun hv' => ?_, fun u hv' => ?_, fun id x hv' => ?_, fun x hv' => ?_, fun x hv' => ?_, fun x hv' => ?_,
-        fun x hv' => ?_, fun s hv' => ?_, fun x hv' => by subst hv'; simp [Enc] at q⟩⟩
+        fun x hv' => ?_, fun s hv' => ?_, fun x hv' => by subst hv'; simp [Enc] at q,
+        fun el vals hv' => by subst hv'; simp [Enc] at q⟩⟩
       · subst hv'; simp [Enc] at q
       · subst hv'; simp only [Enc] at q; exact q
       · subst hv'; exact q
@@ -5098,7 +5183,8 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
       · refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => ?_, fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv',
+            fun el vals hv' => by simp at hv'⟩⟩
         simp only [AeneasScalar.Value.record.injEq] at hv'
         obtain ⟨rfl, rfl⟩ := hv'
         left
@@ -5107,13 +5193,15 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
       · refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x' hv' => ?_, fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv',
+            fun el vals hv' => by simp at hv'⟩⟩
         simp only [AeneasScalar.Value.optSome.injEq] at hv'; subst hv'
         exact ⟨a, p, rfl, ha, fun n hn => enc_num e hn, fun b hb => enc_bool e hb⟩
       · refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => ?_, fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv',
+            fun el vals hv' => by simp at hv'⟩⟩
         simp only [AeneasScalar.Value.record.injEq] at hv'
         obtain ⟨rfl, rfl⟩ := hv'
         right
@@ -5127,22 +5215,36 @@ theorem export_core_sim {k : Nat} {prog : Program} {path : String} {exported : N
         refine ⟨fu, w, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
           fun id' vs' hv' => .inl hy, fun hv' => by simp at hv', fun u hv' => by simp at hv',
           fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+          fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv',
+            fun el vals hv' => by simp at hv'⟩⟩
       · rcases q with ⟨x, w0, rfl, rfl, e⟩ | ⟨x, w0, rfl, rfl, e⟩
         · obtain ⟨a, ws, rfl, ha, w1, ws1, rfl, ⟨b, ws2, rfl, hb, w2, ws3, rfl, rfl, rfl⟩, w3, ws4, rfl, rfl, rfl⟩ := hw
           refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
             fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
             fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x' hv' => ?_,
-            fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+            fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv',
+            fun el vals hv' => by simp at hv'⟩⟩
           simp only [AeneasScalar.Value.resOk.injEq] at hv'; subst hv'
           exact ⟨a, b, _, rfl, ha, hb, fun n hn => enc_num e hn, fun b hb => enc_bool e hb⟩
         · obtain ⟨a, ws, rfl, ha, w1, ws1, rfl, rfl, w3, ws4, rfl, ⟨b, ws2, rfl, hb, w2, ws3, rfl, rfl, rfl⟩, rfl⟩ := hw
           refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
             fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
             fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
-            fun x' hv' => ?_, fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv'⟩⟩
+            fun x' hv' => ?_, fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv',
+            fun el vals hv' => by simp at hv'⟩⟩
           simp only [AeneasScalar.Value.resErr.injEq] at hv'; subst hv'
           exact ⟨a, b, _, rfl, ha, hb, fun n hn => enc_num e hn, fun b hb => enc_bool e hb⟩
+    · rename_i fs
+      obtain ⟨fu, hh, a, hcall, ha⟩ := hx
+      obtain ⟨el, vals, rfl, hk, hrel⟩ := q
+      refine ⟨fu, .ref a, hh, hcall, ⟨fun x hx => by simp [numOf] at hx, fun b hb => by simp at hb,
+        fun id' vs' hv' => by simp at hv', fun hv' => by simp at hv', fun u hv' => by simp at hv',
+        fun _ _ hv' => by simp at hv', fun x hv' => by simp at hv', fun x hv' => by simp at hv',
+        fun x hv' => by simp at hv', fun x hv' => by simp at hv', fun s hv' => by simp at hv', fun x hv' => by simp at hv',
+        fun el' vals' hv' => ?_⟩⟩
+      simp only [AeneasScalar.Value.vector.injEq] at hv'
+      obtain ⟨rfl, rfl⟩ := hv'
+      exact ⟨a, fs, rfl, ha, hk, sameScalars_of_enc hrel⟩
   · obtain ⟨f0, hf0⟩ := S.2 e hfail c
     have hx := hres f0
     rw [show evalT ⟨ws, [] ++ h', f0⟩ [] target = .panic from hf0 f0 (Nat.le_refl _)] at hx
@@ -5277,6 +5379,8 @@ theorem evalWith_eq (P : List AValue) : ∀ (L : List AValue) (t : AeneasScalar.
   | L, .mapNew => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .format _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .parseOr _ _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
+  | L, .vectorList _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]; rfl
+  | L, .vectorRepeat _ _ _ => by simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
   | L, .loop _ _ init body => by
     simp only [AeneasScalar.evalWith, AeneasScalar.evalCalls]
     generalize AeneasScalar.evalArguments P L init = o

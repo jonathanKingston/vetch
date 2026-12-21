@@ -1949,6 +1949,18 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 Ok(format!("{lowered}({left}, {right})"))
             }
+            Rvalue::UnaryOp(UnaryOp::Cast(Type::Unsize(info)), operand @ Operand::Move(_))
+                if module.bindings.owned_collections
+                    && info
+                        .pointer("/0/Untagged/Adt/builtin")
+                        .and_then(Value::as_str)
+                        == Some("Box")
+                    && info.pointer("/1/Length").is_some()
+                    && module.boxed_word_array(operand.ty())
+                    && module.boxed_word_slice(target) =>
+            {
+                self.operand(operand)
+            }
             Rvalue::UnaryOp(UnaryOp::Cast(ty), operand) if identity_cast(ty, operand.ty()) => {
                 self.operand(operand)
             }
@@ -3505,10 +3517,12 @@ impl<'a> FunctionEmitter<'a> {
                             StatementKind::StorageDead(_)
                             | StatementKind::UnwindResume
                             | StatementKind::UndefinedBehavior => false,
-                            StatementKind::Drop { place, .. } => {
+                            StatementKind::Drop { place, kind, .. } => {
                                 !self.module.dropless_closure(place.ty.get())
                                     && (!self.module.bindings.owned_collections
-                                        || self.module.owned_type(place.ty.get()).is_err())
+                                        || (self.module.owned_type(place.ty.get()).is_err()
+                                            && !(kind == "Conditional"
+                                                && self.module.vec_scratch(place.ty.get()))))
                             }
                             StatementKind::UnwindTerminate(_) => {
                                 !self.module.bindings.owned_collections
