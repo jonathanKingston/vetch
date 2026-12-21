@@ -820,6 +820,78 @@ class PreflightTests(unittest.TestCase):
             self.group.mutation(ROOT, {}, self.base, "bad", "b", js, "original", "original")
 
 
+class CollectionTextTests(unittest.TestCase):
+    def test_each_export_uses_the_selected_shared_module(self):
+        direct = harness.certify_collection_text
+        group, = harness.selected_fixtures(["CollectionText"])
+        self.assertIn(group[0], harness.DEFAULT_EMITTER)
+        self.assertEqual(group[4], ["copies", "different", "same", "shout"])
+        self.assertEqual(set(group[4]), direct.USES.keys())
+        self.assertEqual(set(group[4]), direct.CONTROLS.keys())
+        for fn in group[4]:
+            fixture, = harness.selected_fixtures([f"CollectionText.{fn}"])
+            self.assertEqual(fixture[4], [fn])
+            for probe in (None, object()):
+                with patch.object(direct, "check") as check:
+                    harness.certify_fixture(ROOT, ROOT, ROOT, "unused", "shared", {}, ROOT,
+                                            fixture, probe=probe)
+                    check.assert_called_once_with(ROOT, ROOT, ROOT / "CollectionText", "shared", {}, fixture,
+                                                  harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_standard_library_links_are_exact_and_leave_bodies_unchanged(self):
+        direct = harness.certify_collection_text
+        for fn, required in direct.USES.items():
+            declarations = [f"axiom {name}{direct.EXTERNALS[name][0]}\n" for name in sorted(required)]
+            body = f"def {fn} := something\n"
+            if direct.RENDER in required:
+                body += f"  {direct.RENDER} Str.Insts.CoreFmtDisplay arg\n"
+            text = "module\npublic import Aeneas\n" + "".join(declarations) + body
+            linked = direct.link_model(text, [fn])
+            self.assertNotIn("axiom ", linked)
+            self.assertTrue(linked.endswith(body))
+            for bad in [text + "axiom extra : Str\n", text + "opaque extra : Str\n",
+                        text.replace(declarations[0], ""), text + declarations[0],
+                        text.replace(declarations[0], declarations[0].replace(":", " :"))]:
+                with self.assertRaises(AssertionError):
+                    direct.link_model(bad, [fn])
+            if direct.RENDER in required:
+                for edited in [" Other.Display", "\n    Other.Display"]:
+                    with self.assertRaisesRegex(AssertionError, "Display"):
+                        direct.link_model(text.replace(" Str.Insts.CoreFmtDisplay arg", edited + " arg"), [fn])
+
+    def test_result_controls_are_scoped_to_the_exported_callee(self):
+        direct = harness.certify_collection_text
+        text = ('function $echo($a) {\n\tconst $b = $a + $a;\n\treturn $b;\n}\n'
+                'function $noise($a, $b) {\n\treturn $a + $b;\n}\n'
+                'function $entry($a) {\n\treturn $echo($a);\n}\n'
+                'export { $entry as copies };\n')
+        (_, _, changed), = direct.edits("copies", text)
+        self.assertEqual(changed, text.replace('$a + $a', '$a + ""'))
+        for bad in [text * 2, text.replace("$a + $a", "$a"), text.replace("return $echo", "return $gone")]:
+            with self.assertRaises(AssertionError):
+                list(direct.edits("copies", bad))
+
+    def test_edited_modules_and_both_option_arms_reach_the_kernel(self):
+        direct = harness.certify_collection_text
+        folder = ROOT / "tools/collection_text"
+        group, = harness.selected_fixtures(["CollectionText"])
+        proof, reports = direct.certificate(folder, group[4], False)
+        self.assertEqual(len(reports), 19)
+        for fn in group[4]:
+            self.assertIn(f"theorem checked_{fn} ", proof)
+            self.assertIn(f"theorem guards_{fn} ", proof)
+            for name in [f"checked_{fn}", f"guards_{fn}"]:
+                self.assertIn(f"'CollectionCheck.{name}' {direct.certify_direct.AXIOMS}", reports)
+        for case in ["once", "equal", "unequal", "fallback", "suffix"]:
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"sample_{case}.refutes Actual.program Wrong_{case}.program", proof)
+            self.assertIn(f"theorem refused_{case} ", proof)
+        diagnostic, names = direct.certificate(folder, ["shout"], True)
+        self.assertEqual(names, ["shout", "shout"])
+        self.assertIn("[sample_fallback, sample_suffix]", diagnostic)
+        self.assertNotIn("model_copies", diagnostic)
+
+
 class SignedWordTests(unittest.TestCase):
     def test_dispatch_uses_shared_selected_roots(self):
         direct = harness.certify_signed

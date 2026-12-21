@@ -15,7 +15,7 @@ that function, so the module holds it and what it calls. Every listed
 export must be certified against its Aeneas tree in the same way, and the edits
 in DEFAULT_MUTATIONS must be refuted.
 Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
-SignedBitwise, SignedCasts, SignedWrapping and CheckedBits each use one LLBC and shared module
+SignedBitwise, SignedCasts, SignedWrapping, CheckedBits and CollectionText each use one LLBC and shared module
 and prove all-input agreement with the fresh Aeneas definitions directly.
 Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
@@ -47,6 +47,7 @@ from time import monotonic
 
 import certificate_preflight
 import certify_signed
+import certify_collection_text
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
 from test_validation import require_rejection
@@ -162,6 +163,8 @@ FIXTURES = [
     ("GenericDispatch", "tools/aeneas_generics_fixture.rs", "aeneas_generics_fixture", "GenericDispatch",
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
+    ("CollectionText", "tools/collections.rs", "collections", "CollectionModel",
+     ["copies", "different", "same", "shout"]),
     ("SignedBitwise", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["and_i32", "or_i32", "xor_i32"]),
     ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"]),
     ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
@@ -190,7 +193,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
-                   "CheckedBits", "SignedWrapping"}
+                   "CheckedBits", "SignedWrapping", "CollectionText"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -1459,11 +1462,15 @@ def malformed_default(name, fn, text):
         return bad, "duplicate helper"
 
 
+DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_collection_text)
+                  for group in driver.GROUPS}
+
+
 def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, driver_dir, fixture, *, probe=None):
     name, source, crate, namespace, exports, *flags = fixture
-    if name in certify_signed.GROUPS:
-        return certify_signed.check(root, bundle, out_root / name, default_emitter, rust_env, fixture,
-                                    run, kernel, preflight=probe is not None)
+    if name in DIRECT_DRIVERS:
+        return DIRECT_DRIVERS[name].check(root, bundle, out_root / name, default_emitter, rust_env, fixture,
+                                          run, kernel, preflight=probe is not None)
 
     checks = probe if probe is not None else FixtureProofs()
     positive, mutation = checks.positive, checks.mutation
@@ -1665,7 +1672,7 @@ def main():
             scalar = []
             for fixture, result in zip(selected, results, strict=True):
                 group = probes[fixture[0]]
-                if fixture[0] in certify_signed.GROUPS:
+                if fixture[0] in DIRECT_DRIVERS:
                     if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]):
                         raise AssertionError(f"{fixture[0]}: incomplete direct preflight")
                     continue
