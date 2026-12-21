@@ -444,6 +444,9 @@ python3 tools/validate.py unwrap --aeneas-dir "$AENEAS_DIR"
 python3 tools/validate.py generics --aeneas-dir "$AENEAS_DIR"
 python3 tools/validate.py scanner --aeneas-dir "$AENEAS_DIR"
 
+# All Python tooling tests, including coverage and mutation accounting
+python3 -B -m unittest discover -s tools -p 'test_*.py'
+
 # Full gate with optional machine-readable diagnostic timings
 python3 tools/verify.py --aeneas-dir "$AENEAS_DIR" --chrome "$CHROME" \
   --timings-json target/validation-timings.json
@@ -497,7 +500,9 @@ names. Omitting a selector runs all groups in that suite.
   `--fixture MinimalLexical` selects the three mask exports.
   `--fixture PhfPtrhash` selects `fast_reduct32` and `hash_pilot`.
   `--fixture VsimdHex` checks all inputs of `vsimd::hex::unhex`.
-  All three groups run in the full certificate job. When selected together,
+  `--fixture OxcHints` checks both Oxc branch hints with an explicit
+  no-op model for the external `core::hint::cold_path` call.
+  All four groups run in the full certificate job. When selected together,
   they share one [locked native comparison](tools/crate_parity.py).
   Each certificate uses the LLBC and JavaScript from that comparison.
   Selecting one export retains the complete module for its group.

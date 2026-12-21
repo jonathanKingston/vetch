@@ -72,7 +72,9 @@ Rust values. An important exception is a borrowed `&[u8]`, which uses
   or choose a default. Selected [`char` predicates](tools/verify_char_predicates.py)
   accept a JS string containing exactly one Unicode scalar. For a `char`
   argument, [`is_ascii()`](tools/char_ascii.rs) accepts the standard
-  method's immediate shared borrow, including under `!` and `&&`. The
+  method's immediate shared borrow, including under `!` and `&&`. Lean
+  [checks the decoded scalar](tools/fixtures/AsciiScalar.lean) for the direct
+  call. Native comparisons cover the wrapper and compositions. The
   [byte-vector example](examples/byte-vectors/lib.rs) uses `str::as_bytes`
   and `String::as_bytes` for private UTF-8 views. The emitted `TextEncoder`
   call has differential tests and no translation certificate.

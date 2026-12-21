@@ -1061,7 +1061,8 @@ The [fixture harness](tools/certify_aeneas_units.py) reuses those LLBC
 bytes for Aeneas and checks the same JavaScript module against each
 selected export's model. A single-export selection keeps the other
 functions in the module. The scalar fixtures require both agreement and
-invalid-input rejection claims. The lookup proof quantifies over valid bytes.
+invalid-input rejection claims. The lookup and branch-hint proofs cover
+valid bytes and booleans respectively.
 
 - `MinimalLexical` checks `lower_n_mask`, `lower_n_halfway` and `nth_bit`
   in one module. Each export has two mutation controls. The checker
@@ -1083,6 +1084,17 @@ invalid-input rejection claims. The lookup proof quantifies over valid bytes.
   reject a tightened guard, a changed digit and a constant index. The
   preflight interprets all four modules and compares the complete lists of
   mismatches. The proof does not cover non-byte inputs or prove Node's behavior.
+- `OxcHints` checks both inputs of `oxc_data_structures::branch_hints::likely`
+  and `unlikely` in the selected two-export module. Aeneas leaves
+  `core::hint::cold_path` external. Its [explicit model](tools/oxc-hints/FunsExternal.lean)
+  returns unit without observable effects. The [compiler](emitter/src/scalar_core/cold_path.rs)
+  checks the foreign declaration, signature, call, destination and unwind
+  path before emitting that unit value. The [proof](tools/oxc-hints/BranchHints.lean)
+  uses the unchanged generated functions and parses the exact shared
+  JavaScript. Both results must equal the input. A changed return on
+  each cold branch must still parse and fail on the corresponding boolean.
+  Native replay also checks both exports alongside `str::const_str_eq`
+  and exercises the JavaScript input guards.
 
 [Cargo root selection](emitter/src/cargo_roots.rs) checks the package
 and the active `ptrhash` feature during extraction. The harness requires
