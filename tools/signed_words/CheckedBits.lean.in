@@ -122,41 +122,6 @@ theorem validUI (x : U32) (y : I32) :
   change allOk [] [.num x.val, signed y] [.u32,.i32] = true
   simp only [allOk, signedOk, u32Ok, Bool.true_and]
 
-/- A case rejects a mutant only with a concrete wrong numeric return. A
-   missing function, parser failure, stuck result or unexpected throw fails
-   the test. A panic witness requires an exact Aeneas integer-overflow proof. -/
-inductive Observed where
-  | word (n : Int)
-  | overflow
-  deriving DecidableEq
-
-def word {α : Type} (f : α → Int) (r : Result α) : Option Observed :=
-  match r.match with
-  | .ok v => some (.word (f v))
-  | _ => none
-
-def overflow {α : Type} (r : Result α) (_ : r = .fail .integerOverflow) : Option Observed :=
-  some .overflow
-
-structure Sample where
-  exported : String
-  args : List Input
-  expected : Option Observed
-
-def Sample.observe (s : Sample) (p : Program) : Option Observed :=
-  match callExport 100 p "fixture" s.exported s.args with
-  | .ok (.num v, []) => some (.word v)
-  | .error .thrown => some .overflow
-  | _ => none
-
-def Sample.accepts (s : Sample) (p : Program) : Bool :=
-  s.expected.isSome && decide (s.observe p = s.expected)
-
-def Sample.refutes (s : Sample) (p changed : Program) : Bool :=
-  s.accepts p && match s.observe changed with
-  | some (.word n) => decide (s.expected ≠ some (.word n))
-  | _ => false
-
 def RejectsInvalid (p : Program) (fn : String) (tys : List Ty) : Prop :=
   ∀ inputs, valid tys inputs = false → ∃ f, callExport f p "fixture" fn inputs = .error .thrown
 
@@ -164,3 +129,8 @@ theorem checkedGuards {p : Program} {fn : String} {tys : List Ty}
     (he : (entry p fn tys).isSome = true) (plain : plainTys tys = true) :
     RejectsInvalid p fn tys :=
   fun inputs invalid => (body_sound he inputs).2 invalid plain
+
+
+theorem unaryOk (x : I32) : valid [.i32] [.num x.val] = true := by
+  change allOk [] [signed x] [.i32] = true
+  simp only [allOk, signedOk, Bool.true_and]

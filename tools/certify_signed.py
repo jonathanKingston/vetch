@@ -84,7 +84,7 @@ def certificate(source, exports, preflight):
         raise AssertionError("mixed signed proof families")
     pieces = [read("Checked")]
     if direct:
-        pieces.append(read("CheckedBits"))
+        pieces.extend([read("CheckedBits"), read("Samples")])
     if any(fn.startswith("wrapping_") for fn in exports):
         pieces.append(read("Wrapping"))
     pieces.extend(map(read, exports))

@@ -1,0 +1,43 @@
+/- A case rejects a mutant only with a concrete wrong result of the right type. A
+   missing function, parser failure, stuck result or unexpected throw fails
+   the test. A panic witness requires an exact Aeneas integer-overflow proof. -/
+inductive Observed where
+  | word (n : Int)
+  | boolean (b : Bool)
+  | overflow
+  deriving DecidableEq
+
+def word {α : Type} (f : α → Int) (r : Result α) : Option Observed :=
+  match r.match with
+  | .ok v => some (.word (f v))
+  | _ => none
+
+def boolean (r : Result Bool) : Option Observed :=
+  match r.match with
+  | .ok v => some (.boolean v)
+  | _ => none
+
+def overflow {α : Type} (r : Result α) (_ : r = .fail .integerOverflow) : Option Observed :=
+  some .overflow
+
+structure Sample where
+  exported : String
+  args : List Input
+  expected : Option Observed
+
+def Sample.observe (s : Sample) (p : Program) : Option Observed :=
+  match callExport 100 p "fixture" s.exported s.args with
+  | .ok (.num v, []) => some (.word v)
+  | .ok (.bool b, []) => some (.boolean b)
+  | .error .thrown => some .overflow
+  | _ => none
+
+def Sample.accepts (s : Sample) (p : Program) : Bool :=
+  s.expected.isSome && decide (s.observe p = s.expected)
+
+def Sample.refutes (s : Sample) (p changed : Program) : Bool :=
+  s.accepts p && match s.expected, s.observe changed with
+  | some (.word a), some (.word b) => a != b
+  | some .overflow, some (.word _) => true
+  | some (.boolean a), some (.boolean b) => a != b
+  | _, _ => false

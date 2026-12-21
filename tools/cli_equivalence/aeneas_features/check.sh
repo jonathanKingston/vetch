@@ -9,6 +9,9 @@ bundle=$(cd "$1" && pwd)
 mkdir "$2"
 out=$(cd "$2" && pwd)
 cd "$(dirname "$0")/../../.."
+# The exporter may run inside a fresh evidence directory outside the checkout.
+ELAN_TOOLCHAIN=$(cat lean-toolchain)
+export ELAN_TOOLCHAIN
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 if [[ $("$bundle/charon" toolchain-version) != "$toolchain" ||
       $("$bundle/charon" version) != *e24d723784bbaf54f33165d3b50ef1fe056de168* ||
