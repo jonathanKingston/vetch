@@ -169,6 +169,50 @@ assert(stopped.cancel());
 await assert.rejects(stopped.result, { name: "AbortError" });
 assert.equal(owned.signal.aborted, false);
 released(stopped, 3);
+
+// Node 24 can deliver the local headers before a body reader is attached.
+// Exercise both cancellation sources in that interval on real responses.
+const objectURL = URL.createObjectURL(new Blob([new Uint8Array(131072), "é"]));
+try {
+  for (const [source, length] of [[url, 3], [objectURL, 131074]]) {
+    const read = fetchLength(kernel, source);
+    assert.equal(await read.result, length + 1);
+    released(read, 2);
+    for (const caller of [false, true]) {
+      const controller = new AbortController();
+      const pending = fetchLength(kernel, new Request(source, { signal: controller.signal }));
+      await Promise.resolve();
+      await Promise.resolve();
+      if (caller) controller.abort(error);
+      else assert(pending.cancel());
+      await assert.rejects(pending.result, cause => caller ? cause === error : cause.name === "AbortError");
+      assert.equal(controller.signal.aborted, caller);
+      released(pending, 3);
+    }
+  }
+} finally {
+  URL.revokeObjectURL(objectURL);
+}
+
+// A pending read must be cancelled even if the host has delivered no data.
+const nativeFetch = globalThis.fetch;
+try {
+  const started = Promise.withResolvers(), disposed = Promise.withResolvers();
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    pull() { started.resolve(); },
+    cancel(reason) { disposed.resolve(reason); },
+  }, { highWaterMark: 0 }));
+  const read = fetchLength(kernel, url);
+  await started.promise;
+  assert(read.cancel());
+  const reason = await disposed.promise;
+  assert.equal(reason.name, "AbortError");
+  await assert.rejects(read.result, cause => cause === reason);
+  released(read, 3);
+} finally {
+  globalThis.fetch = nativeFetch;
+}
+
 const late = Promise.withResolvers();
 const abandoned = fromPromise(kernel, () => late.promise);
 assert(abandoned.cancel());

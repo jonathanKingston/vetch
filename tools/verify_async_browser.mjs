@@ -97,6 +97,18 @@ async function exercise(bytes, withSequence) {
     window.clearTimeout = clear;
   }
 
+  const localURL = URL.createObjectURL(new Blob(["清水"]));
+  try {
+    for (const source of ["data:text/plain,%E6%B8%85%E6%B0%B4", localURL]) {
+      await completed(fetchLength(kernel, source), 7);
+      const local = fetchLength(kernel, source);
+      await Promise.resolve();
+      await Promise.resolve();
+      await cancel(local);
+    }
+  } finally {
+    URL.revokeObjectURL(localURL);
+  }
   await completed(fetchLength(kernel, "/unicode"), bytes + 1);
   await rejected(fetchLength(kernel, "/missing"), error => /404/.test(error?.message));
   const slow = fetchLength(kernel, "/slow");
