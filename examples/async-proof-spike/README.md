@@ -371,11 +371,13 @@ closed states and the completed value.
 
 The same extraction, projection, pointer and nonthrowing-drop assumptions
 apply. The selector checks explicit uses in LLBC. It cannot exclude hidden
-aliases or prove that the earlier tag write is unobservable. Charon leaves
-`MaybeUninit` and `ManuallyDrop` opaque, so their storage interpretation is
-also assumed. The model covers these successful paths, without proving Rust
-memory operations, unwinding, general suspension, custom destructors,
-scheduling or wake callbacks.
+aliases or prove that the earlier tag write is unobservable. A second Charon
+extraction exposes the transparent `MaybeUninit` union and `ManuallyDrop`
+struct. It checks their fields and generic layout expressions. Hiding just
+those declarations must reproduce the original LLBC byte for byte. Aeneas
+cannot translate the union, so this evidence stays separate from the proof.
+The model covers successful paths, without proving Rust memory operations,
+unwinding, general suspension, custom destructors, scheduling or wake callbacks.
 
 ## Earlier experiments
 
