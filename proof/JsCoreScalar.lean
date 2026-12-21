@@ -1,4 +1,5 @@
 import JsCore
+import TextParse
 
 /-!
 # Scalar trees
@@ -143,6 +144,11 @@ inductive SExpr where
   | mapGet (store param : Nat) (writes : List (Nat × Nat)) (key : SExpr)
   /-- That map's `size`, when it is at most `u32::MAX`. -/
   | mapSize (store param : Nat) (writes : List (Nat × Nat))
+  /-- `$parsed_or($parse_decimal(text, signed), fallback)`: the integer Rust's
+  `str::parse` reads from the string `text` (`TextParse.parse` on its UTF-16
+  units), or `fallback` where it fails. Undefined for a text of `2^53` units or
+  more, where JavaScript's index arithmetic is no longer exact. -/
+  | parseOr (signed : Bool) (text fallback : SExpr)
   deriving DecidableEq, Repr
 
 inductive Cond where
@@ -191,6 +197,10 @@ inductive Tree where
   /-- `body`'s result, where the map of token argument `param` (in the
   `WeakMap` at `store`) has had the writes `writes`. -/
   | wrote (store param : Nat) (writes : List (Nat × Nat)) (body : Tree)
+  /-- Return a fresh dense array with these slots (`"0"`, `"1"`, ...). -/
+  | dense (fields : List (Name × SExpr))
+  /-- Return a fresh dense array of `len` copies of `value`. -/
+  | fill (value len : SExpr)
   deriving DecidableEq, Repr
 
 /-! ## Tree semantics -/
@@ -330,6 +340,14 @@ def evalE (params : Ctx) (locals : List Value) : SExpr → Option Value
   | .mapSize s i w => do
     let en ← mapAfter params locals s i w
     if (en.length : Int) ≤ u32Max then some (.num en.length) else none
+  | .parseOr sg t f => match evalE params locals t with
+    | some (.str s) =>
+      if (utf16 s).length < 9007199254740992 then
+        match TextParse.parse sg (utf16 s) with
+        | some n => some (.num n)
+        | none => evalE params locals f
+      else none
+    | _ => none
 
 def evalAll (params : Ctx) (locals : List Value) : List SExpr → Option (List Value)
   | [] => some []
@@ -369,6 +387,8 @@ inductive Outcome where
   | obj (fields : RVals)
   /-- `result`, with the written map's entries now `entries`. -/
   | wrote (store param : Nat) (entries : List (Value × Value)) (result : Outcome)
+  /-- A fresh dense array with these slots. -/
+  | dense (fields : List (Name × Value))
   deriving Repr
 
 /-- Iterate a loop body at most `fuel` times. -/
@@ -438,5 +458,12 @@ def evalT (params : Ctx) : List Value → Tree → Outcome
   | locals, .wrote s i w body => match mapAfter params locals s i w with
     | some en => .wrote s i en (evalT params locals body)
     | none => .stuck
+  | locals, .dense fs => match evalFieldsE params locals fs with
+    | some vs => .dense vs
+    | none => .stuck
+  | locals, .fill e n => match evalE params locals e, evalE params locals n with
+    | some x, some (.num k) => if 0 ≤ k ∧ k < 4294967296 then .dense ((List.range k.toNat).map fun i => (toString i, x))
+      else .stuck
+    | _, _ => .stuck
 
 end JsCore.Scalar
