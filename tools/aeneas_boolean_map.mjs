@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {names,expected,check} from './aeneas_boolean_map_cases.mjs';
 import {certifyMap,mapCertificate} from './aeneas_boolean_map_proof.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
@@ -140,7 +141,7 @@ const bindings=save(file('bindings.json'),{owned_collections:true,export_only:na
 copyFileSync(runtime,file('scalar.mjs'));
 assert.equal(hash(file('scalar.mjs')),hash(runtime));
 const legacy=file('legacy.mjs');
-f.run('legacy',join(bin,'llbc-emit-js'),[llbc,legacy,bindings]);
+f.run('legacy',legacyReference(bin),[llbc,legacy,bindings]);
 const native=file('native');
 f.run('rustc','rustc',['--edition=2024','-C','overflow-checks=on',
   join(root,'tools/cli_equivalence/boolean_map_native.rs'),'-o',native]);

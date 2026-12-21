@@ -3,6 +3,7 @@ import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdirSync,writeFileSync,readFileSync,copyFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {requireLeanRejection,requireKernelFalseClaim,requireAeneasExporterRejection} from './lean_rejection.mjs';
@@ -89,7 +90,7 @@ for(const frontend of ['aeneas','llbc']){
 }
 const legacy=join(out,'legacy.mjs'),legacyConfig=join(out,'legacy.json');
 writeFileSync(legacyConfig,JSON.stringify({owned_collections:true,export_only:['snapshot','rewrite']}));
-run(join(root,'target/emitter/debug/llbc-emit-js'),[llbc,legacy,legacyConfig]);
+run(legacyReference(join(root,'target/emitter/debug')),[llbc,legacy,legacyConfig]);
 copyFileSync(join(stage,'dist/scalar.mjs'),join(out,'scalar.mjs'));
 const legacyModule=await import(pathToFileURL(legacy));
 const native=join(out,'native');run('rustc',['--edition=2024','-C','overflow-checks=on',join(root,'tools/record_frontend_native.rs'),'-o',native],rustEnv);

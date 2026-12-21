@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {replaySelection} from './aeneas_selection_replay.mjs';
 import {selectLocalRoots, checkLocalRoots} from './aeneas_local_roots.mjs';
@@ -74,7 +75,7 @@ for (const dest of [js, file('repeat.mjs')]) {
 matchPair(js, file('repeat.mjs'));
 const bindings = save(file('bindings.json'), {export_only:names});
 copyFileSync(runtime, file('scalar.mjs'));
-f.run('legacy', join(bin,'llbc-emit-js'), [file('Full.llbc'), legacy, bindings]);
+f.run('legacy', legacyReference(bin), [file('Full.llbc'), legacy, bindings]);
 const native = file('native'), driver = join(root,'tools/loop_native.rs');
 f.run('rustc','rustc',['--edition=2024','-Dwarnings','-C','overflow-checks=on',driver,'-o',native]);
 const rows = f.run('rows', native, [], input);

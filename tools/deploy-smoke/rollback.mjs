@@ -17,12 +17,12 @@ const js = "dist/counter.mjs";
 const declarations = "dist/counter.d.mts";
 const pair = [js, declarations];
 if (!input || process.argv.length > 4 || (stale && !pair.includes(stale))) {
-  throw Error("Usage: npm run rollback -- /absolute/path/to/legacy-dist [--aeneas|dist/counter.mjs|dist/counter.d.mts]");
+  throw Error("Usage: npm run rollback -- /absolute/path/to/dist [--aeneas|dist/counter.mjs|dist/counter.d.mts]");
 }
 const dist = resolve(process.env.INIT_CWD ?? ".", input);
-const modules = {legacy: "counter", shared: "counter-shared-llbc", aeneas: "counter-aeneas"};
-const artifact = (backend, file) => join(dist, file.replace("dist/counter",
-  modules[backend]));
+const oracle = resolve(dist, "../target/legacy-reference/dist");
+const artifact = (backend, file) => join(backend === "legacy" ? oracle : dist,
+  file.replace("dist/counter", backend === "aeneas" ? "counter-aeneas" : "counter"));
 const expected = {};
 for (const backend of new Set(sequence)) {
   expected[backend] = {};

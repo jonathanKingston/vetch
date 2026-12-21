@@ -17,7 +17,7 @@ const write = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2)+
 const run = (bin,args) => spawnSync(bin,args,{cwd:root,encoding:'utf8',timeout:120_000});
 const negatives = [
   ['unsupported','rotate','scalar Core requires local normal callees'],
-  ['closure_callback','mount','scalar Core requires local normal callees'],
+  ['closure_callback','mount','closure requires a builtin tuple of scalars'],
   ['unsupported_match','signed_match','record/scalar frontend refuses reference or unsupported type'],
   ['owned_drop','release','scalar Core refuses statement/effect'],
   ['result_unwrap','force','scalar Core refuses generic calls'],
@@ -69,7 +69,7 @@ async function verify(fixtures, inputs, bin, tsc) {
   const dir = join(inputs,'comparison');
   mkdirSync(dir);
   const file = name => join(dir,name);
-  const legacy = join(bin,'llbc-emit-js');
+  const legacy = join(bin,'llbc-emit-js-legacy-reference');
   const shared = join(bin,'scalar-unit-emit');
   const paths = name => [file(name+'.mjs'),file(name+'.d.mts')];
   const exportsOf = path => [...readFileSync(path,'utf8').matchAll(/^export function (\w+)\(/gm)].map(x=>x[1]);

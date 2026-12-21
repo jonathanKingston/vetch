@@ -1,0 +1,21 @@
+-- Specialise the two possible mutable places. The generated "back" closure
+-- writes exactly the selected component. Only the original Aeneas declaration
+-- occurs on the left, so a different source, comparison, or update cannot
+-- use this equation without a new proof.
+namespace ClosureCallsSource
+theorem selected_bump.vetch_normalized (x y : Std.U32) :
+    selected_bump x y = (do
+      let initial ← x + y
+      if x > 5#u32 then
+        let first ← initial + 1#u32
+        let finalValue ← first + y
+        if x > 5#u32 then ok finalValue else ok initial
+      else
+        let first ← initial + 1#u32
+        let finalValue ← first + y
+        if x > 5#u32 then ok initial else ok finalValue) := by
+  by_cases h : x > 5#u32 <;>
+    simp only [selected_bump, bump_read, read, Std.bind_assoc,
+      Std.bind_ok, Std.uncurry, h, ite_true, ite_false]
+#print axioms selected_bump.vetch_normalized
+end ClosureCallsSource

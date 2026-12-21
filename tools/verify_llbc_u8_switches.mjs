@@ -19,8 +19,9 @@ const installed=invoke(['rustup','target','list','--installed']).trim().split('\
 attempt=freshRunDirectory(output);console.log('Fresh LLBC U8 switch attempt: '+attempt);
 const inputs=['tools/verify_llbc_u8_switches.mjs','tools/llbc_u8_switch_fixture.rs','tools/llbc_u8_switch_bridge.rs','tools/llbc_u8_switch_native.rs','tools/llbc_u8_switch_wasm.rs','tools/llbc_u8_switch_assertions.mjs','tools/llbc_u8_switch_checks.mjs','tools/llbc_u8_switch_mutations.mjs','tools/lean_rejection.mjs','tools/llbc_unsigned_outputs.mjs','dist/scalar.mjs'];
 const sourceInputHashes=Object.fromEntries(inputs.map(file=>[file,hash(path.join(root,file))]));
-invoke(['cargo','build','--locked','--manifest-path','emitter/Cargo.toml','--target-dir',target,'--bins']);
-const emit=path.join(target,'debug/scalar-unit-emit'),checker=path.join(target,'debug/scalar-unit-check'),legacy=path.join(target,'debug/llbc-emit-js');
+invoke(['cargo','build','--locked','--manifest-path','emitter/Cargo.toml','--target-dir',target,
+ '--features','legacy-reference','--bin','scalar-unit-emit','--bin','scalar-unit-check','--bin','llbc-emit-js-legacy-reference']);
+const emit=path.join(target,'debug/scalar-unit-emit'),checker=path.join(target,'debug/scalar-unit-check'),legacy=path.join(target,'debug/llbc-emit-js-legacy-reference');
 const rows=cases(),bridgeRows=bridgeCases(),native=path.join(attempt,'native'),wasm=path.join(attempt,'control.wasm');
 invoke(['rustc','--edition=2024','-C','overflow-checks=on','tools/llbc_u8_switch_native.rs','-o',native]);
 invoke(['rustc','--edition=2024','--target=wasm32-unknown-unknown','--crate-type=cdylib','-C','overflow-checks=on','tools/llbc_u8_switch_wasm.rs','-o',wasm]);

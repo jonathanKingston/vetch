@@ -85,6 +85,20 @@ def helper64? (fn : Function) : Option Op :=
     else none
   | _, _ => none
 
+/-- A checked BigInt shift. Recognise the count guard before the shift and
+the exact reduction to the low 64 bits on a left shift. -/
+def shift64? (fn : Function) : Option Bool :=
+  match fn.params, fn.body with
+  | [l, r], [.branch (.bin .le (.lit (.big 64)) (.var r')) yes no, .ret (some e)] =>
+    if r' = r ∧ l ≠ r ∧ isThrow yes = true ∧ isEmptyElse no = true then
+      match e with
+      | .bin .rem (.bin .shl (.var a) (.var b)) (.lit (.big 18446744073709551616)) =>
+        if a = l ∧ b = r then some true else none
+      | .bin .shr (.var a) (.var b) => if a = l ∧ b = r then some false else none
+      | _ => none
+    else none
+  | _, _ => none
+
 /-- An entry guard, in the shapes the emitters print. -/
 def guardTy? (fn : Function) : Option Ty :=
   match fn.params, fn.body with
@@ -338,6 +352,21 @@ def _root_.JsCore.Scalar.Ty.concat (a b : Ty) : Prop :=
 
 instance (a b : Ty) : Decidable (a.concat b) := by unfold JsCore.Scalar.Ty.concat; exact inferInstance
 
+/-- The shared emitter multiplies the low and high 16-bit halves separately,
+then keeps the low 32 bits. Neither product can be rounded as a Number.
+Read only this complete expression, with both operands repeated verbatim. -/
+def wrappingMul (env : SEnv) : Expr → Option SVal
+  | .bin .ushr (.bin .add
+      (.bin .mul (.bin .band (.var a) (.lit (.num 65535))) (.var b))
+      (.bin .shl (.bin .mul (.bin .ushr (.var x) (.lit (.num 16))) (.var y)) (.lit (.num 16))))
+      (.lit (.num 0)) =>
+    if a = x ∧ b = y then
+      match lookupS env a, lookupS env b with
+      | some (.scalar s .u32), some (.scalar t .u32) => some (.scalar (.toU32 (.sum .mul s t)) .u32)
+      | _, _ => none
+    else none
+  | _ => none
+
 def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
   | .var x => lookupS env x
   | .lit (.num n) => if 0 ≤ n ∧ n ≤ u32Max then some (.scalar (.lit n.toNat) .u32) else none
@@ -382,7 +411,7 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       | .add => if ta.word ∧ tb.word then some (.scalar (.sum .add sa sb) .wide)
         else if ta.concat tb then some (.scalar (.concat sa sb) .text) else none
       | .sub => if ta.word ∧ tb.word then some (.scalar (.sum .sub sa sb) .wide) else none
-      | .mul => none
+      | .mul | .shr => none
     -- `"..." + x`: a string literal joined with a string or a 32-bit integer.
     | some (.str sa), some (.scalar sb tb) =>
       if op = .add ∧ Ty.concat .text tb then some (.scalar (.concat (.str sa) sb) .text) else none
@@ -393,7 +422,7 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       | .strictEq, some b => some (.scalar (.boolean b) .bool)
       | .strictNe, some b => some (.scalar (.boolean !b) .bool)
       | _, _ => none
-    | _, _ => none
+    | _, _ => wrappingMul env (.bin op a b)
   | _ => none
 
 def pureFields (env : SEnv) (sh : SHeap) : List (Name × Expr) → Option SRecord
@@ -689,12 +718,15 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
     match resolve p (p.length + 1) path g with
     | none => none
     | some (path', fn) =>
-      match helper? fn, helper64? fn, args with
-      | some op, _, [.scalar a .u32, .scalar b .u32] =>
+      match helper? fn, helper64? fn, shift64? fn, args with
+      | some op, _, _, [.scalar a .u32, .scalar b .u32] =>
         some (.bind op a b (.leaf (.scalar (.local n) .u32, sh, n + 1)))
-      | _, some op, [.scalar a .u64, .scalar b .u64] =>
+      | _, some op, _, [.scalar a .u64, .scalar b .u64] =>
         some (.bind op a b (.leaf (.scalar (.local n) .u64, sh, n + 1)))
-      | _, _, [.pmap s i, .scalar key .text, .scalar val .u32] =>
+      | _, _, some shl, [.scalar a .u64, .scalar b .u64] =>
+        some (.branch (.lessEq (.big 64) b) .panic
+          (.leaf (.scalar (if shl then .shl a b else .shr a b) .u64, sh, n)))
+      | _, _, _, [.pmap s i, .scalar key .text, .scalar val .u32] =>
         if mapInsert? p path' fn = true then do
           let w ← logWrites sh s i
           let log : MapLog := ⟨s, i, w ++ [(n, n + 1)]⟩
@@ -704,7 +736,7 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
                 ⟨sh.objs ++ [⟨.record, [("value", .scalar (.local (n + 2)) .u32)]⟩], some log⟩, n + 3)))
             (.leaf (.null, { sh with log := some log }, n + 2))))
         else none
-      | _, _, _ =>
+      | _, _, _, _ =>
       -- The decimal parsing helpers: the first local only makes the tree stuck
       -- on texts too long for the helper's index arithmetic.
       match ParseHelper.parseHelper? fn, ParseHelper.parsedOrHelper? fn, args with

@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync,renameSync} from 'node:fs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {suites,checkInputs,nativeCases} from './aeneas_result_input_checks.mjs';
 import {names as optionNames,checkOptionResults} from './aeneas_option_result_checks.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -106,7 +107,7 @@ for(const dest of [js,again]){
 matchPair(js,again);
 const bindings=save(file('bindings.json'),{owned_collections:true,export_only:names});
 const legacy=file('legacy.mjs');
-success(run(join(bin,'llbc-emit-js'),[llbc,legacy,bindings],{PATH:''}),'legacy Result fixture');
+success(run(legacyReference(bin),[llbc,legacy,bindings],{PATH:''}),'legacy Result fixture');
 const contracts=new Contracts(out);
 contracts.compare(await contracts.surface(legacy,names),await contracts.surface(js,names),
   Object.fromEntries(names.map(n=>[n,n])));

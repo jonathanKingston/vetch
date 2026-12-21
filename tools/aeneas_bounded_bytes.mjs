@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, statSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {requireLeanSuccess} from './lean_rejection.mjs';
@@ -120,7 +121,7 @@ async function checkMixedUnit() {
   const local = save(join(out,'compact.json'),{readable_locals:true,compact_locals:true});
   const legacy = join(out,'legacy.mjs');
   copyFileSync(join(runtime,'scalar.mjs'),join(out,'scalar.mjs'));
-  f.run('legacy',join(bin,'llbc-emit-js'),[llbc,legacy,local]);
+  f.run('legacy',legacyReference(bin),[llbc,legacy,local]);
   await checkGuardOrder(legacy,native);
   const original = await moduleAt(legacy);
   const surface = await types.surface(legacy,names);
@@ -174,7 +175,7 @@ for (const bits of [32,64]) for (const index of [true,false]) {
     const reuse = profile === 'reuse';
     const id = group+'-'+profile;
     const legacy = join(out,profile+'-legacy.mjs');
-    f.run(profile+'-legacy',join(bin,'llbc-emit-js'),[llbc,legacy,reuse ? join(root,'scanner-bindings.json') : plain]);
+    f.run(profile+'-legacy',legacyReference(bin),[llbc,legacy,reuse ? join(root,'scanner-bindings.json') : plain]);
     const original = (await moduleAt(legacy))[name];
     const surface = await types.surface(legacy,[name]);
     const entry = {legacy: hash(legacy), variants: {}};

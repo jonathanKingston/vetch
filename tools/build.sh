@@ -2,6 +2,10 @@
 set -euo pipefail
 
 app=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+if [[ ${JS_BACKEND-shared} != shared ]]; then
+    echo "JS_BACKEND must be shared. Legacy output is available only for differential tests." >&2
+    exit 2
+fi
 node --test "$app/tools/aeneas_staged_replay.test.mjs" "$app/tools/aeneas_store_pairs.test.mjs" "$app/tools/aeneas_functional_fixture.test.mjs"
 node --test "$app/tools/scanner_unit_freshness.test.mjs" "$app/tools/aeneas_byte_matches.test.mjs" "$app/tools/llbc_u8_switch_tools.test.mjs" "$app/tools/aeneas_unsigned_controls.test.mjs" "$app/tools/aeneas_vector_checks.test.mjs" "$app/tools/aeneas_enum_checks.test.mjs" "$app/tools/aeneas_return_checks.test.mjs" "$app/tools/aeneas_completion.test.mjs" "$app/tools/lean_rejection.test.mjs" "$app/tools/record_rejection_checks.test.mjs" "$app/tools/aeneas_certificate.test.mjs" "$app/tools/loop_rejection_checks.test.mjs" "$app/tools/closed_call_certificate.test.mjs" "$app/tools/aeneas_loop_rejections.test.mjs" "$app/tools/loop_certificate.test.mjs" "$app/tools/product_certificate.test.mjs" "$app/tools/product_alias_checks.test.mjs" "$app/tools/exporter_reuse.test.mjs" "$app/tools/llbc_unsigned_tools.test.mjs" "$app/tools/llbc_unsigned_outputs.test.mjs"
 node "$app/tools/scanner_slice_refusals.mjs" --self-test
@@ -24,10 +28,6 @@ aeneas=$(cd -- "$1" && pwd)
 case ${VETCH_BUILD_SHARD:-all} in
     all | main | certs) ;;
     *) echo "VETCH_BUILD_SHARD must be all, main or certs" >&2; exit 2 ;;
-esac
-case ${JS_BACKEND:-counter} in
-    default | counter | shared) ;;
-    *) echo "JS_BACKEND must be default, counter or shared" >&2; exit 2 ;;
 esac
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$app/rust-toolchain.toml")
 lean_version=$(cat "$app/lean-toolchain")
@@ -52,10 +52,13 @@ TIMEFORMAT="[validation] build core models and runtime: %3R s"
 time (
     cd "$app"
     RUSTUP_TOOLCHAIN="$toolchain" cargo build --locked --manifest-path emitter/Cargo.toml --target-dir "$app/target/emitter"
-    # The opt-in compact-control emitter, kept in its own target directory (as in verify_compact_scanner.py);
-    # its Aeneas-route scanner is certified by the generic checker below.
+    # Build the independent differential oracle for the historical byte checks.
     RUSTUP_TOOLCHAIN="$toolchain" cargo build --locked --manifest-path emitter/Cargo.toml \
-        --features backend-js/compact-control --target-dir "$app/target/compact-scanner" --bin scalar-unit-emit
+        --features legacy-reference --target-dir "$app/target/emitter" --bin llbc-emit-js-legacy-reference
+    # Keep the compact-control profile separate from ordinary Core emission.
+    RUSTUP_TOOLCHAIN="$toolchain" cargo build --locked --manifest-path emitter/Cargo.toml \
+        --features backend-js/compact-control --target-dir "$app/target/compact-scanner" \
+        --bin scalar-unit-emit --bin llbc-emit-js
     target/emitter/debug/webidl-dom-bindgen node_modules/@webref/idl "$staged"
     diff -u browser-rust/js-dom/src/webidl.rs "$staged/webidl.rs"
     python3 tools/websys_parity.py "$staged/dom-idl-members.json"
@@ -429,9 +432,9 @@ time (
             --target-dir "$app/target/lint" --example immutable-arrays -- "$array_lane" \
             > "$app/target/browser-fixtures/core-arrays-${array_lane}.mjs"
     done
-    emitter="$app/target/emitter/debug/llbc-emit-js"
-    "$emitter" "$staged/counter.llbc" "$staged/counter.mjs" bindings.json
-    "$emitter" "$staged/counter.llbc" "$staged/counter-core.mjs" core-counter-bindings.json
+    reference="$app/target/emitter/debug/llbc-emit-js-legacy-reference"
+    "$reference" "$staged/counter.llbc" "$staged/counter.mjs" bindings.json
+    "$reference" "$staged/counter.llbc" "$staged/counter-core.mjs" core-counter-bindings.json
     "$app/target/emitter/debug/scalar-unit-emit" llbc "$staged/counter.llbc" scalar-counter-unit.json "$staged/counter-unit-llbc.mjs"
     # Independent public roots, including the record mutation. The earlier
     # single-root alias fixture remains covered separately.
@@ -441,13 +444,22 @@ time (
     for suffix in mjs d.mts; do
         cmp "$staged/counter-shared-llbc.$suffix" "$staged/repeated-shared-llbc.$suffix"
     done
-    "$emitter" "$staged/host.llbc" "$staged/host.mjs" bindings.json
-    "$emitter" "$staged/scanner.llbc" "$staged/scanner.mjs" scanner-bindings.json
-    # Keep the checked dispatch artifact out of production packaging.
+    "$reference" "$staged/host.llbc" "$staged/host.mjs" bindings.json
+    "$reference" "$staged/scanner.llbc" "$staged/scanner.mjs" scanner-bindings.json
+    # Keep the original dispatch workload and its historical comparisons.
     "$app/target/emitter/debug/scalar-unit-emit" llbc "$staged/scanner.llbc" \
         scanner-scalar-unit.json "$staged/scanner-unit-llbc.mjs"
     rustc --edition=2024 -C overflow-checks=on tools/scanner_native.rs -o "$staged/scanner-native"
-    "$emitter" "$staged/todo.llbc" "$staged/todo.mjs" todo-bindings.json
+    "$reference" "$staged/todo.llbc" "$staged/todo.mjs" todo-bindings.json
+    # Both shards check the same self-contained scanner that install_backend publishes.
+    mkdir "$staged/shared"
+    "$app/target/compact-scanner/debug/scalar-unit-emit" llbc "$staged/scanner.llbc" \
+        scanner-scalar-unit.json "$staged/shared/scanner.mjs"
+    if [[ ${VETCH_BUILD_SHARD:-all} != certs ]]; then
+        emitter="$app/target/emitter/debug/llbc-emit-js"
+        "$emitter" "$staged/host.llbc" "$staged/shared/host.mjs" bindings.json
+        "$emitter" "$staged/todo.llbc" "$staged/shared/todo.mjs" todo-bindings.json
+    fi
     (
         cd browser-rust
         export CARGO_TARGET_DIR="$app/target/browser-rust"
@@ -893,7 +905,7 @@ TS
     node "$app/node_modules/typescript/bin/tsc" --strict --noEmit --target es2024 \
         --module NodeNext "$staged/todo-shared-lifecycle-consumer.mts"
     cp "$staged/scalar.mjs" "$original_todo/dist/scalar.mjs"
-    "$emitter" "$original_todo/todo-dom.llbc" "$original_todo/dist/todo-dom-legacy.mjs" "$original_todo/dom-bindings.json"
+    "$reference" "$original_todo/todo-dom.llbc" "$original_todo/dist/todo-dom-legacy.mjs" "$original_todo/dom-bindings.json"
     cp "$original_todo/dist/todo-dom-legacy.mjs" "$original_todo/dist/scoped-todo-view.mjs"
     cat >> "$original_todo/dist/scoped-todo-view.mjs" <<'JS'
 export { $rust_view as scoped_view };
@@ -931,7 +943,7 @@ JS
             original_indexed_removal_matches_standalone_legacy_traces \
             actual_removal_at_a_live_cursor_binds_all_three_captures_and_both_cursor_paths \
             original_change_and_click_preserve_selector_priority_and_live_capture_order
-    "$emitter" "$staged/todo-dom.llbc" "$staged/todo-dom.mjs" "$staged/dom-bindings.json"
+    "$reference" "$staged/todo-dom.llbc" "$staged/todo-dom.mjs" "$staged/dom-bindings.json"
     node emitter/src/llbc_unit/external/revised_renderer/oracle.mjs \
         "$staged" "$staged/render.mjs" "$staged/revised-renderer"
     node tools/verify_revised_app.mjs "$app/target/emitter/debug/scalar-unit-emit" \
@@ -945,7 +957,7 @@ JS
         "$staged/revised-storage-load" "$app/node_modules/typescript/bin/tsc"
     node tools/verify_revised_live_save.mjs "$app/target/browser-fixtures/live-writer" "$staged" \
         "$staged/revised-live-save" "$app/node_modules/typescript/bin/tsc"
-    python3 tools/test_dom_signature.py "$emitter" "$staged/todo-dom.llbc" \
+    python3 tools/test_dom_signature.py "$app/target/emitter/debug/llbc-emit-js" "$reference" "$staged/todo-dom.llbc" \
         "$staged/dom-bindings.json" "$staged/dom-idl-signatures.json"
     (
         cd "$staged"
@@ -1005,6 +1017,12 @@ mkdir -p "$staged/proof/generated" "$staged/dist"
 for artifact in "${artifacts[@]}"; do
     if [[ $artifact != counter-aeneas.* ]]; then mv "$staged/$artifact" "$staged/dist/"; fi
 done
+# Historical outputs stay separate for differential checks and benchmarks.
+# Only the publishing shard installs them, outside the browser package.
+oracle="$staged/target/legacy-reference/dist"
+mkdir -p "$oracle"
+cp "$staged/dist/"{counter,counter-core,scanner,host,todo,todo-dom}.{mjs,d.mts} "$oracle/"
+cp "$staged/dist/"{scalar,scalar-add,todo-entry,todo-app,dom-checked,dom-idl}.mjs "$oracle/"
 echo "[validation] start build source certificates and fixtures"
 TIMEFORMAT="[validation] build source certificates and fixtures: %3R s"
 time (
@@ -1049,6 +1067,8 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCore.olean" "$2/proof/JsCore.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreText.olean" "$2/proof/JsCoreText.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreParse.olean" "$2/proof/JsCoreParse.lean"
+        mkdir -p "$1/JsCore"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCore/Reflect.olean" "$2/proof/JsCore/Reflect.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRun.olean" "$2/proof/JsCoreRun.lean"
         check lean -j1 -DwarningAsError=true --root="$2/tools/fixtures" "$2/tools/fixtures/JsCoreScopeProbe.lean"
         # The symbolic executor for emitted exports and its soundness proof.
@@ -1061,10 +1081,12 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymMaps.olean" "$2/proof/JsCoreSymMaps.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymSound.olean" "$2/proof/JsCoreSymSound.lean"
         check lean -j1 -DwarningAsError=true --root="$2/proof" "$2/proof/JsCoreDenseTests.lean"
+        # The historical modules are differential inputs only.
         check node "$2/tools/js_core_fuzz.mjs" --cases 0 --seed 1 --scalar "$1/dist/scalar.mjs" \
-            --counter "$1/dist/counter-shared-llbc.mjs" -- lean --run "$2/proof/JsCoreRun.lean"
-        check node "$2/tools/js_core_fuzz.mjs" --cases 3000 --seed 1 --scalar "$1/dist/scalar.mjs" \
             --counter "$1/dist/counter.mjs" --scanner "$1/dist/scanner.mjs" --scalar-add "$1/dist/scalar-add.mjs" \
+            -- lean --run "$2/proof/JsCoreRun.lean"
+        check node "$2/tools/js_core_fuzz.mjs" --cases 3000 --seed 1 --scalar "$1/dist/scalar.mjs" \
+            --counter "$1/dist/counter-shared-llbc.mjs" --scanner "$1/shared/scanner.mjs" --scalar-add "$1/dist/scalar-add.mjs" \
             -- lean --run "$2/proof/JsCoreRun.lean"
         check lean -DwarningAsError=true --root="$1" -o "$1/Todo/Types.olean" "$1/Todo/Types.lean"
         check lean -DwarningAsError=true --root="$1" -o "$1/Todo/FunsExternal.olean" "$1/Todo/FunsExternal.lean"
@@ -1156,20 +1178,20 @@ time (
         check lean -DwarningAsError=true --root="$1/proof/generated" -o "$1/AeneasScalarArtifact.olean" \
             "$1/proof/generated/AeneasScalarArtifact.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/CounterSpec.olean" "$2/proof/CounterSpec.lean"
-        # Bind the oracle to the files it will occupy after backend selection.
-        counter_dir=dist
-        if [[ ${JS_BACKEND:-counter} != default ]]; then
-            counter_dir=dist/default
-            mkdir "$1/$counter_dir"
-            cp "$1/dist/counter.mjs" "$1/dist/scalar.mjs" "$1/$counter_dir/"
-        fi
+        # Mirror the installer aliases in a private stage on either shard.
+        # Include paths resolve to the same public names before and after
+        # publication. Keep the original comparison inputs separate.
+        installed="$1/shared-proofs"
+        mkdir -p "$installed/dist" "$installed/proof/generated"
+        for name in counter counter-core; do
+            cp "$1/dist/counter-shared-llbc.mjs" "$installed/dist/$name.mjs"
+        done
         check lean -DwarningAsError=true --run "$2/proof/ValidateCounterJsMain.lean" CounterArtifact \
-            "$1/proof/generated/CounterArtifact.lean" counter.mjs \
-            counter.mjs "$1/$counter_dir/counter.mjs" "../../$counter_dir/counter.mjs" \
-            ./scalar.mjs "$1/$counter_dir/scalar.mjs" "../../$counter_dir/scalar.mjs"
+            "$installed/proof/generated/CounterArtifact.lean" counter.mjs \
+            counter.mjs "$installed/dist/counter.mjs" ../../dist/counter.mjs
         check lean -DwarningAsError=true --run "$2/proof/ValidateCounterJsMain.lean" CoreCounterArtifact \
-            "$1/proof/generated/CoreCounterArtifact.lean" counter-core.mjs \
-            counter-core.mjs "$1/dist/counter-core.mjs" ../../dist/counter-core.mjs
+            "$installed/proof/generated/CoreCounterArtifact.lean" counter-core.mjs \
+            counter-core.mjs "$installed/dist/counter-core.mjs" ../../dist/counter-core.mjs
         check lean -DwarningAsError=true --run "$2/proof/ValidateCounterJsMain.lean" AeneasCounterArtifact \
             "$1/proof/generated/AeneasCounterArtifact.lean" counter-aeneas.mjs \
             counter-aeneas.mjs "$1/dist/counter-aeneas.mjs" ../../dist/counter-aeneas.mjs
@@ -1178,12 +1200,15 @@ time (
             counter-shared-llbc.mjs "$1/dist/counter-shared-llbc.mjs" ../../dist/counter-shared-llbc.mjs
         check lean -j1 -M8192 -DElab.async=false -DwarningAsError=true --root="$1/proof/generated" \
             "$1/proof/generated/SharedLlbcCounterArtifact.lean"
-        check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/CounterArtifact.lean"
-        check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/CoreCounterArtifact.lean"
+        for name in CounterArtifact CoreCounterArtifact; do
+            check lean -j1 -M8192 -DElab.async=false -DwarningAsError=true --root="$installed/proof/generated" \
+                "$installed/proof/generated/$name.lean"
+            cp "$installed/proof/generated/$name.lean" "$1/proof/generated/"
+        done
         check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/AeneasCounterArtifact.lean"
         if on_certs; then
-            check python3 "$2/tools/test_counter_validation.py" llbc "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
-            check python3 "$2/tools/test_counter_validation.py" core "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
+            check python3 "$2/tools/test_counter_validation.py" llbc "$installed/dist" "$2/proof/ValidateCounterJsMain.lean"
+            check python3 "$2/tools/test_counter_validation.py" core "$installed/dist" "$2/proof/ValidateCounterJsMain.lean"
             check python3 "$2/tools/test_counter_validation.py" aeneas "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
         fi
         # The generic driver certifies every export of an Aeneas unit that the proved
@@ -1203,17 +1228,17 @@ time (
         # tree implements the Aeneas scanner model, and the certificate kernel-checks
         # that the symbolic executor computes that tree from the exact bytes.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerCheck.olean" "$2/proof/ScannerCheck.lean"
+        cp "$1/shared/scanner.mjs" "$installed/dist/scanner.mjs"
         check lean -DwarningAsError=true --run "$2/proof/ValidateScannerJsMain.lean" ScannerArtifact \
-            "$1/proof/generated/ScannerArtifact.lean" scanner.mjs \
-            scanner.mjs "$1/dist/scanner.mjs" ../../dist/scanner.mjs \
-            ./scalar-add.mjs "$1/dist/scalar-add.mjs" ../../dist/scalar-add.mjs
-        check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/ScannerArtifact.lean"
+            "$installed/proof/generated/ScannerArtifact.lean" scanner.mjs \
+            scanner.mjs "$installed/dist/scanner.mjs" ../../dist/scanner.mjs
+        check lean -DwarningAsError=true --root="$installed/proof/generated" "$installed/proof/generated/ScannerArtifact.lean"
+        cp "$installed/proof/generated/ScannerArtifact.lean" "$1/proof/generated/"
         if on_certs; then
-            check python3 "$2/tools/test_counter_validation.py" scanner "$1/dist" "$2/proof/ValidateScannerJsMain.lean"
+            check python3 "$2/tools/test_counter_validation.py" scanner "$installed/dist" "$2/proof/ValidateScannerJsMain.lean"
         fi
-        # The same generic driver certifies the shipped scanner against the tree
-        # Aeneas exports for the Rust scanner (a loop called from scan, byte reads,
-        # records), with no proof specific to the scanner.
+        # Compare both shared frontends with the same Aeneas source model.
+        # verify_compact_scanner.py repeats the exact byte check after publication.
         mkdir -p "$1/scanner-generic"
         check node "$2/tools/source_target_header.mjs" Scanner "$1/scanner.llbc" "$1/Scanner.lean" \
             "$1/scanner-generic/source-target.json"
@@ -1226,16 +1251,15 @@ time (
             "$1/scanner-generic/GenericAeneasScanner.lean" ScannerAeneasArtifact \
             "$1/scanner-generic/ScannerAeneasArtifact.lean" "$1/scanner-generic/unit.json" \
             "$2/scanner-scalar-unit.json" scanner.mjs \
-            scanner.mjs "$1/dist/scanner.mjs" ../dist/scanner.mjs \
-            ./scalar-add.mjs "$1/dist/scalar-add.mjs" ../dist/scalar-add.mjs
+            scanner.mjs "$1/shared/scanner.mjs" ../shared/scanner.mjs
         if ! grep -q "theorem e0_scan_agrees" "$1/scanner-generic/GenericAeneasScanner.lean"; then
-            echo "The generic driver did not certify the shipped scanner." >&2
+            echo "The generic driver did not certify the shared LLBC scanner." >&2
             exit 1
         fi
         check lean -DwarningAsError=true --root="$1/scanner-generic" "$1/scanner-generic/GenericAeneasScanner.lean"
         # The certificate claims heading-count overflow throws: an unchecked add must be refused.
         if on_certs; then
-            check python3 "$2/tools/test_scanner_overflow_claim.py" "$1/dist" "$2/proof/ValidateAeneasJsMain.lean" \
+            check python3 "$2/tools/test_scanner_overflow_claim.py" "$1/shared" "$2/proof/ValidateAeneasJsMain.lean" \
                 ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" "$1/scanner-generic/unit.json" \
                 "$2/scanner-scalar-unit.json"
         fi
@@ -1268,13 +1292,12 @@ time (
             check node "$2/tools/aeneas_literal_bytes.mjs" "$1" "$3" "$2/target/emitter/debug" \
                 "$2/target/compact-scanner/debug/scalar-unit-emit" "${LLBC_RETIREMENT_INPUTS:-$1}/aeneas-bounded-bytes/literal64"
         fi
-        # Aeneas fixture units through the compact-control emitter, and fixture crates
-        # through the default emitter (as compile_crate.sh compiles them): each listed
+        # Both frontends use the shared compact-control backend. Each listed
         # export must get a kernel-checked certificate, and edited modules must be refused.
         if on_certs; then
             check python3 "$2/tools/certify_aeneas_units.py" "$2" "$3" "$1/aeneas-units" \
                 "$2/target/compact-scanner/debug/scalar-unit-emit" \
-                "$2/target/emitter/debug/llbc-emit-js" "$1/dist/scalar.mjs"
+                "$2/target/compact-scanner/debug/llbc-emit-js"
             if [[ ${VETCH_BUILD_SHARD:-all} == certs ]]; then
                 check node "$2/tools/aeneas_store_pairs.mjs" "$1/aeneas-units/Stores"
             fi
@@ -1397,15 +1420,14 @@ if [[ -n ${AENEAS_TODO_SHARED_BROWSER_OUTPUT:-} ]]; then
         "$AENEAS_TODO_SHARED_BROWSER_OUTPUT" aeneas
 fi
 
-# Preserve the JS_BACKEND=default inputs before installing the selected pair.
+# Preserve the historical benchmark inputs separately from the shared package.
 # Verification uses a fresh retirement directory for each run.
-backend=${JS_BACKEND:-counter}
 if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
     baseline="$LLBC_RETIREMENT_INPUTS/benchmark-default"
     mkdir "$baseline"
-    cp "$staged/dist/"{todo-app,scanner,scalar-add,counter,scalar}.mjs "$baseline/"
-    printf '%s\n' "$backend" > "$baseline/selected-backend"
+    cp "$oracle/"{todo-app,scanner,scalar-add,counter,scalar}.mjs "$baseline/"
+    printf '%s\n' shared > "$baseline/selected-backend"
 fi
 
-python3 "$app/tools/install_backend.py" "$backend" "$app" "$staged" \
+python3 "$app/tools/install_backend.py" shared "$app" "$staged" \
     "${LLBC_REVISED_BROWSER_OUTPUT:-$staged/revised-app}" "${artifacts[@]}"

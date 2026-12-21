@@ -100,6 +100,7 @@ export async function waitForCompletion({
   url = target.href;
   let child,
     cdp,
+    sessionId,
     state,
     lastHtml = "",
     valid = false,
@@ -129,6 +130,8 @@ export async function waitForCompletion({
       [
         "--headless",
         "--disable-gpu",
+        // Suppress Chrome's own startup requests. Page fetches still use real I/O.
+        "--disable-background-networking",
         "--no-first-run",
         "--no-default-browser-check",
         "--remote-debugging-address=127.0.0.1",
@@ -158,10 +161,10 @@ export async function waitForCompletion({
         )
           .trim()
           .split("\n");
-        break;
-      } catch {
-        await pause(25);
-      }
+        // Chrome creates DevToolsActivePort before writing its two lines.
+        if (port && path) break;
+      } catch {}
+      await pause(25);
     }
     if (!port || !path) throw Error("Browser correctness timeout starting CDP");
     const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`);
@@ -175,9 +178,9 @@ export async function waitForCompletion({
     const { targetId } = await bounded(
       cdp.send("Target.createTarget", { url: "about:blank" }),
     );
-    const { sessionId } = await bounded(
+    ({ sessionId } = await bounded(
       cdp.send("Target.attachToTarget", { targetId, flatten: true }),
-    );
+    ));
     const send = (method, params) =>
       bounded(cdp.send(method, params, sessionId));
     await send("Page.enable");
@@ -248,37 +251,26 @@ export async function waitForCompletion({
     reason = String(error);
   } finally {
     if (cdp && !cdp.closed) {
-      try {
-        const p = cdp.send("Target.getTargets");
-        const targets = await Promise.race([
-          p,
-          pause(300).then(() => ({ targetInfos: [] })),
-        ]);
-        const t = targets.targetInfos.find((t) => t.url === url);
-        if (t) {
-          const attach = await Promise.race([
-            cdp.send("Target.attachToTarget", {
-              targetId: t.targetId,
-              flatten: true,
-            }),
-            pause(300),
-          ]);
-          if (attach) {
-            const snapshot = await Promise.race([
-              cdp.send(
-                "Runtime.evaluate",
-                {
-                  expression: "document.documentElement.outerHTML",
-                  returnByValue: true,
-                },
-                attach.sessionId,
-              ),
-              pause(300),
-            ]);
-            lastHtml = snapshot?.result?.value ?? "";
-          }
+      if (sessionId) {
+        try {
+          // Check the final DOM independently on the same page. Only failure
+          // diagnostics get a separate short grace period after the deadline.
+          const request = cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: `location.href === ${JSON.stringify(url)} ? document.documentElement.outerHTML : ""`,
+              returnByValue: true,
+            },
+            sessionId,
+          );
+          const snapshot = valid
+            ? await bounded(request)
+            : await Promise.race([request, pause(300)]);
+          lastHtml = snapshot?.result?.value ?? "";
+        } catch (error) {
+          reason ??= String(error);
         }
-      } catch {}
+      }
       try {
         cdp.send("Browser.close").catch(() => {});
       } catch {}
@@ -300,7 +292,7 @@ export async function waitForCompletion({
     }
     if (valid && !lastHtml.includes(`<p id="result">${expected}</p>`)) {
       valid = false;
-      reason = "Final DOM snapshot missing exact success element";
+      reason ??= "Final DOM snapshot missing exact success element";
     }
     await writeFile(join(root, "page.html"), lastHtml);
     await writeFile(join(root, "chrome.stderr"), stderr);
@@ -318,6 +310,7 @@ export async function waitForCompletion({
           state,
           profile,
           chrome,
+          launchArgs: child?.spawnargs,
           html: "page.html",
           stderr: "chrome.stderr",
           protocol: cdp?.trace,

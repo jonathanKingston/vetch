@@ -4,10 +4,10 @@ import {roots, usage} from './cases.mjs';
 
 export const unitUsage = 'usage: scalar-unit-emit llbc|aeneas INPUT MANIFEST.json OUTPUT.mjs [--host-bindings BINDINGS.json [--wire-views [--external-views]]] or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --host-bindings BINDINGS.json --host-optional-text|--hosted-values|--static-text-host or scalar-unit-emit llbc INPUT MANIFEST.json OUTPUT.mjs --owned-payloads or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --live-products|--mixed-products|--fresh-vectors|--fresh-records|--word-methods|--signed-remainder|--text-values|--vector-module|--live-vector-reads|--mixed-vector-reads|--mixed-result-reads|--mixed-text-reads|--live-f64-reads|--live-front-removal|--live-vector-updates|--mixed-vector-updates|--mixed-borrowed-writes|--signed-casts|--generic-module|--signed-copy-records|--word-bits|--checked-words|--enum-results|--option-values|--option-inputs|--owned-projections|--live-scalar-dispatch|--live-boolean-map|--live-copy|--live-indexed-edits|--live-record-updates|--live-pair-updates|--record-options|--option-results|--result-inputs|--scalar-results|--tagged-results|--result-module|--payload-outputs|--nested-payload-outputs|--nested-payload-reads|--payload-module|--payload-records|--payload-reads|--payload-maps|--payload-pairs|--text-results or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --bounded-byte-slices32|--bounded-byte-slices64 [--reuse-byte-guards]';
 
-export async function checkInvalid({counter,host,combined,projected,policy,prod,unit,config,old,direct,bridge,
+export async function checkInvalid({counter,host,combined,projected,policy,prod,reference,unit,config,old,direct,bridge,
   invoke,path,types,unknown,unused,report}) {
   const invalid = path('bridge/invalid.mjs');
-  invoke('invalid-default',prod,[counter,invalid,projected,'--wire-views'],[invalid],
+  invoke('invalid-default',reference,[counter,invalid,projected,'--wire-views'],[invalid],
     'usage: llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json');
   bridge('no-external',counter,projected,usage,['--external-views']);
   direct('misordered',host,roots.host,{flags:['--external-views','--wire-views'],reason:unitUsage});

@@ -14,27 +14,410 @@ import unittest
 from unittest.mock import patch
 
 import certify_aeneas_units as units
+import certify_crate
 import ci_areas
 import test_browser_guards_mutants as guards
 import test_counter_validation as counter
 import validate
 import verify
+import verify_dom_examples
 import verify_shared_counter
 import verify_compact_scanner
 from validation_timing import Timings
 
 
+class CrateExportTests(unittest.TestCase):
+    def setUp(self):
+        functions = []
+        for index, path in enumerate([["first"], ["other"], ["inner", "nested"], ["nested"]]):
+            functions.append({
+                "def_id": index, "src": "Normal",
+                "item_meta": {
+                    "name": [{"Ident": [part, 0]} for part in ["demo", *path]],
+                    "is_local": True, "is_extern": False, "has_errors": False,
+                    "attr_info": {"public": True, "exported": True, "rename": None},
+                },
+            })
+        functions[-1]["item_meta"]["attr_info"].update(public=False, exported=False)
+        self.llbc = {"has_errors": False, "translated": {"crate_name": "demo", "fun_decls": [*functions, None]}}
+
+    def test_inventory_retains_implicit_exports_and_respects_filter_before_renaming(self):
+        bindings = {"exports": {"first": "chosen"}}
+        rows = [[0, "first", "chosen"], [1, "other", "other"]]
+        self.assertEqual(certify_crate.emitted_exports(self.llbc, bindings, rows),
+                         ([("first", "chosen"), ("other", "other")], {}))
+        bindings["export_only"] = ["other"]
+        self.assertEqual(certify_crate.emitted_exports(self.llbc, bindings, rows[1:]),
+                         ([("other", "other")], {}))
+        with self.assertRaisesRegex(SystemExit, "export_only"):
+            certify_crate.emitted_exports(self.llbc, bindings, rows)
+
+    def test_inventory_requires_actual_distinct_emitted_functions(self):
+        row = [0, "first", "first"]
+        for bindings, rows in [
+            ({}, []), ({}, [row, row]), ({}, [[1, "first", "first"]]),
+            ({}, [[0, "first"]]), ({}, [[0, "first", None]]),
+            ({}, [[3, "nested", "nested"]]), ({}, [[4, "missing", "missing"]]),
+            ({"exports": {"absent": "newName"}}, [row]),
+            ({"exports": {"first": "renamed"}}, [row]),
+            ({"export_only": ["first", "absent"]}, [row]),
+        ]:
+            with self.subTest(bindings=bindings, rows=rows), self.assertRaises(SystemExit):
+                certify_crate.emitted_exports(self.llbc, bindings, rows)
+
+    def test_nested_name_is_never_certified_as_a_different_top_level_function(self):
+        with tempfile.TemporaryDirectory() as folder, patch("lean_checker.build_checker") as build, \
+                patch.object(certify_crate, "certify") as check, redirect_stderr(io.StringIO()), \
+                redirect_stdout(io.StringIO()):
+            root = Path(folder)
+            model, bindings, module, inventory = (root / name for name in
+                                                  ["lib.llbc", "bindings.json", "out.mjs", "exports.json"])
+            model.write_text(json.dumps(self.llbc))
+            bindings.write_text('{"export_only":["nested"]}')
+            inventory.write_text('[[2,"nested","nested"]]')
+            original = "export function nested(x) { return x; }\n"
+            module.write_text(original)
+            for flags, code in [([], 0), (["--require"], 1)]:
+                with patch.object(sys, "argv", ["certify_crate.py", *flags, root, root, model,
+                                               bindings, module, inventory]):
+                    self.assertEqual(certify_crate.main(), code)
+                report = json.loads((root / "out.certified/report.json").read_text())
+                self.assertEqual(report["certified"], [])
+                self.assertEqual([r["export"] for r in report["unverified"]], ["nested"])
+                self.assertEqual(module.read_text(), original)
+            build.assert_not_called()
+            check.assert_not_called()
+            stage = root / "build"
+            stage.mkdir()
+            with patch.object(sys, "argv", ["certify_crate.py", "--retire", module, stage]):
+                self.assertEqual(certify_crate.main(), 0)
+                self.assertEqual(certify_crate.main(), 0)  # No old output remains.
+            self.assertFalse((root / "out.certified").exists())
+            self.assertEqual(json.loads((stage / "retired.certified/report.json").read_text()), report)
+
+    def test_certification_refuses_to_erase_unrelated_or_modified_outputs(self):
+        for kind in ["file", "foreign", "link", "dangling", "bad_marker", "marker_link",
+                     "wrong_module", "extra_file", "extra_dir", "modified", "nested_link"]:
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                output = root / "api.mjs"
+                output.write_text("export {};")
+                stage, old = root / "stage", root / "api.certified"
+                stage.mkdir()
+                user = root / "notes"
+                user.write_text("keep")
+                if kind == "file":
+                    old.write_text("keep")
+                elif kind in ("link", "dangling"):
+                    old.symlink_to(root / "missing" if kind == "dangling" else root)
+                else:
+                    (old / "work").mkdir(parents=True)
+                    report = old / "report.json"
+                    report.write_text("{}")
+                    marker = old / certify_crate.MARKER
+                    if kind == "marker_link":
+                        marker.symlink_to(user)
+                    elif kind != "foreign":
+                        owner = root / "other.mjs" if kind == "wrong_module" else output
+                        marker.write_bytes(certify_crate.tree_manifest(old, owner))
+                    if kind == "bad_marker":
+                        marker.write_text("{}")
+                    elif kind == "extra_file":
+                        (old / "work/notes").write_text("keep")
+                    elif kind == "extra_dir":
+                        (old / "work/empty").mkdir()
+                    elif kind == "modified":
+                        report.write_text("keep")
+                    elif kind == "nested_link":
+                        (old / "work/link").symlink_to(user)
+                with self.assertRaisesRegex(SystemExit, "refusing to replace"):
+                    certify_crate.retire(output, stage)
+                with patch.object(sys, "argv", ["certify_crate.py", root, root, root, root, output, root]), \
+                        self.assertRaisesRegex(SystemExit, "refusing to replace"):
+                    certify_crate.main()
+                self.assertTrue(os.path.lexists(old))
+                self.assertEqual(user.read_text(), "keep")
+                self.assertEqual(list(stage.iterdir()), [])
+
+    def test_large_crate_keeps_export_results_in_order_across_bounded_batches(self):
+        exports = [(f"f{i}", f"f{i}") for i in range(257)]
+        batches = []
+
+        def invoke(command, env):
+            if Path(command[-1]).name == "ExportBatch.lean":
+                manifest = command[-1].with_name("requests.json")
+                report = command[-1].with_name("report.json")
+                self.assertFalse(report.exists())
+                rows = json.loads(manifest.read_text())
+                batches.append(len(rows))
+                report.write_text(json.dumps([{"exit_code": 1, "error": row[1]} for row in rows]))
+                return subprocess.CompletedProcess(command, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(certify_crate, "run", invoke):
+            root = Path(folder)
+            results = certify_crate.certify(root, root, root / "input.llbc", exports, root, None, {})
+            self.assertEqual({p.name for p in root.iterdir()},
+                             {f"batch-{i}.{kind}.json" for i in (0, 256) for kind in ("requests", "report")})
+            for start, size in [(0, 256), (256, 1)]:
+                self.assertEqual(len(json.loads((root / f"batch-{start}.requests.json").read_text())), size)
+                self.assertEqual(len(json.loads((root / f"batch-{start}.report.json").read_text())), size)
+        self.assertEqual(batches, [256, 1])
+        self.assertEqual(list(results), [rust for rust, _ in exports])
+        for rust, (ok, reason) in results.items():
+            self.assertFalse(ok)
+            self.assertTrue(reason.endswith(f"CrateModel.{rust}"))
+
+    def mock_lean(self, output, checked, fault=""):
+        """Only Aeneas and Lean may run. Every exported function uses the same shipped module."""
+        def invoke(command, env=None, check=True):
+            self.assertIn(Path(command[0]).name, ["lean", "aeneas"])
+            stdout, stderr, code = "", "", 0
+            if Path(command[-1]).name == "ExportBatch.lean":
+                manifest = command[-1].with_name("requests.json")
+                report = command[-1].with_name("report.json")
+                requests = json.loads(manifest.read_text())
+                outcomes = []
+                for _, root_name, unit, source, *_ in requests:
+                    if fault == "partial_export" and root_name == "CrateModel.other":
+                        outcomes.append({"exit_code": 1, "error": "unsupported conversion"})
+                        continue
+                    outcomes.append({"exit_code": 0, "error": ""})
+                    for path in (Path(unit), Path(source)):
+                        self.assertFalse(path.exists())
+                    Path(source).write_text(root_name)
+                    params = ["i32"] if fault in ("signed", "missing_generated_rejects") else ["u32"]
+                    if fault == "wrong_source":
+                        root_name = "CrateModel.other"
+                    Path(unit).write_text(json.dumps({"functions": [
+                        {"name": root_name, "parameters": params, "result": "u32"}]}))
+                report.write_text(json.dumps(outcomes))
+            elif "-o" in command:
+                compiled = command[-2]
+                if compiled.stem.startswith("Artifact"):
+                    for claim in ["source_eq0", "json_matches"]:
+                        if fault != "missing_" + claim:
+                            stdout += f"'AeneasCallsArtifact.{claim}' depends on axioms: []\n"
+                    if fault == "source_stderr":
+                        stderr = "unexpected warning"
+                    if fault == "source_sorry":
+                        stdout += "sorryAx"
+                if fault != "missing_olean" or not compiled.stem.startswith("Artifact"):
+                    compiled.touch()
+            elif "--run" in command:
+                self.assertEqual(command[4], "--reflected-kernel")
+                ns, certificate, module, source, unit, manifest = command[5:11]
+                self.assertEqual(command[11:14], [output.name, output.name, output])
+                self.assertEqual((certificate.parent / command[14]).resolve(), output)
+                name = json.loads(manifest.read_text())["exports"][0]["name"]
+                self.assertFalse(certificate.exists())
+                self.assertEqual(module, source.stem)
+                self.assertEqual(source.read_text(), f"CrateModel.{ns[1:]}")
+                self.assertEqual(json.loads(unit.read_text())["functions"][0]["name"], source.read_text())
+                path = "../other.mjs" if fault == "wrong_module" else command[14]
+                text = f"theorem bytes_match0 : javascript0 = include_str {json.dumps(path)} := by rfl\n"
+                text += "theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n"
+                spec = json.dumps(output.name)
+                text += f"def modules : List (String × List Char) := [({spec}, characters0)]\n"
+                text += f"def program : Program := [({spec}, jsCoreModule! javascript0)]\n"
+                text += "theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n"
+                text += f"#print axioms {ns}.parses\n"
+                if fault == "wrong_program":
+                    text = text.replace("jsCoreModule! javascript0", "jsCoreModule! other")
+                if fault == "wrong_parse":
+                    text = text.replace("parseProgramChars modules", "parseProgramChars other")
+                text += f"theorem e0_{name}_agrees : True := by trivial\n"
+                if fault not in ("signed", "missing_rejects"):
+                    text += f"theorem e0_{name}_rejects : True := by trivial\n"
+                if fault != "missing_certificate":
+                    certificate.write_text("" if fault == "empty_certificate" else text)
+                stdout = f"Aeneas exports certified: 1 ({name}); not certified: 0.\n"
+                if fault == "driver_extra":
+                    stdout += "unrelated output\n"
+                if fault == "driver_stderr":
+                    stderr = "unexpected warning"
+                if fault == "driver_failed":
+                    code = 1
+                if fault == "unsupported":
+                    stdout = f"Aeneas exports certified: 0 (); not certified: 1.\n  not certified: {name}: unsupported tree\n"
+            elif command[0] == "lean" and "-o" not in command:
+                certificate = command[-1]
+                checked.append(certificate.stem)
+                for claim in re.findall(r"^theorem (\w+)", certificate.read_text(), re.M):
+                    if claim == "parses":
+                        if fault != "missing_parse":
+                            axioms = "unknown" if fault == "bad_parse_axiom" else "propext, Classical.choice, Quot.sound"
+                            stdout += f"'{certificate.stem}.parses' depends on axioms: [{axioms}]\n"
+                        continue
+                    if fault == "missing_agrees" and claim.endswith("_agrees"):
+                        continue
+                    if fault == "missing_generated_rejects" and claim.endswith("_rejects"):
+                        continue
+                    if fault == "wrong_alias":
+                        claim = claim.replace("chosen", "first")
+                    stdout += f"'{certificate.stem}.{claim}' depends on axioms: [propext]\n"
+                if fault == "kernel_silent":
+                    stdout = ""
+                if fault == "kernel_sorry":
+                    stdout += "sorryAx"
+                if fault == "kernel_stderr":
+                    stderr = "unexpected warning"
+                if fault == "kernel_failed":
+                    code = 1
+                if fault == "changed_bytes":
+                    output.write_bytes(b"changed")
+            return subprocess.CompletedProcess(command, code, stdout, stderr)
+        return invoke
+
+    def test_export_files_cannot_collide_with_batch_metadata_or_other_certificates(self):
+        exports = [(s, s) for s in ("requests", "exported", "fooArtifact", "Gfoo")]
+        checked = []
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            output = root / "module.mjs"
+            output.write_text("shared")
+            with patch.object(certify_crate, "run", self.mock_lean(output, checked)):
+                results = certify_crate.certify(root, root, root / "input.llbc", exports, root, output, {})
+        self.assertEqual(checked, ["G" + rust for rust, _ in exports])
+        self.assertTrue(all(ok for ok, _ in results.values()))
+
+    def test_shared_module_needs_source_and_alias_bound_kernel_evidence(self):
+        for fault in ["", "signed", "source_stderr", "source_sorry", "missing_olean", "missing_source_eq0",
+                      "missing_json_matches", "missing_certificate", "empty_certificate", "driver_stderr",
+                      "driver_extra", "driver_failed", "missing_agrees", "missing_rejects", "missing_generated_rejects",
+                      "wrong_alias", "kernel_silent", "kernel_sorry", "kernel_stderr", "kernel_failed", "unsupported",
+                      "wrong_program", "wrong_parse", "missing_parse", "bad_parse_axiom",
+                      "changed_bytes", "wrong_module", "wrong_source"]:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder, \
+                    patch("lean_checker.build_checker") as build, patch.dict(os.environ, LEAN_PATH=""), \
+                    redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                root = Path(folder)
+                build.return_value.__enter__.return_value = root
+                module = root / "api module.mjs"
+                model, bindings, inventory = (root / p for p in ["api.llbc", "bindings.json", "inventory.json"])
+                original = b"export function chosen(x) { return x; }\r\n"
+                module.write_bytes(original)
+                model.write_text(json.dumps(self.llbc))
+                bindings.write_text('{"exports":{"first":"chosen"}}')
+                inventory.write_text('[[0,"first","chosen"]]')
+                argv = ["certify_crate.py", "--require", root, root, model, bindings, module, inventory]
+                report_path = module.with_suffix(".certified") / "report.json"
+                success = fault in ("", "signed")
+                with patch.object(sys, "argv", argv), patch.object(certify_crate, "run", self.mock_lean(module, [], fault)):
+                    if fault in ("changed_bytes", "wrong_source"):
+                        message = "changed during certification" if fault == "changed_bytes" else "exported tree"
+                        with self.assertRaisesRegex(SystemExit, message):
+                            certify_crate.main()
+                        self.assertFalse(report_path.exists())
+                        continue
+                    self.assertEqual(certify_crate.main(), 0 if success else 1)
+                self.assertEqual(module.read_bytes(), original)
+                self.assertEqual(list(root.rglob("*.mjs")), [module])
+                report = json.loads(report_path.read_text())
+                self.assertEqual(report["module_sha256"], hashlib.sha256(original).hexdigest())
+                self.assertEqual(report["llbc_sha256"], hashlib.sha256(model.read_bytes()).hexdigest())
+                rows = report["certified" if success else "unverified"]
+                self.assertEqual([(e["rust"], e["export"]) for e in rows], [("first", "chosen")])
+                if success:
+                    self.assertEqual(rows[0]["certificate"], "work/Gfirst.lean")
+                if fault == "unsupported":
+                    self.assertIn("chosen: unsupported tree", rows[0]["reason"])
+
+    def test_partial_batch_keeps_individual_diagnostics_and_public_marker(self):
+        for require in (False, True):
+            with self.subTest(require=require), tempfile.TemporaryDirectory(prefix='export " Ω ') as folder, \
+                    redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                root = Path(folder)
+                module = root / "api module.mjs"
+                model, bindings, inventory = (root / p for p in ["api.llbc", "bindings.json", "inventory.json"])
+                module.write_text("shared")
+                model.write_text(json.dumps(self.llbc))
+                bindings.write_text('{}')
+                inventory.write_text('[[1,"other","other"],[0,"first","first"]]')
+                checked = []
+                with patch.object(certify_crate, "run", self.mock_lean(module, checked, "partial_export")):
+                    code = certify_crate.certify_output(root, root, model, bindings, module, inventory,
+                                                        require, checker={"LEAN_PATH": "cached"})
+                self.assertEqual(code, int(require))
+                self.assertEqual(checked, ["Gfirst"])
+                published = module.with_suffix(".certified")
+                work = published / "work"
+                report = json.loads((published / "report.json").read_bytes())
+                self.assertEqual([row["rust"] for row in report["certified"]], ["first"])
+                self.assertEqual([row["rust"] for row in report["unverified"]], ["other"])
+                self.assertIn("unsupported conversion", report["unverified"][0]["reason"])
+                self.assertFalse((work / "other.json").exists())
+                self.assertFalse((work / "Artifactother.lean").exists())
+                self.assertEqual([row[1] for row in json.loads((work / "batch-0.requests.json").read_bytes())],
+                                 ["CrateModel.other", "CrateModel.first"])
+                self.assertEqual([r["exit_code"] for r in json.loads((work / "batch-0.report.json").read_bytes())],
+                                 [1, 0])
+                self.assertFalse({"ExportBatch.lean", "requests.json", "report.json"} & {p.name for p in work.iterdir()})
+                self.assertEqual((published / certify_crate.MARKER).read_bytes(),
+                                 certify_crate.tree_manifest(published, module))
+
+    def test_public_export_batch_rejects_wrong_model_and_output_collisions(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(certify_crate, "run") as launch:
+            root = Path(folder)
+            request = ["CrateModel", "CrateModel.f", root / "f.json", root / "Artifactf.lean", "f.json"]
+            for bad in [["Elsewhere", *request[1:]], [*request[:2], root / "batch-0.report.json", *request[3:]]]:
+                with self.assertRaisesRegex(SystemExit, "CrateModel|duplicate"):
+                    certify_crate.export_batches(root, root, [bad], {})
+            (root / "batch-0.requests.json").write_text("old")
+            with self.assertRaisesRegex(SystemExit, "already exists"):
+                certify_crate.export_batches(root, root, [request], {})
+            self.assertEqual((root / "batch-0.requests.json").read_text(), "old")
+            launch.assert_not_called()
+
+    def test_malformed_exporter_reports_abort_certification(self):
+        success = {"exit_code": 0, "error": ""}
+        for report in [None, [], [success, success], [None], [dict(success, extra=1)],
+                       [dict(success, exit_code=False)], [dict(success, exit_code=2)],
+                       [dict(success, error="refused")], [dict(success, error=None)]]:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+
+                def invoke(command, env):
+                    command[-1].with_name("report.json").write_text(json.dumps(report))
+                    return subprocess.CompletedProcess(command, 0, "", "")
+
+                with patch.object(certify_crate, "run", invoke), self.assertRaisesRegex(SystemExit, "exporter report"):
+                    request = ["CrateModel", "CrateModel.f", root / "f.json", root / "Artifactf.lean", "f.json"]
+                    certify_crate.export_batches(root, root, [request], {})
+
+
 class AeneasUnitTests(unittest.TestCase):
-    def test_generic_default_edits_skip_only_unchanged_or_known_equivalent_edits(self):
-        source = "v1 = $add(v2, 1); if (v3) { v4 = 7; } v5 = (v3 ? v6 : v6);"
-        for fn in ("sides_total", "swapped_left", "swapped_flag"):
+    def test_default_edits_follow_the_reachable_shared_helpers(self):
+        source = ("const $v1 = $s4_checkedAddU32($v2, $v3); if ($v3) { const $v4 = 7; }")
+        for fn in ("sides_total", "mixed", "pick_u32"):
             edits = dict(units.default_edits("DefaultGenerics", fn, source))
-            self.assertEqual(set(edits), {"condition negated", "literal changed"})
-        for group, fn in (("DefaultGenerics", "pick_u32"), ("Other", "swapped_left")):
-            edits = dict(units.default_edits(group, fn, source.replace(": v6", ": v7")))
-            self.assertIn("checked add dropped", edits)
-            self.assertIn("chosen arms swapped", edits)
-            self.assertTrue(all(edit != source.replace(": v6", ": v7") for edit in edits.values()))
+            expected = {"checked add dropped", "condition negated"}
+            if fn == "sides_total":
+                expected.add("literal changed")
+            self.assertEqual(set(edits), expected)
+            self.assertEqual(edits["checked add dropped"], source.replace("$s4_checkedAddU32($v2, $v3)", "$v2"))
+            self.assertEqual(len(set(edits.values())), len(edits))
+            self.assertNotIn(source, edits.values())
+
+    def test_default_result_edits_require_a_unique_return_and_preserve_guards_and_helpers(self):
+        prefix = ('if (typeof $value !== "boolean") throw new Error();\n'
+                  'const $v2 = $v1[1];\nconst $v3 = $v1[0];\n')
+        for group, fn, label, before, after in [
+            ("Branching", "equal_u32", "equality flipped", "$v3 === $v4", "$v3 !== $v4"),
+            ("Branching", "different_u32", "equality flipped", "$v3 !== $v4", "$v3 === $v4"),
+            ("Branching", "equal_bool", "equality flipped", "$v31 === $v4", "$v31 !== $v4"),
+            ("Branching", "different_bool", "equality flipped", "$v3 !== $v41", "$v3 === $v41"),
+            ("CompareNot", "ge_u32", "comparison made strict", "$v3 >= $v4", "$v3 > $v4"),
+            ("DefaultGenerics", "swapped_left", "pair field switched", "$v3[0]", "$v3[1]"),
+            ("DefaultGenerics", "swapped_flag", "pair field switched", "$v3[1]", "$v3[0]"),
+        ]:
+            tail = ("const $copy = $v0;\nreturn $copy;" if group == "DefaultGenerics" else "return $v0;")
+            text = prefix + f"const $v0 = {before};\n{tail}"
+            expected = prefix + f"const $v0 = {after};\n{tail}"
+            with self.subTest(fixture=group, export=fn):
+                self.assertEqual(dict(units.default_edits(group, fn, text)), {label: expected})
+                for invalid in (prefix, expected, text.replace("return ", "return $other; "), text + "\n" + text):
+                    with self.assertRaisesRegex(AssertionError, label):
+                        units.default_edits(group, fn, invalid)
 
     def test_dispatch_requires_both_the_equivalent_and_active_edits(self):
         text = "const $slot = 0xffffffff;"
@@ -55,13 +438,14 @@ class AeneasUnitTests(unittest.TestCase):
         self.assertEqual(changed, helper + "const $v = $x_checkedAddU32($a, 17);")
 
     def test_nested_loop_edits_are_required(self):
-        source = "v4 = $gt(v5, 0); if (v4) { v11 = $add(v10, 1); v12 = $sub(v6, 1); }"
+        source = ("const $v4 = $v5 > $zero; if (!$v4) { const $v11 = $s4_checkedAddU32($v10, $one); "
+                  "const $v12 = $s8_checkedSubU32($v6, $one); }")
         edits = dict(units.default_edits("DefaultLoops", "nested", source))
         for name, before, after in [
-            ("loop bound", "$gt(v5, 0)", "$gt(v5, 1)"),
-            ("step changed", "$sub(v6, 1)", "$sub(v6, 2)"),
-            ("checked add dropped", "$add(v10, 1)", "v10"),
-            ("condition negated", "if (v4)", "if (!v4)"),
+            ("loop bound", "$v5 > $zero", "$v5 > 1"),
+            ("step changed", "$s8_checkedSubU32($v6, $one)", "$s8_checkedSubU32($v6, 2)"),
+            ("checked add dropped", "$s4_checkedAddU32($v10, $one)", "$v10"),
+            ("condition negated", "if (!$v4)", "if ($v4)"),
         ]:
             with self.subTest(name=name):
                 self.assertEqual(edits[name], source.replace(before, after))
@@ -69,37 +453,41 @@ class AeneasUnitTests(unittest.TestCase):
                     units.default_edits("DefaultLoops", "nested", source.replace(before, ""))
 
     def test_u8_arithmetic_requires_both_steps_in_compositions(self):
-        bound = "if (value > 255) throw new Error"
-        sub = "v4 = $sub(v2, v1);"
+        bound = "if ($value > 255) { throw new Error(); }"
+        sub = "const $v4 = $v2 - $v1; if ($v4 < 0) { throw new Error(); }"
         for fn, text in [("add_u8", bound), ("sub_u8", sub), ("spread_u8", bound + sub)]:
             edits = dict(units.default_edits("U8Ops", fn, text))
             for name, before, after in [("u8 add bound widened", bound, bound.replace("255", "256")),
-                                        ("u8 subtraction made addition", sub, sub.replace("$sub", "$add"))]:
+                                        ("u8 subtraction made addition", sub,
+                                         sub.replace(" - ", " + ").replace("< 0", "> 0xffffffff"))]:
                 if before in text:
                     with self.subTest(fn=fn, name=name):
                         self.assertEqual(edits[name], text.replace(before, after))
                         with self.assertRaisesRegex(AssertionError, name):
                             units.default_edits("U8Ops", fn, text.replace(before, ""))
 
-    def test_iterator_mutations_change_calls_and_require_their_targets(self):
-        helpers = ("function $u32_div(left, right) { return Math.floor(left / right); }\n"
-                   "function $u32_rem(left, right) { return left % right; }\n")
-        body = "v1 = 0; if (v2) { v3 = $u32_rem(v4, 2); }"
-        division = "v5 = $u32_div(v6, 2);"
-        source = helpers + body + division
-        for fn, program in [("classify", source), ("halves", source + "v0 = v2; return v0;\n}"),
-                            ("parity_code", helpers + body)]:
+    def test_iterator_mutations_change_operations_and_require_their_targets(self):
+        rem = "function $s7_checkedRemU32($l, $r) { return $l % $r; }\n"
+        div = "function $s8_checkedDivU32($l, $r) { return Math.floor($l / $r); }\n"
+        body = ("function $s0_checkU32($n) {}\nconst $two = 2; if ($v2) { "
+                "const $v3 = $s7_checkedRemU32($v4, $two); }")
+        wrapper = "function $entry($x) { return $kernel($x); }\nexport { $entry as halves };"
+        for fn, program in [("classify", rem + div + body), ("halves", rem + div + body + wrapper),
+                            ("parity_code", rem + body)]:
             with self.subTest(fn=fn):
                 edits = dict(units.default_edits("Iterators", fn, program))
-                self.assertEqual(edits["remainder made division"], program.replace("$u32_rem(v4", "$u32_div(v4"))
+                self.assertEqual(edits["remainder made division"], program.replace("$l % $r", "Math.floor($l / $r)"))
                 if fn == "parity_code":
                     self.assertNotIn("division made remainder", edits)
                 else:
-                    self.assertEqual(edits["division made remainder"], program.replace("$u32_div(v6", "$u32_rem(v6"))
+                    self.assertEqual(edits["division made remainder"], program.replace("Math.floor($l / $r)", "$l % $r"))
                     with self.assertRaisesRegex(AssertionError, "division made remainder"):
-                        units.default_edits("Iterators", fn, program.replace(division, ""))
+                        units.default_edits("Iterators", fn, program.replace(div, ""))
                 with self.assertRaisesRegex(AssertionError, "remainder made division"):
-                    units.default_edits("Iterators", fn, program.replace("$u32_rem(v4", "$u32_div(v4"))
+                    units.default_edits("Iterators", fn, program.replace(rem, ""))
+                bad, label = units.malformed_default("Iterators", fn, program)
+                self.assertEqual(label, "duplicate helper")
+                self.assertEqual(bad.count("function $s7_checkedRemU32("), 2)
 
     def test_driver_must_certify_the_selected_export(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -123,7 +511,8 @@ class AeneasUnitTests(unittest.TestCase):
             def fake_run(cmd, env, check):
                 self.assertFalse(check)
                 if "--run" in cmd:
-                    self.assertIn("--direct-kernel", cmd)
+                    self.assertEqual(cmd[:5], ["lean", "-DwarningAsError=true", "--run",
+                                               out / "proof/ValidateAeneasJsMain.lean", "--direct-kernel"])
                     spec, edited, include, scalar, copy, scalar_include = cmd[-6:]
                     self.assertEqual((spec, include, scalar, scalar_include),
                                      ("flip.mjs", "flip.mjs", "./scalar.mjs", "scalar.mjs"))
@@ -329,12 +718,12 @@ class GuardMutationTests(unittest.TestCase):
 
 class CounterSchedulingTests(unittest.TestCase):
     def test_serial_mutations_run_once_in_order_with_original_files(self):
-        for build, count in (("core", 13), ("llbc", 16)):
+        for build, count in (("core", 14), ("llbc", 17)):
             with self.subTest(build=build):
                 self.check_serial_mutations(build, count)
 
     def check_serial_mutations(self, build, count):
-        labels = [*counter.BUILDS[build]["changes"], "trailing", "duplicate"]
+        labels = [*counter.BUILDS[build]["changes"], "trailing", "duplicate", "stale-bytes"]
         self.assertEqual(len(labels), count)
         mutations = {name: object() for name in labels}
         seen = []
@@ -342,7 +731,7 @@ class CounterSchedulingTests(unittest.TestCase):
         def check(name, files):
             self.assertIs(files, mutations[name])
             seen.append(name)
-            return "parser" if name == "duplicate" else "kernel"
+            return "bytes" if name == "stale-bytes" else "parser" if name == "duplicate" else "kernel"
 
         with patch.object(counter, "ThreadPoolExecutor", wraps=counter.ThreadPoolExecutor) as pool:
             log = io.StringIO()
@@ -358,6 +747,7 @@ class CounterSchedulingTests(unittest.TestCase):
         self.assertEqual(list(outcomes), labels)
         self.assertEqual(outcomes["duplicate"], "parser")
         self.assertEqual(outcomes["bound"], "kernel")
+        self.assertEqual(outcomes["stale-bytes"], "bytes")
 
     def test_interrupted_counter_is_never_logged_as_rejected(self):
         for error in (subprocess.TimeoutExpired("lean", 600),
@@ -604,7 +994,9 @@ class FocusedTests(unittest.TestCase):
         events = []
         helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_u8_ops", "verify_u64_ops", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_format_macro", "verify_collections", "verify_text_maps", "verify_integer_to_string", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_str_parse", "verify_generics", "verify_scanner", "verify_compact_scanner",
                    "verify_typed_host", "verify_host_callbacks", "verify_numeric_enum", "verify_try_from_enum",
-                   "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart", "verify_certify_crate", "verify_explicit_units", "verify_browser", "verify_shared_counter_browser",
+                   "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart",
+                   "verify_certify_crate", "verify_explicit_units",
+                   "verify_browser", "verify_shared_counter_browser",
                    "verify_dom_examples", "verify_shared_todo_browser",
                    "verify_revised_todo_browser", "benchmark_backends"]
         with ExitStack() as stack:
@@ -628,6 +1020,7 @@ class FocusedTests(unittest.TestCase):
             fixture = llbc_call.args[2]
             [build] = [call for call in run.call_args_list if call.args[0][:2] == ["bash", "tools/build.sh"]]
             build_env = build.kwargs["env"]
+            self.assertEqual(len(stages["verify_numeric_enum"].call_args.args), 3)
             self.assertEqual(build_env.get("JS_BACKEND"), os.environ.get("JS_BACKEND"))
             aeneas_browser = aeneas_call.args[2]
             self.assertEqual(aeneas_call.args[3], "aeneas")
@@ -713,48 +1106,97 @@ class FocusedTests(unittest.TestCase):
 
 
 class BenchmarkSelectionTests(unittest.TestCase):
-    def test_legacy_row_is_independent_of_installed_counter(self):
-        for mode in ("default", "counter", "shared"):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                dist, inputs = root / "dist", root / "inputs"
-                baseline = inputs / "benchmark-default"
-                revised = root / "revised"
-                for folder in (dist, baseline, revised / "dist"):
-                    folder.mkdir(parents=True)
-                (baseline / "selected-backend").write_text(mode)
-                (inputs / "scanner-unit-llbc.mjs").write_text("shared scanner")
-                (revised / "dist/todo-app.mjs").write_text("shared Todo")
-                for name in ("todo-app", "counter", "scalar", "scalar-add", "scanner"):
-                    for folder in (baseline, dist):
-                        (folder / f"{name}.mjs").write_text(name)
-                for suffix in ("mjs", "d.mts"):
-                    (dist / f"counter-shared-llbc.{suffix}").write_text("shared " + suffix)
-                if mode != "default":
-                    (dist / "default").mkdir()
-                    for name in ("counter.mjs", "scalar.mjs"):
-                        (dist / "default" / name).write_bytes((dist / name).read_bytes())
-                    for suffix in ("mjs", "d.mts"):
-                        (dist / f"counter.{suffix}").write_text("shared " + suffix)
-                if mode == "shared":
-                    (dist / "todo-app.mjs").rename(dist / "default/todo-app.mjs")
-                    (dist / "todo-app.mjs").write_text("shared Todo")
-                with patch.object(verify, "ROOT", root), patch.object(subprocess, "run") as run, \
-                        patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+    def test_legacy_row_is_independent_of_installed_shared_modules(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            dist, inputs, revised = root / "dist", root / "inputs", root / "revised"
+            baseline = inputs / "benchmark-default"
+            oracle = root / "target/legacy-reference/dist"
+            replay = inputs / "compact/replay"
+            for folder in (dist, baseline, oracle, replay, revised / "dist"):
+                folder.mkdir(parents=True)
+            marker = baseline / "selected-backend"
+            marker.write_text("shared")
+            for name in ("todo-app", "counter", "scalar", "scalar-add", "scanner"):
+                for folder in (baseline, oracle):
+                    (folder / f"{name}.mjs").write_text(name)
+            for name in ("scalar", "scalar-add"):
+                (dist / f"{name}.mjs").write_text(name)
+            for folder in (dist, revised / "dist"):
+                (folder / "todo-app.mjs").write_text("shared todo-app")
+            for ext in ("mjs", "d.mts"):
+                for path in (dist / f"counter.{ext}", dist / f"counter-shared-llbc.{ext}"):
+                    path.write_text("shared counter")
+                for path in (dist / f"scanner.{ext}", replay / f"scanner-llbc.{ext}"):
+                    path.write_text("shared scanner")
+            with patch.object(verify, "ROOT", root), patch.object(subprocess, "run") as run, \
+                    patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}):
+                def benchmark():
                     verify.benchmark_backends("chrome", False, revised, inputs)
-                    bench = root / "target/bench"
-                    for name in ("counter", "todo-app", "scanner"):
-                        self.assertEqual((bench / "default" / f"{name}.mjs").read_text(), name)
-                    self.assertEqual((bench / "shared/scanner.mjs").read_text(), "shared scanner")
-                    self.assertEqual((bench / "shared/counter.mjs").read_text(), "shared mjs")
-                    if mode != "default":
-                        (dist / "counter.d.mts").write_text("legacy")
-                        with self.assertRaisesRegex(SystemExit, "Installed counter"):
-                            verify.benchmark_backends("chrome", False, revised, inputs)
-                    (baseline / "counter.mjs").write_text("wrong")
-                    with self.assertRaisesRegex(SystemExit, "Changed JS_BACKEND"):
-                        verify.benchmark_backends("chrome", False, revised, inputs)
-                    run.assert_called_once()
+
+                benchmark()
+                bench = root / "target/bench"
+                for name in ("counter", "todo-app", "scanner"):
+                    self.assertEqual((bench / "default" / f"{name}.mjs").read_text(), name)
+                    self.assertEqual((bench / "shared" / f"{name}.mjs").read_text(), "shared " + name)
+                for path, message in [(baseline / "counter.mjs", "Changed historical"),
+                                      (oracle / "scanner.mjs", "Changed historical"),
+                                      (dist / "counter.d.mts", "Installed counter"),
+                                      (dist / "scanner.mjs", "Installed scanner"),
+                                      (dist / "todo-app.mjs", "Installed todo-app"),
+                                      (marker, "Unexpected benchmark")]:
+                    with self.subTest(path=path):
+                        saved = path.read_bytes()
+                        path.write_text("default")
+                        with self.assertRaisesRegex(SystemExit, message):
+                            benchmark()
+                        path.write_bytes(saved)
+                (dist / "default").mkdir()
+                with self.assertRaisesRegex(SystemExit, "Unexpected benchmark"):
+                    benchmark()
+                run.assert_called_once()
+
+
+class ScannerSelectionTests(unittest.TestCase):
+    def test_native_and_unit_checks_keep_the_reference_separate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dist, temp = root / "dist", root / "fixtures"
+            dist.mkdir()
+            temp.mkdir()
+            for name in ("scanner.mjs", "scanner.d.mts", "scalar.mjs", "scalar-add.mjs"):
+                (dist / name).write_text(name)
+            primary = root / "target/emitter/debug/llbc-emit-js"
+            compact = root / "target/compact-scanner/debug/llbc-emit-js"
+            legacy = root / "target/emitter/debug/llbc-emit-js-legacy-reference"
+            oracle = root / "target/legacy-reference/dist/scanner.mjs"
+
+            def emit(command, **kwargs):
+                if command[0] == compact and command[1] == temp / "scanner.llbc":
+                    self.assertEqual(command[3], root / "scanner-bindings.json")
+                    for suffix in (".mjs", ".d.mts"):
+                        command[2].with_suffix(suffix).write_text("scanner" + suffix)
+
+            with patch.object(verify, "ROOT", root), patch.object(verify, "verify_byte_index"), \
+                    patch.object(verify, "extract_fixture", side_effect=lambda name, *_: temp / f"{name}.llbc"), \
+                    patch.object(verify, "run_scanner_unit_stage") as unit, \
+                    patch.object(subprocess, "run", side_effect=emit) as run:
+                verify.verify_scanner(root, {}, temp)
+                self.assertEqual(unit.call_args.args[:3], (temp / "scanner-native",
+                                 temp / "scanner-unit-llbc.mjs", oracle))
+                commands = [call.args[0] for call in run.call_args_list]
+                generated = {cmd[2]: cmd[0] for cmd in commands if cmd[0] in (primary, compact, legacy)}
+                scanner = next(cmd for cmd in commands if cmd[1] == "tools/scanner.mjs")
+                self.assertEqual(scanner[2:5], [temp / "scanner-native", dist / "scanner.mjs", oracle])
+                self.assertEqual([generated[file] for file in scanner[5:-2]], [primary] * 2 + [legacy] * 2)
+                guards = next(cmd for cmd in commands if cmd[1] == "tools/guard_order.mjs")
+                self.assertEqual(guards[2], temp / "guard-order-native")
+                self.assertEqual([generated[file] for file in guards[3:]],
+                                 [primary] * 3 + [compact] * 3 + [legacy] * 3)
+                (dist / "scanner.d.mts").write_text("drift")
+                with self.assertRaisesRegex(SystemExit, "Installed scanner.d.mts"):
+                    verify.verify_scanner(root, {}, temp)
+                unit.assert_called_once()
 
 
 class SharedCounterTests(unittest.TestCase):
@@ -923,26 +1365,74 @@ class U8SwitchPublicationTests(unittest.TestCase):
                 self.check_stage(mode)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class DomExamplesTests(unittest.TestCase):
+    def test_fresh_host_per_batch_and_separate_site_per_crate(self):
+        dom = verify_dom_examples
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            root = Path(folder)
+            (root / "dist").mkdir()
+            (root / "dist/dom-idl.mjs").touch()
+            for example, _, files, *_ in dom.EXAMPLES:
+                page = root / "browser" / example
+                page.mkdir(parents=True)
+                for name in files:
+                    (page / name).touch()
+
+            def run(cmd, *, check, stdout=None, **kwargs):
+                self.assertTrue(check)
+                if stdout is not None:
+                    stdout.write(cmd[-1])
+                if Path(cmd[0]).name == "llbc-emit-js":
+                    self.assertEqual(cmd[-1].read_text(), "bindings")
+
+            with (patch.object(dom, "ROOT", root), patch.object(dom, "verify_example") as browser,
+                  patch.object(dom, "check_dom_guards") as dom_guards,
+                  patch.object(subprocess, "run", side_effect=run) as invoked):
+                dom.verify(root, {}, root, "chrome", False)
+                dom_guards.assert_called_once_with(root / "target/emitter/debug/llbc-emit-js",
+                                                   root, root / "dom-examples-lean/dom-bindings.json")
+                commands = [call.args[0] for call in invoked.call_args_list]
+                self.assertEqual([cmd[-1] for cmd in commands if "--run" in cmd], ["bindings", "js"])
+                self.assertEqual(len([cmd for cmd in commands if "-o" in cmd]), 6)
+                self.assertEqual([call.kwargs["cwd"].name for call in invoked.call_args_list
+                                  if Path(call.args[0][0]).name == "charon"],
+                                 [example[0] for example in dom.EXAMPLES])
+                self.assertEqual([cmd[2].stem for cmd in commands if Path(cmd[0]).name == "llbc-emit-js"],
+                                 [example[0] for example in dom.EXAMPLES])
+                for call, (example, *_) in zip(browser.call_args_list, dom.EXAMPLES, strict=True):
+                    site = root / f"{example}-site"
+                    self.assertEqual(call.args[0], site)
+                    self.assertEqual((site / "dist/dom-checked.mjs").read_text(), "js")
+                    self.assertFalse((site / "dist/scalar.mjs").exists())
+
+                # A second batch must rebuild and fail closed even if the first host remains.
+                invoked.side_effect = subprocess.CalledProcessError(1, "lean")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    dom.verify(root, {}, root, "chrome", False)
+                self.assertEqual(invoked.call_args.args[0][0], "lean")
+                self.assertEqual(browser.call_count, len(dom.EXAMPLES))
 
 
 class ProofAreaTests(unittest.TestCase):
     """Pull requests run proof areas instead of the full gate only when that is safe."""
+
+    @classmethod
+    def setUpClass(cls):
+        # Share one pinned Lean parse of the tracked headers between graph checks.
+        cls.importers = ci_areas.lean_importers()
 
     def tracked(self):
         return subprocess.run(["git", "ls-files", "-z"], cwd=ci_areas.ROOT, check=True,
                               capture_output=True).stdout.decode().split("\0")
 
     def test_area_files_exist_and_lean_dependents_stay_inside(self):
-        importers = ci_areas.lean_importers()
         for name, area in ci_areas.AREAS.items():
             # verify.yml runs tools/proof_areas/<area>.sh for each selected area.
             self.assertEqual(area["script"], f"tools/proof_areas/{name}.sh")
             self.assertTrue((ci_areas.ROOT / area["script"]).is_file(), name)
             for path in area["files"]:
                 self.assertTrue((ci_areas.ROOT / path).is_file(), path)
-                self.assertEqual(ci_areas.area_of(path, importers), name, path)
+                self.assertEqual(ci_areas.area_of(path, self.importers), name, path)
 
     def test_no_other_file_uses_an_area_file(self):
         # A consumer outside the area (say tools/build.sh running a proof) would make a
@@ -992,3 +1482,7 @@ class ProofAreaTests(unittest.TestCase):
                 self.assertEqual(ci_areas.select(paths, root, areas), (True, []))
             (root / paths[0]).unlink()
             self.assertEqual(ci_areas.select(paths, root, areas), (True, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

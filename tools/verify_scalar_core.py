@@ -1,4 +1,4 @@
-"""Fresh extraction, genericity/refusal regressions, and opt-in counter parity."""
+"""Fresh extraction, scalar refusal regressions and independent counter parity."""
 from pathlib import Path
 import json
 import shutil
@@ -28,6 +28,14 @@ def verify(root, bundle, rust_env, temp):
          "--crate-type=lib", "--edition=2024", "-C", "overflow-checks=on", source])
     bindings = temp / "scalar-bindings.json"
     bindings.write_text(json.dumps({"scalar_core_root": "adjust"}))
+    reference = root / "target/emitter/debug/llbc-emit-js-legacy-reference"
+
+    def refuse(source, name, label, diagnostic, historical):
+        for exe, suffix, message in [(emitter, "", diagnostic), (reference, "-legacy", historical)]:
+            output = temp / f"{name}{suffix}.mjs"
+            compiler_refuses(root, [exe, source, output, bindings], output,
+                             "LLBC emission failed: " + message, f"{label} ({exe.name})")
+
     out = temp / "scalar-fixture.mjs"
     run([emitter, llbc, out, bindings])
     native_source = temp / "scalar-native.rs"
@@ -49,18 +57,17 @@ def verify(root, bundle, rust_env, temp):
     declarations = data["translated"]["fun_decls"]
     decl = next(d for d in declarations if d and any("adjust" in str(p) for p in d["item_meta"]["name"]))
     # Unknown syntax/effects must refuse, even when placed after a return.
-    for kind, diagnostic in [
-        ("UnknownCoreStatement", "LLBC emission failed: adjust: unsupported LLBC shape: unknown variant `UnknownCoreStatement`"),
-        ({"Call": {}}, "LLBC emission failed: adjust: unsupported LLBC shape: missing field `call`"),
-        ({"Loop": {"statements": []}}, "LLBC emission failed: adjust: statement after LLBC return"),
+    for kind, diagnostic, context in [
+        ("UnknownCoreStatement", "unknown variant `UnknownCoreStatement`", "adjust: unsupported LLBC shape: "),
+        ({"Call": {}}, "missing field `call`", "adjust: unsupported LLBC shape: "),
+        ({"Loop": {"statements": []}}, "statement after LLBC return", "adjust: "),
     ]:
         mutated = json.loads(llbc.read_text())
         target = next(d for d in mutated["translated"]["fun_decls"] if d and d["def_id"] == decl["def_id"])
         target["body"]["Structured"]["body"]["statements"].append({"kind": kind})
         bad = temp / "bad-scalar.llbc"
         bad.write_text(json.dumps(mutated))
-        refused = temp / "refused.mjs"
-        compiler_refuses(root, [emitter, bad, refused, bindings], refused, diagnostic, f"dead scalar statement {kind!r}")
+        refuse(bad, "refused", f"dead scalar statement {kind!r}", diagnostic, context + diagnostic)
     # A borrow-checker-only read must still name an initialized, typed local.
     mutated = json.loads(llbc.read_text())
     target = next(d for d in mutated["translated"]["fun_decls"] if d and d["def_id"] == decl["def_id"])
@@ -69,11 +76,11 @@ def verify(root, bundle, rust_env, temp):
     marker["kind"]["Borrowck"]["FakeRead"]["kind"] = {"Local": 0}
     bad = temp / "uninitialized-fake-read.llbc"
     bad.write_text(json.dumps(mutated))
-    compiler_refuses(root, [emitter, bad, temp / "fake-read.mjs", bindings], temp / "fake-read.mjs",
-                     "LLBC emission failed: adjust: uninitialized record/scalar local", "uninitialized scalar fake read")
+    refuse(bad, "fake-read", "uninitialized scalar fake read", "uninitialized record/scalar local",
+           "adjust: uninitialized record/scalar local")
     bindings.write_text('{"scalar_core_root":"missing"}')
-    compiler_refuses(root, [emitter, llbc, temp / "missing.mjs", bindings], temp / "missing.mjs",
-                     "LLBC emission failed: scalar Core root must resolve uniquely", "missing scalar root")
+    refuse(llbc, "missing", "missing scalar root", "scalar Core root must be a selected public function",
+           "scalar Core root must resolve uniquely")
     # Same native counter source used by the existing verification suite.
     counter_native = temp / "core-counter-native"
     run(["rustc", "--edition=2021", root / "tools/native.rs", "-o", counter_native])
@@ -81,14 +88,15 @@ def verify(root, bundle, rust_env, temp):
     run([bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default", "--no-dedup-serialized-ast",
          f"--dest-file={counter_llbc}", "--", "--crate-type=lib", "--edition=2024", "-C", "overflow-checks=on", root / "src/update.rs"])
     bindings.write_text('{"scalar_core_root":"update_mut"}')
-    compiler_refuses(root, [emitter, counter_llbc, temp / "refused-reference.mjs", bindings], temp / "refused-reference.mjs",
-                     "LLBC emission failed: update_mut: unknown LLBC record identity", "reference scalar root")
+    refuse(counter_llbc, "refused-reference", "reference scalar root", "unknown LLBC record identity",
+           "update_mut: unknown LLBC record identity")
     rows = subprocess.check_output([counter_native], text=True).strip().splitlines()
     interpreted = subprocess.check_output([root / "target/emitter/debug/scalar-core-check", counter_llbc, "update_count"],
         input="".join(" ".join(row.split()[:2]) + chr(10) for row in rows), text=True).splitlines()
     assert interpreted == [row.split()[2] for row in rows]
-    run(["node", root / "tools/scalar_core_parity.mjs", root / "dist/counter.mjs",
-         root / "dist/counter-core.mjs", counter_native])
+    oracle = root / "target/legacy-reference/dist"
+    for candidate in (oracle / "counter-core.mjs", root / "dist/counter-core.mjs"):
+        run(["node", root / "tools/scalar_core_parity.mjs", oracle / "counter.mjs", candidate, counter_native])
     print("Fresh renamed scalar LLBC/native parity and unsupported-root/effect refusals passed.", flush=True)
 
 
@@ -124,12 +132,13 @@ fn main(){std::panic::set_hook(Box::new(|_|{}));for line in io::stdin().lock().l
     rows = temp / "call-rows.txt"
     rows.write_text("".join(f'{n} {e} {" ".join(map(str,a))}\n' for (n,a),e in zip(cases,expected)))
     run(["node", root / "tools/call_frontend_parity.mjs", module, rows])
-    legacy_config = temp / "call-legacy.json"
-    legacy_config.write_text(json.dumps({"owned_collections": True, "export_only": names}))
-    legacy = temp / "call-legacy.mjs"
-    run([root / "target/emitter/debug/llbc-emit-js", llbc, legacy, legacy_config])
+    config = temp / "call-bindings.json"
+    config.write_text(json.dumps({"owned_collections": True, "export_only": names}))
     shutil.copyfile(runtime or root / "dist/scalar.mjs", temp / "scalar.mjs")
-    run(["node", root / "tools/call_frontend_parity.mjs", legacy, rows])
+    for compiler in ("llbc-emit-js", "llbc-emit-js-legacy-reference"):
+        module = temp / f"call-{compiler}.mjs"
+        run([root / "target/emitter/debug" / compiler, llbc, module, config])
+        run(["node", root / "tools/call_frontend_parity.mjs", module, rows])
     types = temp / "call-types.mts"
     types.write_text('import * as m from "./llbc-calls.mjs";\n'
                      'const a: number = m.calculate(1,2); const b: number = m.triangular(3);\n'

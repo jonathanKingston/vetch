@@ -216,6 +216,178 @@ theorem drain_enumerate (next : α → Option Int × α) (fuel : Nat) (it : α) 
         simp only [List.zipIdx_cons, List.map_cons]
         rw [ih it' (c + 1)]
 
+/-! ## Checked byte folds and filtered counts
+
+This is a model of the shared Core loop for a stable byte slice and a pure
+predicate. Its trace records each read, including the byte whose addition
+traps. The two moduli describe the accumulator and the target `usize`.
+The proof starts after recognition of the iterator, closure and checked
+operations. It does not validate LLBC, a library implementation of `fold`,
+the printed JavaScript or a host runtime. -/
+namespace ByteCount
+
+abbrev Byte := BitVec 8
+
+/-- Test, read, add a zero or one, then advance the cursor. On exit the
+accumulator is cast to usize. An error reports the index of the first trap. -/
+def run (count size : Nat) (keep : Byte → Bool) (xs : List Byte) (i total : Nat) :
+    List (Byte × Nat) × Except Nat Nat :=
+  if hi : i < xs.length then
+    let x := xs[i]
+    let n := total + if keep x then 1 else 0
+    let rest := if n < count ∧ i + 1 < size then run count size keep xs (i + 1) n
+                else ([], .error i)
+    ((x, i) :: rest.1, rest.2)
+  else ([], .ok (total % size))
+termination_by xs.length - i
+
+variable {count size i total : Nat} {keep : Byte → Bool} {xs : List Byte}
+
+/-- Every fitting prefix is consumed in order, one read and one index
+increment per byte, with an accumulator increment only on matches. -/
+theorem consume_prefix (hs : xs.length < size) (ys tail : List Byte) (split : xs.drop i = ys ++ tail)
+    (fits : total + (ys.filter keep).length < count) :
+    let rest := run count size keep xs (i + ys.length) (total + (ys.filter keep).length)
+    run count size keep xs i total = (ys.zipIdx i ++ rest.1, rest.2) := by
+  induction ys generalizing i total with
+  | nil => simp
+  | cons x ys ih =>
+    have hi : i < xs.length := by
+      have := congrArg List.length split
+      simp at this
+      omega
+    rw [List.drop_eq_getElem_cons hi, List.cons_append] at split
+    obtain ⟨rfl, rest⟩ := List.cons.inj split
+    have hit : ((xs[i] :: ys).filter keep).length =
+        (if keep xs[i] then 1 else 0) + (ys.filter keep).length := by
+      cases h : keep xs[i] <;> simp [h, Nat.add_comm]
+    rw [hit, ← Nat.add_assoc] at fits
+    specialize ih (i := i + 1) (total := total + if keep xs[i] then 1 else 0) rest fits
+    have hnext : (total + if keep xs[i] then 1 else 0) < count ∧ i + 1 < size := by omega
+    dsimp only
+    rw [run, dite_eq_left hi]
+    simp only [hnext, and_self, ite_true, ih, hit, List.zipIdx_cons, List.length_cons, List.cons_append,
+      Nat.add_assoc, Nat.add_comm 1]
+
+theorem success (hs : xs.length < size) (width : count ≤ size)
+    (fits : total + ((xs.drop i).filter keep).length < count) :
+    run count size keep xs i total =
+      ((xs.drop i).zipIdx i, .ok (total + ((xs.drop i).filter keep).length)) := by
+  rw [consume_prefix hs (xs.drop i) [] (by simp) fits]
+  have endIndex : ¬ i + (xs.drop i).length < xs.length := by simp; omega
+  rw [run, dite_eq_right endIndex, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le fits width)]
+  simp
+
+/-- Exactly the first match after filling the accumulator traps, before the
+next cursor advance. No later byte is read. -/
+theorem first_trap (hs : xs.length < size) (ys : List Byte) (b : Byte) (tail : List Byte)
+    (split : xs.drop i = ys ++ b :: tail) (matchByte : keep b = true)
+    (full : total + (ys.filter keep).length + 1 = count) :
+    run count size keep xs i total = ((ys ++ [b]).zipIdx i, .error (i + ys.length)) := by
+  have rest : xs.drop (i + ys.length) = b :: tail := by
+    rw [← List.drop_drop, split]
+    simp
+  have hi : i + ys.length < xs.length := by
+    have := congrArg List.length rest
+    simp at this
+    omega
+  have eq : xs[i + ys.length] = b := by
+    rw [List.drop_eq_getElem_cons hi] at rest
+    exact (List.cons.inj rest).1
+  rw [consume_prefix (keep := keep) hs ys _ split (by omega), run, dite_eq_left hi]
+  simp [eq, matchByte, full, List.zipIdx_append]
+
+private theorem split_match (keep : Byte → Bool) (zs : List Byte) (n : Nat)
+    (h : n < (zs.filter keep).length) :
+    ∃ ys b tail, zs = ys ++ b :: tail ∧ keep b = true ∧ (ys.filter keep).length = n := by
+  induction zs generalizing n with
+  | nil => simp at h
+  | cons x zs ih =>
+    by_cases hx : keep x = true
+    · simp [hx] at h
+      cases n with
+      | zero => exact ⟨[], x, zs, rfl, hx, rfl⟩
+      | succ n =>
+        obtain ⟨ys, b, tail, rfl, hb, hn⟩ := ih n (by omega)
+        exact ⟨x :: ys, b, tail, rfl, hb, by simp [hx, hn]⟩
+    · simp [hx] at h
+      obtain ⟨ys, b, tail, rfl, hb, hn⟩ := ih n h
+      exact ⟨x :: ys, b, tail, rfl, hb, by simp [hx, hn]⟩
+
+/-- If the mathematical answer overflows from a legal start, the checked
+loop reads through the first excess match and stops at that exact index. -/
+theorem overflow (hs : xs.length < size) (start : total < count)
+    (over : count ≤ total + ((xs.drop i).filter keep).length) :
+    ∃ ys b tail, xs.drop i = ys ++ b :: tail ∧ keep b = true ∧
+      total + (ys.filter keep).length + 1 = count ∧
+      run count size keep xs i total = ((ys ++ [b]).zipIdx i, .error (i + ys.length)) := by
+  obtain ⟨ys, b, tail, split, hb, hn⟩ := split_match keep (xs.drop i) (count - total - 1) (by omega)
+  exact ⟨ys, b, tail, split, hb, by omega, first_trap hs ys b tail split hb (by omega)⟩
+
+/-- Both zero-based folds (`u32` or `usize`) and filter/count are safe
+on slices of length at most `u32::MAX`, including every suffix. -/
+theorem from_zero (hs : xs.length < 2^32) (hw : 2^32 ≤ count) (width : count ≤ size) :
+    run count size keep xs i 0 = ((xs.drop i).zipIdx i, .ok ((xs.drop i).filter keep).length) := by
+  have h := List.length_filter_le keep (xs.drop i)
+  rw [List.length_drop] at h
+  simpa using success (xs := xs) (i := i) (total := 0) (keep := keep) (by omega) width (by omega)
+
+/-- Cast to u32, perform the checked Word32 shift, then truncate back to u8. -/
+def shifted (left : Bool) (b : Byte) (n : Nat) : Option Byte :=
+  let wide := b.setWidth 32
+  if n < 32 then some ((if left then wide <<< n else wide >>> n).setWidth 8) else none
+
+/-- Rust checks the shift amount against the original byte width. -/
+def byteShift (left : Bool) (b : Byte) (n : Nat) : Option Byte :=
+  if n < 8 then some (if left then b <<< n else b >>> n) else none
+
+theorem shift_agrees (left : Bool) (b : Byte) {n : Nat} (hn : n < 8) :
+    shifted left b n = byteShift left b n := by
+  have small := b.isLt
+  have hw : b.toNat < 2^32 := by omega
+  simp only [byteShift, hn, shifted, show n < 32 by omega, ite_true, Option.some.injEq, ← BitVec.toNat_inj]
+  cases left <;> simp only [Bool.false_eq_true, ite_false, ite_true, BitVec.toNat_setWidth,
+    BitVec.toNat_shiftLeft, BitVec.toNat_ushiftRight, Nat.mod_eq_of_lt hw]
+  · exact Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) small)
+  · exact Nat.mod_mod_of_dvd _ (by decide)
+
+/-- bytecount 0.6.9 counts bytes whose top bits are not 10. This holds even
+on invalid UTF-8 and makes no claim that such input represents text. -/
+theorem naive_num_chars (hs : xs.length < 2^32) (target : size = 2^32 ∨ size = 2^64) :
+    run size size (fun b => shifted false b 6 != some 2) xs 0 0 =
+      (xs.zipIdx 0, .ok (xs.filter fun b : Byte => (b >>> (6 : Nat)) != 2).length) := by
+  rw [from_zero hs (by omega) (by omega)]
+  simp [shift_agrees false _ (by decide : 6 < 8), byteShift]
+  rfl
+
+-- Distinguish left-shift truncation from a comparison on the wide result.
+example : shifted true 0x81 1 = some 2 := by decide +kernel
+example : (shifted true 0x81 1).map BitVec.toNat ≠ some (0x81 <<< 1) := by decide +kernel
+example : shifted false 0x80 6 = some 2 := by decide +kernel
+-- Eight is a legal Word32 shift, but would trap on a Rust byte.
+example : shifted true 1 8 ≠ byteShift true 1 8 := by decide +kernel
+
+-- One nonmatch at the maximum still succeeds. The next match must trap
+-- there, before the later match or a wrapping addition could be observed.
+example : run (2^32) (2^64) (· == 7) [6, 7, 7] 0 (2^32 - 1) =
+    ([(6, 0), (7, 1)], .error 1) := by simp [run]
+example : run (2^32) (2^32) (· == 7) [7, 6] 1 (2^32 - 1) =
+    ([(6, 1)], .ok (2^32 - 1)) := by simp [run]
+example : run (2^64) (2^64) (· == 7) [7, 7, 9] 0 (2^64 - 2) =
+    ([(7, 0), (7, 1)], .error 1) := by simp [run]
+example : (run (2^64) (2^64) (fun b => shifted false b 6 != some 2)
+    [0x7f, 0x80, 0xbf, 0xc0] 0 0).2 = .ok 2 := by simp [run, shifted]
+
+#print axioms consume_prefix
+#print axioms success
+#print axioms first_trap
+#print axioms overflow
+#print axioms from_zero
+#print axioms shift_agrees
+#print axioms naive_num_chars
+
+end ByteCount
+
 #print axioms next_back_agrees
 #print axioms next_back_inclusive_agrees
 #print axioms next_back_in_bounds

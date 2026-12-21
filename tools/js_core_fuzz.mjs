@@ -563,7 +563,7 @@ const REJECTED = [
   ['division outside Math.floor', wrap('  return a.length / 2;')],
   ['Math.floor of a non-quotient', wrap('  return Math.floor(a.length);')],
   ['multiplication assignment', wrap('  let x = 7;\n  x *= 2;\n  return x;')],
-  ['signed right shift', wrap('  return a.length >> 1;')],
+  ['signed right shift assignment', wrap('  let x = 7;\n  x >>= 2;\n  return x;')],
   ['left shift assignment', wrap('  let x = 7;\n  x <<= 2;\n  return x;')],
   ['bitwise not', wrap('  return ~a.length;')],
   ['bitwise and assignment', wrap('  let x = 7;\n  x &= 2;\n  return x;')],
@@ -622,17 +622,32 @@ const tally = {};
 let rejected = 0;
 let first = null;
 
-// 1. The spec rejects every program outside its syntax.
+// 1. Distinguish syntax refusal from valid syntax outside the evaluator's model.
 {
   const batch = REJECTED.map(([, text]) => ({
     modules: [['main.mjs', text], ['./scalar.mjs', scalarText]], entry: 'main.mjs', export: 'entry', args: [], fuel: 1000,
   }));
+  // Signed Number shifts parse, but only nonnegative BigInts with counts
+  // below 64 have a modeled >>. Pass a real view so a.length itself succeeds.
+  const unmodeled = [
+    ['a.length >> 1', 1], ['-8 >> 1', -4],
+    ['1n >> 64n', 0n], ['1n << 64n', 18446744073709551616n],
+  ];
+  for (const [expr] of unmodeled) {
+    batch.push({modules: [['main.mjs', wrap(`return ${expr};`)]], entry: 'main.mjs',
+      export: 'entry', args: [{ t: 'bytes', v: [5, 6] }], fuel: 1000});
+  }
   const answers = runSpec(batch);
   REJECTED.forEach(([label], i) => {
     if (!answers[i].reject) failures.push(`spec accepted rejected program: ${label}`);
   });
   rejected = REJECTED.length - failures.length;
   if (!report) console.log(`rejected programs: ${rejected}/${REJECTED.length}`);
+  for (const [i, [expr, value]] of unmodeled.entries()) {
+    const index = REJECTED.length + i;
+    assert.deepEqual(await runNode(batch[index]), { value: encode(value) }, expr);
+    if (answers[index].fault !== 'stuck') failures.push(`expected stuck: ${expr}`);
+  }
 }
 
 // Every pair of these operands under & | ^ << and >>>, then turned back into a u32
@@ -652,6 +667,18 @@ function bitwiseGrid() {
     bodies.push(`return [${row.join(', ')}];`);
   }
   return bodies;
+}
+
+// Compare exact BigInt results without converting to Number. In particular,
+// a left shift can exceed 64 bits before the emitter applies any masking.
+function bigIntShifts() {
+  return [0n, 1n, 1n << 32n, 1n << 63n, (1n << 64n) - 1n].map(x => {
+    const row = [];
+    for (const y of [0n, 1n, 31n, 32n, 63n]) {
+      row.push(`(${x}n >> ${y}n) === ${x >> y}n`, `(${x}n << ${y}n) === ${x << y}n`);
+    }
+    return `return [${row.join(', ')}];`;
+  });
 }
 
 // The dense subset has no allowance for stuck executions. Check identities
@@ -690,6 +717,8 @@ const dense = [
   'return [a[0] & 4, a[1] | 9, a[0] ^ a[1], 1 & 2 | 4 ^ 6, 7 ^ 2 & 3, (6 | 1) === 7, (5 & 1) === 1];',
   'return [(1 | 2) === 3, 1 + 2 >>> 1, 8 >>> 1 + 1, 3 < 8 >>> 1, 6 >>> 1 >>> 1, (a[0] & 255) === a[0]];',
   'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1]];',
+  'return [8n >> 1n + 1n === 2n, 1n << 63n >> 62n === 2n, 1n < 5n >> 1n];',
+  ...bigIntShifts(),
   // Negative number literals and the i32 guard's Object.is(v, -0).
   'return [-1, 2 - -1, -2147483648, -5 * 3, (-5) * 3, -4294967295 + 1, -1 < 0, a[0] - -1, -0x80000000, -9007199254740991];',
   'const x = a[0]; const y = 0 - 1; const z = -2147483648; return [Object.is(x, -0), Object.is(y, -0), Object.is(z, -0), Object.is(a, -0)];',

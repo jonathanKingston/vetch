@@ -1,25 +1,14 @@
-"""Certify Aeneas fixture units with the generic checker, as emitted by the
-compact-control emitter and by the default emitter.
+"""Certify Aeneas fixtures emitted by the shared LLBC and compact-control drivers.
 
-usage: certify_aeneas_units.py ROOT BUNDLE OUT EMITTER DEFAULT_EMITTER_PATH SCALAR_MJS [--only NAME[,NAME...]]
+usage: certify_aeneas_units.py ROOT BUNDLE OUT EMITTER DEFAULT_EMITTER_PATH [--only NAME[,NAME...]]
 
-For each fixture below, compiles the Rust source with Charon and Aeneas,
-exports each listed function with proof/RunAeneasScalar.lean, emits it with
-EMITTER (the compact-control scalar-unit-emit) and runs
-proof/ValidateAeneasJsMain.lean. Every listed export must be certified and its
-certificate must pass Lean's kernel. Then each applicable edit in MUTATIONS is
-applied to each module, and the kernel must refute the edited certificate.
+Run with the build's oleans and the Aeneas library on LEAN_PATH. Charon
+and Aeneas translate the selected Rust fixtures. Every listed export must
+be certified against its Aeneas tree, and the Lean kernel must refute
+the corresponding semantic edits. Syntax controls run separately.
 
-Each fixture in DEFAULT_EMITTER is instead emitted by DEFAULT_EMITTER_PATH
-(llbc-emit-js, as tools/compile_crate.sh compiles a user's crate), one module per
-export: Charon starts from that function, so the module holds it and what it
-calls, and imports SCALAR_MJS (the Lean-generated scalar runtime). Every listed
-export must be certified against its Aeneas tree in the same way, and the edits
-in DEFAULT_MUTATIONS must be refuted.
-Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
-
---only certifies just the named fixtures, so one construct can be checked alone.
-Run with the build's oleans and the Aeneas library on LEAN_PATH.
+The shared LLBC driver emits one module per export. Fixtures listed in
+PER_EXPORT_AENEAS also run Aeneas separately for each exported function.
 """
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -281,97 +270,184 @@ EQUIVALENT = {
     # fires; testing `>= 33` instead changes nothing.
     ("Wrapping", "wrapping_shl_u32", "shift guard widened"),
     ("Wrapping", "wrapping_shr_u32", "shift guard widened"),
-    # Charon keeps every method of an impl a module reaches. These exports never
-    # call Rect's overriding `doubled`, the first `+ 1` in their modules.
-    *(("DefaultGenerics", fn, "checked add dropped")
-      for fn in ["sides_total", "swapped_left", "swapped_flag", "mixed"]),
-    # The first numeric literal in these modules is in an unused method (`sides()` or `label()`).
-    *(("DefaultGenerics", fn, "literal changed")
-      for fn in ["square_total", "rect_total", "mixed", "scores", "chosen_total"]),
 }
 
-# The default emitter's spellings: checked helpers from scalar.mjs and numbered locals.
-# Helper edits skip the module's own `function $u32_*` definitions and change call sites.
+# In shared output every entry returns a helper call, and almost every literal is
+# held in a fresh local. Keep these broad negative controls at the exports where
+# they were required before the shared transition. Labels with a specific
+# semantic target (bounds, operations, fields, etc.) remain independent.
+# A group mapped to None covers its entire scalar result inventory. Dedicated
+# result mutations (returned comparisons and projections) have priority.
+CONSTANT_RESULT_CONTROLS = {
+    "DefaultLoops": {"pick", "clamp", "rotate", "flip", "classify", "calls"},
+    "CompareNot": {"clamp"},
+    "Iterators": {"halves"}, "BitOpsArith": {"mul_u32"},
+    "U8Ops": {"id_u8", "widen_u8", "larger_u8", "add_u8", "sub_u8", "spread_u8", "mul_u8"},
+    "U64Ops": {"id_u64", "larger_u64", "add_u64", "sub_u64", "spread_u64", "add_literal_u64"},
+    **dict.fromkeys(("GuardOrder", "CheckedAdd", "Closures",
+                     "DefaultGenerics", "ClosureCalls", "FormatMacro")),
+}
+LITERAL_CONTROLS = {
+    "GuardOrder": {"comparison_order"}, "Iterators": None,
+    "ConstItems": {"capped", "tier"},
+    "DefaultGenerics": {"sides_total"}, "TextMaps": {"definition_slot"},
+}
+
+
+# Shared Core's Oxc output uses fresh identifiers. Match the checked operation and
+# capture its operands, never a particular symbol number. Each edit starts from
+# the exact module accepted by the positive proof.
 DEFAULT_MUTATIONS = {
-    "vector order": (r"(v\d+ = \[)(v\d+), (v\d+), (v\d+)\];", r"\1\3, \2, \4];"),
-    # Edit the call's value argument: the checked JavaScript reads only this
-    # exact arrow function, so its body stays as emitted.
-    "repeat value": (r"(Array\(n\)\.fill\(v\)\)\()v\d+, ", r"\g<1>0, "),
-    "empty vector": (r"v0 = \[\];", "v0 = [0];"),
     "decimal limit excluded": (r"if \(value > limit\)", "if (value >= limit)"),
     "parse sign dropped": (r"return negative \? 0 - value : value;", "return value;"),
-    "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
-    "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
-    "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
-    "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
-    "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),
-    "negation dropped": (r"= !\((\w+)\);", r"= \1;"),
-    "literal changed": (r"(\bv\d+ = )(\d+);", lambda m: f"{m.group(1)}{int(m.group(2)) + 1};"),
-    "condition negated": (r"if \((v\d+)\) \{", r"if (!\1) {"),
-    "returned a constant": (r"(v0 = )(v\d+);(\s*return v0;\n\})", r"\g<1>12345;\3"),
-    "chosen arms swapped": (r"\? (v\d+) : (v\d+)\)", r"? \2 : \1)"),
-    "clamp bound swapped": (r"value < low \? low", "value < low ? high"),
-    "clamp check dropped": (r"\n  if \(low > high\) throw new Error\(\"Rust panic\"\);", ""),
-    "subtract made add": (r"\$sub\(", "$add("),
-    "comparison flipped": (r"\$lt\(", "$gt("),
-    "division made remainder": (r"(?<!function )\$u32_div\(", "$u32_rem("),
-    "multiplication made addition": (r"(?<!function )\$u32_mul\(", "$add("),
-    "remainder made division": (r"(?<!function )\$u32_rem\(", "$u32_div("),
-    "divisor changed": (r"(\$u32_(?:div|rem)\(\w+, )(\d+)\)", lambda m: f"{m.group(1)}{int(m.group(2)) + 1})"),
-    "u8 guard widened": (r"> 255\)", "> 256)"),
-    "u8 cast narrowed": (r"% 256\)", "% 255)"),
-    "u8 add bound widened": (r"if \(value > 255\) throw new Error", "if (value > 256) throw new Error"),
-    "u8 subtraction made addition": (r"\$sub\(", "$add("),
-    "u8 product bound widened": (r"if \(product > 255\) throw new Error", "if (product > 256) throw new Error"),
-    "u64 guard widened": (r"value > 18446744073709551615n\)", "value > 18446744073709551616n)"),
-    "u64 sum bound widened": (r"if \(sum > 18446744073709551615n\)", "if (sum > 18446744073709551616n)"),
-    "u64 difference bound moved": (r"if \(difference < 0n\)", "if (difference < 1n)"),
-    "u64 sum made difference": (r"(?<!function )\$u64_add\(", "$u64_sub("),
-    "u64 relation flipped": (r"= \((v\d+) <(=?) (v\d+)\);", r"= (\1 >\2 \3);"),
-    "format separator changed": (r'"\} × "', '"} + "'),
-    "format argument dropped": (r'(= "" \+ v\d+ \+ " \{" \+ )v\d+', r'\g<1>""'),
-    "u64 literal changed": (r"(\$u64_\w+\(\w+, )(\d+)n\)", lambda m: f"{m.group(1)}{int(m.group(2)) + 1}n)"),
-    "map insert dropped": (r"(\bv\d+ = )\$mapInsert\([^;]*\);", r"\1null;"),
-    "map key and value swapped": (r"(?<!function )\$mapInsert\(([^,]+), (\w+), (\w+)\)", r"$mapInsert(\1, \3, \2)"),
-    "map insert keeps the old value": (r"map\.set\(key, value\);", "map.set(key, old);"),
+    "decimal conversion dropped": (r'= "" \+ (\$\w+);', r'= \1;'),
+    "decimal text prefixed": (r'= "" \+ (\$\w+)', r'= "+" + \1'),
+    "loop bound": (r"(const \$\w+ = \$\w+ > )(?:0|\$\w+);", r"\g<1>1;"),
+    "step changed": (r"(= \$\w+_checkedSubU32\(\$\w+, )(?:1|\$\w+)\);", r"\g<1>2);"),
+    "checked add dropped": (r"= \$\w+_checkedAddU32\((\$\w+), \$\w+\);", r"= \1;"),
+    "negation dropped": (r"= (\$\w+) === false;", r"= \1;"),
+    "literal changed": (r"(const \$\w+ = )(\d+);", lambda m: f"{m[1]}{int(m[2]) + 1};"),
+    "condition negated": (r"if \((!?)(\$\w+)\)", lambda m: f"if ({'' if m[1] else '!'}{m[2]})"),
+    "returned a constant": (r"return \$\w+\([^;\n]*\);(?=\s*\}\s*export \{)", "return 12345;"),
+    "subtract made add": (r"(const (\$\w+) = \$\w+) - (\$\w+;\s*if \(\2) < 0\)", r"\1 + \3 > 0xffffffff)"),
+    "comparison flipped": (r"= (\$\w+) <(=?) (\$\w+);", r"= \1 >\2 \3;"),
+    "division made remainder": (r"return Math.floor\((\$\w+) / (\$\w+)\);", r"return \1 % \2;"),
+    "multiplication made addition": (r"= (\$\w+) \* (\$\w+);", r"= \1 + \2;"),
+    "remainder made division": (r"return (\$\w+) % (\$\w+);", r"return Math.floor(\1 / \2);"),
+    "divisor changed": (r"(= \$\w+_checked(?:Div|Rem)U32\(\$\w+, )\$\w+\);", r"\g<1>3);"),
+    "u8 guard widened": (r"> 255\)(?= \{\s*throw new RangeError)", "> 256)"),
+    "u8 cast narrowed": (r"% 256;", "% 255;"),
+    "u8 add bound widened": (r"> 255\)(?= \{\s*throw new Error)", "> 256)"),
+    "u64 guard widened": (r"> 18446744073709551615n\)(?= \{\s*throw new RangeError)", "> 18446744073709551616n)"),
+    "u64 sum bound widened": (r"> 18446744073709551615n\)(?= \{\s*throw new Error)", "> 18446744073709551616n)"),
+    "u64 difference bound moved": (r"< 0n\)(?= \{\s*throw new Error)", "< 1n)"),
+    "u64 sum made difference": (r"= (\$\w+) \+ (\$\w+);(?=\s*if \(\$\w+ > 18446744073709551615n)", r"= \1 - \2;"),
+    "u64 literal changed": (r"(const \$\w+ = )(\d+)n;", lambda m: f"{m[1]}{int(m[2]) + 1}n;"),
+    "format separator changed": (r'"} × "', '"} + "'),
+    "format argument dropped": (r'(= "" \+ \$\w+ \+ " \{" \+ )\$\w+', r'\g<1>""'),
+    "map insert dropped": (r"(const \$\w+ = )\$\w+_mapInsert\([^;]*\);", r"\1null;"),
+    "map key and value swapped": (r"(= \$\w+_mapInsert\([^,]+), (\$\w+), (\$\w+)\)", r"\1, \3, \2)"),
+    "map insert keeps the old value": (
+        r"(const (\$\w+) = (\$\w+)\.get\((\$\w+)\);\s*\3\.set\(\4, )\$\w+\);", r"\1\2);"),
     "new map made weak": (r"store\.set\(token, new Map\(\)\);", "store.set(token, new WeakMap());"),
-    "new map not stored": (r"\n  store\.set\(token, new Map\(\)\);", ""),
+    "new map not stored": (r"\s+store\.set\(token, new Map\(\)\);", ""),
 }
+
+
+def result_mutation(name, fn):
+    """A unique returned comparison or projection, leaving guards and helper reads alone."""
+    if name == "DefaultGenerics" and fn in {"swapped_left", "swapped_flag"}:
+        slot = int(fn == "swapped_flag")
+        return ("pair field switched",
+                rf"(const (\$\w+) = \$\w+\[){slot}(\];)(?=\s*const (\$\w+) = \2;\s*return \4;)",
+                rf"\g<1>{1 - slot}\3")
+    if name == "Branching" and fn in {"equal_u32", "different_u32", "equal_bool", "different_bool"}:
+        label = "equality flipped"
+        before, after = ("===", "!==") if fn.startswith("equal") else ("!==", "===")
+    elif (name, fn) == ("CompareNot", "ge_u32"):
+        label, before, after = "comparison made strict", ">=", ">"
+    else:
+        return None
+    return label, rf"(const (\$\w+) = \$\w+) {before} (\$\w+;)(?=\s*return \2;)", rf"\1 {after} \3"
 
 
 def default_edits(name, fn, text):
     edits = {}
+
+    def targets(groups):
+        return name in groups and (groups[name] is None or fn in groups[name])
+
+    def unique(label, pattern, replacement):
+        changed, count = re.subn(pattern, replacement, text)
+        if count != 1 or changed == text:
+            raise AssertionError(f"{name}.{fn}: expected one target for {label}, found {count}")
+        edits[label] = changed
+
+    if mutation := result_mutation(name, fn):
+        unique(*mutation)
+        return edits.items()
+
     for label, (pattern, replacement) in DEFAULT_MUTATIONS.items():
+        if (name, fn, label) in EQUIVALENT:
+            continue
+        if label == "returned a constant" and not targets(CONSTANT_RESULT_CONTROLS):
+            continue
+        if label == "literal changed" and not targets(LITERAL_CONTROLS):
+            continue
+        if label == "step changed":
+            if name not in {"DefaultLoops", "Closures"}:
+                continue
+            if fn in {"rotate", "classify"}:  # Short symbols on compact loops.
+                pattern = r"(= \$\w+\(\$\w+, )1\);"
+        if label == "loop bound" and not (name == "DefaultLoops" and fn != "clamp"):
+            continue
+        if label == "divisor changed" and name != "Iterators" and fn != "even":
+            continue
+        if name == "U8Ops" and label == "subtract made add":
+            label = "u8 subtraction made addition"
+        if name == "U8Ops" and fn == "mul_u8" and label == "u8 add bound widened":
+            label = "u8 product bound widened"
+        if name == "U64Ops" and label == "comparison flipped":
+            label = "u64 relation flipped"
+        if label == "u64 literal changed" and name != "U64Ops":
+            continue
         edited, count = re.subn(pattern, replacement, text, count=1)
-        if count and edited != text and (name, fn, label) not in EQUIVALENT:
+        if count and edited != text:
             edits[label] = edited
-    if (name, fn) == ("DefaultLoops", "nested"):
-        missing = {"loop bound", "step changed", "checked add dropped", "condition negated"} - edits.keys()
-        if missing:
-            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
-    if name == "U8Ops" and fn in {"add_u8", "sub_u8", "spread_u8"}:
-        required = set()
-        if fn != "sub_u8":
+    required = set()
+    if name == "DefaultLoops":
+        if fn != "clamp":
+            required.add("step changed")
+        if fn not in {"clamp", "pick"}:
+            required.add("loop bound")
+        if fn == "nested":
+            required.update({"checked add dropped", "condition negated"})
+        if fn == "classify":
+            unique("literal changed", r"(if \(\$\w+ === )0\)", r"\g<1>3)")
+    if name == "VecMacro":
+        if fn == "list":
+            unique("vector order", r"(return \[\s*)(\$\w+)(,\s*)(\$\w+)(,\s*\2\s*\];)", r"\1\4\3\2\5")
+            unique("returned a constant", r"return \[[^;]+\];", "return 12345;")
+        elif fn == "empty":
+            unique("empty vector", r"return \[\];", "return [0];")
+        else:
+            unique("repeat value", r"(\.fill\(\$\w+\)\)\()\$\w+, ", r"\g<1>0, ")
+    if name == "TextMaps":
+        if fn == "definitions":
+            required.update({"new map made weak", "new map not stored"})
+        else:
+            required.update({"map insert dropped", "map key and value swapped", "map insert keeps the old value"})
+            if fn == "definition_slot":
+                required.update({"condition negated", "checked add dropped", "literal changed"})
+    if name == "StrParse":
+        required.update({"decimal limit excluded", "parse sign dropped"})
+    if name == "U8Ops":
+        if fn in {"add_u8", "spread_u8"}:
             required.add("u8 add bound widened")
-        if fn != "add_u8":
+        if fn in {"sub_u8", "spread_u8"}:
             required.add("u8 subtraction made addition")
-        if missing := required - edits.keys():
-            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+        if fn == "mul_u8":
+            required.update({"u8 product bound widened", "multiplication made addition"})
+    if name == "U64Ops":
+        required.add("u64 guard widened")
+        if "literal" in fn:
+            required.add("u64 literal changed")
     if name == "IntegerToString":
-        if missing := {"decimal conversion dropped", "decimal text prefixed"} - edits.keys():
-            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+        required.update({"decimal conversion dropped", "decimal text prefixed"})
     if name == "FormatMacro":
-        if missing := {"format separator changed", "format argument dropped"} - edits.keys():
-            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+        required.update({"format separator changed", "format argument dropped"})
     if name == "Iterators":
-        required = {"literal changed", "condition negated", "remainder made division", "divisor changed"}
+        required.update({"literal changed", "condition negated", "remainder made division", "divisor changed"})
         if fn in {"classify", "halves"}:
             required.add("division made remainder")
         if fn == "halves":
             required.add("returned a constant")
-        if missing := required - edits.keys():
-            raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
-    return edits.items()
+    if missing := required - edits.keys():
+        raise AssertionError(f"{name}.{fn}: missing mutation targets {sorted(missing)}")
+    # A required edit (e.g. empty threshold) can coincide with a general
+    # literal change. Keep the specific name and run the proof just once.
+    distinct = {changed: label for label, changed in edits.items()}
+    return [(label, change) for change, label in distinct.items()]
 
 
 # These fixtures require the original target header as well as the exact
@@ -978,7 +1054,21 @@ def certify_dispatch_control(root, env, out, js, text):
     print("  dispatch: equivalent low-bit edit preserved both claims", flush=True)
 
 
-def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, rust_env, fixture):
+def malformed_default(name, fn, text):
+    """Keep syntax controls separate from kernel refutations of valid JavaScript."""
+    if name == "Iterators":
+        # parity_code uses only remainder. Duplicate a declaration already in
+        # this module instead of assuming both division and remainder exist.
+        helpers = re.findall(r"function (\$\w+_checkedRemU32)\(", text)
+        if len(helpers) != 1:
+            raise AssertionError(f"{fn}: expected one remainder helper")
+        bad, count = re.subn(r"function \$\w+_checkU32\(", f"function {helpers[0]}(", text)
+        if count != 1:
+            raise AssertionError(f"{fn}: expected one argument guard helper")
+        return bad, "duplicate helper"
+
+
+def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, fixture):
     name, source, crate, namespace, exports, *flags = fixture
     certified, refused = [], []
     if name not in DEFAULT_EMITTER:
@@ -1036,38 +1126,33 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
                 run([bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default", "--no-dedup-serialized-ast",
                      f"--start-from=crate::{fn}", f"--dest-file={llbc}", "--", f"--crate-name={crate}",
                      "--crate-type=lib", "--edition=2024", "-C", "overflow-checks=on", root / source], rust_env)
-            runtime = out / "scalar.mjs"
-            runtime.write_bytes(scalar.read_bytes())
-            extra = [("./scalar.mjs", runtime)]
             bindings = out / f"{fn}.bindings.json"
             bindings.write_text(json.dumps({"exports": {fn: fn}, "imports": {}}))
             js = out / f"{fn}.mjs"
             run([default_emitter, llbc, js, bindings])
-            certify(root, env, out, f"{name}.{fn} (default emitter)", fn, js, extra)
+            certify(root, env, out, f"{name}.{fn} (shared LLBC)", fn, js)
             certified.append(fn)
             text = js.read_text()
-            if name == "Iterators":
-                # Retain the historical malformed module as a separate parser control.
-                declaration = "function $u32_div("
-                if text.count(declaration) != 1 or text.count("function $u32_rem(") != 1:
-                    raise AssertionError(f"{fn}: expected both unsigned helpers")
-                bad = text.replace(declaration, "function $u32_rem(")
-                reject_malformed(root, env, out, fn, js, bad, "duplicate helper", extra)
-            for label, mutated in default_edits(name, fn, text):
-                refuted(root, env, out, label, fn, js, text, mutated, extra)
+            if malformed := malformed_default(name, fn, text):
+                reject_malformed(root, env, out, fn, js, *malformed)
+            edits = list(default_edits(name, fn, text))
+            if not edits:
+                raise AssertionError(f"{name}.{fn}: no active default-emitter mutations")
+            for label, mutated in edits:
+                refuted(root, env, out, label, fn, js, text, mutated)
                 refused.append([fn, label])
     return {"fixture": name, "exports": certified, "mutations": refused}
 
 
 def main():
-    root, bundle, out_root, emitter, default_emitter, scalar = map(Path, sys.argv[1:7])
+    root, bundle, out_root, emitter, default_emitter = map(Path, sys.argv[1:6])
     only = None
-    if sys.argv[7:8] == ["--only"] and len(sys.argv) == 9:
-        only = set(sys.argv[8].split(","))
+    if sys.argv[6:7] == ["--only"] and len(sys.argv) == 8:
+        only = set(sys.argv[7].split(","))
         unknown = only - {fixture[0] for fixture in FIXTURES}
         if unknown:
             raise SystemExit(f"unknown fixtures: {', '.join(sorted(unknown))}")
-    elif len(sys.argv) != 7:
+    elif len(sys.argv) != 6:
         raise SystemExit(__doc__)
     toolchain = re.search(r'channel = "([^"]+)"', (root / "rust-toolchain.toml").read_text()).group(1)
     rust_env = dict(os.environ, RUSTUP_TOOLCHAIN=toolchain)
@@ -1085,7 +1170,7 @@ def main():
         raise FileExistsError(manifest)
 
     def check(fixture):
-        return certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, rust_env, fixture)
+        return certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, fixture)
 
     started = monotonic()
     if workers == 1:

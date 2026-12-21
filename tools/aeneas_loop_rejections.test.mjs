@@ -501,12 +501,35 @@ test('combined Option captures bind current model and positive source bytes',()=
  for(const model of Object.keys(vec.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
   assert.deepEqual(vec.models[model],parse.models[model],model);
  for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(vec.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ // The u64-shift replay checked both current adapters. The live result
+ // decoder includes the text-map arm, so use its precise failure locations.
+ const shifted=JSON.parse(readCapture('u64-shift-loop-replay'));
+ const vecLink=hash(readCapture('vec-macro-loop-replay'));
+ const textMapLink=hash(readCapture('text-map-values-loop-result-adapter-refusals'));
+ assert.equal(vecLink,'56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70');
+ assert.equal(textMapLink,'710ae5b8581bca619e09d76f2f534109122c08e2d640a28f2da1a57f95dc8c77');
+ const shiftRefusals={...vec.refusals};
+ for(const [kind,row] of Object.entries(textMapValues.cases)){
+  shiftRefusals[kind]={inputSha256:hash(row.mutatedSource),status:row.status,
+   stdoutSha256:hash(row.rawStreams.stdout.replaceAll(row.argv.at(-1),'/fresh/Negative.lean')),
+   stderrSha256:hash(row.rawStreams.stderr)};
+ }
+ assert.deepEqual(shifted,{
+  sourceBase:'01248866a9eff8652f2a344a23981e32b2af0ae7',previousSha256:vecLink,textMapValuesSha256:textMapLink,
+  kernelFlags:vec.kernelFlags,actualSourceSha256:vec.actualSourceSha256,models:shifted.models,
+  positives:{...vec.positives,AeneasLoopResultTests:{...vec.positives.AeneasLoopResultTests,
+   sourceSha256:textMapValues.positiveSourceSha256}},refusals:shiftRefusals,
+ });
+ assert.deepEqual(Object.keys(shifted.models).sort(),Object.keys(vec.models).sort());
  for(const [model,row] of Object.entries(replay.models)){
   const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
   // The parse-text and format-text links rewrite AeneasScalar and
   // AeneasEncoding; the decimal-text link (to_string) only AeneasScalar.
   // Earlier links keep their captured bytes.
-  assert.equal(vec.models[model].sourceSha256,active,model);
+  assert.equal(shifted.models[model].sourceSha256,active,model);
+  assert.match(shifted.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+  if(model==='AeneasScalar')assert.notEqual(active,vec.models[model].sourceSha256,model);
+  else assert.equal(vec.models[model].sourceSha256,active,model);
   if(['AeneasScalar','AeneasEncoding'].includes(model)){
    assert.notEqual(active,parse.models[model].sourceSha256,model);
    assert.notEqual(parse.models[model].sourceSha256,format.models[model].sourceSha256,model);

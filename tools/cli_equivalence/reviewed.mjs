@@ -63,7 +63,7 @@ for(const [id,row] of Object.entries(audit.cases)) {
   const hosted=direct.deniedHosts.includes(id);
   const failed=direct.refused.includes(id);
   const expected=failed?(reasons[id]??direct.diagnostics[id]):null;
-  assert.equal(Boolean(expected),Boolean(row.shared.refused),id);
+  assert.equal(Boolean(expected),Boolean(row.shared.refused||audit.sharedOnly.includes(id)),id);
   const dest=['original','revised'].includes(id)?file(id+'/todo-dom.mjs'):join(dist,id+'.mjs');
   check(id,src,cfg,dest,expected,row.reference.argv.slice(3));
   if(failed) {

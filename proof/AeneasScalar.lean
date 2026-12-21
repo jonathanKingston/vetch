@@ -100,7 +100,7 @@ def ProductOp.tag : ProductOp → String
 
 inductive ShiftOp where
   | shl | shr
-  deriving Repr
+  deriving DecidableEq, Repr
 
 def ShiftOp.apply : ShiftOp → U32 → U32 → Result U32
   | .shl, x, y => x <<< y
@@ -171,14 +171,17 @@ def ByteOp.tag : ByteOp → String
   | .div => "u8_div"
   | .rem => "u8_rem"
 
-/-- Checked `u64` `+` and `-`. -/
+/-- Checked `u64` addition, subtraction and shifts by a `u64`. -/
 inductive LongOp where
   | add | sub
+  | shift (op : ShiftOp)
   deriving DecidableEq, Repr
 
 def LongOp.apply : LongOp → U64 → U64 → Result U64
   | .add, x, y => x + y
   | .sub, x, y => x - y
+  | .shift .shl, x, y => x <<< y
+  | .shift .shr, x, y => x >>> y
 
 /-- `u64` comparisons. -/
 inductive LongCmp where
@@ -200,6 +203,8 @@ def LongCmp.tag : LongCmp → String
 def LongOp.tag : LongOp → String
   | .add => "u64_add"
   | .sub => "u64_sub"
+  | .shift .shl => "u64_shl"
+  | .shift .shr => "u64_shr"
 
 def WordOp.tag : WordOp → String
   | .and => "bit_and"

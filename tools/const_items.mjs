@@ -32,8 +32,13 @@ for (const [index, [name, ...args]] of cases.entries()) {
   const want = expected[index] === "-0.0" ? -0 : JSON.parse(expected[index]);
   assert.ok(Object.is(got, want), `${lines[index]}: expected ${expected[index]}, got ${got}`);
 }
-// Literal consts are inlined; only the computed initializers remain as functions.
-const source = readFileSync(emitted, "utf8");
-assert.equal(source.match(/^function \$f\d+\(\) \{/gm)?.length, 2, "two computed const initializers");
-assert.ok(source.includes("$gt(v3, 10)"), "LIMIT is inlined");
+// Neither constants nor their initializers are part of the public surface.
+const exports = [...new Set(cases.map(([name]) => name))].sort();
+assert.deepEqual(Object.keys(js).sort(), exports);
+const declarations = readFileSync(emitted.replace(/\.mjs$/, ".d.mts"), "utf8");
+const signatures = exports.map(name => {
+  const ty = name === "enabled" ? "boolean" : "number";
+  return `export function ${name}(p0: ${ty}): ${ty};`;
+});
+assert.deepEqual(declarations.trim().split("\n").sort(), signatures);
 console.log(`Rust and JavaScript agree on ${cases.length} const item cases.`);
