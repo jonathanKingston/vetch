@@ -33,7 +33,6 @@ Todo module and scalar dependency, and the native executable built from
 
 ```sh
 node tools/llbc_public_collections.mjs "$EMITTER" "$TODO_LLBC" "$TODO_JS" "$TODO_NATIVE" "$TSC"
-lean -j1 proof/LlbcPublicCollections.lean
 ```
 
 The script selects each operation separately and both together with
@@ -44,8 +43,6 @@ It checks strict declarations, repeated bytes, malformed source and host
 policies, and refusal without external admission. The existing
 `fresh_set_all` tests also exercise the public Core entry on a second layout.
 
-The [Lean model](../proof/LlbcPublicCollections.lean) proves ordered
-results and change flags for stable lists, plus guard order, identity and
-failure facts for an effect model. It does not establish correspondence of
-the source matcher or emitted bytes with that model. Standalone dispatch,
+A hand-written Lean model of this (`proof/LlbcPublicCollections.lean`)
+was removed in the December 2026 proof cleanup because it was not tied to the Rust source, LLBC or emitted JavaScript; it is in git history. Standalone dispatch,
 text edits, read-only projections and restore still need separate admission.
