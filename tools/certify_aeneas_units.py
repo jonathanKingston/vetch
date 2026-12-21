@@ -17,6 +17,8 @@ in DEFAULT_MUTATIONS must be refuted.
 Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
 REGISTRY_FIXTURES reuse the LLBC and combined module from an offline native
 comparison. These exports are tracked separately from the local source ledger.
+VsimdHex uses a table invariant and an exhaustive byte proof instead of a
+scalar export tree. Both target models and their emitted bytes must agree.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -30,6 +32,7 @@ The fixture runner can pass --lake-driver MODULE after --preflight while
 holding the checker lock over its rehashed Lake build.
 """
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from hashlib import sha256
 import json
 import os
@@ -45,7 +48,9 @@ from time import monotonic
 
 import crate_parity
 import certificate_preflight
+import certify_vsimd
 from aeneas_export_batch import run_export_batch
+from certify_crate import parser_checked, reflected_binding
 from test_validation import require_rejection
 from validation_timing import TIMINGS
 
@@ -193,6 +198,7 @@ PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls", "
 REGISTRY_FIXTURES = [
     ("MinimalLexical", None, "minimal-lexical", "Masks.mask", list(crate_parity.MASKS)),
     ("PhfPtrhash", None, "ptrhash", "PhfModel.ptrhash", ["fast_reduct32", "hash_pilot"]),
+    certify_vsimd.FIXTURE,
 ]
 GROUPS = [*FIXTURES, *REGISTRY_FIXTURES]
 DEFAULT_GROUPS = DEFAULT_EMITTER | {f[0] for f in REGISTRY_FIXTURES}
@@ -1222,10 +1228,75 @@ def prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, ex
     return llbc, env
 
 
+def generate_reflected(root, env, folder, requests):
+    """Share one generator process. Its output is still untrusted."""
+    targets = [Path(row[2]) for row in requests]
+    if not targets or len({p.resolve() for p in targets}) != len(targets):
+        raise AssertionError("empty or duplicate fixture certificate requests")
+    for target in targets:
+        if os.path.lexists(target):
+            raise AssertionError(f"certificate already exists: {target}")
+    manifest = folder / "requests.json"
+    manifest.write_text(json.dumps(requests))
+    result = run(["lean", "-DwarningAsError=true", "--run", root / "proof/RunValidateAeneasJs.lean",
+                  "--batch", manifest], env, check=False)
+    expected = "".join(f"Aeneas exports certified: 1 ({row[1][1:]}); not certified: 0.\n" for row in requests)
+    if (result.returncode or result.stderr or result.stdout != expected
+            or any(p.is_symlink() or not p.is_file() for p in targets)):
+        raise AssertionError(f"fixture certificate generation failed (exit {result.returncode})\n"
+                             f"{result.stdout}{result.stderr}")
+
+
+class FixtureProofs:
+    """One ordered batch per fixture, with a private module directory per edit."""
+
+    def __init__(self):
+        self.jobs = []
+
+    def positive(self, root, env, out, label, fn, js, **claims):
+        check = partial(certify, root, env, out, label, fn, js, **claims)
+        self.jobs.append((out, fn, js, None, check))
+
+    def mutation(self, root, env, out, label, fn, js, text, mutated, **claims):
+        if text != js.read_text() or mutated == text:
+            raise AssertionError(f"{fn}: stale or unchanged mutation {label}")
+        check = partial(refuted, root, env, out, label, fn, js, text, mutated, **claims)
+        self.jobs.append((out, fn, js, mutated, check))
+
+    def verify(self, root, driver_dir, folder):
+        # The generator reads explicit artifact and module paths. Each kernel
+        # still uses its own source environment, including per-export LLBC.
+        env = dict(os.environ, LEAN_PATH=f"{driver_dir}:{os.environ.get('LEAN_PATH', '')}")
+        with tempfile.TemporaryDirectory(dir=folder) as scratch:
+            requests = []
+            for index, (out, fn, js, edit, _) in enumerate(self.jobs):
+                if edit is not None:
+                    js = Path(scratch) / str(index) / js.name
+                    js.parent.mkdir()
+                    js.write_text(edit)
+                requests.append(["--reflected-kernel", f"G{fn}", str(js.with_name(f"G{fn}.lean")),
+                                 f"{fn}Artifact", str(out / f"{fn}Artifact.lean"), str(out / f"{fn}.json"),
+                                 str(out / f"{fn}.manifest.json"), js.name, js.name, str(js), js.name])
+            generate_reflected(root, env, Path(scratch), requests)
+            for row, (_, _, _, _, check) in zip(requests, self.jobs, strict=True):
+                check(prepared=Path(row[2]))
+
+
+def checked_fixture(env, fn, js, certificate, *, reflected, module=None):
+    if reflected and (certificate != js.with_name(f"G{fn}.lean") or not reflected_binding(
+            certificate.read_text(), f"G{fn}", js.name, js.name)):
+        raise AssertionError(f"{fn}: missing reflected byte binding")
+    checked = kernel(env, certificate.parent, certificate, module=module)
+    if reflected and not parser_checked(checked, f"G{fn}"):
+        raise AssertionError(f"{fn}: missing parser proof\n{checked.stdout}{checked.stderr}")
+    return checked
+
+
 def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False,
-            require_claims=False, byte_index=False):
-    certificate = driver(root, env, out, fn, js, extra)
-    checked = kernel(env, out, certificate, module=out / "Gread_byte.olean" if byte_index else None)
+            require_claims=False, byte_index=False, prepared=None):
+    certificate = prepared if prepared is not None else driver(root, env, out, fn, js, extra)
+    checked = checked_fixture(env, fn, js, certificate, reflected=prepared is not None,
+                              module=out / "Gread_byte.olean" if byte_index else None)
     if checked.returncode != 0:
         raise AssertionError(f"{label} certificate failed (exit {checked.returncode})\n"
                              f"{checked.stdout}{checked.stderr}")
@@ -1262,21 +1333,29 @@ def copy_imports(edited, extra):
 
 
 def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False,
-            require_translation=False):
+            require_translation=False, prepared=None):
     """The kernel must refute the certificate of the edited module."""
     if mutated == text:
         raise AssertionError(f"{fn} mutation {label} left the bytes unchanged")
-    # include_str resolves each module relative to the certificate. Give
-    # mutations their own complete byte set and leave positive files intact.
-    with tempfile.TemporaryDirectory(dir=out) as scratch:
-        edited = Path(scratch) / js.name
-        edited.write_text(mutated)
-        certificate = driver(root, env, out, fn, edited, copy_imports(edited, extra))
-        checked = kernel(env, edited.parent, certificate)
+
+    def check(edited, certificate):
+        checked = checked_fixture(env, fn, edited, certificate, reflected=prepared is not None)
         require_kernel_refusal(checked, certificate, f"{fn} mutation {label}",
                                guard=fn if literal else None, require_guard=label in BYTE_MUTATIONS,
                                translation=fn if require_translation else None,
                                move=fn if move else None, field=fn if field else None)
+
+    if prepared is not None:
+        edited = prepared.with_name(js.name)
+        if edited.parent == js.parent or edited.read_text() != mutated:
+            raise AssertionError(f"{fn} mutation {label}: wrong edited bytes")
+        check(edited, prepared)
+    else:
+        # Imported modules use the direct driver with private runtime copies.
+        with tempfile.TemporaryDirectory(dir=out) as scratch:
+            edited = Path(scratch) / js.name
+            edited.write_text(mutated)
+            check(edited, driver(root, env, out, fn, edited, copy_imports(edited, extra)))
     print(f"  {fn}: {label}: refused", flush=True)
 
 
@@ -1418,15 +1497,19 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
         # Keep the native comparison inputs immutable. Each kernel checks an
         # exact private copy, including when one fixture selects a single root.
         folder = registry()
-        for suffix in (".llbc", ".mjs", ".d.mts"):
-            file = f"{package}{suffix}"
-            copyfile(folder / file, out / file)
+        targets = [package, f"{package}-wasm"] if fixture == certify_vsimd.FIXTURE else [package]
+        for target in targets:
+            for suffix in (".llbc", ".mjs", ".d.mts"):
+                file = f"{target}{suffix}"
+                copyfile(folder / file, out / file)
     # Aeneas uses the filename as a Lean module identifier. Only rename the input.
     llbc = (out / f"{package}.llbc").rename(out / f"{name}.llbc")
+    if fixture == certify_vsimd.FIXTURE:
+        return certify_vsimd.check(root, bundle, out, run, kernel, preflight=probe is not None)
     options = {"preflight": True} if probe else {}
     _, env = prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, exports, **options)
-    positive = probe.positive if probe else certify
-    mutation = probe.mutation if probe else refuted
+    checks = probe if probe is not None else FixtureProofs()
+    positive, mutation = checks.positive, checks.mutation
     js = out / f"{package}.mjs"
     text = js.read_text()
     certified, refused = [], []
@@ -1440,6 +1523,8 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
             mutation(root, env, out, label, fn, js, text, mutated,
                      require_translation=fn in PTRHASH_EDITS and PTRHASH_EDITS[fn][label][2])
             refused.append([fn, label])
+    if probe is None:
+        checks.verify(root, driver_dir, out_root / name)
     return {"fixture": name, "exports": certified, "mutations": refused}
 
 
@@ -1450,8 +1535,8 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
         return certify_registry(root, bundle, out_root, default_emitter, rust_env, driver_dir, fixture,
                                 probe=probe, registry=registry)
 
-    positive = probe.positive if probe else certify
-    mutation = probe.mutation if probe else refuted
+    checks = probe if probe is not None else FixtureProofs()
+    positive, mutation = checks.positive, checks.mutation
     malformed_check = probe.malformed if probe else reject_malformed
 
     def prepare_exports(out, names, *, start_from=None):
@@ -1541,6 +1626,8 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
                              "u64 wrapping product uses left twice", "u64 xor uses left twice",
                          })
                 refused.append([fn, label])
+    if probe is None:
+        checks.verify(root, driver_dir, out_root / name)
     return {"fixture": name, "exports": certified, "mutations": refused}
 
 
@@ -1645,11 +1732,21 @@ def main():
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 results = list(pool.map(check, selected))
         if preflight and not any(isinstance(result, Exception) for result in results):
-            for group, fixture in zip(probes.values(), selected, strict=True):
+            # VsimdHex compares the full input domain directly to its fresh
+            # Aeneas model. It has no scalar tree for the general preflight.
+            scalar = []
+            for fixture, result in zip(selected, results, strict=True):
+                group = probes[fixture[0]]
+                if fixture == certify_vsimd.FIXTURE:
+                    if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]):
+                        raise AssertionError(f"{fixture[0]}: incomplete table preflight")
+                    continue
                 if [m.export for m in group.models] != list(fixture[4]):
                     raise AssertionError(f"{fixture[0]}: incomplete preflight export inventory")
-            certificate_preflight.evaluate(root, driver_dir, probes.values(), run,
-                                           imports=preflight_imports(selected))
+                scalar.append(fixture)
+            if scalar:
+                certificate_preflight.evaluate(root, driver_dir, [probes[f[0]] for f in scalar], run,
+                                               imports=preflight_imports(scalar))
             return
     failed = [(f[0], result) for f, result in zip(selected, results, strict=True) if isinstance(result, Exception)]
     if failed:

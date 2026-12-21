@@ -152,6 +152,31 @@ late.reject(error);
 await assert.rejects(abandoned.result, { name: "AbortError" });
 released(abandoned, 3);
 
+// The host may wrap the signal. A shadowed getter must not strand a
+// released frame with a result that never settles.
+let actualReason;
+const wrapped = fromPromise(kernel, signal => {
+  signal.addEventListener("abort", () => {
+    actualReason = signal.reason;
+    Object.defineProperty(signal, "reason", { get() { throw error; } });
+  });
+  return new Promise(() => {});
+});
+assert(wrapped.cancel());
+assert.equal(actualReason.name, "AbortError");
+await assert.rejects(wrapped.result, reason => reason === actualReason);
+released(wrapped, 3);
+
+// Some runtimes store the abort state on the public signal. If freezing
+// it prevents notification, propagate the runtime failure to the result.
+const frozen = fromPromise(kernel, signal => {
+  Object.freeze(signal);
+  return new Promise(() => {});
+});
+assert(frozen.cancel());
+await assert.rejects(frozen.result, reason => reason instanceof TypeError || reason.name === "AbortError");
+released(frozen, 3);
+
 const first = Promise.withResolvers();
 const second = Promise.withResolvers();
 const a = fromPromise(kernel, () => first.promise);
@@ -165,6 +190,14 @@ released(a, 2);
 released(b, 2);
 
 assert.throws(() => afterTimer(kernel, -1, 0), RangeError);
+let thenReads = 0;
+const disguised = { get then() { thenReads++; return resolve => resolve(41); } };
+for (const input of [-1, 2 ** 32, 1.5, NaN, "5", 10n, Promise.resolve(41), disguised]) {
+  const invalid = afterTimer(kernel, 0, input);
+  await assert.rejects(invalid.result, RangeError);
+  released(invalid, 3);
+}
+assert.equal(thenReads, 0);
 const timer = afterTimer(kernel, 0, 41);
 assert.equal(await timer.result, 42);
 released(timer, 2);

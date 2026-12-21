@@ -66,9 +66,14 @@ function run(task, starts) {
       error = failure;
     }
     if (abort && active) {
-      // Use the native AbortError unless dropping the task itself failed.
-      active.abort(error);
-      error = active.signal.reason;
+      // The host holds the signal and may shadow its reason. Choose the
+      // reason before notification and settle even if abort itself fails.
+      try {
+        if (error === undefined) error = AbortSignal.abort().reason;
+        active.abort(error);
+      } catch (failure) {
+        error = failure;
+      }
     }
     reject(error);
     resolve = reject = undefined;
@@ -143,6 +148,11 @@ export function afterTimer(kernel, milliseconds, input, name = "controlled") {
     throw new RangeError("Expected a nonnegative timer delay up to 2147483647 ms");
   }
   return fromPromise(kernel, (signal) => new Promise((resolve, reject) => {
+    // Promise resolution would otherwise assimilate a thenable payload
+    // before the driver's u32 check can see it.
+    if (!Number.isInteger(input) || input < 0 || input > 0xffff_ffff) {
+      throw new RangeError("Expected a Rust u32");
+    }
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", cancel);
       resolve(input);

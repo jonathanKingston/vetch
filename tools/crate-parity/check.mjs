@@ -9,8 +9,19 @@ const oxc = await import(pathToFileURL(join(dir, "oxc_data_structures.mjs")));
 const masks = await import(pathToFileURL(join(dir, "minimal-lexical.mjs")));
 const phf = await import(pathToFileURL(join(dir, "phf_shared.mjs")));
 const bytecount = await import(pathToFileURL(join(dir, "bytecount.mjs")));
+const encoders = [];
 const decoders = [];
 for (const suffix of ["", "-wasm"]) {
+  const encoder = await import(pathToFileURL(join(dir, `percent-encoding${suffix}.mjs`)));
+  const utf8 = await import(pathToFileURL(join(dir, `utf8-windows${suffix}.mjs`)));
+  assert.deepEqual(Object.keys(encoder), ["percent_encode_byte"]);
+  assert.equal(encoder.percent_encode_byte.length, 1);
+  assert.equal(readFileSync(join(dir, `percent-encoding${suffix}.d.mts`), "utf8").trim(),
+    "export function percent_encode_byte(p0: number): string;");
+  for (const bad of [-1, 256, NaN, 1.5, Infinity, null, 1n, "1", new Number(0)]) {
+    assert.throws(() => encoder.percent_encode_byte(bad), RangeError);
+  }
+  encoders.push([encoder.percent_encode_byte, utf8.percent_encode_byte]);
   const module = await import(pathToFileURL(join(dir, `vsimd${suffix}.mjs`)));
   const tables = await import(pathToFileURL(join(dir, `tables${suffix}.mjs`)));
   assert.deepEqual(Object.keys(module), ["unhex"]);
@@ -50,6 +61,13 @@ assert.equal(rows.length, 256);
 for (const [byte, row] of rows.entries()) {
   const [input, ...results] = row.split("\t");
   assert.equal(input, String(byte));
+  const encoded = results.pop();
+  assert.match(encoded, /^%[0-9A-F]{2}$/);
+  // Static &str crosses as an immutable string value. No address or owner identity escapes.
+  for (const [encode, changed] of encoders) {
+    assert.equal(encode(byte), encoded);
+    assert.equal(changed(byte), ["€", "é!", "\0\"\\", "字"][byte] ?? encoded);
+  }
   const decoded = results.pop();
   assert.match(decoded, /^\d+$/);
   for (const [unhex, edited] of decoders) {
@@ -204,6 +222,7 @@ for (const name of maskNames) {
   }
 }
 console.log(`Matched native Rust on ${rows.length * predicates.length} nom byte cases, ` +
+  `${rows.length * encoders.length} percent-encoding lookups and ` +
   `${rows.length * decoders.length} vsimd lookups across two targets, ${pairs.length} Oxc string pairs, ${maskRows.length * maskNames.length} minimal-lexical masks ` +
   `(${panics} panics), ${displacementRows.length} phf_shared displacements and ` +
   `${countRows.length * 512} bytecount folds plus ${countRows.length} filtered counts. Invalid JS inputs refused.`);

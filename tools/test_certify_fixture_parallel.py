@@ -18,6 +18,102 @@ import certify_aeneas_units as harness
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def reflected_certificate(request):
+    _, ns, path, _, _, _, _, entry, _, _, include = request
+    Path(path).write_text(
+        f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n'
+        'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n'
+        f'def modules : List (String × List Char) := [("{entry}", characters0)]\n'
+        f'def program : Program := [("{entry}", jsCoreModule! javascript0)]\n'
+        'theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n'
+        f'#print axioms {ns}.parses\n'
+        f'theorem e0_{ns[1:]}_checks : AeneasJsCoreCheck.chkTop tab\n    args = true := by\n'
+        '  decide_closed_kernel\n')
+
+
+def fixture_proofs(root, env, folder, requests):
+    for request in requests:
+        reflected_certificate(request)
+
+
+def parsed(ns):
+    return f"'{ns}.parses' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+
+
+class ReflectedFixtureTests(unittest.TestCase):
+    def exercise(self, fault=None):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        js = out / "pair.mjs"
+        js.write_text("original")
+        checks = harness.FixtureProofs()
+        for fn in ("first", "second"):
+            checks.positive(ROOT, {}, out, f"Test.{fn}", fn, js)
+            checks.mutation(ROOT, {}, out, "edit", fn, js, "original", f"edit {fn}", require_translation=True)
+        if fault == "stale":
+            (out / "Gsecond.lean").touch()
+        called = []
+
+        def run(command, env, check):
+            self.assertFalse(check)
+            if "--run" in command:
+                self.assertTrue(env["LEAN_PATH"].startswith(f"{out}:"))
+                self.assertNotEqual(fault, "stale")
+                self.assertEqual(command[-2], "--batch")
+                rows = json.loads(command[-1].read_text())
+                self.assertEqual([row[1] for row in rows], ["Gfirst", "Gfirst", "Gsecond", "Gsecond"])
+                self.assertEqual(len({row[2] for row in rows}), 4)
+                for index, row in enumerate(rows):
+                    fn = row[1][1:]
+                    path = Path(row[9])
+                    self.assertEqual(row[0], "--reflected-kernel")
+                    self.assertEqual(row[3:7], [f"{fn}Artifact", str(out / f"{fn}Artifact.lean"),
+                                                 str(out / f"{fn}.json"), str(out / f"{fn}.manifest.json")])
+                    self.assertEqual(row[7:], [js.name, js.name, str(path), js.name])
+                    self.assertEqual(Path(row[2]), path.with_name(f"G{fn}.lean"))
+                    self.assertEqual(path.read_text(), f"edit {fn}" if index % 2 else "original")
+                    if index == 3 and fault == "missing":
+                        continue
+                    if index == 3 and fault == "include":
+                        row[-1] = "other.mjs"
+                    reflected_certificate(row)
+                order = reversed(rows) if fault == "reordered" else rows
+                marker = "".join(f"Aeneas exports certified: 1 ({row[1][1:]}); not certified: 0.\n"
+                                 for row in order)
+                return subprocess.CompletedProcess(command, int(fault == "exit"), marker, "")
+            proof = command[-1]
+            called.append(proof)
+            positive = proof.parent == out
+            fn = proof.stem[1:]
+            output = parsed(proof.stem)
+            if fault == ("positive-parser" if positive else "negative-parser"):
+                output = ""
+            if positive:
+                output += f"'{proof.stem}.e0_{fn}_agrees' depends on axioms: [propext]\n"
+            else:
+                line = len(proof.read_text().splitlines())
+                output += (f"{proof}:{line}:2: error: (kernel) application type mismatch\n"
+                           "  id (Eq.refl true)\nargument has type\n  true = true\n"
+                           "but function has type\n  decide (AeneasJsCoreCheck.chkTop tab args = true) = true\n")
+            return subprocess.CompletedProcess(command, 0 if positive or fault == "accepted" else 1, output, "")
+
+        with patch.object(harness, "run", run), contextlib.redirect_stdout(io.StringIO()):
+            checks.verify(ROOT, out, out)
+        self.assertEqual([p.stem for p in called], ["Gfirst", "Gfirst", "Gsecond", "Gsecond"])
+        self.assertEqual([p.exists() for p in called], [True, False, True, False])
+        self.assertEqual(js.read_text(), "original")
+
+    def test_one_generator_and_independent_bound_kernel_checks(self):
+        self.exercise()
+        faults = {"stale": "certificate already exists", "include": "missing reflected byte binding",
+                  "positive-parser": "missing parser proof", "negative-parser": "missing parser proof",
+                  "accepted": "not a semantic rejection"}
+        for fault in ("missing", "reordered", "exit"):
+            faults[fault] = "fixture certificate generation failed"
+        for fault, reason in faults.items():
+            with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, reason):
+                self.exercise(fault)
+
+
 class U64ConversionTests(unittest.TestCase):
     word = 'if ($x > 0xffffffff) { throw new RangeError("Expected a Rust u32"); }'
     byte = 'if ($x > 255) { throw new RangeError("Expected a Rust u8"); }'
@@ -412,10 +508,14 @@ class ExportBatchTests(unittest.TestCase):
                 (out / name / fn).mkdir(parents=True)
                 for claim in ("agrees", "rejects"):
                     marker = f"'G{fn}.e0_{fn}_{claim}' depends on axioms: [propext]"
-                    checked = subprocess.CompletedProcess([], 0, marker, "")
+                    (out / name / fn / f"{fn}.mjs").write_text("original")
+                    checked = subprocess.CompletedProcess([], 0, parsed(f"G{fn}") + marker, "")
                     with self.subTest(selector=selector, claim=claim), patch.object(harness, "run"), \
                             patch.object(harness, "prepare", return_value=(out / "input.llbc", {})), \
-                            patch.object(harness, "driver"), patch.object(harness, "kernel", return_value=checked):
+                            patch.object(harness, "default_edits", return_value=[("edit", "other")]), \
+                            patch.object(harness, "malformed_default", return_value=None), \
+                            patch.object(harness, "generate_reflected", fixture_proofs), \
+                            patch.object(harness, "kernel", return_value=checked):
                         with self.assertRaisesRegex(AssertionError, "incomplete source-bound"):
                             harness.certify_fixture(ROOT, out, out, "compact", "default", {}, out, fixture)
 
@@ -449,11 +549,13 @@ class ExportBatchTests(unittest.TestCase):
                         claims = bounds
                     axiom = "sorryAx" if claims == bounds and fault == "sorryAx" else "propext"
                     text = "".join(f"'{c}' depends on axioms: [{axiom}]\n" for c in claims if c != fault)
+                    if cmd[-1] == certificate:
+                        text = parsed("Gread_byte") + text
                     return subprocess.CompletedProcess(cmd, 0, text, "")
 
                 reason = "certificate module" if fault in ("missing", "stale") else "bounds proof"
                 expected = self.assertRaisesRegex(AssertionError, reason) if fault else contextlib.nullcontext()
-                with patch.object(harness, "run", invoke), patch.object(harness, "driver", return_value=certificate), \
+                with patch.object(harness, "run", invoke), patch.object(harness, "generate_reflected", fixture_proofs), \
                         patch.object(harness, "prepare", return_value=(out / "input.llbc", {"LEAN_PATH": "checker"})), \
                         patch.object(harness, "reject_malformed"), patch.object(harness, "refuted"), \
                         contextlib.redirect_stdout(io.StringIO()), expected:
@@ -500,6 +602,7 @@ class RegistryFixtureTests(unittest.TestCase):
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.replay = self.enterContext(patch.object(harness.crate_parity, "verify"))
         self.prepare = self.enterContext(patch.object(harness, "prepare_llbc", return_value=(None, {})))
+        self.enterContext(patch.object(harness, "generate_reflected", fixture_proofs))
         self.certify = self.enterContext(patch.object(harness, "certify"))
         self.refute = self.enterContext(patch.object(harness, "refuted"))
 
@@ -639,6 +742,94 @@ class RegistryFixtureTests(unittest.TestCase):
             for text in ("", self.module * 2):
                 with self.subTest(fn=fn, text=text), self.assertRaisesRegex(AssertionError, "exactly one"):
                     list(harness.registry_edits(fn, text))
+
+
+class VsimdTests(unittest.TestCase):
+    """The table certificate consumes both *actual* target extractions."""
+    js = "if ($s5_value > 255) {}\n\t\t0,\n\t\t1,\n$s8_table[$s7_argument]\n"
+
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.original = self.out / "original"
+        self.original.mkdir()
+        for suffix in ("", "-wasm"):
+            base = self.original / f"vsimd{suffix}"
+            base.with_suffix(".llbc").write_text("input" + suffix)
+            base.with_suffix(".mjs").write_text(self.js)
+            base.with_suffix(".d.mts").write_text("declarations")
+        self.module = harness.certify_vsimd
+
+    def exercise(self, fault=None, *, preflight=False):
+        def run(cmd, env=None):
+            if cmd[0] == self.out / "aeneas":
+                wasm = cmd[-1].parent.name == "wasm"
+                self.assertEqual(cmd[-1].read_text(), "input-wasm" if wasm else "input")
+                cmd[-1].with_suffix(".lean").write_text("other model" if wasm and fault == "model" else "model")
+                return subprocess.CompletedProcess(cmd, 0)
+            self.assertIn("--run", cmd)
+            self.assertEqual(cmd[-4].read_text(), self.js)
+            self.assertEqual([p.read_text() for p in cmd[-3:]], [s for _, s, _ in self.module.edits(self.js)])
+            errors = [[], [255], [48], [*range(48, 58), *range(65, 71), *range(97, 103)]]
+            if fault == "preflight":
+                errors[-1].pop()
+            output = "".join(json.dumps(e, separators=(",", ":")) + "\n" for e in errors)
+            return subprocess.CompletedProcess(cmd, 0, output, "")
+
+        def kernel(env, out, proof, *, module=None):
+            vs = self.module
+            if proof.stem == "Broken":
+                self.assertNotEqual(proof.with_name("vsimd.mjs").read_text(), self.js)
+                witness = 255 if proof.parent.name == "edit0" else 48
+                if fault == "witness":
+                    witness += 1
+                prop = f"decide (VsimdCheck.checkByte {witness} = true) = true"
+                msg = ("(kernel) application type mismatch id (Eq.refl true) "
+                       f"argument has type true = true but function has type {prop} → {prop}")
+                line = len(proof.read_text().splitlines())
+                output = "\n".join([*vs.PARSE, f"{proof}:{line}:1: error: {msg}"])
+                if fault == "parse":
+                    output = output.replace(vs.PARSE[-1], "missing parser proof")
+                return subprocess.CompletedProcess([], 0 if fault == "survived" else 1, output, "")
+            reports = {"VsimdHex": [], "HexProof": vs.TABLE,
+                       "CheckedModule": vs.PARSE, "Unhex": vs.CORRESPONDENCE}[proof.stem]
+            if proof.stem == "Unhex" and fault == "axioms":
+                reports = ["'VsimdCheck.unhex_correct' depends on axioms: [sorryAx]"]
+            return subprocess.CompletedProcess([], 0, "\n".join(reports), "")
+
+        trial = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.out)))
+        fixture, = harness.selected_fixtures(["VsimdHex.unhex"])
+        with patch.object(harness, "run", run), patch.object(harness, "kernel", kernel):
+            result = harness.certify_registry(ROOT, self.out, trial, "emitter", {}, "driver", fixture,
+                                               probe=object() if preflight else None, registry=lambda: self.original)
+        self.assertEqual(result, {"fixture": "VsimdHex", "exports": ["unhex"], "mutations": [
+            ["unhex", "strict guard"], ["unhex", "wrong digit"], ["unhex", "constant index"]]})
+        self.assertEqual((self.original / "vsimd.llbc").read_text(), "input")
+        self.assertEqual((self.original / "vsimd-wasm.llbc").read_text(), "input-wasm")
+
+    def test_both_widths_and_every_expected_disagreement(self):
+        self.exercise()
+        self.exercise(preflight=True)
+        with self.assertRaisesRegex(AssertionError, "unhex preflight"):
+            self.exercise("preflight", preflight=True)
+
+    def test_target_mismatch_and_stale_anchor_fail_before_proof(self):
+        for suffix in (".mjs", ".d.mts"):
+            path = self.original / f"vsimd-wasm{suffix}"
+            old = path.read_text()
+            path.write_text(old + "!")
+            with self.assertRaisesRegex(AssertionError, "differing target artifacts"):
+                self.exercise()
+            path.write_text(old)
+        with self.assertRaisesRegex(AssertionError, "differing target models"):
+            self.exercise("model")
+        for js in ("", self.js * 2):
+            with self.assertRaisesRegex(AssertionError, "unique unhex"):
+                list(self.module.edits(js))
+
+    def test_missing_proof_wrong_witness_or_unrelated_failure_is_not_evidence(self):
+        for fault in ("axioms", "witness", "parse", "survived"):
+            with self.subTest(fault=fault), self.assertRaises(AssertionError):
+                self.exercise(fault)
 
 
 class PreflightTests(unittest.TestCase):

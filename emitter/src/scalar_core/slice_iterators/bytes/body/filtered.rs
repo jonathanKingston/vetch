@@ -6,60 +6,6 @@ use core_ir::WordOp;
 const TEST: &str = "byte filter requires a byte comparison with an optional checked shift";
 
 impl Plan<'_> {
-    pub(in crate::scalar_core::slice_iterators::bytes) fn filter_root(
-        &self,
-        d: &l::Declaration,
-        start: &Value,
-        apply: &Value,
-        count: &Value,
-        adapter: usize,
-    ) -> Result<()> {
-        let (iter_call, filter_call) = self.calls(d, start, apply)?;
-        let count_call = self
-            .context(d)
-            .and_then(|c| c.normalized(count))
-            .ok_or(BAD)?;
-        let bytes = slice(&byte());
-        let input = shared(&region(), &bytes);
-        let iterator = iter(self.iter, &region(), &byte());
-        let owner = closure(self.env, &[region(), region()]);
-        let output = super::super::filter::filtered(adapter, &iterator, &owner);
-        let types = [
-            usize_type(),
-            input.clone(),
-            output,
-            iterator,
-            input,
-            owner.clone(),
-        ];
-        let l = |n| place(n, &types[n]);
-        let metadata = project(l(1), json!("PtrMetadata"), &usize_type());
-        let loan = json!({"Ref":{"place":deref(l(1),&bytes),"kind":"Shared","ptr_metadata":{"Read":metadata}}});
-        let capture = json!({"Aggregate":[{"Adt":[owner["Untagged"]["Adt"],null,null]},[]]});
-        let expected = vec![
-            live(0),
-            live(2),
-            live(3),
-            live(4),
-            set(l(4), loan),
-            call(l(3), &iter_call, &[moved(l(4))]),
-            dead(4),
-            live(5),
-            set(l(5), capture),
-            call(l(2), &filter_call, &[moved(l(3)), moved(l(5))]),
-            dead(5),
-            dead(3),
-            call(l(0), &count_call, &[moved(l(2))]),
-            dead(2),
-            dead(1),
-            json!("Return"),
-        ];
-        if self.steps(d, &types, 1).ok_or(BAD)? != expected {
-            return Err(BAD.into());
-        }
-        Ok(())
-    }
-
     pub(in crate::scalar_core::slice_iterators::bytes) fn filter_predicate(
         &self,
         d: &l::Declaration,

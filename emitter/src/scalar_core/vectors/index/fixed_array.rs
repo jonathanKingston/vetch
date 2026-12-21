@@ -2,6 +2,7 @@
 //! Index implementations have different where clauses. Only the terminal
 //! SliceIndex operation is shared with byte slices.
 use super::*;
+use crate::scalar_core::ranges;
 
 const STANDARD: &str = "fixed array requires the standard array and slice Index implementations";
 
@@ -195,7 +196,26 @@ pub(crate) fn target(
     element: &Value,
     extent: &Value,
 ) -> Result<Value> {
-    call(source, entries, element, extent, false)
+    call(source, entries, element, extent, false, None)
+}
+
+pub(crate) fn range_target(
+    source: &l::Source,
+    element: &Value,
+    extent: &Value,
+    range: &Value,
+    region: Value,
+) -> Result<Value> {
+    ranges::usize_index(source, range).ok_or(STANDARD)?;
+    let entries = byte_slices::identify_index(source, Some(range))?;
+    call(
+        source,
+        &entries,
+        element,
+        extent,
+        false,
+        Some((range, region)),
+    )
 }
 
 pub(crate) fn mutable_target(
@@ -204,7 +224,7 @@ pub(crate) fn mutable_target(
     element: &Value,
     extent: &Value,
 ) -> Result<Value> {
-    call(source, entries, element, extent, true)
+    call(source, entries, element, extent, true, None)
 }
 
 fn call(
@@ -213,6 +233,7 @@ fn call(
     element: &Value,
     extent: &Value,
     writing: bool,
+    range: Option<(&Value, Value)>,
 ) -> Result<Value> {
     let mut traits = source
         .translated
@@ -269,21 +290,25 @@ fn call(
     } else {
         (read_array, slice_owner, index)
     };
-    let types = json!([element, uint(), element]);
     let slice = slice(element.clone());
+    let (key, result, region) = match range {
+        Some((range, region)) => (range.clone(), &slice, region),
+        None => (uint(), element, json!("Erased")),
+    };
+    let types = json!([element, key, result]);
     let proof = binder_value(
         json!({"TraitImpl":{"id":owner,"generics":args(json!([element]))}}),
         trait_id,
-        args(json!([uint(), slice, element])),
+        args(json!([key, slice, result])),
     );
     let shared = binder_value(
         json!({"TraitImpl":{"id":slice_owner,
         "generics":arguments(json!([]),types.clone(),json!([proof]))}}),
         index,
-        args(json!([slice, uint(), element])),
+        args(json!([slice, key, result])),
     );
     Ok(json!({"Regular":{"kind":{"Fun":target},"generics":{
-        "regions":["Erased"],"types":types,"const_generics":[extent],"trait_refs":[shared]}}}))
+        "regions":[region],"types":types,"const_generics":[extent],"trait_refs":[shared]}}}))
 }
 
 // The mutable terminal is the sibling of the already authenticated safe

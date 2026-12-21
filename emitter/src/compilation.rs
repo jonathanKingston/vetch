@@ -241,6 +241,12 @@ pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<Compilat
                     Boundary::CheckedRustStrings,
                 );
             }
+            // Resolve closed static text ranges before iterator desugaring.
+            if matches!(manifest.boundary, BoundarySpec::Scalars)
+                && let Some(program) = llbc_unit::static_text_table(&source, &manifest.roots)?
+            {
+                return close_program(program, profile, manifest, vec![], None);
+            }
             let mut source = crate::llbc_specialization::prepare(source, input, &manifest.roots)?;
             crate::llbc_specialization::local_loans::lower(&mut source, input, &manifest.roots)?;
             crate::scalar_core::ranges::desugar(&mut source, &manifest.roots)?;

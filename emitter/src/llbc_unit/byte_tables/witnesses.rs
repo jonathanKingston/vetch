@@ -328,7 +328,7 @@ fn self_params() -> Value {
 
 /// Names alone do not authorize a method. Its owner, trait, item index and
 /// concrete declaration must describe the very same implementation.
-fn owner(source: &l::Translated, n: usize) -> Result<(&Value, &l::TraitDeclaration)> {
+pub(super) fn owner(source: &l::Translated, n: usize) -> Result<(&Value, &l::TraitDeclaration)> {
     let imp = source
         .trait_impls
         .as_deref()

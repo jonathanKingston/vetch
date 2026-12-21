@@ -275,6 +275,36 @@ Native Rust traces separately exercise the host's actual disposal effects.
 Only the pinned synchronous LLBC is used for code generation. The Lean proof
 still starts at that synchronous model.
 
+### Conditional first polls
+
+This [separate experiment](first-poll/check.py) only accepts the exact
+Linux x86-64 extractions of [noawait](noawait.rs) and [ready](ready.rs).
+Use the two bundles above with the pinned Lean libraries already built.
+Choose a fresh output directory.
+
+```sh
+python3 examples/async-proof-spike/first-poll/check.py \
+  "$AENEAS_DIR" "$UPSTREAM" target/first-poll
+```
+
+Each native wrapper pins a fresh future, polls once with a no-op waker and
+drops it. The check runs 196,608 native calls per example. Inlining removes
+the context conversion, but Aeneas still rejects the original frame. Inspect
+`changes.diff` in each result for the **unproved** steps. Retagging is modeled
+as constructing a returned frame with the original captured word. For
+`ready`, the initialized child is borrowed directly in its local slot. This
+assumes immediate completion with no observation of the child's address.
+
+The [Lean proof](first-poll/Observed.lean) starts from the resulting Aeneas
+translation. Both the driver and its observer return `Ready(x.wrapping_add(1))`
+for every `u32`. The unused trait declarations still refer to external
+axioms, including `Pin`. The test checks that the observed functions and
+their theorems use only standard Lean foundations. Changing addition to
+subtraction in each model must [change the result](first-poll/Subtracted.lean)
+and invalidate the original proof. This experiment cannot justify arbitrary
+pin projections, suspension, cancellation or the compiler transformation.
+It never supplies inputs to the shared emitter.
+
 ## Earlier experiments
 
 The original extraction failures, explicit synchronous step and model
