@@ -89,26 +89,8 @@ CONTROLS = {
 
 
 def edits(fn, text):
-    def unique(pattern):
-        matches = list(re.finditer(pattern, text, re.M))
-        if len(matches) != 1:
-            raise AssertionError(f"{fn}: expected one match for {pattern}")
-        return matches[0]
-
-    entry = unique(r"^export \{ (\$\w+) as " + re.escape(fn) + r" \};$")[1]
-
-    def function(name):
-        return unique(r"^function " + re.escape(name) + r"\([^)]*\) \{\n((?:\t.*\n)+)\}$")
-
-    calls = re.findall(r"\breturn (\$\w+)\(", function(entry)[1])
-    if len(calls) != 1:
-        raise AssertionError(f"{fn}: expected one wrapper call")
-    block = function(calls[0])
-    for case, label, pattern, replacement, _ in CONTROLS[fn]:
-        body, count = re.subn(pattern, replacement, block[1])
-        if count != 1 or body == block[1]:
-            raise AssertionError(f"{fn}: expected one edit for {label}")
-        yield case, label, text[:block.start(1)] + body + text[block.end(1):]
+    targets = ((case, label, pattern, repl) for case, label, pattern, repl, _ in CONTROLS[fn])
+    return certify_direct.edit_export(fn, text, targets)
 
 
 def certificate(source, exports, preflight):

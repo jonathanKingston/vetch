@@ -1,0 +1,47 @@
+-- Every addition and subtraction of two i32 inputs is exact as a JS Number.
+-- The emitted | 0 follows the explicit signed bounds checks.
+def answer (v : Int) : Except Fault (JsCore.Value × Heap) :=
+  if v < -2147483648 ∨ v > 2147483647 then .error .thrown else .ok (.num v, [])
+
+theorem normalize (v : Int) (h : ¬ (v < -2147483648 ∨ v > 2147483647)) :
+    bitwise Nat.lor v 0 = .num v := by
+  change JsCore.Value.num (ofInt32Bits ((toUint32 v ||| 0) % 4294967296)) = _
+  rw [Nat.or_zero]
+  congr 1
+  unfold toUint32 ofInt32Bits
+  split <;> omega
+
+theorem arithmetic (v : Int) : Matches (IScalar.tryMk .I32 v) signed (answer v) := by
+  by_cases over : v < -2147483648 ∨ v > 2147483647
+  · have bad : ¬ (-2147483648 ≤ v ∧ v < 2147483648) := by omega
+    exact .inr ⟨by simp [IScalar.tryMk, IScalar.tryMkOpt, bad], by simp [answer, over]⟩
+  · have ok : -2147483648 ≤ v ∧ v < 2147483648 := by omega
+    refine .inl ⟨I32.ofIntCore v ok, ?_, ?_⟩
+    · simp [IScalar.tryMk, IScalar.tryMkOpt, I32.ofIntCore, ok]
+    · simp [signed, answer, over]
+
+-- Only reduce a single resolved local function at a time. In particular the
+-- consume and call_once frames must still be executed in the closure test.
+macro "resolve_frame" : tactic => `(tactic| (
+  simp [callFunction, execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+    Bind.bind, Except.bind, pure, Except.pure, List.find?]
+  conv in resolve _ _ _ _ => whnf
+))
+
+theorem exact_word (v : Int) (h : -4294967296 ≤ v ∧ v ≤ 4294967295) :
+    JsCore.exact v = .ok (.num v) := by
+  unfold JsCore.exact exactLimit
+  rw [ite_eq_left (by omega)]
+
+macro "arithmetic_body " v:term : tactic => `(tactic| (
+  have safe := exact_word $v (by omega)
+  by_cases lo : $v < -2147483648
+  · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, safe, lo, answer]
+  by_cases hi : $v > 2147483647
+  · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, safe, lo, hi, answer]
+  have norm := normalize $v (by omega)
+  simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup,
+    Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, safe, lo, hi, answer, norm, finish]
+))

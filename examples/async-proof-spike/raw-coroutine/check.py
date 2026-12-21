@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Opt-in comparison with genuine, unmodified .343 coroutine bodies."""
+import argparse
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "tools"))
+
+from certify_crate import lean_string, run
+from compile_async import build, compile_task
+from controls import controls
+from project import project
+from toolchain_preflight import extraction_env
+from validate_async_llbc import INDEXED, read, require
+from verify_async_proof import LEAN, checked_claims, proof_batch
+
+CASES = {
+    "ready": ("awaiting", "eager"),
+    "pending": ("with_pending", "once"),
+    "wake_once": ("with_wake", "wakeOnce"),
+}
+
+
+def proof(case, module, original, companion, plan):
+    name, kind = CASES[case]  # fixed Lean identifiers, never taken from an input file
+    require(original["charon_version"] == INDEXED and plan["tasks"][0]["name"] == name,
+            "unexpected fixture or Charon revision")
+    args = original, companion, plan
+    negative = "".join(controls(*args)) if case == "wake_once" else ""
+    registration = """
+-- A registration alias switches createTask to receiver mode even if all three
+-- exports that the protocol table calls are unchanged.
+def renamed : JsCore.Program := js.map fun (k, m) =>
+  (k, { m with exports := m.exports.map fun (localName, n) =>
+      (localName, if n = "sync_add" then "awaiting_register" else n) })
+def thenAlias : JsCore.Program := js.map fun (k, m) =>
+  (k, { m with exports := m.exports.map fun (localName, n) =>
+      (localName, if n = "sync_add" then "then" else n) })
+def initialized : JsCore.Program := js.map fun (k, m) =>
+  (k, { m with consts := [("answer", .undef)] })
+example : Raw.unaryKernel renamed path "awaiting" = false ∧
+    Raw.unaryKernel thenAlias path "awaiting" = false ∧
+    Raw.unaryKernel initialized path "awaiting" = false := by decide_closed_kernel
+""" if case == "ready" else ""
+    return f"""import Correspondence
+import CrateModel
+
+set_option maxHeartbeats 20000000
+set_option maxRecDepth 100000
+open Raw
+
+namespace Input
+{project(*args)}
+end Input
+{negative}
+namespace AsyncProtocol.Evidence
+open Aeneas Aeneas.Std
+set_option Aeneas.customDoElab false
+
+def path := "kernel.mjs"
+def characters : List Char := chars! {lean_string(module.read_bytes().decode())}
+theorem exact_file : String.ofList characters = include_str "kernel.mjs" := by rfl
+def js := (JsCore.Parse.parseProgramChars [(path, characters)]).getD []
+
+{registration}
+theorem bindings : Raw.unaryKernel js path "{name}" = true := by decide_closed_kernel
+theorem events : table .{kind} js path "{name}" = true := by decide_closed_kernel
+theorem arithmetic : Raw.checked js path "{name}" := by decide_closed_kernel
+
+theorem verified : Raw.Corresponds Input.program .{kind} Raw.plusOne
+    CrateModel.{name} CrateModel.{name}_step CrateModel.{name}_wake js path "{name}" := by
+  refine ⟨?_, bindings, ?_, ?_⟩
+  · intro n
+    fin_cases n <;> decide +kernel
+  · apply traces
+    · apply source_correct
+      intro p e
+      cases p <;> cases e <;> exact ⟨rfl, rfl, rfl⟩
+    · exact target_correct events
+  · intro x
+    refine ⟨_, rfl, rfl, ?_⟩
+    exact Raw.value_sound arithmetic x
+
+example : trace Input.program 3 = none := by decide +kernel
+example : ((start Input.program *> release Input.program *> release Input.program).run {{}}).isNone := by
+  decide +kernel
+example : ((start Input.program *> release Input.program *> poll Input.program).run {{}}).isNone := by
+  decide +kernel
+
+#print axioms exact_file
+#print axioms verified
+end AsyncProtocol.Evidence
+"""
+
+
+def verify(bundle, upstream, work, env, checker):
+    """Share protocol and interpreter libraries only. No reuse of generated input or verdicts."""
+    base = dict(checker, LEAN_PATH=os.pathsep.join([str(work), checker["LEAN_PATH"]]))
+    for lib in ("Raw", "Correspondence"):
+        run([*LEAN, f"--root={HERE}", "-o", work / f"{lib}.olean", HERE / f"{lib}.lean"], base)
+    for case in CASES:
+        stage = work / case
+        module = stage / "kernel.mjs"
+        companion = compile_task(bundle, HERE.parent / f"{case}.rs", module, env, upstream=upstream)
+        original = read(module.with_suffix(".upstream.llbc"))
+        plan = read(module.with_suffix(".async.json"))
+        body = proof(case, module, original, companion, plan)
+        lean = dict(base, LEAN_PATH=os.pathsep.join([str(stage), base["LEAN_PATH"]]))
+        model = stage / "CrateModel"
+        model.with_suffix(".llbc").write_bytes(module.with_suffix(".llbc").read_bytes())
+        run([bundle / "aeneas", "-backend", "lean", model.with_suffix(".llbc"),
+             "-dest", stage, "-namespace", "CrateModel"], lean)
+        cmd = [*LEAN, f"--root={stage}"]
+        run([*cmd, "-o", model.with_suffix(".olean"), model.with_suffix(".lean")], lean)
+        script = stage / "Evidence.lean"
+        script.write_text(body)
+        result = run([*cmd, script], lean)
+        require(checked_claims(result, ["Evidence.exact_file", "Evidence.verified"]),
+                "missing theorem or unexpected axiom")
+        print(case, result.stdout, end="", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path, help="pinned Aeneas bundle")
+    parser.add_argument("--upstream", required=True, type=Path, help="separate Charon 0.1.343 bundle")
+    args = parser.parse_args()
+    bundle = args.bundle.resolve()
+    env = extraction_env(bundle, aeneas=True)
+    env.update(LEAN_NUM_THREADS="1", RUSTUP_AUTO_INSTALL="0", PYTHONDONTWRITEBYTECODE="1")
+    build(env)
+    with proof_batch(bundle, env) as checker, tempfile.TemporaryDirectory() as directory:
+        verify(bundle, args.upstream.resolve(), Path(directory), env, checker)
+
+
+if __name__ == "__main__":
+    main()

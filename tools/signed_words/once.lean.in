@@ -1,0 +1,14 @@
+theorem checked_once (x y : I32) :
+    WordAgreement (SignedModel.once x y) signed Actual.program "once" [.num x.val, .num y.val] := by
+  refine checkedWord accepts_once (pairOk x y) ?_
+  suffices h : body Actual.program "once" [.i32, .i32] [.num x.val, .num y.val] =
+      answer (x.val - y.val) by
+    rw [h]
+    exact arithmetic _
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  have hy : -2147483648 ≤ y.val ∧ y.val < 2147483648 := y.hBounds
+  conv => lhs; whnf
+  resolve_frame
+  resolve_frame
+  resolve_frame
+  arithmetic_body (x.val - y.val)

@@ -1117,6 +1117,85 @@ class CollectionPopTests(unittest.TestCase):
             self.assertIn(f"'PopCheck.refused_{case}' {direct.certify_direct.AXIOMS}", reports)
 
 
+class SignedArithmeticTests(unittest.TestCase):
+    def test_dispatch_uses_shared_module_for_groups_and_exports(self):
+        direct = harness.certify_signed_arithmetic
+        fixtures = harness.selected_fixtures(direct.GROUPS)
+        self.assertEqual({f[0] for f in fixtures}, direct.GROUPS)
+        self.assertLessEqual(direct.GROUPS, harness.DEFAULT_EMITTER)
+        self.assertEqual({fn for f in fixtures for fn in f[4]}, direct.CONTROLS.keys())
+        for name, _, _, _, exports in fixtures:
+            for fn in exports:
+                selected, = harness.selected_fixtures([f"{name}.{fn}"])
+                self.assertEqual(selected[4], [fn])
+                for probe in (None, object()):
+                    with patch.object(direct, "check") as check:
+                        harness.certify_fixture(ROOT, ROOT, ROOT, "unused", "shared", {}, ROOT,
+                                                selected, probe=probe)
+                        check.assert_called_once_with(ROOT, ROOT, ROOT / name, "shared", {}, selected,
+                                                      harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_only_the_pinned_sign_pattern_is_normalized(self):
+        direct = harness.certify_signed_arithmetic
+        body = direct.SIGN_MATCH
+        other = "def other : Std.I32 := (-1)#iscalar\n"
+        expected = body.replace("(-1)#iscalar", "4294967295#iscalar") + other
+        self.assertEqual(direct.link_model(body + other, ["sign"]), expected)
+        self.assertEqual(direct.link_model(other, ["less_i32"]), other)
+        for bad in [body + body, other, body.replace("Std.I32", "Std.I64"), body.replace("3#u32", "4#u32"),
+                    body + "axiom extra : Nat\n", body + "opaque extra : Nat\n"]:
+            with self.assertRaises(AssertionError):
+                direct.link_model(bad, ["sign"])
+
+    def test_scoped_edits_preserve_other_blocks_and_reject_ambiguity(self):
+        direct = harness.certify_signed_arithmetic
+
+        def edits(fn, body):
+            # A second block contains the same targets but is unreachable from this export.
+            code = ("function $entry($x, $y) {\n\treturn $block($x, $y);\n}\n"
+                    "function $block($x, $y) {\n" + body + "}\n")
+            other = "function $other($x, $y) {\n" + body + "}\n"
+            text = code + other + "export { $entry as " + fn + " };\n"
+            changed = {case: mutated for case, _, mutated in direct.edits(fn, text)}
+            for mutated in changed.values():
+                self.assertIn(other, mutated)
+            for bad in [text + text, text.replace(body, ""), text.replace(body, body * 2)]:
+                with self.assertRaisesRegex(AssertionError, "expected one"):
+                    list(direct.edits(fn, bad))
+            return changed
+
+        sub = "\tconst $a = $x - $y;\n\tif ($a < -0x80000000) {}\n"
+        add = "\tconst $b = $a + $n;\n\tif ($b < -0x80000000) {}\n"
+        changed = edits("offset", sub + "\tconst $n = -7;\n" + add)
+        self.assertIn("$a < -2147483649", changed["first_offset"])
+        self.assertIn("$b < -2147483656", changed["second_offset"])
+        self.assertIn("$n = -6;", changed["wrong_offset"])
+        changed = edits("once", "\tconst $v = $consume_kernel($x, $y);\n")
+        self.assertIn("$consume_kernel($y, $x)", changed["swapped_once"])
+        self.assertIn("$consume_kernel($x, $x)", changed["repeated_once"])
+
+    def test_preflight_and_strict_proof_cover_the_same_witnesses(self):
+        direct = harness.certify_signed_arithmetic
+        folder = ROOT / "tools/signed_words"
+        for name, count in [("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2)]:
+            fixture, = harness.selected_fixtures([name])
+            exports = fixture[4]
+            diagnostic, selected = direct.certificate(folder, exports, True)
+            proof, reports = direct.certificate(folder, exports, False)
+            self.assertEqual(len(reports), 1 + 2 * len(exports) + 2 * count)
+            self.assertEqual(selected, [fn for fn in exports for _ in direct.CONTROLS[fn]])
+            self.assertNotIn("Actual.program", diagnostic)
+            for fn in exports:
+                for theorem in [f"checked_{fn}", f"guards_{fn}"]:
+                    self.assertIn(f"'SignedCheck.{theorem}' {direct.certify_direct.AXIOMS}", reports)
+                for control in direct.CONTROLS[fn]:
+                    case = f"{control.name}_{fn}"
+                    self.assertIn(f"def {case} : Sample", diagnostic)
+                    self.assertIn(f'include_str "{case}.mjs"', proof)
+                    self.assertIn(f"{case}.refutes Actual.program Wrong_{case}.program", proof)
+                    self.assertIn(f"'SignedCheck.refused_{case}' {direct.certify_direct.AXIOMS}", reports)
+
+
 class SignedWordTests(unittest.TestCase):
     def test_dispatch_uses_shared_selected_roots(self):
         direct = harness.certify_signed

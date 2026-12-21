@@ -1,0 +1,12 @@
+theorem checked_add_i32 (x y : I32) :
+    WordAgreement (SignedModel.add_i32 x y) signed Actual.program "add_i32" [.num x.val, .num y.val] := by
+  refine checkedWord accepts_add_i32 (pairOk x y) ?_
+  suffices h : body Actual.program "add_i32" [.i32, .i32] [.num x.val, .num y.val] =
+      answer (x.val + y.val) by
+    rw [h]
+    exact arithmetic _
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  have hy : -2147483648 ≤ y.val ∧ y.val < 2147483648 := y.hBounds
+  conv => lhs; whnf
+  resolve_frame
+  arithmetic_body (x.val + y.val)

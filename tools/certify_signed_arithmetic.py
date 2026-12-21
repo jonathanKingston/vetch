@@ -1,0 +1,159 @@
+"""Direct shared i32 arithmetic, comparison and captured FnOnce certificates."""
+
+from dataclasses import dataclass
+import re
+
+import certify_direct
+
+GROUPS = {"SignedArithmetic", "SignedOrder", "ClosureOnce"}
+UNARY = {"neg_i32", "offset", "sign"}
+ORDER = {"less_i32", "at_most_i32", "sign"}
+
+# The pinned matcher cannot compile the negative BitVec pattern. The positive
+# spelling is the *same* I32 constructor (proved by sign_literal in the kernel).
+# Require the exact typed match and leave every arm and expression intact.
+SIGN_MATCH = """def sign (value : Std.I32) : Result Std.U32 := do
+  match value with
+  | (-1)#iscalar => ok 1#u32
+  | 0#iscalar => ok 2#u32
+  | 1#iscalar => ok 3#u32
+  | _ => ok 0#u32
+"""
+
+
+def link_model(text, exports):
+    if re.search(r"^\s*(axiom|opaque)\b", text, re.M):
+        raise AssertionError("unexpected opaque signed declaration")
+    if "sign" in exports:
+        if text.count(SIGN_MATCH) != 1:
+            raise AssertionError("expected the pinned i32 sign match")
+        text = text.replace(SIGN_MATCH, SIGN_MATCH.replace("(-1)#iscalar", "4294967295#iscalar"))
+    return text
+
+
+@dataclass(frozen=True)
+class Control:
+    name: str
+    label: str
+    pattern: str
+    replacement: str
+    args: tuple[int, ...]
+    overflow: bool = False
+
+
+MIN, MAX = -(2**31), 2**31 - 1
+UPPER = ("upper", "upper overflow admitted", r" > 0x7fffffff", " > 0x80000000")
+LOWER = ("lower", "lower overflow admitted", r" < -0x80000000", " < -2147483649")
+# Select the two distinct checked temporaries by operator, before editing
+# either guard. At MIN + 3 the subtraction succeeds and the addition fails.
+OFFSET = r"( = \$\w+ %s \$\w+;\n\tif \(\$\w+ < )-0x80000000"
+CAPTURES = r" = (\$\w+_kernel)\((\$\w+), (\$\w+)\);"
+CONTROLS = {
+    "add_i32": [Control("wrong", "addition made subtraction", r" \+ ", " - ", (-3, 2)),
+                Control(*UPPER, (MAX, 1), True)],
+    "sub_i32": [Control("wrong", "subtraction made addition", " - ", " + ", (5, 3)),
+                Control(*LOWER, (MIN, 1), True)],
+    "neg_i32": [Control("wrong", "negation omitted", " - ", " + ", (-3,)),
+                Control(*UPPER, (MIN,), True)],
+    "offset": [Control("wrong", "wrong final offset", " = -7;", " = -6;", (0,)),
+               Control("first", "first underflow admitted", OFFSET % "-", r"\1-2147483649", (MIN + 2,), True),
+               Control("second", "second underflow admitted", OFFSET % r"\+", r"\1-2147483656", (MIN + 3,), True)],
+    "less_i32": [Control("wrong", "less made inclusive", " < ", " <= ", (-1, -1))],
+    "at_most_i32": [Control("wrong", "at most made strict", " <= ", " < ", (-1, -1))],
+    "sign": [Control("negative", "wrong negative pattern", " = -1;", " = -2;", (-1,)),
+             Control("positive", "wrong positive result", " = 3;", " = 4;", (1,))],
+    "once": [Control("swapped", "captures swapped", CAPTURES, r" = \1(\3, \2);", (5, 2)),
+             Control("repeated", "second capture lost", CAPTURES, r" = \1(\2, \2);", (MAX, -1), True)],
+}
+
+
+def edits(fn, text):
+    targets = ((f"{c.name}_{fn}", c.label, c.pattern, c.replacement) for c in CONTROLS[fn])
+    return certify_direct.edit_export(fn, text, targets)
+
+
+def sample(fn, case, control):
+    inputs = ", ".join(f".num ({x})" for x in control.args)
+    args = " ".join(f"(I32.ofIntCore ({x}) (by decide))" for x in control.args)
+    rust = f"(SignedModel.{fn} {args})"
+    if control.overflow:
+        if fn == "offset":
+            proof = "(by rw [offset_source]; rfl)"
+        elif fn == "sub_i32":
+            proof = "rfl"
+        else:
+            proof = ("(by change IScalar.tryMk .I32 2147483648 = .fail .integerOverflow; "
+                     "simp [IScalar.tryMk, IScalar.tryMkOpt])")
+        expected = f"overflow {rust} {proof}"
+    elif fn in {"less_i32", "at_most_i32"}:
+        expected = f"boolean {rust}"
+    else:
+        ty = "U32" if fn == "sign" else "I32"
+        expected = f"word (fun x : {ty} => x.val) {rust}"
+    return f'def {case} : Sample :=\n  ⟨"{fn}", [{inputs}], {expected}⟩\n'
+
+
+def certificate(source, exports, preflight):
+    def read(stem):
+        if stem in {"Parsed", "Quote", "Preflight"}:
+            return certify_direct.template(source, stem, "SignedCheck")
+        return (source / f"{stem}.lean.in").read_text()
+
+    if preflight:
+        pieces = ["""import SignedSource
+import JsCoreParse
+set_option maxRecDepth 4096
+set_option Aeneas.customDoElab false
+namespace SignedCheck
+open Aeneas Aeneas.Std JsCore"""]
+    else:
+        pieces = ["import Lean\nimport JsCore.Reflect\nimport JsCoreDecide",
+                  read("Checked"), read("CheckedBits")]
+        if set(exports) - ORDER:
+            pieces.append(read("Arithmetic"))
+    pieces.append(read("Samples"))
+    if "offset" in exports:
+        pieces.append(read("OffsetSource"))
+    tests = [(fn, f"{c.name}_{fn}", c) for fn in exports for c in CONTROLS[fn]]
+    pieces.extend(sample(*test) for test in tests)
+    if preflight:
+        names = ", ".join(case for _, case, _ in tests)
+        pieces += [f"def selected : List Sample := [{names}]\n", read("Preflight")]
+        return "\n".join(pieces), [fn for fn, _, _ in tests]
+
+    reports = []
+
+    def bind(module, filename):
+        pieces.append(read("Parsed").replace("@module@", module).replace("@filename@", filename))
+        reports.append(f"{module}.parsed")
+
+    pieces.append(read("Quote"))
+    bind("Actual", "actual.mjs")
+    for fn in exports:
+        tys = "[.i32]" if fn in UNARY else "[.i32, .i32]"
+        pieces.append(f"""theorem accepts_{fn} : (entry Actual.program "{fn}" {tys}).isSome = true := by
+  decide_closed_kernel
+{read(fn)}
+theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
+  checkedGuards accepts_{fn} (by decide)
+#print axioms checked_{fn}
+#print axioms guards_{fn}
+""")
+        reports += [f"checked_{fn}", f"guards_{fn}"]
+    for fn, case, control in tests:
+        bind("Wrong_" + case, f"{case}.mjs")
+        reduce = f"  unfold {case}\n  rw [offset_source]\n" if fn == "offset" and not control.overflow else ""
+        pieces.append(f"""theorem refused_{case} :
+    {case}.refutes Actual.program Wrong_{case}.program = true := by
+{reduce}  decide_closed_kernel
+#print axioms refused_{case}
+""")
+        reports.append(f"refused_{case}")
+    pieces.append("end SignedCheck\n")
+    return "\n".join(pieces), [f"'SignedCheck.{item}' {certify_direct.AXIOMS}" for item in reports]
+
+
+def check(root, bundle, out, emitter, rust_env, fixture, run, kernel, *, preflight):
+    return certify_direct.check(root, bundle, out, emitter, rust_env, fixture, run, kernel,
+                                preflight=preflight, prefix="Signed", folder="signed_words",
+                                edits=edits, certificate=certificate, link_model=link_model)
