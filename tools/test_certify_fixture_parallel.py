@@ -829,6 +829,40 @@ class RegistryFixtureTests(unittest.TestCase):
     def test_one_selector_preserves_all_exports_in_replayed_module(self):
         self.check_replay("MinimalLexical.nth_bit", ["nth_bit"])
 
+    def test_nom_edits_follow_the_selected_export_in_the_combined_module(self):
+        names = list(harness.crate_parity.NOM_PREDICATES)
+        starts = ["65", "48", "48", "48", "$s0_kernel($v)", "32", "10"]
+
+        def module(values):
+            return "".join(
+                f"function $s{i}_kernel($x) {{ const $v = $x; const $test = {value}; return $test; }}\n"
+                f"function $e{i}_entry($x) {{ return $s{i}_kernel($x); }}\n"
+                f"export {{ $e{i}_entry as {name} }};\n"
+                for i, (name, value) in enumerate(zip(names, values, strict=True)))
+
+        original = module(starts)
+
+        def replay(root, bundle, env, folder, *, emitter):
+            (folder / "nom.llbc").write_bytes(b"registry")
+            (folder / "nom.mjs").write_text(original)
+
+        self.replay.side_effect = replay
+        result = self.exercise("NomPredicates")
+        self.replay.assert_called_once()
+        self.assertEqual(self.prepare.call_args.args[5:], (None, "NomPredicatesModel.character", names))
+        self.assertEqual(result["exports"], names)
+        self.assertEqual([c.args[4] for c in self.certify.call_args_list], names)
+        self.assertTrue(all(c.kwargs["require_claims"] for c in self.certify.call_args_list))
+        self.assertEqual([c.args[4] for c in self.refute.call_args_list], names)
+        for i, call in enumerate(self.refute.call_args_list):
+            changed = starts.copy()
+            changed[i] = "$s1_kernel($v)" if i == 4 else str(int(starts[i]) + 1)
+            self.assertEqual(call.args[6:8], (original, module(changed)))
+            self.assertTrue(call.kwargs["require_translation"])
+            for stale in (original * 2, module(changed), ""):
+                with self.subTest(fn=names[i]), self.assertRaisesRegex(AssertionError, "one nom target"):
+                    list(harness.registry_edits(names[i], stale))
+
     def test_ptrhash_active_edits_are_exact_and_unique(self):
         for fn, changes in {
             "fast_reduct32": [("32n;", "31n;"), ("$a_left * $b_right", "$a_left + $b_right"),

@@ -216,6 +216,7 @@ PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls", "
 REGISTRY_FIXTURES = [
     ("MinimalLexical", None, "minimal-lexical", "Masks.mask", list(crate_parity.MASKS)),
     ("PhfPtrhash", None, "ptrhash", "PhfModel.ptrhash", ["fast_reduct32", "hash_pilot"]),
+    ("NomPredicates", None, "nom", "NomPredicatesModel.character", list(crate_parity.NOM_PREDICATES)),
     certify_vsimd.FIXTURE,
     certify_oxc_hints.FIXTURE,
 ]
@@ -1557,8 +1558,39 @@ def mask_edits(fn, text):
         yield edit("bit moved", bit, "2n")
 
 
+def nom_edit(fn, text):
+    """Follow the named export to its kernel. Three separate predicates start at ASCII 48."""
+    def unique(pattern):
+        matches = re.findall(pattern, text, re.M)
+        if len(matches) != 1:
+            raise AssertionError(f"{fn}: expected exactly one nom target")
+        return matches[0]
+
+    def kernel(name):
+        entry = unique(rf"^export \{{ (\$\w+_entry) as {name} \}};$")
+        return unique(rf"^function {re.escape(entry)}\([^)]*\) \{{[^}}]*?return (\$\w+_kernel)\(")
+
+    prefix = rf"(^function {re.escape(kernel(fn))}\([^)]*\) \{{\s+const \$\w+ = \$\w+;\s+const \$\w+ = )"
+    if fn == "is_alphanumeric":
+        # The first arm must still accept 'A' independently of the numeric arm.
+        old, new = kernel("is_alphabetic"), kernel("is_digit")
+        label = "letter call changed to digit"
+    else:
+        bound = {"is_alphabetic": 65, "is_digit": 48, "is_hex_digit": 48,
+                 "is_oct_digit": 48, "is_space": 32, "is_newline": 10}[fn]
+        old, new = str(bound), str(bound + 1)
+        label = f"ASCII {bound} moved"
+    edited, count = re.subn(prefix + re.escape(old) + r"(?=;|\()", lambda m: m[1] + new, text, flags=re.M)
+    if count != 1 or edited == text:
+        raise AssertionError(f"{fn}: expected exactly one nom target for {label}")
+    return label, edited
+
+
 def registry_edits(fn, text):
     """Target the selected registry function in the complete module."""
+    if fn in crate_parity.NOM_PREDICATES:
+        yield nom_edit(fn, text)
+        return
     if fn in PTRHASH_EDITS:
         for label, (pattern, replacement, _) in PTRHASH_EDITS[fn].items():
             edited, count = re.subn(pattern, replacement, text)
@@ -1655,7 +1687,8 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
             raise AssertionError(f"{name}.{fn}: no active registry mutations")
         for label, mutated in edits:
             mutation(root, env, out, label, fn, js, text, mutated,
-                     require_translation=fn in PTRHASH_EDITS and PTRHASH_EDITS[fn][label][2])
+                     require_translation=(fn in crate_parity.NOM_PREDICATES or
+                                          (fn in PTRHASH_EDITS and PTRHASH_EDITS[fn][label][2])))
             refused.append([fn, label])
     if probe is None:
         checks.verify(root, driver_dir, out_root / name)
