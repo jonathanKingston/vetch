@@ -17,6 +17,7 @@ import probe_crates
 from toolchain_preflight import local_pins
 import validate
 import verify
+import verify_async_mutations as async_edits
 import verify_certificates as certificates
 import verify_syntax as syntax
 from validation_timing import TIMINGS
@@ -294,6 +295,153 @@ class CertificateBatchTests(unittest.TestCase):
                     validate.main(self.base)
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0][0], "lake")
+
+
+class AsyncMutationTests(unittest.TestCase):
+    def test_each_mutant_changes_a_real_call_before_lean_runs(self):
+        # Exercise the shared entry layout and Node witnesses without building Rust.
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        module = folder / "ready.mjs"
+        script = "function $check_checkU32(x) { if (!Number.isInteger(x)) throw Error(); }\n"
+        for name, args, result in [
+            ("add", ["$x"], "($x + 1) >>> 0"),
+            ("add_step", ["$p", "$e"], "$p === 0 && $e === 0 ? 2 : $p === 0 && $e === 2 ? 3 : $p"),
+            ("add_wake", ["$p", "$e"], "false"),
+        ]:
+            params = ", ".join(args)
+            script += f"function ${name}({params}) {{ return {result}; }}\n"
+            script += f"function ${name}_entry({params}) {{\n"
+            script += "".join(f"\t$check_checkU32({arg});\n" for arg in args)
+            script += f"\treturn ${name}({params});\n}}\nexport {{ ${name}_entry as {name} }};\n"
+        module.write_text(script)
+        plan = {"tasks": [{"name": "add", "kind": "ready", "ops": [{"op": "wrapping_add", "operand": 1}]}]}
+        with patch.object(async_edits, "generate") as generation, patch.object(async_edits, "refute") as check:
+            async_edits.verify(module, plan, os.environ)
+            generation.assert_called_once()
+            self.assertEqual([c.args[2].export for c in check.call_args_list],
+                             ["add", "add_step", "add_step", "add_wake"])
+            self.assertEqual(module.read_text(), script)
+            self.assertTrue(all(not c.args[1].exists() for c in check.call_args_list))
+            check.reset_mock()
+            generation.reset_mock()
+            with patch.object(async_edits, "edit", return_value=script), \
+                    self.assertRaisesRegex(AssertionError, "missing counterexample for add"):
+                async_edits.verify(module, plan, os.environ)
+            module.write_text(script + script)
+            with self.assertRaisesRegex(AssertionError, "one shared entry"):
+                async_edits.verify(module, plan, os.environ)
+            check.assert_not_called()
+            generation.assert_not_called()
+
+    def test_suspension_controls_distinguish_wake_and_completion(self):
+        for kind in ("pending_once", "wake_once", "never"):
+            changes = list(async_edits.changes({"name": "f", "kind": kind, "ops": []}))
+            self.assertEqual(len(changes), 4 if kind == "never" else 5)
+            self.assertEqual([(c.args, c.before, c.after) for c in changes if c.export == "f_step"],
+                             [((0, 0), 1, 2), ((1, 2), 3, 1),
+                              ((1, 0), 1, 2) if kind == "never" else ((1, 0), 2, 1)])
+            wake, = (c for c in changes if c.export == "f_wake")
+            self.assertIs(wake.before, kind == "wake_once")
+            self.assertIs(wake.after, not wake.before)
+
+    def test_signal_delivery_requires_a_new_poll_and_waker_replacement(self):
+        task = {"name": "gate", "input": "receiver", "kind": "controlled",
+                "ops": [{"op": "wrapping_add", "operand": 1}]}
+        edits = list(async_edits.changes(task))
+        self.assertEqual([(c.export, c.args, c.before, c.after) for c in edits], [
+            ("gate", (0xffff_ffff,), 0, 1),
+            ("gate_step", (0, 0), 1, 2),
+            ("gate_step", (1, 1), 4, 1),
+            ("gate_step", (4, 0), 2, 1),
+            ("gate_step", (4, 2), 3, 4),
+            ("gate_wake", (1, 1), True, False),
+            ("gate_register", (1, 0), True, False),
+        ])
+
+    def test_two_waits_mutate_delivery_order_registration_and_retained_value(self):
+        for combine, value in [("wrapping_add", 1), ("wrapping_sub", 0xffff_fffd)]:
+            with self.subTest(combine=combine):
+                task = {"name": "pair", "kind": "sequence", "combine": combine}
+                edits = list(async_edits.changes(task))
+                self.assertEqual([(c.export, c.args, c.before, c.after) for c in edits], [
+                    ("pair", (0xffff_ffff, 2), value, value ^ 1),
+                    ("pair_step", (0, 0), 1, 5),
+                    ("pair_step", (1, 3), 1, 4),
+                    ("pair_step", (4, 0), 5, 2),
+                    ("pair_step", (5, 1), 5, 6),
+                    ("pair_step", (5, 3), 6, 5),
+                    ("pair_step", (5, 2), 3, 5),
+                    ("pair_step", (3, 0), 3, 2),
+                    ("pair_wake", (1, 1), True, False),
+                    ("pair_wake", (5, 3), True, False),
+                    ("pair_register", (4, 0), True, False),
+                    ("pair_register", (5, 0), True, False),
+                ])
+
+    def test_one_mutation_generator_requires_every_fresh_output(self):
+        for fault in ("", "stale", "missing", "summary", "stderr", "failed"):
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as scratch:
+                folder = Path(scratch)
+                cases = []
+                for index in range(2):
+                    js = folder / str(index) / "change.mjs"
+                    js.parent.mkdir()
+                    cases.append((js, async_edits.Change("add", "result", (index,), 1, 2)))
+                if fault == "stale":
+                    (folder / "1/Gadd.lean").touch()
+
+                def invoke(command, env):
+                    self.assertEqual(command[-2], "--batch")
+                    rows = json.loads(command[-1].read_text())
+                    self.assertEqual(len(rows), 2)
+                    for row, (path, _) in zip(rows, cases, strict=True):
+                        self.assertEqual(row[:2], ["--reflected-kernel", "Gadd"])
+                        self.assertEqual(row[-2:], [str(path), "change.mjs"])
+                        self.assertEqual(Path(row[2]), path.with_name("Gadd.lean"))
+                        if fault != "missing" or path == cases[0][0]:
+                            Path(row[2]).touch()
+                    summary = "Aeneas exports certified: 1 (add); not certified: 0.\n"
+                    return subprocess.CompletedProcess(command, int(fault == "failed"),
+                        summary * (1 if fault == "summary" else 2), "error" if fault == "stderr" else "")
+
+                with patch.object(async_edits, "run", side_effect=invoke) as driver:
+                    if fault:
+                        with self.assertRaises(AssertionError):
+                            async_edits.generate(folder, {}, folder, cases)
+                    else:
+                        async_edits.generate(folder, {}, folder, cases)
+                    self.assertEqual(driver.call_count, 0 if fault == "stale" else 1)
+
+    def test_only_the_named_translation_failure_counts(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        change = async_edits.Change("add", "result", (0,), 1, 2)
+        proof = folder / "Gadd.lean"
+        def exercise(theorem="add_checks", prop="AeneasJsCoreCheck.chkTop", include="edited.mjs",
+                     code=1, parsed="propext, Classical.choice, Quot.sound"):
+            source = (f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n'
+                      'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n'
+                      'def modules : List (String × List Char) := [("edited.mjs", characters0)]\n'
+                      'def program : Program := [("edited.mjs", jsCoreModule! javascript0)]\n'
+                      'theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n'
+                      '#print axioms Gadd.parses\n'
+                      f"theorem e0_{theorem} : {prop}\n    x := by\n  decide_closed_kernel\n")
+            proof.write_text(source)
+            line = len(source.splitlines())
+            message = (f"'{proof.stem}.parses' depends on axioms: [{parsed}]\n"
+                       f"{proof}:{line}:2: error: (kernel) application type mismatch id (Eq.refl true)\n"
+                       f"argument has type true = true but function has type decide ({prop} x) = true\n")
+            checked = subprocess.CompletedProcess([], code, message, "")
+            with patch.object(async_edits, "kernel", return_value=checked), redirect_stdout(io.StringIO()):
+                async_edits.refute({}, folder / "edited.mjs", change)
+
+        exercise()
+        for args in ({"theorem": "other_checks"},
+                     {"theorem": "add_computes", "prop": "Option.map Tree.canon (symExport program)"}):
+            with self.subTest(args=args), self.assertRaisesRegex(AssertionError, "only the export translation check"):
+                exercise(**args)
+        for args in ({"include": "original.mjs"}, {"code": 0}, {"code": 2}, {"parsed": "sorryAx"}):
+            with self.subTest(args=args), self.assertRaises(AssertionError):
+                exercise(**args)
 
 
 class RegistryExtractionTests(unittest.TestCase):

@@ -155,8 +155,9 @@ jobs:
       - name: Test the syntax batch
         run: python3 -m unittest discover -s tools -p 'test_syntax_batch.py' -v
 
-      - name: Test pinned toolchain and coverage checks
+      - name: Test async validation and pinned toolchain checks
         run: |
+          python3 -m unittest discover -s tools -p 'test_*async*.py' -v
           python3 -m unittest discover -s tools -p 'test_toolchain_preflight.py' -v
           python3 -m unittest discover -s tools -p 'test_composition_coverage.py' -v
 

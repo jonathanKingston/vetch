@@ -10,6 +10,7 @@ from validation_timing import TIMINGS
 import lean_models
 import verify
 import verify_syntax
+import verify_async
 import verify_certificates
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +26,7 @@ MODELS = tuple("""CoreScalar CoreUnsignedValues LlbcUnsigned CoreByteSlices Core
     CoreCalls CoreControl ScalarCallLinking CoreAddJs CoreScalarJs ScalarBitOps ScalarWrapping
     ScalarCompare ScalarRanges ScalarIterators ScalarUnwrap""".split())
 MODEL_IMPORTS = {model: lean_models.IMPORTS.get(model, ()) for model in MODELS}
-SUITES = ("rust", "lean-models", "syntax", "certificates", "certificate-preflight", "build", "scanner", "branching", "signed_float",
+SUITES = ("rust", "lean-models", "syntax", "async", "certificates", "certificate-preflight", "build", "scanner", "branching", "signed_float",
           "payload_enum", "result_try", "generics", "bit_ops", "wrapping_checked", "compare_not",
           "const_items", "ranges", "iterators", "closures", "collections", "unwrap", "records", "calls")
 
@@ -85,6 +86,10 @@ def execute(args):
     bundle = args.aeneas_dir.resolve()
     if args.suite == "syntax":
         verify_syntax.check(ROOT, bundle, args.case, args.jobs or 2)
+        return
+    if args.suite == "async":
+        with tempfile.TemporaryDirectory(prefix="vetch-async-") as folder:
+            verify_async.check(bundle, Path(folder))
         return
     if args.suite == "certificate-preflight":
         if "VETCH_AENEAS_FIXTURE_MANIFEST" in os.environ:

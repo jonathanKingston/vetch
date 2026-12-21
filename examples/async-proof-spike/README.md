@@ -1,66 +1,269 @@
-# Async extraction and proof spike
+# Safe Rust async tasks in Vetch
 
-This changes no supported compiler modes. It distinguishes clean Charon
-extraction, Aeneas translation, and kernel-checked claims.
+The [experimental async frontend](../../tools/compile_async.py) compiles a closed
+subset of safe Rust to **shared Core IR → Oxc JavaScript**. You can run a ready
+future, drive a task through a real pending poll, replace a waker, cancel an
+in-flight operation, and deliver a value to a suspended receiver. Start with
+[ready.rs](ready.rs), then [wake_once.rs](wake_once.rs) and
+[controlled.rs](controlled.rs). [sequence.rs](sequence.rs) retains the first
+reply while a second receiver is pending.
 
-| Path | Observed result |
-| --- | --- |
-| Vetch pin, Charon 0.1.336 | The synchronous control extracts cleanly. Both a no-await async function and a suspending async function serialize partial LLBC with `has_errors: true`, despite process exit 0. Aeneas rejects both. |
-| [Aeneas nightly 2026-12-14](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.14-b89ab1e), paired Charon 0.1.341 (`f981ec14`) | With elaborated or optimized MIR, Charon extracts ordinary async functions, including a custom future that returns Pending before Ready. Default/built/promoted MIR did not cleanly extract the async examples. |
-| Matching upstream Aeneas | The synchronous control generates Lean. The no-await, ready-await and pending-await cases all fail to translate the generated `Future::poll` body at Rust's task-context conversion. The pending fixture also reports an unreachable path in its custom poll. Partial Lean is not proof. |
-| Existing Vetch decoders with new LLBC | The new schema is not a drop-in upgrade. The current decoders reject a map where they expect a sequence, even for the synchronous control. |
+The ordinary crate compiler still rejects native coroutine LLBC. The frontend
+checks the entire Rust file, builds a synchronous state machine in Rust and
+passes that through pinned Charon and the same shared compiler as ordinary
+crates. The [host driver](driver.mjs) owns the suspended frame. All transition,
+wake, registration and value functions come from the shared emitter.
 
-The pinned negative probes and Aeneas extraction control:
-```sh
-./check.sh /path/to/vetch-pinned-aeneas
-```
+## Run it
 
-The paired upstream probes (Apple Silicon asset SHA-256
-`4010869075a5644a9ef77c7d7833d8f9bf2e06b79eca74fd56bd24731d98dc85`):
-```sh
-./check-upstream.sh /path/to/aeneas-nightly-2026.12.14
-```
-
-## A usable bounded model
-
-`explicit.rs` has four phases and three input events. A synchronous call
-advances one step; the caller owns polling, readiness, and dropping the
-native future. Charon and the Vetch-pinned Aeneas generate Lean for this
-synchronous function. Separately, Lean 4.36.0 kernel-checks the handwritten
-`Model.lean` specification: repeated polls wait, only readiness can complete
-a waiting task, and cancellation remains final for any later sequence.
-All 65,536 byte state/event pairs match the synchronous Rust implementation.
-`native.rs` compares it against an actual controlled Rust future on all
-3,280 event sequences through length seven, including completion and drop
-counts. Neither comparison is a proof of general Rust async semantics.
+Run from the repository root after the [pinned setup](../../CI.md). Set
+`AENEAS_DIR` to the unpacked bundle. The output directory must be fresh.
+No Lean build or alternative toolchain is needed for the runtime checks.
 
 ```sh
-./check-model.sh
+python3 tools/verify_async.py "$AENEAS_DIR" --output target/async-demo
 ```
 
-## Proofs over the generated Lean model
+This compiles all seven examples, builds a native Rust oracle, replays the same
+event sequences on the emitted modules and checks renamed functions.
+Try the generated modules in Node 24 from the repository root.
 
-The pinned Charon and Aeneas regenerate `Explicit.lean` from `explicit.rs`.
-`ExplicitProof.lean` imports that output and proves for every byte event that
-completed and cancelled states are absorbing, and that a waiting state
-completes if and only if the event is Ready. Lean checks all three without
-`sorry`. This covers the generated model of the synchronous step, not the
-native future, task context, or a JavaScript or Wasm backend.
+```js
+import * as ready from "./target/async-demo/ready.mjs";
+import * as wake from "./target/async-demo/wake_once.mjs";
+import * as receiver from "./target/async-demo/controlled.mjs";
+import * as pair from "./target/async-demo/sequence.mjs";
+import { createTask, createSequence } from "./examples/async-proof-spike/driver.mjs";
 
-Use Lean 4.36.0, the pinned Aeneas bundle and compiled Aeneas libraries
-including its matching Mathlib and other dependencies. If the libraries
-aren't installed under the bundle's `backends/lean/.lake`, supply their
-`lib/lean` directories via `LEAN_PATH`.
+let wakes = 0;
+const context = { wakeByRef() { wakes += 1; } };
+const immediate = createTask(ready, "awaiting", 41);
+console.log(immediate.poll(context)); // { ready: true, value: 42 }
+
+const task = createTask(wake, "with_wake", 41);
+console.log(task.poll(context), wakes); // { ready: false }, 1
+console.log(task.poll(context));        // { ready: true, value: 42 }
+
+const operation = createTask(receiver, "controlled");
+console.log(operation.poll(context)); // { ready: false }
+console.log(operation.signal(41));    // true, wakes the task
+console.log(operation.poll(context)); // { ready: true, value: 42 }
+
+const two = createSequence(pair, "sequence");
+two.poll(context);                    // registers receiver 0
+two.signal(0, 11);
+two.poll(context);                    // registers receiver 1
+two.signal(1, 31);
+console.log(two.poll(context));       // { ready: true, value: 42 }
+console.log(two.lifecycle);           // two receivers, two suspensions, one frame released
+
+const cancelled = createTask(receiver, "controlled");
+cancelled.poll(context);
+console.log(cancelled.cancel());      // true, releases the frame
+console.log(cancelled.signal(41));    // false, no wake after cancellation
+```
+
+The single-receiver Rust continuation adds one with wrapping arithmetic. A host
+operation delivers an unsigned 32-bit value, so `0xffffffff` becomes zero.
+
+For a single file, choose an unused output basename. Use `--certify` to
+require Lean for **every** export and the task protocol before publication.
 
 ```sh
-./check-generated-proof.sh /path/to/vetch-pinned-aeneas
+python3 tools/compile_async.py --certify "$AENEAS_DIR" \
+  examples/async-proof-spike/controlled.rs target/controlled.mjs
 ```
 
-## Next experiment
+Alongside the module, inspect `.d.mts`, `.async.json` (source digest, tasks,
+operations), `.lowered.rs`, `.llbc` and, for a certified build,
+`.certified/report.json` and the generated proofs in `.certified/work`.
+The protocol theorem is regenerated and checked in a temporary directory.
+Publishing requires hard links. The module appears last. Publication across
+multiple files cannot be crash-atomic.
 
-Add the newer LLBC schema without weakening the existing checks. Then
-recognize only the compiler-generated task-context conversion for a minimal
-poll body whose context is demonstrably unused. Keep everything else
-rejected until the model accounts for Pin, initialized frame fields,
-Pending/Ready transitions, wake ordering, and cancellation/drop. Do not
-admit general pointer transmutes or treat optimizer success as proof.
+## Supported Rust and host contract
+
+| Source | Native behavior | Host action |
+| --- | --- | --- |
+| [noawait.rs](noawait.rs) | Lazy `async fn` with pure `u32` arithmetic | One poll completes |
+| [ready.rs](ready.rs) | `std::future::ready(x).await` and an ordinary control | One poll completes, no wake |
+| [pending.rs](pending.rs) | Owned child returns `Pending` once without waking | The caller must poll again |
+| [suspended.rs](suspended.rs) | `core::future::pending::<()>()` | Every poll waits until cancellation |
+| [wake_once.rs](wake_once.rs) | Child wakes by reference and returns `Pending` | Re-poll after the callback returns |
+| [controlled.rs](controlled.rs) | Await an owned [one-shot receiver](async_host.rs) | Poll to register, deliver one `signal(value)`, poll to resume |
+| [sequence.rs](sequence.rs) | Await two owned receivers in order and combine their results with `wrapping_add` or `wrapping_sub` | First poll registers receiver 0. Signal 0, poll, signal 1, poll to complete. |
+
+A Rust file may contain multiple public functions within the supported
+grammar. Names and literal operands may vary. Single-word continuations allow
+`wrapping_add`, `wrapping_sub` and `wrapping_mul` with `u32` literals. The
+[parser](../../emitter/src/bin/async-lower/main.rs) and
+[child checks](../../emitter/src/bin/async-lower/suspension.rs) validate whole
+syntax trees, including import paths, field order, initialization, pin type,
+writes, wake order and the move into the await. Rustc type-checks the same
+source snapshot with unsafe code forbidden. Unknown effects, custom user
+destructors, escaping references, arbitrary poll bodies, executors and
+self-referential frames remain outside this grammar. A valid Rust rewrite
+can therefore be refused. A successful runtime test alone cannot establish
+eligibility for a certificate.
+
+Every receiver starts fresh. The driver creates distinct channels with no
+prior poll, registration, buffered value or completion. A Rust caller could
+poll a receiver, send to it, then move it into an async function. That
+preloaded receiver could finish at its first await. The JS interface takes
+no external receiver objects and does not model that calling convention.
+
+Use `createTask` for lifecycle operations. Calling the raw scalar exports
+directly does not create a Rust-like task. The numeric phases are fresh (0),
+waiting (1), complete (2), cancelled (3) and signalled (4). The driver
+accepts a synchronous, non-reentrant `wakeByRef()` callback. Schedule any
+later poll after it returns. The driver ignores the return value and cannot
+observe an asynchronous rejection. A pending receiver keeps only
+the latest registration. A signal consumes it before waking, stores the
+payload and waits for another poll. A second signal cannot overwrite it.
+Cancellation before polling, while waiting or after signalling releases the
+frame exactly once and skips the continuation. A poll after termination
+throws. The host must explicitly cancel a pending task it abandons.
+Garbage collection provides no deterministic Rust destructor semantics.
+
+For `createSequence(kernel, "sequence")`, use `signal(0, x)` for the first
+receiver and `signal(1, y)` for the second. In phases 5 and 6 the second
+receiver is waiting and signalled respectively. The frame owns both receivers
+from creation. Cancellation drops both, including a receiver never polled.
+Only a started suspension contributes to `suspensionDrops`. Early, duplicate
+and late replies have no effect.
+
+## Verification and fast feedback
+
+```sh
+# Short cycle, including native comparisons
+python3 tools/validate.py async --aeneas-dir "$AENEAS_DIR"
+
+# Narrow Lean rerun, then the full kernel batch with negative controls
+python3 tools/verify_async.py "$AENEAS_DIR" --proof-case controlled --mutations
+python3 tools/verify_async.py "$AENEAS_DIR" --proofs --mutations --jobs 2 \
+  --both-profiles --timings-json target/async-timings.json
+```
+
+The proof command uses one worker by default. Pass `--jobs 2` to check
+independent examples together on a machine with enough memory. It starts
+the two longest histories first and reports all failures in selection order.
+Without `--jobs`, the command honors `VETCH_AENEAS_FIXTURE_WORKERS`.
+
+`--both-profiles` replays identical LLBC on both shared profiles. Their
+`.d.mts` declarations must match byte for byte. A strict
+[TypeScript consumer](../../tools/async_types.mts) checks both driver
+interfaces, including calls that must fail type checking.
+
+The first six cases cover all 3,280 poll/signal/cancel sequences of length zero
+through seven at four input values, yielding 78,720 native histories per
+profile. [The two-receiver oracle](sequence_trace.rs) adds a fourth event,
+exercises all 21,845 histories through length seven with four input pairs
+and [compares](sequence_compare.mjs) both argument order and drop counts.
+Together these yield **166,100 histories per profile**. The variants suite
+adds 20,560 native observations, including
+renames and arithmetic around `await`.
+
+For all seven examples, the strict proof batch checks 23 exports and
+41 semantic edits. It replays frontend lowering, regenerates the Aeneas model
+and binds the **exact** emitted compact-control bytes. Lean checks the
+scalar translation for all typed inputs and the modeled boundary refusals.
+[AsyncProtocol.lean](AsyncProtocol.lean) relates the step, wake and registration
+exports to the generated model for all phase/event combinations. Induction
+extends the result to arbitrary finite event sequences under the modeled
+driver, including replacement of registrations and single release of
+suspensions. For `controlled`, the receiver proof tracks the exact accepted
+`u32` through any further signals and polls. Completion passes that value to
+the certified continuation. Cancellation clears it and prevents later wakes.
+[AsyncSequence.lean](AsyncSequence.lean) also tracks both
+accepted values across intervening events and proves that an ignored
+signal leaves the frame unchanged. The completion proof preserves the
+ordered pair consumed by the separately certified value function.
+
+This proof starts at the synchronous model. The source
+transformation, native Rust executor, JavaScript host, scheduling and exceptions
+remain outside the theorem. Native traces and driver tests exercise those
+boundaries separately.
+
+## Why lower before Charon?
+
+The pinned release is unchanged. In the extraction experiment, Charon exited
+successfully even for partial data. Always inspect `has_errors`.
+
+| Extractor | Ordinary control | Seven async inputs, default/built/promoted | Seven async inputs, elaborated/optimized |
+| --- | ---: | ---: | ---: |
+| Pinned Charon 0.1.336 | 10/10 clean | 0/42 | 0/28 |
+| Isolated Charon 0.1.341 | 10/10 clean | 0/42 | 28/28 |
+
+Counts include structured and unstructured extraction. The newer LLBC schema
+changes how names are represented. Its paired Aeneas still rejects the
+generated task-context conversion in `Future::poll`, even without an await.
+The compiler refuses partial extraction. It never erases a transmute or
+feeds a newer LLBC schema to the pinned decoder.
+
+For independent evidence only, unpack the
+[2026-12-14 release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.14-b89ab1e)
+in another directory. The Linux x86-64 archive used here had SHA-256
+`c7f37e5b603cc3c8051f91eb0f2a2a52fc3980d58c838622ea7bc2ef25108061`.
+It uses the same `nightly-2026-11-25` Rust toolchain. Keep the pinned
+bundle in `AENEAS_DIR`.
+
+```sh
+python3 tools/verify_async.py "$AENEAS_DIR" --check-upstream "$UPSTREAM"
+python3 examples/async-proof-spike/check-extraction.py \
+  --aeneas-dir "$AENEAS_DIR" --upstream "$UPSTREAM" --json
+```
+
+The optional [checker](../../tools/validate_async_llbc.py) compares optimized
+coroutines against a second extraction derived from the plan, including
+frame layout, poll calls, cleanup and drop edges. It rejects 62 corrupted
+inputs in the seven-example replay.
+
+A separate [poll comparison](../../tools/check_async_bridge.py) executes
+the extracted upstream constructors, reachable polls and local child polls
+against the pinned synchronous LLBC. It follows actual branches, verifies
+that repeated pending polls preserve the frame, and compares wake and
+registration requests, receiver consumption and normal drops. Symbolic
+payloads retain operand order even for wrapping addition. On the seven
+examples this covers 16 poll transitions and rejects 33 changed comparisons,
+including 14 of the upstream edits and 19 changes to the lowered model.
+
+### Checking cancellation against the original frame
+
+The [destructor check](../../tools/check_async_drops.py) adds one temporary
+upstream extraction per source file. A helper creates each future and lets it
+go out of scope, making the generated `Destruct` method reachable. The checker
+requires the original constructor signature and frame layout. It follows
+the destructor's normal branches on copies of the **original** constructor
+and poll states, then compares cancellation with the pinned scalar model.
+The augmented crate is discarded before the command returns.
+
+The seven examples cover 16 live cancellations and six completed frames.
+`sequence` drops both receivers in order when cancelled before the handoff,
+only the second one afterwards, and neither on disposal after completion.
+The [controls](../../tools/check_async_evidence.py) reject 20 edits that
+leave normal polls unchanged. These include a disabled ownership flag for
+the unpolled second receiver, missing or repeated drops and 13 changes to
+cancellation results. The ownership flag edit also belongs to the canonical
+replay, so the counts overlap.
+
+These executable checks assume standard library futures, fresh host receivers
+and nonthrowing callbacks. They track task contexts by identity and observe
+which receiver destructors run. They cannot justify a pointer conversion or
+verify the foreign destructor body, executor, unwinding or panic cleanup.
+Native Rust traces separately exercise the host's actual disposal effects.
+Only the pinned synchronous LLBC is used for code generation. The Lean proof
+still starts at that synchronous model.
+
+## Earlier experiments
+
+The original extraction failures, explicit synchronous step and model
+proofs remain reproducible independently. These scripts require `jq`.
+The model covers all 65,536 byte-state/event pairs. Its generated Lean proof
+checks terminal states and readiness of the explicit step.
+
+```sh
+bash examples/async-proof-spike/check.sh "$AENEAS_DIR"
+bash examples/async-proof-spike/check-model.sh
+bash examples/async-proof-spike/check-generated-proof.sh "$AENEAS_DIR"
+bash examples/async-proof-spike/check-upstream.sh "$UPSTREAM"
+```

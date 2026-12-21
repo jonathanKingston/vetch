@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
@@ -2580,6 +2581,9 @@ def verify_all(args):
         with TIMINGS.stage("native dependency comparisons"):
             verify_crates(ROOT, bundle, native_env, temp)
         verify_certify_crate(bundle, native_env, temp)
+        with TIMINGS.stage("async Rust, shared JavaScript and Lean"):
+            run([sys.executable, "-B", "tools/verify_async.py", bundle,
+                 "--both-profiles", "--proofs", "--mutations"])
         # Reuse the same LLBC files, native references and runtime already checked above.
         run(["node", "tools/verify_retirement.mjs", temp, retirement,
              ROOT / "target/emitter/debug", ROOT / "node_modules/typescript/bin/tsc"])
