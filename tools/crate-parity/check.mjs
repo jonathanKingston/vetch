@@ -197,7 +197,8 @@ const ptrhashCount = offset - displacementStart - displacementRows.length;
 console.log(`Matched native Rust on ${ptrhashCount} guarded ptrhash cases.`);
 
 const countRows = observations.slice(offset);
-assert.equal(countRows.length, 261);
+const boundaryLengths = [4, 8, 16, 32, 4 * 255, 8 * 255].flatMap(n => [n - 1, n, n + 1]);
+assert.equal(countRows.length, 261 + boundaryLengths.length);
 assert.deepEqual(Object.keys(bytecount), ["naive_count", "naive_count_32", "naive_num_chars"]);
 for (const [index, row] of countRows.entries()) {
   const [hex, chars, ...results] = row.split("\t");
@@ -206,6 +207,7 @@ for (const [index, row] of countRows.entries()) {
   if (index >= 1 && index <= 256) assert.equal(hex, (index - 1).toString(16).padStart(2, "0"));
   assert.equal(results.length, 256);
   const bytes = new Uint8Array(Buffer.from(hex, "hex"));
+  if (index >= 261) assert.equal(bytes.length, boundaryLengths[index - 261]);
   const storage = new Uint8Array(bytes.length + 5).fill(0xa5);
   storage.set(bytes, 2);
   const view = storage.subarray(2, bytes.length + 2);
