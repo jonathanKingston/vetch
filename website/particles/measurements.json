@@ -6,10 +6,10 @@
     "sha256": "eb692f67c3220e47ea1c56a115136a3a425788d14f1f8fb574cdd8881676cb84"
   },
   "app.mjs": {
-    "raw": 4580,
-    "gzip": 1866,
-    "brotli": 1639,
-    "sha256": "726fa4633f71c4a43620e2a1ab9885cbedf6061f7201c5dbc73ffc0a450e81dd"
+    "raw": 4861,
+    "gzip": 1962,
+    "brotli": 1708,
+    "sha256": "ecc0dc5ffc4ab044d570f7e31e9a9554025da4950b4c023349ebe0253b7c1c3a"
   },
   "interpreter.wasm": {
     "raw": 1634,

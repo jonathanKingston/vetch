@@ -5,7 +5,7 @@ async function download(name) {
   return response.arrayBuffer();
 }
 await mountSound({
-  defaultMode:'wasm',param:'mode',
+  defaultMode:'js',param:'mode',
   async loadEngine(mode){
     if(mode==='wasm')return (await WebAssembly.instantiate(await download('fixed.wasm'))).instance.exports.render;
     if(mode==='js')return (await import('./emitted.mjs')).low_pass;
