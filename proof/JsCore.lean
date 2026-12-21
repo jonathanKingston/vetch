@@ -65,6 +65,8 @@ inductive BinOp where
   | add | sub | lt | gt | le | ge | strictEq | strictNe
   /-- `%`, modelled for a non-negative dividend and a positive divisor only. -/
   | rem
+  /-- `(x % y) | 0` converts a possibly negative zero to the Number +0. -/
+  | remI32
   /-- `&`, `|`, `^` and `>>>` on integers, through ToInt32 / ToUint32. -/
   | band | bor | bxor | ushr
   /-- `<<`: masked on numbers and exact on non-negative BigInts. -/
@@ -402,6 +404,12 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .strictNe, x, y => .ok (.bool (decide (x ≠ y)))
   -- A negative dividend may give `-0`, a zero divisor `NaN`: both are unmodelled.
   | .rem, .num x, .num y => if 0 ≤ x ∧ 0 < y then .ok (.num (x % y)) else .error .stuck
+  -- In the fused expression no code can observe the sign of a zero
+  -- remainder before ToInt32. A zero divisor remains outside the model.
+  | .remI32, .num x, .num y =>
+    if y ≠ 0 ∧ x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 then
+      .ok (bitwise Nat.lor (x.tmod y) 0)
+    else .error .stuck
   | .band, .num x, .num y => .ok (bitwise Nat.land x y)
   | .bor, .num x, .num y => .ok (bitwise Nat.lor x y)
   | .bxor, .num x, .num y => .ok (bitwise Nat.xor x y)
