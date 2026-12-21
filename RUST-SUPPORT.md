@@ -92,7 +92,10 @@ Rust values. An important exception is a borrowed `&[u8]`, which uses
   predicate and at most one supported scalar capture. They also cover
   `filter(...).count()` with byte comparisons and shifts, and both counting
   folds used by `bytecount`. `position` and `rposition` return indices in
-  the original slice. Identity and widening maps support selected checked
+  the original slice. On `text.as_bytes()`, comparisons with literal and
+  captured bytes and checks outside the ASCII digit interval return UTF-8
+  byte offsets. A matching byte can lie inside a multibyte character.
+  Identity and widening maps support selected checked
   sums and collection into fresh `Vec<u8>` or `Vec<u32>` outputs. On
   wasm32, impossible reservations trap before the first element read.
 - Vectors support [literal and repeat forms](tools/vec_macro.rs), selected

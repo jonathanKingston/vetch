@@ -86,6 +86,18 @@ or produce a proof receipt. Leave `VETCH_AENEAS_FIXTURE_MANIFEST` unset
 for preflight. Run `certificates` for fresh kernel checks before the full
 verification run.
 
+For single-module certificates, Lean has a budget of 200,000 heartbeats
+to parse the emitted file. The limit returns to 50,000 before checking
+symbolic execution and agreement. This lets the ordinary `nom` profile
+use its longer identifiers without relaxing the semantic checks.
+
+The [mutation driver](tools/certify_aeneas_units.py) can share a Lean
+import environment across edits of the same export. It first checks
+the unmodified certificate. Every edit must keep the same obligations
+and bind the parser to its own JavaScript. The driver checks the export
+name and the location and kind of each failure. An unrelated error,
+an extra diagnostic or a missing refusal fails the batch.
+
 ## Complete scalar units from Aeneas
 
 Both frontends can supply a typed unit for complete Oxc module

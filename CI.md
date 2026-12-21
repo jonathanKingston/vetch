@@ -251,7 +251,7 @@ cache is safe to reuse or that an export is certified.
   on 3,000 random programs and 200 calls each of the shared LLBC counter,
   reference counter and reference scanner. Fixed controls include dense
   arrays, bit operations and required parser refusals. The full
-  28-mutant semantics campaign is a [separate local check](TRANSLATION-VALIDATION.md#one-javascript-specification-jscore).
+  30-mutant semantics campaign is a [separate local check](TRANSLATION-VALIDATION.md#one-javascript-specification-jscore).
 - The JsCore symbolic executor has a [soundness proof](proof/JsCoreSymSound.lean).
   Counter certificates check the shared two-root module under each of its
   three installed names and the separate Aeneas scalar unit.
@@ -404,7 +404,8 @@ before checking certificates, rerun failed selections, then run the full
 gate. A focused pass cannot supply the merge verdict.
 
 Before a repeated `main` or `all` build starts its browser fixtures, the
-build moves previous outputs for the named fixtures into a fresh
+build moves previous outputs for 69 fixed and six resettable fixture
+directories into a fresh
 `target/browser-fixtures-previous-*` directory. Scanner and Todo keep
 their own histories. Allow space for earlier evidence. Historical receipts
 retain their original absolute paths.
@@ -468,8 +469,8 @@ python3 -m unittest discover -s tools -p test_certify_fixture_parallel.py -v
 
 `lean-models`, `syntax`, `certificate-preflight` and `certificates` default
 to two workers. Use `--jobs 1` for a serial reference or if memory is tight.
-The full build uses `VETCH_LEAN_BUILD_WORKERS=2` for the 64 static model
-checks, then overlaps scanner checks with independent JsCore builds. Set
+The full build uses `VETCH_LEAN_BUILD_WORKERS=2` for the 65 static model
+checks. Of those, 29 produce `.olean` files. The build then overlaps scanner checks with independent JsCore builds. Set
 `VETCH_LEAN_BUILD_WORKERS=1` to keep these stages serial. The two lanes
 join before the differential tests. The full fixture driver reads
 `VETCH_AENEAS_FIXTURE_WORKERS` and defaults

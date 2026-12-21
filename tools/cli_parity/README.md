@@ -139,15 +139,15 @@ require review before changing its pin.
 
 ## Interpreting a run
 
-The strict [matrix](verify.mjs) covers 523 invocations, including repeated
-profiles and unsupported inputs. The 157 emissions and 366 refusals break
+The strict [matrix](verify.mjs) covers 535 invocations, including repeated
+profiles and unsupported inputs. The 157 emissions and 378 refusals break
 down as follows.
 
 | Command | Emissions | Refusals |
 | --- | ---: | ---: |
 | `llbc-emit-js --shared` including canonical cases | 54 | 174 |
 | `llbc-emit-js` without a mode flag | 4 | 3 |
-| `scalar-unit-emit llbc` | 38 | 161 |
+| `scalar-unit-emit llbc` | 38 | 173 |
 | `llbc-emit-js-legacy-reference` | 61 | 28 |
 
 Each of the 228 adapter invocations also runs with an empty `PATH` in an

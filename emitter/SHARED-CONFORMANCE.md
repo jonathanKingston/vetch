@@ -17,7 +17,7 @@ CLI comparison also builds a separately pinned [Git archive](../tools/cli_equiva
 | Interface | Scope of the evidence |
 | --- | --- |
 | `llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json` | Current unflagged compiler. The [syntax driver](../tools/verify_syntax.py) compares supported fixtures and crates with native results. |
-| `llbc-emit-js --shared …` | Compatibility adapter with explicit authority. The [strict audit](../tools/cli_parity/README.md) counts 523 adapter, unflagged compiler, direct unit and reference commands, including expected failures. |
+| `llbc-emit-js --shared …` | Compatibility adapter with explicit authority. The [strict audit](../tools/cli_parity/README.md) counts 535 adapter, unflagged compiler, direct unit and reference commands, including expected failures. |
 | `scalar-unit-emit llbc INPUT MANIFEST.json OUTPUT.mjs` | Direct unit compilation with named roots and exports. The [compatibility inventory](../tools/retirement.json) covers 18 whole modules and 148 individual exports. |
 | `scalar-unit-emit aeneas …` | Functional programs exported from Lean. Each selected profile checks its own document, source assumptions and supported boundary. |
 | [Three linked CLI packages](../tools/cli_equivalence/README.md) | Explicit, standalone and reviewed policies across 149 historical requests. A separate reviewed-package inventory contains 923 requests over 268 inputs. |

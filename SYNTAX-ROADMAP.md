@@ -117,8 +117,8 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
-The local ledger registers **256 of 365** public fixture functions (70.1%).
-It includes 138 shared LLBC entries and 128 shared Aeneas scalar-unit
+The local ledger registers **258 of 367** public fixture functions (70.3%).
+It includes 138 shared LLBC entries and 130 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
 these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
@@ -183,10 +183,13 @@ the original crate on all 128 ASCII inputs. The isolated programs return
 `false` for every non-ASCII scalar. The full predicates still need verified
 bounds for the table lookup and stay on the refusal list.
 
-The [iterator cases](tools/verify_byte_predicates.py) make 203,904
+The [iterator cases](tools/verify_byte_predicates.py) make 236,832
 comparisons per target and naming profile. They include 72,720 checks
-of `copied().any()` and `copied().all()`, 25,056 position searches, 12,528
-checked sums and 8,352 collections into fresh vectors.
+of `copied().any()` and `copied().all()`, 57,984 position searches, 12,528
+checked sums and 8,352 collections into fresh vectors. Twelve new searches
+cover byte comparisons on text and interval tests on text and slices.
+A further 24 examples combine two searches and compare their results
+with the complete and streaming decimal parsers in `nom`.
 The [Lean model](proof/ScalarIterators.lean) proves the short-circuit result
 and read order. Reverse search returns the last matching index in the
 original slice. The model assumes stable loads and a pure predicate.
@@ -216,7 +219,7 @@ JavaScript and declarations before reusing a single kernel proof.
 external model gives `core::hint::cold_path()` its observable unit result.
 Changing either cold branch must invalidate its proof. The six registry
 groups cover 16 exports with 30 semantic edits. Their results are separate
-from the 365 local fixture functions.
+from the 367 local fixture functions.
 
 The separate [survey](tools/probe_crates.py) uses the versions and checksums in
 `emitter/Cargo.lock`. It passes definition paths directly to Charon, including
