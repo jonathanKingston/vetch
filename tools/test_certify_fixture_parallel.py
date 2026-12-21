@@ -1132,6 +1132,72 @@ class SignedWordTests(unittest.TestCase):
                     direct.check_reports(result, expected, fn)
 
 
+class PhfDisplaceTests(unittest.TestCase):
+    module = harness.certify_displace
+    js = ("($a & 65535) * $b + (($a >>> 16) * $b << 16) >>> 0;\n"
+          "$c + $d >>> 0;\n$e + $f >>> 0;\n")
+    cases = ["low", "high", "offset", "sum", "wrap"]
+
+    def test_external_trait_identity_and_typed_arguments(self):
+        rust = "core::num::wrapping::Wrapping<u32>"
+        lean = "core.num.wrapping.Wrapping Std.U32"
+        declarations = "open DisplaceModel\n" + "".join(
+            f'@[rust_fun\n  "core::num::wrapping::{{core::ops::arith::{op}<{rust}, {rust}, {rust}>}}::{op.lower()}"]\n'
+            f"axiom\n  {method}\n  :\n  {lean} → {lean} →\n    Result ({lean})\n"
+            for op, method in self.module.METHODS.items())
+        self.module.validate_external(declarations)
+        for bad in ("", declarations + "axiom\n  another : Bool",
+                    declarations.replace("arith::Mul", "arith::Add"),
+                    declarations.replace("Insts.CoreOpsArithAdd", "Insts.CoreOpsArithSub"),
+                    declarations.replace("<u32>", "<u64>", 1),
+                    declarations.replace("Std.U32", "Std.U64", 1)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(AssertionError, "external Wrapping"):
+                self.module.validate_external(bad)
+
+    def test_each_mutation_has_one_required_site(self):
+        edits = dict(self.module.edits(self.js))
+        self.assertEqual(list(edits), self.cases)
+        self.assertEqual(edits["low"], self.js.replace("65535", "65534"))
+        self.assertEqual(edits["high"], self.js.replace("<< 16", "<< 15"))
+        self.assertEqual(edits["offset"], self.js.replace("+ $d", "- $d"))
+        self.assertEqual(edits["sum"], self.js.replace("+ $f", "- $f"))
+        self.assertEqual(edits["wrap"], self.js.replace("$f >>> 0", "$f"))
+        for site in (" & 65535)", " << 16)", "$e + $f >>> 0;"):
+            for stale in (self.js.replace(site, ""), self.js + site):
+                with self.subTest(stale=stale), self.assertRaises(AssertionError):
+                    list(self.module.edits(stale))
+
+    def test_preserves_registry_files_and_binds_every_mutation(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        raw = out / "raw"
+        raw.mkdir()
+        for suffix, text in ((".llbc", "original"), (".mjs", self.js), (".d.mts", "declarations")):
+            (raw / f"phf_shared{suffix}").write_text(text)
+        fixture, = harness.selected_fixtures(["PhfDisplace.displace"])
+        self.assertEqual(fixture, self.module.FIXTURE)
+        for preflight in (True, False):
+            dest = out / str(preflight)
+            with self.subTest(preflight=preflight), patch.object(self.module, "check") as check:
+                harness.certify_registry(ROOT, "bundle", dest, "emitter", {}, "driver", fixture,
+                                         probe=object() if preflight else None, registry=lambda: raw)
+                folder = dest / "PhfDisplace"
+                check.assert_called_once_with(ROOT, "bundle", folder, harness.run, harness.kernel,
+                                              preflight=preflight)
+                self.assertEqual((folder / "PhfDisplace.llbc").read_text(), "original")
+                self.assertEqual((folder / "phf_shared.mjs").read_text(), self.js)
+                self.assertEqual((folder / "phf_shared.d.mts").read_text(), "declarations")
+                self.assertEqual((raw / "phf_shared.llbc").read_text(), "original")
+        source = ROOT / "tools/phf-displace"
+        _, names = self.module.certificate(source, self.cases, True)
+        self.assertEqual(names, self.cases)
+        proof, reports = self.module.certificate(source, self.cases, False)
+        self.assertEqual(proof.count("include_str"), 1 + len(self.cases))
+        for case in self.cases:
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"refutes Actual.program Wrong_{case}.program", proof)
+            self.assertIn(f"'DisplaceCheck.refused_{case}' {self.module.AXIOMS}", reports)
+
+
 class OxcHintTests(unittest.TestCase):
     def setUp(self):
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
