@@ -249,6 +249,12 @@ def subscript (o : Expr) : Expr → Expr
     | [] => .index o (.lit (.str k))
   | i => .index o i
 
+/-- Only the immediately enclosing `| 0` erases the sign of a zero remainder.
+Both operands are still evaluated exactly once, left to right. -/
+def bitOr : Expr → Expr → Expr
+  | .bin .rem x y, .lit (.num 0) => .bin .remI32 x y
+  | x, y => .bin .bor x y
+
 def distinctKeys (fields : List (Name × Expr)) : Bool := distinct (fields.map (·.1))
 
 mutual
@@ -298,7 +304,7 @@ def borTail : Nat → Expr → Tokens → Option (Expr × Tokens)
   | 0, _, _ => none
   | f + 1, l, ts =>
       match punct "|" ts with
-      | some ts => do let (r, ts) ← bxorExpr f ts; borTail f (.bin .bor l r) ts
+      | some ts => do let (r, ts) ← bxorExpr f ts; borTail f (bitOr l r) ts
       | none => some (l, ts)
 
 def bxorExpr : Nat → Tokens → Option (Expr × Tokens)

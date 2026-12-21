@@ -155,6 +155,30 @@ example : (tooBig.map fun p => match callExport 100 p "entry" "test" [] with
 example : widened.bind result = some (.big 18446744073709551616) := by decide +kernel
 example : widened.bind limbTree = none := by decide +kernel
 
+/-- The emitted `% | 0` expression agrees with signed machine remainder.
+The Rust overflow check for MIN % -1 belongs to the preceding guard. -/
+theorem signedRemWord (x y : BitVec 32) (hy : y.toInt ≠ 0) :
+    binary .remI32 (.num x.toInt) (.num y.toInt) = .ok (.num (x.srem y).toInt) := by
+  have bound (z : BitVec 32) : z.toInt.natAbs ≤ 2 ^ 53 := by
+    have h₁ : -2147483648 ≤ z.toInt := z.le_toInt
+    have h₂ : z.toInt < 2147483648 := BitVec.toInt_lt
+    omega
+  rw [binary, ite_eq_left ⟨hy, bound x, bound y⟩, ← BitVec.toInt_srem]
+  generalize x.srem y = r
+  have bits : toUint32 r.toInt = r.toNat := by
+    change (r.toInt % 2 ^ 32).toNat = r.toNat
+    rw [BitVec.toInt_emod_two_pow, Int.toNat_natCast]
+  change Except.ok (Value.num (ofInt32Bits ((toUint32 r.toInt ||| 0) % 4294967296))) = _
+  rw [bits, Nat.or_zero, Nat.mod_eq_of_lt (show r.toNat < 4294967296 from r.isLt)]
+  unfold ofInt32Bits
+  rw [BitVec.toInt_eq_toNat_cond]
+  split <;> split <;> congr 2 <;> omega
+
+example : (parse (chars! "return -7 % 3 | 0;")).bind result = some (.num (-1)) := by decide +kernel
+example : (parse (chars! "return -6 % -3 | 0;")).bind result = some (.num 0) := by decide +kernel
+example : (parse (chars! "return 7 % 3 | 0;")).bind limbTree =
+    some (.ret (.bit .or (.rem (.lit 7) (.lit 3)) (.lit 0))) := by decide +kernel
+
 -- Number >> sign-extends the low 32 bits. A negative odd operand
 -- distinguishes flooring from truncation toward zero.
 example : (parse (chars! "return -3 >> 1;")).bind result = some (.num (-2)) := by decide +kernel

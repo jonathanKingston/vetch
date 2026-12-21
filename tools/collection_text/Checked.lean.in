@@ -1,0 +1,70 @@
+import CollectionSource
+import JsCoreParse
+
+set_option maxRecDepth 12000
+set_option maxHeartbeats 2000000
+set_option Aeneas.customDoElab false
+namespace CollectionCheck
+open Aeneas Aeneas.Std JsCore AeneasBorrowedText
+
+-- Rust's str is always valid UTF-8. Quantify over every decoded slice,
+-- using its own usize bound even for the temporary owned string in copies.
+theorem owned {a : Str} {x : String} (ha : decode a = some x) :
+    toOwned a = .ok x := by simp [toOwned, ha]
+
+theorem sameText {a b : Str} {x y : String}
+    (ha : decode a = some x) (hb : decode b = some y) : (a = b) ↔ (x = y) := by
+  constructor
+  · rintro rfl
+    exact Option.some.inj (ha.symm.trans hb)
+  · rintro rfl
+    exact Result.ok_injective ((borrowOwned_of_decode ha).symm.trans (borrowOwned_of_decode hb))
+
+theorem decoded (s : String)
+    (fits : s.toByteArray.size ≤ U32.max := by rw [U32.max_eq]; decide +kernel) :
+    decode (toStr s fits) = some s := by
+  have h := toOwned_literal s fits
+  unfold toOwned at h
+  split at h
+  · rename_i text eq
+    exact eq.trans (congrArg some (Result.ok_injective h))
+  · exact (fail_not_ok h).elim
+
+def Agreement {α : Type} (rust : Result α) (encode : α → Value)
+    (p : Program) (fn : String) (args : List Input) : Prop :=
+  ∃ v, rust = .ok v ∧ callExport 32 p "fixture" fn args = .ok (encode v, [])
+
+-- A non-string or missing argument must throw. Extra arguments are ignored.
+-- Lone UTF-16 surrogates are outside JsCore and are tested directly in Node.
+def validText : Nat → List Input → Bool
+  | 0, _ => true
+  | n+1, .str _ :: rest => validText n rest
+  | _, _ => false
+
+def Guarded (p : Program) (fn : String) (count : Nat) : Prop :=
+  ∀ args, validText count args = false → callExport 32 p "fixture" fn args = .error .thrown
+
+structure Sample where
+  exported : String
+  args : List Input
+  expected : Option Value
+
+def expected {α : Type} (encode : α → Value) (rust : Result α) : Option Value :=
+  match rust.match with
+  | .ok v => some (encode v)
+  | _ => none
+
+def Sample.observe (s : Sample) (p : Program) : Option Value :=
+  match callExport 32 p "fixture" s.exported s.args with
+  | .ok (v, []) => some v
+  | _ => none
+
+def Sample.accepts (s : Sample) (p : Program) : Bool :=
+  s.expected.isSome && decide (s.observe p = s.expected)
+
+-- Parsing failure, an exception or the wrong result type cannot refute an edit.
+def Sample.refutes (s : Sample) (p changed : Program) : Bool :=
+  s.accepts p && match s.expected, s.observe changed with
+  | some (.str a), some (.str b) => a != b
+  | some (.bool a), some (.bool b) => a != b
+  | _, _ => false

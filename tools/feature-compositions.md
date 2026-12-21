@@ -56,7 +56,12 @@ python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case byte_empty --
 ```
 
 The [composition generator](verify_byte_predicates.py) combines `any` and
-`all` with 16 predicates. Six more expressions exercise `filter(...).count()`
+`all` with 16 predicates over borrowed bytes and again after `.copied()`.
+The 32 copied forms pass a byte by value and reuse the corresponding native
+expectations. A captured scalar remains shared. The compiler checks both
+inherited iterator methods, the byte’s `Copy` implementation and the
+`FnMut(u8) -> bool` callback before lowering either short-circuit loop.
+Six more expressions exercise `filter(...).count()`
 with `|&&b| b` or `|b| **b` and a byte literal. Four of those expressions
 shift first, using `i32`, `u8`, `u32` and `usize` constants in the range 0–7.
 Six `position` and six `rposition` expressions find the first or last byte
@@ -77,21 +82,21 @@ for the wider form. Wasm32 refuses a requested
 allocation above `isize::MAX` bytes before reading the first element.
 These checks exercise ownership of returned arrays and the size guard.
 Physical allocation failure remains outside the model.
-Each target gets a single 60-export extraction. The same independent
+Each target gets a single 92-export extraction. The same independent
 [native oracle](crate-parity/src/bin/byte-predicates.rs) supplies expected
 results for host and wasm32 LLBC. Node executes the JavaScript from both.
 
 | Receiver | Predicate families | Expressions | Comparisons per target |
 | --- | --- | ---: | ---: |
-| `&[u8]` | Six comparisons with a captured `u8`, byte literals, narrowing `u32` and `char` captures, ASCII membership, uppercase and lowercase | 26 | 54,288 |
+| `&[u8]` | Six comparisons with a captured `u8`, byte literals, narrowing `u32` and `char` captures, ASCII membership, uppercase and lowercase | 52 | 108,576 |
 | `&[u8]` | Filtered counts with direct, left-shifted and right-shifted comparisons | 6 | 12,528 |
 | `&[u8]` | First matching index with literal and captured byte tests | 6 | 12,528 |
 | `&[u8]` | Last matching index with literal and captured byte tests | 6 | 12,528 |
 | `&[u8]` | Checked sums of copied or widened bytes | 6 | 12,528 |
 | `&[u8]` | Fresh vectors of copied or widened bytes | 4 | 8,352 |
-| `&str` via `as_bytes()` | Byte equality with a literal or captured `u8`, ASCII digit | 6 | 18,432 |
+| `&str` via `as_bytes()` | Byte equality with a literal or captured `u8`, ASCII digit | 12 | 36,864 |
 
-Of these 131,184 comparisons per target, 7,248 call the locked
+Of these 203,904 comparisons per target, 14,496 use 7,248 calls to the locked
 `nom 7.1.3` implementations of `FindToken`. For index results, 6,264 call
 `memchr` and 6,264 call `memrchr` from `memchr 2.8.4`. Another 12,528 call
 `nom`’s `InputIter::position` on the original or reversed input.
@@ -109,10 +114,10 @@ directly. SIMD and unchecked word loads remain outside this coverage.
 The shared emitter receives composed Rust expressions. These comparisons
 do not add package exports to the fixed survey. The checks also cover
 TypeScript signatures, early exit with observable reads, subarrays, empty
-inputs, malformed JavaScript inputs and 41 corrupted LLBC witnesses.
-The reduced extraction also compiles both needle-first searches, a sum and
-a collection in isolation, so the full module’s text inputs cannot mask a
-routing error.
+inputs, malformed JavaScript inputs and 53 corrupted LLBC witnesses.
+The reduced extraction also compiles both needle-first searches, a sum,
+a collection and both copied consumers in isolation, so the full module’s
+text inputs cannot mask a routing error.
 
 Separately, [crate parity](crate_parity.py) compiles the original
 `bytecount 0.6.9` functions `naive_count`, `naive_count_32` and
@@ -126,7 +131,10 @@ malformed input. [Adversarial controls](verify_byte_folds.py) exercise overflow,
 change the shift and comparison, and corrupt dispatch, closure and
 borrow evidence.
 
-The [Lean model](../proof/ScalarIterators.lean) proves the order of reads,
+The [Lean model](../proof/ScalarIterators.lean) proves that both shared
+predicate loops return the result of `List.any` or `List.all` with reads
+through the first decisive byte, or the full slice on a miss. It also proves
+the order of reads,
 count through the first overflow, checked byte shifts and the specialized
 `naive_num_chars` predicate for a loop with stable reads. In particular,
 the predicate counts non-continuation bytes. Treating the count as the

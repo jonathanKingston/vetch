@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+from textwrap import indent
 import re
 import subprocess
 import sys
@@ -44,6 +45,93 @@ def fixture_proofs(root, env, folder, requests):
 
 def parsed(ns):
     return f"'{ns}.parses' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+
+
+class MutationBatchTests(unittest.TestCase):
+    def exercise(self, fault=None, sizes=(2,)):
+        edits = [f"edit {i}" for i in range(sum(sizes))]
+        expected = []
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        js = out / "pair.mjs"
+        js.write_text("original")
+        env = {"LEAN_PATH": str(out)}
+        checks = harness.FixtureProofs()
+        for fn in ("first", "second"):
+            checks.positive(ROOT, env, out, f"Test.{fn}", fn, js)
+            offset = 0
+            for size in sizes:
+                expected.append((f"G{fn}", edits[offset:offset + size]))
+                offset += size
+            for edit in edits:
+                checks.mutation(ROOT, env, out, edit, fn, js, "original", edit, require_translation=True)
+        calls = []
+
+        def generate(root, driver, folder, requests):
+            for i, row in enumerate(requests):
+                if i == 2 and fault == "include":
+                    row[-1] = "different.mjs"
+                reflected_certificate(row)
+                proof = Path(row[2])
+                if i == 2 and fault == "imports":
+                    proof.write_text("import Different\n" + proof.read_text())
+
+        def kernel(source, folder, proof, *, module=None):
+            self.assertEqual(source, env)
+            self.assertIsNone(module)
+            calls.append(proof.stem)
+            if folder == out:
+                fn = proof.stem[1:]
+                output = parsed(proof.stem) + f"'{proof.stem}.e0_{fn}_agrees' depends on axioms: [propext]\n"
+                return subprocess.CompletedProcess([], 0, output, "")
+            self.assertEqual(proof.stem, "CheckMutations")
+            paths = list(map(Path, json.loads((folder / "proofs.json").read_text())))
+            namespace, changes = expected.pop(0)
+            self.assertEqual([p.stem for p in paths], [namespace] * len(changes))
+            self.assertEqual([p.with_name(js.name).read_text() for p in paths], changes)
+            if fault == "stale":
+                paths[1].with_name(js.name).write_text("stale")
+            rows = []
+            for i, path in enumerate(paths):
+                line = len(path.read_text().splitlines())
+                origin = paths[0] if fault == "site" else path
+                output = "" if fault == "parser" and i else parsed(path.stem)
+                if not (fault == "accepted" and i):
+                    output += (f"{origin}:{line}:2: error: (kernel) application type mismatch\n"
+                               "  id (Eq.refl true)\nargument has type\n  true = true\n"
+                               "but function has type\n  decide (AeneasJsCoreCheck.chkTop tab args = true) = true\n")
+                rows.append(f"VETCH_BEGIN_{i}\n{output}VETCH_END_{i}\n")
+            output = {"missing": rows[0], "reordered": rows[1] + rows[0],
+                      "duplicate": rows[0] * 2 + rows[1], "extra": "".join(rows) + "error\n"}.get(fault, "".join(rows))
+            return subprocess.CompletedProcess([], -9 if fault == "signal" else 1, output,
+                                               "error" if fault == "stderr" else "")
+
+        with patch.object(harness, "generate_reflected", generate), patch.object(harness, "kernel", kernel), \
+                contextlib.redirect_stdout(io.StringIO()):
+            checks.verify(ROOT, out, out, batch_mutations=True)
+        batch = ["CheckMutations"] * len(sizes)
+        self.assertEqual(calls, ["Gfirst", *batch, "Gsecond", *batch])
+        self.assertFalse(expected)
+
+    def test_only_same_export_edits_share_imports(self):
+        self.exercise()
+
+    def test_split_long_edit_lists_without_changing_order(self):
+        self.exercise(sizes=(5, 2))
+        for paths in ([Path("a")] * 2, [Path(str(i)) for i in range(6)]):
+            with self.assertRaisesRegex(AssertionError, "bounded batch of distinct"):
+                harness.check_mutation_batch({}, paths)
+
+    def test_every_edit_still_requires_its_own_refusal(self):
+        faults = {"accepted": "not a semantic rejection", "stale": "wrong edited bytes",
+                  "site": "unexpected proof failure site", "include": "missing reflected byte binding",
+                  "parser": "missing parser proof", "imports": "unexpected mutation certificate imports",
+                  "signal": "mutation batch failed", "stderr": "mutation batch failed",
+                  "extra": "unexpected mutation batch output"}
+        for fault in ("missing", "duplicate", "reordered"):
+            faults[fault] = "missing or reordered kernel diagnostics"
+        for fault, reason in faults.items():
+            with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, reason):
+                self.exercise(fault)
 
 
 class ReflectedFixtureTests(unittest.TestCase):
@@ -591,6 +679,45 @@ class ExportBatchTests(unittest.TestCase):
             launch.assert_not_called()
 
 
+def mask_module(*, split):
+    """Keep the public route, debug arms and block calls of the two shared profiles."""
+    code = []
+
+    def function(name, body):
+        code.append(f"function ${name}($n) {{\n{indent(body, '  ')}\n}}\n")
+
+    def branch(test, yes, no):
+        def emit(side, body):
+            if not split:
+                return indent(body, "  ")
+            helper = f"{test}_{side}_block"
+            function(helper, body)
+            return f"  return ${helper}($n);"
+
+        return f"if (${test}) {{\n{emit('yes', yes)}\n}} else {{\n{emit('no', no)}\n}}"
+
+    halfway = ("const $zero = 0n;\nconst $is_zero = $n === $zero;\n"
+               + branch("is_zero", "const $reply = 0n;\nreturn $reply;",
+                        "const $result = $nth_bit_kernel($n - 1n);\nreturn $result;"))
+    mask = ("const $max = 64n;\nconst $is_max = $n === $max;\n"
+            + branch("is_max", "const $ones = 18446744073709551615n;\nconst $copy = $ones;\nreturn $copy;",
+                     "return (1n << $n) - 1n;"))
+    bit = "const $one = 1n;\nconst $result = $helper_checkedShlU64($one, $n);\nreturn $result;"
+    for name, op, body in (("lower_n_halfway", "<=", halfway), ("lower_n_mask", "<=", mask),
+                           ("nth_bit", "<", bit)):
+        enabled, guard = f"{name}_enabled", f"{name}_valid"
+        checked = (f"const ${name}_limit = 64n;\nconst ${guard} = $n {op} ${name}_limit;\n"
+                   f'const $message = "{name}() overflow in shl.";\n'
+                   + branch(guard, body, 'throw new Error("Rust panic");'))
+        unchecked = ("const $other = 18446744073709551615n;\nconst $first = 1n;\n"
+                     "const $last = 64n;\nreturn 0n;")
+        function(f"{name}_kernel", f"const $debug = true;\nconst ${enabled} = $debug;\n"
+                 + branch(enabled, checked, unchecked))
+        function(f"{name}_entry", f"return ${name}_kernel($n);")
+        code.append(f"export {{ ${name}_entry as {name} }};\n")
+    return "".join(code)
+
+
 class RegistryFixtureTests(unittest.TestCase):
     ptrhash = ('const $x_result = $a_left * $b_right;\n'
                'const $p = $f_checkedMulU64($left, $right);\n'
@@ -599,13 +726,7 @@ class RegistryFixtureTests(unittest.TestCase):
                'const $c = 5871781006564002453n;\n'
                'const $w = $c * $v % 18446744073709551616n;\n')
 
-    module = ('const $f = "lower_n_halfway() overflow in shl.";\n'
-              'if ($a) { const $z = 0n; } else { const $y = 0n; }\n'
-              'const $g = "lower_n_mask() overflow in shl.";\n'
-              'if ($c) { const $max = 64n; if ($d) { const $ones = 18446744073709551615n; } }\n'
-              'const $limit = 64n; const $v = $n < $limit;\n'
-              'const $h = "nth_bit() overflow in shl.";\n'
-              'if ($v) { const $one = 1n; } else { const $other = 1n; }\n')
+    module = mask_module(split=False)
 
     def setUp(self):
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -652,8 +773,95 @@ class RegistryFixtureTests(unittest.TestCase):
     def test_all_claims_use_replayed_module(self):
         self.check_replay("MinimalLexical", ["lower_n_halfway", "lower_n_mask", "nth_bit"])
 
+    def test_ordinary_claims_use_replayed_module(self):
+        self.module = mask_module(split=True)
+        self.check_replay("MinimalLexical", ["lower_n_halfway", "lower_n_mask", "nth_bit"])
+
+    def test_both_mask_profiles_edit_the_same_checked_operations(self):
+        changes = {
+            "lower_n_halfway": [
+                ("zero case moved", "$zero = 0n", "$zero = 1n"),
+                ("callee rejects bits 62 and 63", "$nth_bit_limit = 64n", "$nth_bit_limit = 62n"),
+            ],
+            "lower_n_mask": [
+                ("mask limit moved", "$max = 64n", "$max = 63n"),
+                ("all bits changed", "$ones = 18446744073709551615n", "$ones = 18446744073709551614n"),
+            ],
+            "nth_bit": [
+                ("last bit rejected", "$nth_bit_limit = 64n", "$nth_bit_limit = 63n"),
+                ("bit moved", "$one = 1n", "$one = 2n"),
+            ],
+        }
+        for split in (False, True):
+            text = mask_module(split=split)
+            for name, pairs in changes.items():
+                with self.subTest(split=split, name=name):
+                    edits = list(harness.registry_edits(name, text))
+                    self.assertEqual(edits, [(label, text.replace(old, new)) for label, old, new in pairs])
+                    for stale in [text * 2, *(result for _, result in edits)]:
+                        with self.assertRaisesRegex(AssertionError, "exactly one"):
+                            list(harness.registry_edits(name, stale))
+
+    def test_mask_edits_refuse_ambiguous_or_disconnected_targets(self):
+        for split in (False, True):
+            text = mask_module(split=split)
+            for name, before, after in [
+                ("lower_n_halfway", "= $nth_bit_kernel(", "= $other_kernel("),
+                ("lower_n_mask", "const $debug = true;", "const $debug = false;"),
+                ("lower_n_mask", "return $copy;", "const $more = 18446744073709551615n; return $copy;"),
+                ("lower_n_mask", "return $copy;", "return 0n;"),
+                ("nth_bit", "if ($nth_bit_valid)", "if ($other)"),
+                ("nth_bit", "$helper_checkedShlU64($one,", "$helper_checkedShlU64($other,"),
+            ]:
+                changed = text.replace(before, after)
+                with self.subTest(split=split, before=before), self.assertRaisesRegex(AssertionError, "exactly one"):
+                    list(harness.registry_edits(name, changed))
+
+        # A block must have one definition and one incoming edge.
+        text = mask_module(split=True)
+        for before, after in [
+            ("function $is_max_yes_block(", "function $moved("),
+            ("return $is_max_no_block(", "return $is_max_yes_block("),
+        ]:
+            with self.subTest(before=before), self.assertRaisesRegex(AssertionError, "exactly one"):
+                list(harness.registry_edits("lower_n_mask", text.replace(before, after)))
+
     def test_one_selector_preserves_all_exports_in_replayed_module(self):
         self.check_replay("MinimalLexical.nth_bit", ["nth_bit"])
+
+    def test_nom_edits_follow_the_selected_export_in_the_combined_module(self):
+        names = list(harness.crate_parity.NOM_PREDICATES)
+        starts = ["65", "48", "48", "48", "$s0_kernel($v)", "32", "10"]
+
+        def module(values):
+            return "".join(
+                f"function $s{i}_kernel($x) {{ const $v = $x; const $test = {value}; return $test; }}\n"
+                f"function $e{i}_entry($x) {{ return $s{i}_kernel($x); }}\n"
+                f"export {{ $e{i}_entry as {name} }};\n"
+                for i, (name, value) in enumerate(zip(names, values, strict=True)))
+
+        original = module(starts)
+
+        def replay(root, bundle, env, folder, *, emitter):
+            (folder / "nom.llbc").write_bytes(b"registry")
+            (folder / "nom.mjs").write_text(original)
+
+        self.replay.side_effect = replay
+        result = self.exercise("NomPredicates")
+        self.replay.assert_called_once()
+        self.assertEqual(self.prepare.call_args.args[5:], (None, "NomPredicatesModel.character", names))
+        self.assertEqual(result["exports"], names)
+        self.assertEqual([c.args[4] for c in self.certify.call_args_list], names)
+        self.assertTrue(all(c.kwargs["require_claims"] for c in self.certify.call_args_list))
+        self.assertEqual([c.args[4] for c in self.refute.call_args_list], names)
+        for i, call in enumerate(self.refute.call_args_list):
+            changed = starts.copy()
+            changed[i] = "$s1_kernel($v)" if i == 4 else str(int(starts[i]) + 1)
+            self.assertEqual(call.args[6:8], (original, module(changed)))
+            self.assertTrue(call.kwargs["require_translation"])
+            for stale in (original * 2, module(changed), ""):
+                with self.subTest(fn=names[i]), self.assertRaisesRegex(AssertionError, "one nom target"):
+                    list(harness.registry_edits(names[i], stale))
 
     def test_ptrhash_active_edits_are_exact_and_unique(self):
         for fn, changes in {
@@ -751,6 +959,78 @@ class RegistryFixtureTests(unittest.TestCase):
             for text in ("", self.module * 2):
                 with self.subTest(fn=fn, text=text), self.assertRaisesRegex(AssertionError, "exactly one"):
                     list(harness.registry_edits(fn, text))
+
+
+class CollectionTextTests(unittest.TestCase):
+    def test_each_export_uses_the_selected_shared_module(self):
+        direct = harness.certify_collection_text
+        group, = harness.selected_fixtures(["CollectionText"])
+        self.assertIn(group[0], harness.DEFAULT_EMITTER)
+        self.assertEqual(group[4], ["copies", "different", "same", "shout"])
+        self.assertEqual(set(group[4]), direct.USES.keys())
+        self.assertEqual(set(group[4]), direct.CONTROLS.keys())
+        for fn in group[4]:
+            fixture, = harness.selected_fixtures([f"CollectionText.{fn}"])
+            self.assertEqual(fixture[4], [fn])
+            for probe in (None, object()):
+                with patch.object(direct, "check") as check:
+                    harness.certify_fixture(ROOT, ROOT, ROOT, "unused", "shared", {}, ROOT,
+                                            fixture, probe=probe)
+                    check.assert_called_once_with(ROOT, ROOT, ROOT / "CollectionText", "shared", {}, fixture,
+                                                  harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_standard_library_links_are_exact_and_leave_bodies_unchanged(self):
+        direct = harness.certify_collection_text
+        for fn, required in direct.USES.items():
+            declarations = [f"axiom {name}{direct.EXTERNALS[name][0]}\n" for name in sorted(required)]
+            body = f"def {fn} := something\n"
+            if direct.RENDER in required:
+                body += f"  {direct.RENDER} Str.Insts.CoreFmtDisplay arg\n"
+            text = "module\npublic import Aeneas\n" + "".join(declarations) + body
+            linked = direct.link_model(text, [fn])
+            self.assertNotIn("axiom ", linked)
+            self.assertTrue(linked.endswith(body))
+            for bad in [text + "axiom extra : Str\n", text + "opaque extra : Str\n",
+                        text.replace(declarations[0], ""), text + declarations[0],
+                        text.replace(declarations[0], declarations[0].replace(":", " :"))]:
+                with self.assertRaises(AssertionError):
+                    direct.link_model(bad, [fn])
+            if direct.RENDER in required:
+                for edited in [" Other.Display", "\n    Other.Display"]:
+                    with self.assertRaisesRegex(AssertionError, "Display"):
+                        direct.link_model(text.replace(" Str.Insts.CoreFmtDisplay arg", edited + " arg"), [fn])
+
+    def test_result_controls_are_scoped_to_the_exported_callee(self):
+        direct = harness.certify_collection_text
+        text = ('function $echo($a) {\n\tconst $b = $a + $a;\n\treturn $b;\n}\n'
+                'function $noise($a, $b) {\n\treturn $a + $b;\n}\n'
+                'function $entry($a) {\n\treturn $echo($a);\n}\n'
+                'export { $entry as copies };\n')
+        (_, _, changed), = direct.edits("copies", text)
+        self.assertEqual(changed, text.replace('$a + $a', '$a + ""'))
+        for bad in [text * 2, text.replace("$a + $a", "$a"), text.replace("return $echo", "return $gone")]:
+            with self.assertRaises(AssertionError):
+                list(direct.edits("copies", bad))
+
+    def test_edited_modules_and_both_option_arms_reach_the_kernel(self):
+        direct = harness.certify_collection_text
+        folder = ROOT / "tools/collection_text"
+        group, = harness.selected_fixtures(["CollectionText"])
+        proof, reports = direct.certificate(folder, group[4], False)
+        self.assertEqual(len(reports), 19)
+        for fn in group[4]:
+            self.assertIn(f"theorem checked_{fn} ", proof)
+            self.assertIn(f"theorem guards_{fn} ", proof)
+            for name in [f"checked_{fn}", f"guards_{fn}"]:
+                self.assertIn(f"'CollectionCheck.{name}' {direct.certify_direct.AXIOMS}", reports)
+        for case in ["once", "equal", "unequal", "fallback", "suffix"]:
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"sample_{case}.refutes Actual.program Wrong_{case}.program", proof)
+            self.assertIn(f"theorem refused_{case} ", proof)
+        diagnostic, names = direct.certificate(folder, ["shout"], True)
+        self.assertEqual(names, ["shout", "shout"])
+        self.assertIn("[sample_fallback, sample_suffix]", diagnostic)
+        self.assertNotIn("model_copies", diagnostic)
 
 
 class SignedWordTests(unittest.TestCase):

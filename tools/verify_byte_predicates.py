@@ -39,6 +39,11 @@ def _compositions():
             yield name, (f"pub fn {name}(v: {ty}{arg}) -> bool {{\n"
                          f"    {view}.iter().{op}(|{pattern}| {expr})\n}}\n")
 
+            copied = f"{receiver}_copied_{op}_{test}"
+            expr = template.format(byte="b")
+            yield copied, (f"pub fn {copied}(v: {ty}{arg}) -> bool {{\n"
+                           f"    {view}.iter().copied().{op}(|b| {expr})\n}}\n")
+
     # The needle-first equality forms are the private reference searches in
     # memchr's tests. Retain both input orders and compare with the public API.
     for relation, args, predicate in (
@@ -137,6 +142,46 @@ def _mutations(document):
     view = next(s["Call"] for s in steps if "Call" in s)
     region = view["call"]["func"]["Regular"]["generics"]["regions"][0]
     yield "text_any_find_u8", "view", loan, region, "Body", 4294967295
+
+    name = "bytes_copied_all_lt_u8"
+    steps, end, closure, body = load(name)
+    _, adapter, _ = [s["Call"] for s in steps if "Call" in s]
+    method = adapter["call"]["func"]["Regular"]
+    copy = method["generics"]["trait_refs"][1]["skip_binder"]["Untagged"]
+    yield name, "copied-copy", dispatch, copy["kind"]["TraitImpl"], "id", 4294967295
+    repeated = method["generics"]["trait_refs"][2]["skip_binder"]["Untagged"]
+    # Keep the region in range while breaking the connection to the slice.
+    region = repeated["trait_decl_ref"]["generics"]["types"][1]["Untagged"]["Ref"][0]
+    yield name, "copied-region", dispatch, region, "Body", 0 if region["Body"] else 1
+    origin = functions[method["kind"]["Fun"]]["src"]["TraitDefault"]
+    owner = table["trait_decls"][origin["trait_ref"]["id"]]
+    slot = owner["methods"][origin["item_id"]]
+    constraint = slot["params"]["trait_type_constraints"][0]["skip_binder"]["ty"]["Untagged"]["Ref"]
+    yield name, "copied-projection", dispatch, constraint, 2, "Mut"
+    inherited = slot["skip_binder"]["default"]
+    yield name, "copied-default", dispatch, inherited, "id", end["kind"]["Fun"]
+    refs = end["generics"]["trait_refs"]
+    impl_id = refs[0]["skip_binder"]["Untagged"]["kind"]["TraitImpl"]["id"]
+    impl = table["trait_impls"][impl_id]
+    ty = impl["impl_trait"]["generics"]["types"]
+    yield name, "copied-item", dispatch, ty, 1, ty[0]
+    slot = functions[end["kind"]["Fun"]]["src"]["TraitDefault"]["item_id"]
+    params = impl["methods"][slot]["params"]
+    yield name, "copied-binder", dispatch, params, "trait_clauses", params["trait_clauses"][:-1]
+    destruct = refs[2]["skip_binder"]["Untagged"]["kind"]["BuiltinOrAuto"]
+    yield name, "copied-destruct", dispatch, destruct, "builtin_data", "Trait"
+    yield name, "copied-move", loan, adapter["call"]["args"][0]["Move"]["kind"], "Local", 1
+    yield name, "copied-cleanup", loan, adapter["on_unwind"]["statements"][0], "kind", {"StorageDead": 0}
+    field = closure["kind"]["Struct"][0]["ty"]["Untagged"]["Ref"]
+    yield name, "copied-capture", "byte iterator needs the matching local FnMut implementation", field, 2, "Mut"
+    read = next(s["Assign"][1]["Use"][0]["Copy"] for s in body
+                if "Assign" in s and "Use" in s["Assign"][1] and "Copy" in s["Assign"][1]["Use"][0])
+    yield name, "copied-read", test, read[0]["kind"], "Local", 2
+    _, call, _, _ = load("bytes_copied_any_eq_star")
+    callback = call["generics"]["trait_refs"][1]["skip_binder"]["Untagged"]["trait_decl_ref"]
+    _, arg, result = callback["generics"]["types"]
+    args = arg["Untagged"]["Adt"]["generics"]["types"]
+    yield "bytes_copied_any_eq_star", "copied-tuple", dispatch, args, 0, result
 
     name = "bytes_sum_usize_copy"
     _, mapping, sum_call = [s["Call"] for s in _statements(functions, name) if "Call" in s]
@@ -261,8 +306,11 @@ def verify(root, bundle, env, temp, extract, reject):
     tests = dict(_compositions())
     source = folder / "matrix.rs"
     source.write_text("\n".join(tests.values()))
+    # Compare both borrowed and copied predicates with the same independent
+    # native answers. No second Rust run or duplicated output columns.
+    native = [name for name in tests if "_copied_" not in name]
     oracle = TIMINGS.run(
-        ["cargo", "run", "--quiet", "--locked", "--offline", "--bin", "byte-predicates", "--", *tests],
+        ["cargo", "run", "--quiet", "--locked", "--offline", "--bin", "byte-predicates", "--", *native],
         env=dict(env, CARGO_TARGET_DIR=str(root / "target/crate-parity")),
         cwd=root / "tools/crate-parity", stdout=subprocess.PIPE, check=True,
     )
@@ -286,7 +334,8 @@ def verify(root, bundle, env, temp, extract, reject):
     reduced = extract("mutations", bundle, env, folder, source=source, start_from=roots)
     # Confirm each individual root routes without the full matrix's text inputs.
     for name in ("bytes_position_first_eq_u8", "bytes_rposition_first_eq_u8",
-                 "bytes_sum_usize_copy", "bytes_collect_u32_deref"):
+                 "bytes_sum_usize_copy", "bytes_collect_u32_deref",
+                 "bytes_copied_all_lt_u8", "bytes_copied_any_eq_star"):
         selection = folder / f"only-{name}.json"
         selection.write_text(json.dumps({"export_only": [name]}))
         TIMINGS.run([emitter, reduced, selection.with_suffix(".mjs"), selection], cwd=root, check=True)

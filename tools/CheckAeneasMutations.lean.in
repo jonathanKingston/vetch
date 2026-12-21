@@ -1,0 +1,22 @@
+-- The harness prepends the common import header. Elaborate every mutation in a
+-- fresh command state. No declarations or proof results pass between inputs.
+run_cmd do
+  let base ← Lean.getEnv
+  let opts ← Lean.getOptions
+  let json ← IO.ofExcept (Lean.Json.parse (include_str "proofs.json"))
+  let paths ← IO.ofExcept (Lean.fromJson? (α := Array String) json)
+  for path in paths, i in [0:paths.size] do
+    Lean.logInfo m!"VETCH_BEGIN_{i}"
+    let input := Lean.Parser.mkInputContext (← IO.FS.readFile path) path
+    let (header, parsed, messages) ← Lean.Parser.parseHeader input
+    unless messages.toList.isEmpty && Lean.Elab.headerToImports header == base.header.imports &&
+        !Lean.Elab.HeaderSyntax.isModule header do
+      throwError "fixture imports differ from the checked header"
+    let some stem := (System.FilePath.mk path).fileStem | throwError "missing module name"
+    let state := Lean.Elab.Command.mkState (base.setMainModule stem.toName) messages opts
+    let result ← Lean.Elab.IO.processCommands input parsed state
+    unless result.commandState.messages.hasErrors do
+      throwError "expected a kernel refusal for {path}"
+    for msg in result.commandState.messages.toList do
+      Lean.MonadLog.logMessage msg
+    Lean.logInfo m!"VETCH_END_{i}"

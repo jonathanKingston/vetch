@@ -534,6 +534,63 @@ example : run (2^64) (· != 7) [7, 7, 8, 9] 0 =
 
 end BytePosition
 
+/- The borrowed and copied byte predicates use the same shared loop. With
+stable input, a copied byte has the value observed at its single read.
+`every` selects all (true) or any (false). The decisive byte is the first
+whose predicate differs from the empty result. This models the loop after
+dispatch and callback validation, without certifying a library or engine. -/
+namespace ByteDecision
+
+open ByteCount (Byte)
+
+def run (size : Nat) (every : Bool) (test : Byte → Bool) (xs : List Byte) (i : Nat) :
+    List (Byte × Nat) × Except Nat Bool :=
+  let found := BytePosition.run size (fun b => test b != every) xs i
+  (found.1, found.2.map fun index => if index.isSome then !every else every)
+
+variable {size i : Nat} {every : Bool} {test : Byte → Bool} {xs : List Byte}
+
+/-- A decisive read returns its predicate before a possibly failing increment. -/
+theorem step (hi : i < xs.length) :
+    run size every test xs i =
+      if test xs[i] != every then ([(xs[i], i)], .ok (test xs[i]))
+      else if i + 1 < size then
+        let rest := run size every test xs (i + 1)
+        ((xs[i], i) :: rest.1, rest.2)
+      else ([(xs[i], i)], .error i) := by
+  unfold run
+  rw [BytePosition.run, dite_eq_left hi]
+  cases every <;> cases h : test xs[i] <;> by_cases h' : i + 1 < size <;>
+    simp [h, h', Except.map]
+
+private theorem answer (every : Bool) (test : Byte → Bool) (xs : List Byte) :
+    (if (xs.findIdx? fun b => test b != every).isSome then !every else every) =
+      if every then xs.all test else xs.any test := by
+  induction xs with
+  | nil => cases every <;> rfl
+  | cons x xs ih =>
+    cases every <;> cases h : test x <;> simp [List.findIdx?_cons, h] at * <;> exact ih
+
+/-- The trace includes the first decisive byte, or the entire slice if
+there is none. Every advance fits both checked target widths. -/
+theorem from_zero (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    run size every test xs 0 =
+      ((xs.take (xs.findIdx (fun b => test b != every) + 1)).zipIdx 0,
+       .ok (if every then xs.all test else xs.any test)) := by
+  unfold run
+  rw [BytePosition.from_zero hs hw]
+  simp only [Except.map, answer]
+
+example : run 2 false (· == 7) [5, 7, 9] 0 =
+    ([(5, 0), (7, 1)], .ok true) := by simp [run, BytePosition.run, Except.map]
+example : run 2 true (· != 7) [5, 7, 9] 0 =
+    ([(5, 0), (7, 1)], .ok false) := by simp [run, BytePosition.run, Except.map]
+
+#print axioms step
+#print axioms from_zero
+
+end ByteDecision
+
 /-! ## Last matching byte
 
 This model of a fresh slice iterator decrements its exclusive end before

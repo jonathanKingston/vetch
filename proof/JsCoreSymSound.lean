@@ -2389,6 +2389,28 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
             exact ⟨by simp [evalE, hx, hx0, hm', hmu]; omega, by simp only [hasTy]; omega⟩
           · cases hv
         · cases hv
+      · -- remI32, preserving an unsigned remainder by a positive literal
+        dsimp only at hv
+        split at hv
+        · rename_i m
+          split at hv
+          · rename_i hty
+            simp only [Option.some.injEq] at hv; subst hv
+            obtain ⟨rfl, rfl, hm⟩ := hty
+            obtain ⟨x, rfl, hx, hx0, hx1⟩ := den_u32 hwa
+            obtain ⟨y, rfl, hy, hy0, hy1⟩ := den_u32 hwb
+            have hym : y = (m : Int) ∧ (m : Int) ≤ u32Max := by
+              simp only [evalE] at hy; split at hy
+              · rename_i hmu; simp only [Option.some.injEq, Value.num.injEq] at hy; exact ⟨hy.symm, hmu⟩
+              · cases hy
+            obtain ⟨rfl, hmu⟩ := hym
+            refine ⟨bitwise Nat.lor (x % (m : Int)) 0, ⟨?_, bitwise_i32 _ _ _⟩, _, run _ ?_⟩
+            · simp [evalE, hx, hx0, hm, hmu, BitOp.bits, show 0 ≤ u32Max by decide]
+            · simp only [binary, Int.tmod_eq_emod_of_nonneg hx0]
+              unfold u32Max at hx1 hmu
+              rw [ite_eq_left (by omega)]
+          · cases hv
+        · cases hv
       all_goals first
         | -- band, bor, bxor
           dsimp only at hv

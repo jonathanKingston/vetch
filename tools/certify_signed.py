@@ -1,8 +1,9 @@
 """Direct all-input certificates for signed words in the compact shared backend."""
 
-import json
-import os
 import re
+
+import certify_direct
+from certify_direct import AXIOMS, check_reports
 
 GROUPS = {"SignedBitwise", "SignedCasts", "CheckedBits", "SignedWrapping"}
 EDITS = {
@@ -65,9 +66,6 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
 """
 
 
-AXIOMS = "depends on axioms: [propext, Classical.choice, Quot.sound]"
-
-
 def edit(fn, text):
     old, new = EDITS[fn]
     if text.count(old) != 1:
@@ -75,13 +73,10 @@ def edit(fn, text):
     return text.replace(old, new)
 
 
-def check_reports(result, expected, label):
-    if result.returncode or result.stderr or result.stdout.splitlines() != expected:
-        raise AssertionError(f"{label}: unexpected Lean output\n{result.stdout}{result.stderr}")
-
-
 def certificate(source, exports, preflight):
     def read(stem):
+        if stem in {"Parsed", "Quote", "Preflight"}:
+            return certify_direct.template(source, stem, "SignedCheck")
         return (source / f"{stem}.lean.in").read_text()
 
     direct = any(fn in DIRECT for fn in exports)
@@ -145,40 +140,6 @@ theorem refused_{fn} : {fn}.refutes Actual.program Wrong_{fn}.program = true := 
 
 
 def check(root, bundle, out, emitter, rust_env, fixture, run, kernel, *, preflight):
-    name, source, crate, namespace, exports = fixture
-    out = out.resolve()
-    out.mkdir(parents=True)
-    proofs = root / "tools/signed_words"
-    llbc, js, bindings = out / "SignedSource.llbc", out / "actual.mjs", out / "bindings.json"
-    run([bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default", "--no-dedup-serialized-ast",
-         *(f"--start-from=crate::{fn}" for fn in exports), f"--dest-file={llbc}", "--",
-         f"--crate-name={crate}", "--crate-type=lib", "--edition=2024", "-C", "overflow-checks=on",
-         root / source], rust_env)
-    if json.loads(llbc.read_bytes())["has_errors"] is not False:
-        raise AssertionError(f"{name}: incomplete signed LLBC")
-    bindings.write_text(json.dumps({"exports": {fn: fn for fn in exports}, "imports": {}}))
-    run([emitter, llbc, js, bindings])
-    native = out / "native"
-    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", root / f"tools/{crate}_native.rs",
-         "-o", native], rust_env)
-    run(["node", proofs / "native.mjs", native, js, *exports])
-    run([bundle / "aeneas", "-backend", "lean", "-dest", out, "-namespace", namespace, llbc], rust_env)
-    env = dict(os.environ, LEAN_PATH=str(out) + os.pathsep + os.environ.get("LEAN_PATH", ""))
-    model = out / "SignedSource.lean"
-    check_reports(kernel(env, out, model, module=model.with_suffix(".olean")), [], name)
-    text, changes, mutations = js.read_text(), [], []
-    for fn in exports:
-        for case, label, changed in edits(fn, text):
-            path = out / f"{case}.mjs"
-            path.write_text(changed)
-            changes.append(path)
-            mutations.append([fn, label])
-    proof = out / "SignedCheck.lean"
-    contents, expected = certificate(proofs, exports, preflight)
-    proof.write_text(contents)
-    if preflight:
-        result = run(["lean", "-j1", "-DwarningAsError=true", "--run", proof, js, *changes], env)
-    else:
-        result = kernel(env, out, proof)
-    check_reports(result, expected, name)
-    return {"fixture": name, "exports": exports, "mutations": mutations}
+    return certify_direct.check(root, bundle, out, emitter, rust_env, fixture, run, kernel,
+                                preflight=preflight, prefix="Signed", folder="signed_words",
+                                edits=edits, certificate=certificate)
