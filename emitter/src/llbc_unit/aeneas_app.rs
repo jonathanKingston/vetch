@@ -7,6 +7,7 @@ use crate::scalar_core::vectors::external_remove::fixed::registration::{
     Constructor, Handler, Registration,
 };
 use serde::Deserialize;
+#[cfg(test)]
 use std::{env, fs, path::PathBuf};
 
 const REFUSE: &str = "functional registration differs from the live source";
@@ -199,6 +200,7 @@ fn emit_scoped_application() {
             &hosts,
             super::InputMode::Wire,
             Some(ExternalSelection {
+                actions: None,
                 exported: &BTreeSet::from([0, 1]),
                 bindings: Some(&bindings),
                 ordered: Some(removal),

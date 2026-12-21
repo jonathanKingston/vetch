@@ -107,7 +107,7 @@ const reject=[
  ['missing',(_,m)=>delete m.source_artifacts,'pointer-aware Aeneas requires source_artifacts'],
  ['stale-llbc',(_,m)=>m.source_artifacts.llbc+=' ',stale],
  ['stale-lean',(_,m)=>m.source_artifacts.lean_module+=' ',stale],
- ['width',(_,m,d)=>d.source_target.pointer_bytes=4,'Aeneas pointer admission requires explicit matching 64-bit source and Lean widths'],
+ ['tamper-width',(_,m,d)=>d.source_target.pointer_bytes=4,'Aeneas pointer admission requires explicit matching 64-bit source and Lean widths'],
  ['version',r=>r.format='aeneas-live-set-all-v2',source],
  ['root',r=>r.declaration+='2',source],
  ['loop',r=>r.body=r.declaration,source],

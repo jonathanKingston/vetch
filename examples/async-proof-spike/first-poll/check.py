@@ -248,7 +248,7 @@ CLAIMS = {
               "consume_locally": "depends on axioms: [propext]"},
     "Projected": dict.fromkeys(("original", "derived", "reduce_poll"), FOUNDATIONS),
     "Shared": {**SHARED, "polls": FOUNDATIONS},
-    "PendingShared": {**SHARED, "controls": FOUNDATIONS, "polls": FOUNDATIONS},
+    "PendingShared": {**SHARED, "reject_edits": FOUNDATIONS, "controls": FOUNDATIONS, "polls": FOUNDATIONS},
 }
 
 

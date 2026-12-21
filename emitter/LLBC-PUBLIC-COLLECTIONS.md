@@ -15,8 +15,9 @@ and [indexed_removal.rs](src/scalar_core/vectors/bounded_map/indexed_removal.rs)
 require the original method identities, field and loan provenance, bounds
 checks, checked cursor increment, control flow and cleanup. Function names
 do not select the algorithm. The root must be public and explicitly exported.
-The standalone bindings file must contain exactly
-`{"imports":{},"host_signatures":{}}`.
+The flagless LLBC command can select the standalone external route.
+The explicit external route for these updates requires exactly
+`{"imports":{},"host_signatures":{}}` in the bindings file.
 
 The wrapper checks the caller's record before any Boolean argument. Each
 iteration captures the guard vector, then captures the index vector again.
@@ -40,12 +41,13 @@ The script selects each operation separately and both together with
 `new_model`, using `--host-bindings ... --wire-views --external-views`.
 It compares ordinary histories against Rust and the legacy module and
 compares live alias, getter and exception histories against legacy JS.
-It checks strict declarations, repeated bytes and malformed source and
-host policies. The no-flag unit command must reproduce both single-root
-pairs. A wire-only request still refuses the public references.
-The `fresh_set_all` tests exercise a second layout.
+It checks strict declarations, repeated bytes, malformed source and host
+policies, and refusal with only `--wire-views` and the empty host table.
+Each single export must also produce identical JavaScript and declarations
+when compiled without flags. The `fresh_set_all` tests exercise the public
+Core entry on a second layout.
 
-The former standalone Lean model was removed during proof cleanup. It
-lacked a connection to Rust, LLBC or emitted JavaScript. Standalone dispatch,
-text edits, read-only projections and restore have separate tests in the
-[whole-module inventory](../tools/verify_retirement.mjs).
+The earlier standalone model lacked a connection to the source matcher
+or emitted JavaScript. The [LLBC inventory](../tools/retirement.json)
+and its [driver](../tools/verify_retirement.mjs) cover standalone dispatch,
+text edits, read-only projections and restore for `src/todo.rs`.

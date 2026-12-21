@@ -16,20 +16,22 @@ const groups = {
   bytes: native.filter(n => n.startsWith("bytes_")),
   text: native.filter(n => n.startsWith("text_")),
 };
-assert.equal(groups.bytes.length, 54);
+assert.equal(groups.bytes.length, 58);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_collect_")).length, 4);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_sum_")).length, 6);
-assert.equal(groups.bytes.filter(n => n.startsWith("bytes_position_")).length, 6);
-assert.equal(groups.bytes.filter(n => n.startsWith("bytes_rposition_")).length, 6);
+assert.equal(groups.bytes.filter(n => n.startsWith("bytes_position_")).length, 8);
+assert.equal(groups.bytes.filter(n => n.startsWith("bytes_rposition_")).length, 8);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_count_")).length, 6);
-assert.equal(groups.text.length, 6);
+assert.equal(groups.text.length, 14);
+assert.equal(groups.text.filter(n => n.startsWith("text_position_")).length, 4);
+assert.equal(groups.text.filter(n => n.startsWith("text_rposition_")).length, 4);
 const signatures = readFileSync(emitted.replace(/\.mjs$/, ".d.mts"), "utf8").trimEnd().split("\n");
 const expected = names.map(name => {
   const first = name.startsWith("bytes_") ? "Uint8Array" : "string";
   const type = name.split("_").at(-1);
   const args = type === "char" ? ", p1: string" : ["u8", "u32"].includes(type) ? ", p1: number" : "";
   const params = /^bytes_r?position_first_/.test(name) ? "p0: number, p1: Uint8Array" : `p0: ${first}${args}`;
-  const result = /^bytes_r?position_/.test(name) ? `null | { value: ${usize} }`
+  const result = /^(bytes|text)_r?position_/.test(name) ? `null | { value: ${usize} }`
     : name.startsWith("bytes_sum_usize_") ? usize
     : name.startsWith("bytes_sum_") ? "number"
     : name.startsWith("bytes_collect_") ? "Array<number>"
@@ -38,7 +40,20 @@ const expected = names.map(name => {
 });
 assert.deepEqual(signatures.sort(), expected.sort());
 const lines = readFileSync(0, "utf8").trimEnd().split("\n");
+const parsers = lines.splice(261 * 8 + 12 * 256);
 assert.equal(lines.length, 261 * 8 + 12 * 256);
+assert.equal(parsers.length, 24);
+for (const line of parsers) {
+  const [kind, text, part, rest] = line.split("\t");
+  assert.equal(kind, "nom");
+  // The consumed prefix contains only ASCII digits, so its byte offsets
+  // can index this JS string. For an all-zero run, nom keeps one zero.
+  const first = module.text_position_ne_ascii_zero(text).value;
+  const count = module.text_position_outside_digits(text.slice(first)).value;
+  const end = first + count;
+  assert.equal(text.slice(count === 0 ? first - 1 : first, end), part);
+  assert.equal(text.slice(end), rest);
+}
 let checked = 0;
 let copies = 0;
 let fromNom = 0;
@@ -70,7 +85,7 @@ for (const line of lines) {
     const result = /^bytes_r?position_first_/.test(name) ? module[name](needle, input)
       : Object.hasOwn(args, type) ? module[name](input, args[type]) : module[name](input);
     const expected = JSON.parse(fields[i]);
-    if (/^bytes_r?position_/.test(name)) {
+    if (/^(bytes|text)_r?position_/.test(name)) {
       assert.deepEqual(result, expected === null ? null : { value: expected }, name + " " + line);
       positions++;
     } else if (name.startsWith("bytes_collect_")) {
@@ -89,8 +104,8 @@ for (const line of lines) {
   }
   if (kind === "bytes") assert.deepEqual(input, new Uint8Array(data));
 }
-assert.equal(positions, 25056);
-assert.equal(checked, 131184);
+assert.equal(positions, 57984);
+assert.equal(checked, 164112);
 assert.equal(copies, 72720);
 assert.equal(collections, 8352);
 assert.equal(sums, 12528);
@@ -172,6 +187,22 @@ for (const name of groups.bytes.filter(n => n.startsWith("bytes_collect_"))) {
   assert.throws(run(2 ** 32), TypeError);
 }
 reads([255, 1, 2], [0, 1], bytes => assert.throws(() => module.bytes_sum_u8_deref(bytes), /^Error: Rust panic$/));
+// `str::as_bytes` permits a hit inside a code point, even when the
+// returned offset cannot be used to split the input as a Rust string.
+assert.deepEqual(module.text_position_eq_u8("🦀a🦀", 0xa6), { value: 2 });
+assert.deepEqual(module.text_rposition_eq_u8("🦀a🦀", 0xa6), { value: 7 });
+assert.deepEqual(module.text_position_eq_u8("e\u0301漢", 0xe6), { value: 3 });
+assert.deepEqual(module.text_position_ne_ascii_zero("000🦀"), { value: 3 });
+assert.deepEqual(module.text_rposition_ne_ascii_zero("🦀000"), { value: 3 });
+assert.equal(module.text_position_outside_digits("01990"), null);
+assert.deepEqual(module.text_position_outside_digits("09/0"), { value: 2 });
+assert.deepEqual(module.text_rposition_outside_digits("0:90"), { value: 1 });
+reads([48, 57, 58, 0], [0, 1, 2], bytes =>
+  assert.deepEqual(module.bytes_position_outside_digits(bytes), { value: 2 }));
+reads([0, 47, 48, 57], [3, 2, 1], bytes =>
+  assert.deepEqual(module.bytes_rposition_outside_digits(bytes), { value: 1 }));
+reads([128, 191, 160], [0, 1, 2], bytes =>
+  assert.equal(module.bytes_position_outside_continuation(bytes), null));
 reads([], [], bytes => assert.equal(memchr(9, bytes), null));
 reads([9, 2, 9], [0], bytes => assert.deepEqual(find(bytes, 9), { value: 0 }));
 reads([2, 9, 9], [0, 1], bytes => assert.deepEqual(memchr(9, bytes), { value: 1 }));
@@ -222,6 +253,7 @@ for (const bad of [undefined, [], {}, null, new Int8Array(), new Uint16Array()])
 for (const bad of [-1, 256, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => module.bytes_copied_all_lt_u8(new Uint8Array(), bad), RangeError);
   assert.throws(() => contains_byte(new Uint8Array(), bad), RangeError);
+  assert.throws(() => module.text_position_eq_u8("", bad), RangeError);
   assert.throws(() => find(new Uint8Array(), bad), RangeError);
   assert.throws(() => memchr(bad, new Uint8Array()), RangeError);
   assert.throws(() => memrchr(bad, new Uint8Array()), RangeError);
@@ -231,10 +263,12 @@ for (const bad of ["", "ab", "e\u0301", "\ud800", null, 65]) {
 }
 for (const bad of ["\ud800", "\udfff", null, 0]) {
   assert.throws(() => underscores(bad), TypeError);
+  assert.throws(() => module.text_position_outside_digits(bad), TypeError);
+  assert.throws(() => module.text_rposition_eq_u8(bad, 42), TypeError);
   assert.throws(() => contains_text_byte(bad, 0), TypeError);
 }
 for (const bad of [-1, 2 ** 32, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => module.bytes_any_ge_u32(new Uint8Array(), bad), RangeError);
 }
 console.log(`Byte iterators matched ${checked + copies} native results including ${copies} copied predicates, ${fromNom} nom FindToken, ${positions} position calls, ${sums} sums and ${collections} collections. ` +
-  "Short-circuit reads and malformed inputs checked.");
+  `Matched ${parsers.length} nom parser cases. Short-circuit reads and malformed inputs checked.`);

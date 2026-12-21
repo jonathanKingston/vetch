@@ -749,6 +749,26 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
   previousSha256:hash(combinedU64),mainSha256:hash(payloadInputs),
   exporterSha256:'8d9bc5cd31595dc8b1d933ac94cb4ac589aed7aa1b5322dbc26b0e784b2bd8cc',
  });
+ const decisionsPath=new URL('./fixtures/wasm32-decisions-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsPath),'b4d058654987fddb54c82a9e13aae8209d0546f6b26578ef674799761d8f6c66');
+ assert.deepEqual(JSON.parse(fs.readFileSync(decisionsPath)),{
+  ...u64Capture,sourceBase:'fb50cb4f9718f713b86af5fa464106e4bc1bcb8b',previousSha256:hash(combinedU64),
+  exporterSha256:'a75fb0bf60ce23590b5f5f2121c5efdadf847d88cca1aaf971eafca2ad32f77e',
+ });
+ const inputsPath=new URL('./fixtures/combined-payload-input-enum-replay.json',import.meta.url);
+ assert.equal(hash(inputsPath),'c9f3f6b6fbfcc20df6e1c757048ca28be8c352feee231e0f4c5cec096ab30dc6');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-payload-input-enum-replay.json',import.meta.url))),{
+  ...u64Capture,sourceBase:'76586456ac52c914546b8e5707c128640feb08b9',otherParent:'5cebbefb1ee6dc454360a139b1224e91bc5e89c5',
+  previousSha256:hash(decisionsPath),mainSha256:hash(inputsPath),
+  exporterSha256:'a17c127cdf01d02f60776422dfc550c6d8a6bdf38c268527edc60995dc0eb3d7',
+ });
+ const beforeBytes=new URL('./fixtures/decisions-payload-input-enum-replay.json',import.meta.url);
+ assert.equal(hash(beforeBytes),'4ec03c54960e7dac6e3b4080fcdc325e3e0aa0f9285d4f6847e2e53778d6b142');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/byte-controls-enum-replay.json',import.meta.url))),{
+  sourceBase:'7e6fa53865159ab77871d07356c592f0daca9faa',previousSha256:hash(beforeBytes),
+  cases:u64Capture.cases,generatedSourceSha256:u64Capture.generatedSourceSha256,
+  exporterSha256:'acaef7d197d4ea9b36ea80415bf15d6cb3309a5892e6af08f8ab4045234c896f',
+ });
  // Reading the linked u32/i32 to_string model leaves both refusals unchanged.
  const payloadLink=new URL('./fixtures/combined-payload-input-enum-replay.json',import.meta.url);
  assert.equal(hash(payloadLink),'c9f3f6b6fbfcc20df6e1c757048ca28be8c352feee231e0f4c5cec096ab30dc6');
@@ -757,39 +777,81 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
   ...payloadRest,sourceBase:'897244af25099201fd53517ba762d45065ce8c66',previousSha256:hash(payloadLink),
   exporterSha256:'f7d476e1e0b92fa63800c0e4e8d269ea409743fec9edb1853c5b1f6a55f7ed6f',
  });
+ const controlsPin=new URL('./fixtures/byte-controls-enum-replay.json',import.meta.url);
+ const decimalPin=new URL('./fixtures/decimal-text-enum-replay.json',import.meta.url);
+ assert.equal(hash(controlsPin),'2b2e4f1110aeb60e40918830da67ba7dfe65992dbb4fc8262e243ff7f29719bb');
+ assert.equal(hash(decimalPin),'27e3f95ace5a3dfc8b34dd7420c83ec58e84d049925a01a58e37bc3bc9d71874');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-text-map-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(controlsPin)),sourceBase:'74389d109d60b00fca9a3db91a00cd7f729b3867',otherParent:'6d09d2a0d1c3e5f5c29cc5ef32526a16e7369b91',
+  previousSha256:hash(controlsPin),mainSha256:hash(decimalPin),
+  exporterSha256:'97a2efd222b3d3971644f5d81e1d34871ecd9290e9e8361afdee3a84b9d31b74',
+ });
  // Reading format! (Tree.format and the displayed-text ops) leaves both refusals unchanged.
- const decimalLink=new URL('./fixtures/decimal-text-enum-replay.json',import.meta.url);
- assert.equal(hash(decimalLink),'27e3f95ace5a3dfc8b34dd7420c83ec58e84d049925a01a58e37bc3bc9d71874');
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/format-text-enum-replay.json',import.meta.url))),{
-  ...JSON.parse(fs.readFileSync(decimalLink)),sourceBase:'b35b960abf80ca99be204f0d0cc0a86b34f82118',previousSha256:hash(decimalLink),
+  ...JSON.parse(fs.readFileSync(decimalPin)),sourceBase:'b35b960abf80ca99be204f0d0cc0a86b34f82118',previousSha256:hash(decimalPin),
   exporterSha256:'68ad486e703294d32a9d069d3d40607b9000c6bddc1a00d98c1abeba029921bf',
  });
- // Reading str::parse (Tree.parseOr) leaves both refusals unchanged.
- const formatLink=new URL('./fixtures/format-text-enum-replay.json',import.meta.url);
- assert.equal(hash(formatLink),'2f57604be23baf8707d0d74ca8b4772f6e2dbe85ae8727cfb74ae3191492ceb2');
+ const decisionsMap=new URL('./fixtures/decisions-text-map-enum-replay.json',import.meta.url);
+ const formatPin=new URL('./fixtures/format-text-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsMap),'bd6708fc35eb4d3fafade5a75fb7e2228f20c1b89638106560aa94c68ab9cddb');
+ assert.equal(hash(formatPin),'2f57604be23baf8707d0d74ca8b4772f6e2dbe85ae8727cfb74ae3191492ceb2');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-format-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(decisionsMap)),sourceBase:'914205f375c4a1052ade8810548a864b724e31d5',otherParent:'1756778593f820c9973ee340c89902e180f28e0b',
+  previousSha256:hash(decisionsMap),mainSha256:hash(formatPin),
+  exporterSha256:'9e4eeaa0bbbe442ded334f193ae299ae4c1b5488dd7001f1f7ecdc430aecf2b9',
+ });
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/parse-text-enum-replay.json',import.meta.url))),{
-  ...JSON.parse(fs.readFileSync(formatLink)),sourceBase:'0cfb19264e0db5c8b08970b3caee516c9515ba79',previousSha256:hash(formatLink),
+  ...JSON.parse(fs.readFileSync(formatPin)),sourceBase:'0cfb19264e0db5c8b08970b3caee516c9515ba79',previousSha256:hash(formatPin),
   exporterSha256:'e8ba6b849db8e3a7f744f17d67e765c433edc08b5c7927112a2827544dcbb58c',
  });
- // Reading vec! (Tree.vectorList/vectorRepeat) leaves both refusals unchanged.
- const parseLink=new URL('./fixtures/parse-text-enum-replay.json',import.meta.url);
- assert.equal(hash(parseLink),'6119949d7429bd0cd29c6653d3ce5e3d2e12afd3a06182bd00e3adfd18af5bdf');
+ const decisionsFormat=new URL('./fixtures/decisions-format-enum-replay.json',import.meta.url);
+ const parsePin=new URL('./fixtures/parse-text-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsFormat),'bb8a088fae1a7707b7db1c662cc6bef07f764054fdc26b1df747ae3af32c450e');
+ assert.equal(hash(parsePin),'6119949d7429bd0cd29c6653d3ce5e3d2e12afd3a06182bd00e3adfd18af5bdf');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-parse-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(decisionsFormat)),sourceBase:'4b6dcf7fb213c64713495d2674802ef96daa98c9',otherParent:'1976f6e954a28781a3dc5a7a9d26b1bc43e1ca41',
+  previousSha256:hash(decisionsFormat),mainSha256:hash(parsePin),
+  exporterSha256:'96e4fa0303154b3bd57c535e3ab35bac8ff0f024273f5cfb9a88627e100ce295',
+ });
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/vec-macro-enum-replay.json',import.meta.url))),{
-  ...JSON.parse(fs.readFileSync(parseLink)),sourceBase:'1415fa7f2635fe3954b91bba186d419a67ae5487',previousSha256:hash(parseLink),
+  ...JSON.parse(fs.readFileSync(parsePin)),sourceBase:'1415fa7f2635fe3954b91bba186d419a67ae5487',previousSha256:hash(parsePin),
   exporterSha256:'c94609263e1de3d154ac495e755716d88be532d6d44a6cd7e83aa6719ab6b189',
  });
- // Additional scalar operations leave both enum refusals unchanged.
- const vecLink=new URL('./fixtures/vec-macro-enum-replay.json',import.meta.url);
- assert.equal(hash(vecLink),'50cce82bfe2492883355a515643e9cff4c2e73b8a60ebdb66cc9fae2591f16e7');
- const scalarLink=new URL('./fixtures/scalar-syntax-enum-replay.json',import.meta.url);
- assert.equal(hash(scalarLink),'84e5b8656fd124d03121c04173a105b8998e49c84986a681616af32219cb7e80');
- assert.deepEqual(JSON.parse(fs.readFileSync(scalarLink)),{
-  ...JSON.parse(fs.readFileSync(vecLink)),sourceBase:'01248866a9eff8652f2a344a23981e32b2af0ae7',previousSha256:hash(vecLink),
+ const decisionsParse=new URL('./fixtures/decisions-parse-enum-replay.json',import.meta.url);
+ const vecPin=new URL('./fixtures/vec-macro-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsParse),'4986d48fde031c927001de36a5b011839fade5814dc47a0a92debe46a1e06f32');
+ assert.equal(hash(vecPin),'50cce82bfe2492883355a515643e9cff4c2e73b8a60ebdb66cc9fae2591f16e7');
+ const decisionsVec=new URL('./fixtures/decisions-vec-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsVec),'4af5dae3cf5e6089592b3b2bcf143918d58c1e35a06a62770f3f8f2ff39458d5');
+ assert.deepEqual(JSON.parse(fs.readFileSync(decisionsVec)),{
+  ...JSON.parse(fs.readFileSync(decisionsParse)),sourceBase:'4562758d2b6fd0eca489d91b9bb77a2b95574d44',otherParent:'b8caf482f1ea56a115bf38b5547b67f8e09ef129',
+  previousSha256:hash(decisionsParse),mainSha256:hash(vecPin),
+  exporterSha256:'3e23e5003c31dde4672ef12065bffd3d3cbfa62f7dc9d24090ee133a1072598c',
+ });
+ const scalarSyntax=new URL('./fixtures/scalar-syntax-enum-replay.json',import.meta.url);
+ assert.equal(hash(scalarSyntax),'84e5b8656fd124d03121c04173a105b8998e49c84986a681616af32219cb7e80');
+ assert.deepEqual(JSON.parse(fs.readFileSync(scalarSyntax)),{
+  ...JSON.parse(fs.readFileSync(vecPin)),sourceBase:'01248866a9eff8652f2a344a23981e32b2af0ae7',previousSha256:hash(vecPin),
   exporterSha256:'f020ef551db5ee5adc633a6de03bd704e7b380c875c9122be37f4f5e95b5210f',
  });
- // The narrowLong exporter retains both exact enum refusals.
- assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/narrow-long-enum-replay.json',import.meta.url))),{
-  ...JSON.parse(fs.readFileSync(scalarLink)),sourceBase:'e79b32926aa78b59633584d33df90b372b0e7e4d',previousSha256:hash(scalarLink),
+ // Both enum refusals were replayed with the combined exporter.
+ const mergedEnum=new URL('./fixtures/decisions-scalar-syntax-enum-replay.json',import.meta.url);
+ assert.equal(hash(mergedEnum),'c37914a928193ba498246c5c367a2b664b2a470bfa91c5ed186b902e558f3e04');
+ assert.deepEqual(JSON.parse(fs.readFileSync(mergedEnum)),{
+  ...JSON.parse(fs.readFileSync(scalarSyntax)),sourceBase:'d063e3d2693b6c1571ff1d9c4d0ac4256f63dac3',otherParent:'8ace853f4b125c4fac2fa5a8c9941bd43520d747',
+  previousSha256:hash(scalarSyntax),mainSha256:hash(decisionsVec),
+  exporterSha256:'72c0894bdef29e5dfb7296dfc8f9d7c3865a3510f605d2a13f9b812e0f2bfd35',
+ });
+ // The narrowLong exporter retains both exact enum refusals across the merge.
+ const narrowEnum=new URL('./fixtures/narrow-long-enum-replay.json',import.meta.url);
+ assert.equal(hash(narrowEnum),'10463de0f6195ee29aaa79e1c4af59d88f2195d20a137f4f0ccea6c2efed4ac8');
+ assert.deepEqual(JSON.parse(fs.readFileSync(narrowEnum)),{
+  ...JSON.parse(fs.readFileSync(scalarSyntax)),sourceBase:'e79b32926aa78b59633584d33df90b372b0e7e4d',previousSha256:hash(scalarSyntax),
+  exporterSha256:'4f6abf36a17c1b7b479077b66b27dfa3267eba9f02e5b6972375ce98d99c04b5',
+ });
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-narrow-long-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(narrowEnum)),sourceBase:'944299c16bce237d9e95dd412a3ecc8b30b24644',otherParent:'fbba0ca934a6aca01c457d4a9730ed4d30671522',
+  previousSha256:hash(narrowEnum),mainSha256:hash(mergedEnum),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

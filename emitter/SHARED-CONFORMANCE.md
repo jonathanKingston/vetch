@@ -78,6 +78,11 @@ If all refuse, the command reports the scalar diagnostic. The inventory
 also runs separate explicit payload and external-view selections. Those
 checks exercise another boundary without increasing the 148-root count.
 
+The [focused Aeneas comparison](../tools/cli_equivalence/aeneas_features/README.md)
+rebuilds the independent reference and selects explicit profiles from
+46 owned feature inputs. It checks 36 with the stock translator
+and lists four floating-point gaps separately from six reference refusals.
+
 ## Differential and behavioral evidence
 
 * The [counter replay](../tools/verify_shared_counter.py) uses the original
@@ -85,7 +90,33 @@ checks exercise another boundary without increasing the 148-root count.
   covers two distinct roots from [the counter manifest](../shared-llbc-counter.json).
   `counter.mjs`, `counter-core.mjs` and `counter-shared-llbc.mjs` share those
   bytes after [installation](../tools/install_backend.py). The host has
-  separate typed import, native, bounds, error and browser checks.
+  separate typed import, native, bounds, error and browser checks. The [import policy](../counter-host-bindings.json)
+  must match the production binding names.
+* [Checked byte arithmetic](../tools/aeneas_u8.mjs) exercises the thirteen
+  [current Rust byte exports](../tools/u8_ops.rs) separately from those
+  frozen inventories. Public scalar units check byte operands before running
+  the body. Checked sums and products trap above the source width's
+  maximum. Unsigned differences trap below zero. Division and remainder
+  trap on a zero divisor. The quotient uses the exact multiple left
+  after subtracting the remainder and preserves a zero dividend.
+  The Aeneas reader requires explicit
+  byte operation tags and two byte operands. The reviewed CLI can use
+  unhosted scalar byte signatures even when the bindings enable owned
+  collections. The unit must have no records and every export must use
+  the checked scalar interface. Hosted, collection and Option layouts
+  retain their previous restrictions. The [current switch replay](../tools/cli_equivalence/current_bytes.mjs)
+  checks two profiles against today's default compiler separately from
+  the older reference, which refused both inputs.
+  [Model lemmas](../proof/CoreUnsignedValues.lean) cover the arithmetic
+  guards and their composition. The kernel also checks the actual source
+  and callee equations and exact functional document. For addition,
+  multiplication, division and remainder, a changed operation must pass
+  with its own encoding, fail the original Rust equation and invalidate
+  the original byte proof. [Runtime checks](../tools/aeneas_u8_compare.mjs)
+  compare both shared frontends, the shared default, the reviewed package,
+  the differential reference and native Rust. Chromium runs the same JS
+  checks for signed zero and noncoercing range errors. The source certificate
+  does not verify JavaScript generation or authenticate arbitrary CLI inputs.
 * [Unsigned word operations](../tools/verify_shared_words.mjs) cover twelve
   exports including checked multiply, division, remainder and shifts.
   Independent [u64 checks](../tools/u64_ops.mjs) include out-of-range
@@ -116,8 +147,9 @@ checks exercise another boundary without increasing the 148-root count.
   private immutable receivers. The [source equations](../proof/SharedGenerics.lean)
   assume silent repeated reads. The signed checks cover two further roots.
 * [Live record updates](LLBC-PUBLIC-COLLECTIONS.md) test conditional
-  writes and removal with changing getters, aliases and failures.
-  Whole-module and individual-root selection are verified separately.
+  writes and removal with changing getters, aliases and failures. The
+  single-root outputs must match the flagless LLBC command byte for byte.
+  The whole standalone Todo module has separate checks below.
 
 ## Browser and application workloads
 
@@ -128,8 +160,8 @@ checks exercise another boundary without increasing the 148-root count.
 | `src/todo.rs` through LLBC | The shared build emits the complete eight-export model. The direct inventory covers each root, the whole module and the ten-root JSON fixture. Explicit external views have their own authority checks. |
 | [Original TodoMVC](../tools/fixtures/original-todo-revision) through LLBC | The three original exports compile together from the pinned revision. The browser replay and declaration comparison retain this application as a separate workload. |
 | [Revised TodoMVC](../tools/verify_revised_app.mjs) through LLBC | The installed app uses `mount`, `unmount` and seven private callback targets. Replay checks repeated JS and declarations, strict TypeScript, rendering and [callback histories](../tools/revised-app/checks.mjs). Callbacks retain the mutable App identity. |
-| [Revised TodoMVC through Aeneas](../tools/verify_aeneas_revised_source.mjs) | The private integration check combines application roles, teardown and Charon closure evidence. Repeat builds must match the LLBC output. Charon remains necessary for storage, effects, helpers and host authority. |
-| Standalone Todo through Aeneas | The ordinary functional scalar profile encounters `Vec<Task>` in the model. A specialized application assembly does not make arbitrary public vectors of composite records admissible. |
+| Revised TodoMVC through Aeneas | The [integration check](../tools/verify_aeneas_revised_source.mjs) regenerates both roots, seven handlers and JSON loops. Both scoped and full LLBC extractions must match the shared LLBC build in emitted bytes, strict TypeScript and Chromium histories. [Callback selection](../tools/aeneas_private_callbacks.mjs) removes disconnected private declarations from the order and retains bodies and IDs. The [trace proof](../proof/AeneasCallbackSelection.lean) assumes no retained declaration calls an omitted one. The decoder and edge check remain trusted. |
+| Standalone Todo through Aeneas | The [collection profile](../tools/aeneas_collection_join.mjs) assembles all eight exports with `--collection-actions` and authenticated Charon loan and live-read witnesses. The tests check writes before an error as well as successful snapshots. General public vectors of composite records remain outside the ordinary scalar profile. |
 | [Original TodoMVC through Aeneas](../tools/verify_aeneas_todo_retained.sh) | The retained check uses source, host and closure witnesses, then exercises Chromium, 13 ABI controls, strict TypeScript and repeat emission. Its assumptions apply to this pinned revision. |
 
 The original browser LLBC has SHA-256
@@ -923,6 +955,64 @@ emitter returns it. Repeated JavaScript and declaration generation,
 native comparisons, strict TypeScript and Chromium exercise assembly.
 The section proofs do not establish a theorem about the assembled
 JavaScript or arbitrary getters.
+
+### Mixed record modules through Aeneas
+
+`scalar-unit-emit aeneas sections.json selection.json out.mjs --record-module`
+assembles independent sections with one Oxc builder. Each section supplies
+its role, ordered root slots and an exact functional JSON document. The
+[reader](src/compilation/record_module.rs) requires a complete partition
+of the public names from a single extraction. It checks the same LLBC and
+Lean inputs for every section. Cross-section calls, host imports and
+renamed exports are outside this profile. The scalar export command
+alone still refuses the whole input.
+
+The [all_complex fixture](../tools/aeneas_record_module.mjs) uses the
+original thirteen functions in nine sections. Lean checks the source,
+callees and exact functional bytes for each section. Changing the wrapping
+increment with consistent bytes breaks the source claim. Stale bytes fail
+independently. Vector push requires room for one more array element.
+The live update, argument and result checks still require Charon evidence.
+
+The [runtime checks](../tools/aeneas_record_module_cases.mjs) compare the
+retained emitter, packaged LLBC and Aeneas against native Rust and exercise
+aliases, changing getters, throwing setters and retained writes in Chromium.
+Strict TypeScript checks the public surface. Repeated output checks cover
+JavaScript and declarations. The section proofs leave the assembled
+JavaScript and observable browser effects outside their scope.
+
+### Named event and timer factories through Aeneas
+
+The explicit command is
+`scalar-unit-emit aeneas unit.json selection.json app.mjs --host-bindings emitter/NAMED-CALLBACK-HOSTS.json --functional-callbacks`.
+It selects an entire constructor and handle projection under the approved
+factory policy on a 64-bit target. The ordinary route still refuses the
+higher-ranked callback parameter.
+
+The [projection](src/llbc_unit/aeneas_callbacks.rs) checks original
+function-item casts and single-use transfers before giving each factory
+call a distinct occurrence number. A number identifies a registration
+within that input. The same handler may have several registrations.
+Projecting only its declaration ID can cause the pure translator to
+reuse an earlier host result and omit a call.
+
+The [source check](../tools/aeneas_named_factory_source.mjs) reconstructs
+the constructor, getter, optional forwarder and checked increments from
+the generated Aeneas definitions. Lean checks their equations and the
+functional document bytes. The constructor refers to the two declared
+host imports. The [reader](src/compilation/named_callbacks/functional.rs)
+requires the original Charon authority for target identity, call order,
+host mappings and live effects. Both routes use the same Oxc module builder.
+The reader checks the document against the source bindings. Kernel checks
+run separately during verification.
+
+The [two fixtures](../tools/verify_aeneas_named_factories.mjs) cover
+ordinary and compact output, different layouts, forwarded arguments and
+repeated target identity. They compare typed exports and live callbacks,
+including re-entry, updates, overflow and interrupted registration. The
+proofs leave the higher-ranked projection, host behavior, JavaScript
+printing and public object observations outside their scope. The stricter
+late invalid-input checks of the shared callback path still apply.
 
 ### Fixed array lookups through Aeneas
 
@@ -2197,6 +2287,87 @@ Lean before the existing kernel checks or any signed-pattern correction.
 This is a reproducibility check. The selector and upstream translation
 remain outside the Lean proof.
 
+The [standalone JSON check](../tools/verify_aeneas_standalone_json.mjs)
+reuses the original model and JSON codec, the checked standard-library
+pattern identities and the same structured transfers as the browser
+workload. Both inputs check the [JSON lemmas](../proof/AeneasStorageWitness.lean)
+and all 34 escape pairs. The [browser callers](../proof/AeneasStorageCallers.lean)
+also check load, save and apply. An altered escape-loop exit must fail
+in each source. Opaque library operations remain explicit assumptions.
+
+The standalone JSON check selects the real model constructor for
+functional source, callee, enum, byte, native and browser comparison.
+The unextended public codec export must refuse without output. Source
+reconstruction alone does not implement the JSON codec in Core.
+
+The separate opt-in command
+`scalar-unit-emit aeneas unit.json selection.json out.mjs --collection-actions`
+checks a public text dispatcher over one mutable collection. The
+[functional description](../tools/aeneas_collection_source.mjs) supplies
+the original tag conversions, append, keyed toggle or removal, setter
+and no-change returns. The [live checker](src/llbc_unit/external/standalone/dispatch/functional.rs)
+requires the same nominal records, receiver, row fields, alternatives
+and private calls from Charon. The original loans and cleanup govern live
+effects. A successful functional result alone cannot license those writes.
+
+The [two crate checks](../tools/verify_aeneas_collection_actions.mjs)
+regenerate the source and check both conversions, both wrappers, the
+loop and its body, the callee equations, the caller and the encoded
+functional document. The library assumptions are trimming, empty-text
+testing, owned string construction and vector removal. The kernel
+rejects a changed wrapper, swapped calls and stale bytes. The JavaScript
+comparison checks failure prefixes, changing getters, alias retention
+and the visible append before a late counter failure. The exact byte
+claim covers the functional input. The generated JavaScript is checked
+by repeat emission and differential execution.
+
+The same command also accepts explicitly listed updates to the same
+nominal collection. The [write claims](../tools/aeneas_collection_writes.mjs)
+cover a trim-and-edit loop, conditional Boolean writes and in-place
+removal of flagged rows. Removing a row resumes at its original index.
+A blank edit must call the authenticated removal wrapper. Aeneas describes
+the returned state. The original Charon loan fixes the live receiver
+and when earlier writes survive a later exception. Separate module checks
+keep the single dispatch and the four-function groups for both inputs.
+
+The six-function group adds a filtered copy and a versioned snapshot.
+The [projection claims](../tools/aeneas_collection_views.mjs) recover the
+selector predicates, clone helper, row mapping and version constant.
+Each must agree with the independent [live traversal](src/llbc_unit/external/standalone/dispatch/functional/reads.rs).
+The native comparisons cover the original stable values. The browser
+tests separately require changing receivers, selector reads, independent
+output rows and exceptions at every prefix. An equation about a pure
+Aeneas vector cannot guarantee those effects on its own.
+
+The eight-function group also constructs a fresh model and restores
+a borrowed snapshot. The [source claims](../tools/aeneas_collection_restore.mjs)
+check the constructor, fallback calls, version, strict key ordering,
+title trimming and loop updates. The [Charon check](src/llbc_unit/external/standalone/dispatch/functional/restore.rs)
+binds the corresponding field reads, reborrows, calls and control flow
+before ordinary loan validation. The [replay](../tools/aeneas_collection_model_cases.mjs)
+compares stable round trips with Rust, then tests a live length of 2^32,
+a replacement row, a shrinking vector and failures at each observation.
+The live schedule is additional evidence beyond the stable equations.
+
+The same mode also checks the ten-export [storage fixture](../tools/todo_json_fixture.rs).
+The [storage test](../tools/verify_aeneas_collection_text.mjs) starts with
+the completed model receipt and checks each input digest. It matches ten
+specific Rust text declarations and replaces them with [Lean definitions](../proof/AeneasTextPrimitives.lean).
+It checks all 34 escape pairs against the bound source, then checks the
+formatter and parser, including row fields, Boolean tags, the remaining
+input after a match and the loop exits. The functional document has its
+own byte check. Earlier mutation helpers still depend on the extracted
+vector removal declaration. Neither new codec root needs that assumption.
+
+The Charon check still governs the live reads, call order and effects.
+The [replay](../tools/aeneas_collection_codec_cases.mjs) covers escaped
+Unicode, exact wire text, failed parsing, independence of decoded values,
+getter order, shrinking vectors and exceptions before later reads.
+These tests compare the generated JavaScript with Rust and the original
+emitter. The document theorem does not certify the JavaScript printer.
+This is the standalone storage crate. Browser DOM callbacks remain a
+separate workload.
+
 The [loop test](../tools/aeneas_selected_loops.mjs) exercises six public
 roots and their private helper in the unchanged [loop source](../tools/loop_fixture.rs).
 It checks missing and forged helpers, duplicate and private selections,
@@ -2207,10 +2378,43 @@ The signed arithmetic, cast, classification and guarded remainder tests
 use the same selection check on the mixed numeric source. The remainder
 still requires the separate original Charon guard and target witness.
 
-This path does not admit outer-loop exits, infinite loops or floating
-arithmetic. Selecting those roots still passes their bodies to extraction,
-where unsupported operations fail. A selected subset cannot certify an
-entire module. The no-flag application compiler uses the LLBC frontend.
+The general selection path still excludes outer-loop exits, unconditional
+cycles and floating arithmetic. The two experiments below use explicit
+projections with additional checks. The unflagged application compiler uses
+the LLBC frontend.
+
+The [outer break check](../tools/verify_aeneas_outer_break.mjs) selects
+the nested root separately from that same full extraction. A private word
+distinguishes normal exit, outer continue and outer break at the inner
+loop's original position. The [Lean model](../proof/AeneasOuterBreak.lean)
+checks the dispatch and every finite prefix given the original step,
+state and trace. The Charon selector, slot freshness and projection remain
+trusted. Replaying the original document must reproduce every projected
+byte before extraction and after emission. Separate generated proofs check
+the projected Aeneas source, callees and functional document.
+
+The projection is limited to one directly enclosing loop. It requires an
+explicit transfer on every normal inner exit. The selected check excludes
+the unconditional infinite loop.
+
+The [whole-module check](../tools/verify_aeneas_loop_module.mjs) combines
+that projection with a [silent cycle](../tools/aeneas_silent_cycle.mjs).
+It accepts only a nullary word result with one return slot and an exact
+terminal, empty self-edge. There can be no observable instructions in
+that cycle. The slot alternates between zero and one. This supplies the
+syntactic exit required by the pinned extractor, outside both reachable
+states. [Lean](../proof/AeneasSilentCycle.lean) proves divergence by
+fixed-point induction for the generated definition, call resolver and
+functional program. Both the single export and all eight exports check
+their own source, callee and byte claims. Moving entry to the exit must
+fail the source claim even with a consistent new document.
+
+Seven returning roots replay against native Rust in Node and Chromium.
+The eighth has separate declaration, Core step-budget and bounded
+[instrumented JS](../tools/observe_silent_cycle.mjs) checks. A timeout
+fails the run. The Charon projection and final JS printer remain trusted.
+This is an explicit extraction step. The default command and its
+acceptance rules are unchanged.
 
 ## Aeneas literal replacement
 
