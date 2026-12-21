@@ -24,7 +24,8 @@ const bodies = {
   pre: "core::future::ready(v.wrapping_mul(0xfffffff1)).await.wrapping_sub(99)",
   post: "std::future::ready(v).await.wrapping_mul(1_000_003u32).wrapping_add(3_543_922_371)",
   nested: "(std::future::ready(v.wrapping_add(0x10)).await).wrapping_mul(0b10101)",
-  both: "core::future::ready(v.wrapping_sub(1).wrapping_add(0o377u32)).await.wrapping_mul(1743).wrapping_sub(39)",
+  both: "let v = core::future::ready(v.wrapping_sub(1).wrapping_add(0o377u32)).await; "
+    + "v.wrapping_mul(1743).wrapping_sub(39)",
 };
 const awaitAfter = { std: 0, pre: 1, post: 0, nested: 1, both: 2 };
 const immediate = Object.entries(bodies)
@@ -34,7 +35,10 @@ const immediate = Object.entries(bodies)
 // Keep a unary task next to a noncommutative two-receiver continuation.
 // The bindings shadow the owned receivers only after each await completes.
 const receivers = `use vetch_async_host::Receiver;
-pub async fn offset(ch: Receiver) -> u32 { ch.await.wrapping_sub(33) }
+pub async fn offset(ch: Receiver) -> u32 {
+    let reply = ch.await;
+    reply.wrapping_sub(33)
+}
 pub async fn delta(first: Receiver, second: Receiver) -> u32 {
     let first = first.await;
     let second = second.await;
@@ -178,6 +182,7 @@ async function verify(source, kinds) {
     assert.deepEqual(plan.synchronous_ops, sync ? { sync_check: [{ op: "wrapping_sub", operand: 85 }] } : {});
     for (const task of plan.tasks) {
       assert.equal(task.await_after, awaitAfter[task.name], task.name);
+      assert.equal(task.await_binding, { both: "v", offset: "reply" }[task.name], task.name);
     }
 
     const fixture = (file) => new URL(`../examples/async-proof-spike/${file}`, import.meta.url);
@@ -235,12 +240,17 @@ async function verify(source, kinds) {
       requireLeanRejection(refused, label, diagnostic);
       assert(!existsSync(join(cwd, "invalid.rs")) && !existsSync(join(cwd, "invalid.json")));
     }
-    if (mixed) {
+    if (sync) {
+      // This still compiles because the old v remains in scope. Ignoring
+      // the attribute would incorrectly run the disabled await.
+      reject("disabled await", source.replace("let v =", "#[cfg(any())] let v ="),
+        "expected a single immutable binding of an await result");
+    } else if (mixed) {
       // A later local module wins over the external crate even with the exact import.
       const shadow = readFileSync(fixture("controlled.rs"), "utf8")
         + "mod vetch_async_host { pub type Receiver = std::future::Ready<u32>; }";
       reject("local receiver", shadow, "async frontend requires closed function items", ...host);
-    } else if (!sync) {
+    } else {
       const diagnostic = "unsupported Future declaration or poll body";
       reject("reordered fields", source.replace("started: bool, payload: u32", "payload: u32, started: bool"), diagnostic);
       if (kinds.after_wake) {

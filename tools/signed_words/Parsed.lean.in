@@ -1,0 +1,18 @@
+namespace @module@
+def javascript : String := include_str "@filename@"
+
+def characters : List Char := signedChars! javascript
+
+theorem exact_file : String.ofList characters = javascript := by rfl
+
+def program : Program := [("fixture", jsCoreModule! javascript)]
+
+theorem parses : JsCore.Parse.parseProgramChars [("fixture", characters)] = some program := by
+  check_js_parse
+
+theorem parsed : JsCore.Parse.parseProgram [("fixture", javascript)] = some program := by
+  rw [← exact_file]
+  simpa only [JsCore.Parse.parseProgram, List.map_cons, List.map_nil, String.toList_ofList] using parses
+
+#print axioms parsed
+end @module@

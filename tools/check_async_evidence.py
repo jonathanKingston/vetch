@@ -1,10 +1,40 @@
 """Negative controls for the optional upstream async evidence lane."""
 
 from pathlib import Path
+import tempfile
 
+import compile_async
 from check_async_bridge import check_bridge, roots
 from check_async_drops import check_drops, linked_methods
 from validate_async_llbc import INDEXED, U32, declarations, path, read, validate, values
+
+
+def verify_await_binding(bundle, source, module, env, upstream):
+    """Cross-check a named await result against the original direct expression."""
+    expression = {"ready": "std::future::ready(x).await", "controlled": "receiver.await"}[source.stem]
+    original = source.read_text()
+    if original.count(expression) != 1:
+        raise AssertionError(f"Expected one await in {source}")
+    with tempfile.TemporaryDirectory(prefix="async-binding-") as folder:
+        bound = Path(folder) / source.name
+        bound.write_text(original.replace(expression, f"let reply = {expression}; reply"))
+        result = Path(folder) / module.name
+        compile_async.compile_task(bundle, bound, result, env, upstream=upstream)
+        for suffix in (".lowered.rs", ".llbc", ".mjs", ".d.mts"):
+            if result.with_suffix(suffix).read_bytes() != module.with_suffix(suffix).read_bytes():
+                raise AssertionError(f"Binding changed the shared {source.stem} output {suffix}")
+        plan = read(result.with_suffix(".async.json"))
+        task, = plan["tasks"]
+        if task.get("await_binding") != "reply":
+            raise AssertionError("Missing await binding in source plan")
+        task["await_binding"] = "different"
+        try:
+            validate(read(result.with_suffix(".upstream.llbc")), plan, upstream / "charon", bound)
+        except ValueError as error:
+            if "LLBC differs from the canonical" not in str(error):
+                raise
+        else:
+            raise AssertionError("Accepted an edited await binding")
 
 
 def ready_edits(document, plan):

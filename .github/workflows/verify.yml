@@ -732,6 +732,8 @@ jobs:
           export VETCH_AENEAS_FIXTURE_MANIFEST="$RUNNER_TEMP/aeneas-fixture-manifest.json"
           bash tools/build.sh "$AENEAS_DIR" 2>&1 | tee "$RUNNER_TEMP/certificate-shard.log"
           test -s "$VETCH_AENEAS_FIXTURE_MANIFEST"
+          python3 tools/certificate_report.py --require-full "$VETCH_AENEAS_FIXTURE_MANIFEST" \
+            > "$RUNNER_TEMP/aeneas-fixture-coverage.json"
           test -s "$VETCH_STORE_RECEIPT"
           digest=$(cat "$VETCH_STORE_RECEIPT")
           [[ $digest =~ ^[0-9a-f]{64}$ ]]
@@ -745,6 +747,7 @@ jobs:
           path: |
             ${{ runner.temp }}/certificate-shard.log
             ${{ runner.temp }}/aeneas-fixture-manifest.json
+            ${{ runner.temp }}/aeneas-fixture-coverage.json
           if-no-files-found: ignore
           retention-days: 7
 

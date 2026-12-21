@@ -33,6 +33,7 @@ class AsyncProofTests(unittest.TestCase):
         for changes in (
             {"name": "task\nend AsyncProtocol"}, {"input": None}, {"await_after": -1},
             {"await_after": 2}, {"await_after": False}, {"kind": "unknown"},
+            {"await_binding": None}, {"await_binding": "reply; return 1"},
             {"ops": [{"op": "wrapping_add", "operand": 2**32}]},
             {"ops": [{"op": "wrapping_sub", "operand": True}]},
             {"ops": [{"op": "arbitrary", "operand": 42}]},
@@ -47,6 +48,22 @@ class AsyncProofTests(unittest.TestCase):
         plan["synchronous_ops"] = {"task_wake": []}
         with self.assertRaisesRegex(ValueError, "ambiguous async export"):
             proof.exports(plan)
+
+    def test_only_ready_and_controlled_allow_a_named_await_result(self):
+        for kind in ("ready", "controlled", "noawait", "pending_once", "wake_once"):
+            plan = ready()
+            task = plan["tasks"][0]
+            task["kind"] = kind
+            if kind != "ready":
+                del task["await_after"]
+            exports = proof.exports(plan)
+            task["await_binding"] = "reply"
+            with self.subTest(kind=kind):
+                if kind in ("ready", "controlled"):
+                    self.assertEqual(proof.exports(plan), exports)
+                else:
+                    with self.assertRaisesRegex(ValueError, "invalid async task"):
+                        proof.exports(plan)
 
     def test_sequence_inventory_and_claims(self):
         plan = ready()

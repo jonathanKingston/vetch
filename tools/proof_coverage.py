@@ -12,12 +12,13 @@ compiler feature:
   `tools/certify_aeneas_units.py`).
 
 The ledger counts functions registered in `certify_aeneas_units.py`. This
-command only reads source files. The full certificate shard separately
-requires kernel acceptance and the rejection of mutations.
+command only reads source files. See tools/certificate_report.py for
+the inventory of a completed kernel run and its mutation tests.
 
-`--json` includes registrations by source for the default and compact-control
-emitters. A function registered for both contributes to each profile and to
-`overlap`. It contributes only once to `unique` and the ledger percentage.
+`--json` groups registrations by source. The historical `default` and
+`compact` keys distinguish the shared LLBC and shared Aeneas inputs.
+A function registered for both contributes to each profile and to `overlap`.
+It contributes only once to `unique` and the ledger percentage.
 
 Every other feature function must be named in `tools/proof_coverage.json`
 under `unproved`. That list is a ratchet:
@@ -165,7 +166,7 @@ def exemption(base):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", help="git revision whose ledger new work is compared against")
-    parser.add_argument("--json", action="store_true", help="include registrations by source and emitter")
+    parser.add_argument("--json", action="store_true", help="include registrations by source and shared input format")
     parser.add_argument("--write", action="store_true",
                         help="rewrite the ledger's unproved list and percentage from the tree "
                              "(for removing entries; CI still refuses additions)")

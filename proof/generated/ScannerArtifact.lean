@@ -1,4 +1,5 @@
-import JsCoreParse
+import JsCore.Reflect
+import JsCoreDecide
 import ScannerCheck
 
 set_option Aeneas.customDoElab false
@@ -87,13 +88,13 @@ theorem bytes_match0 : javascript0 = include_str "../../dist/scanner.mjs" := by 
 def modules : List (String × List Char) := [("scanner.mjs", characters0)]
 
 /-- The program the shared JsCore parser reads from those bytes. -/
-def program : Program := (parseProgramChars modules).getD []
+def program : Program := [("scanner.mjs", jsCoreModule! javascript0)]
 
 theorem parses : parseProgramChars modules = some program :=
-  eq_some_getD (by decide +kernel)
+  by check_js_parse
 
 /-- The `scan` export computes the scanner tree. -/
-theorem scan_computes : Computes program "scanner.mjs" := by decide +kernel
+theorem scan_computes : Computes program "scanner.mjs" := by decide_closed_kernel
 
 /-- For every byte chunk and `u32` state, the shipped module computes the
     heading-marker state machine, or throws on heading-count overflow. -/
@@ -150,3 +151,4 @@ end ScannerArtifact
 #print axioms ScannerArtifact.scan_bounded
 #print axioms ScannerArtifact.stream_implements_spec
 #print axioms ScannerArtifact.stream_counts_markers
+#print axioms ScannerArtifact.parses

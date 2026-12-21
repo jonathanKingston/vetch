@@ -1,0 +1,14 @@
+def xor_i32 : Spec :=
+  ⟨"xor_i32", [.i32, .i32], .bit .xor (.param 0) (.param 1), [.num (-1), .num 1],
+    model signed (SignedModel.xor_i32 (I32.ofIntCore (-1) (by decide)) (I32.ofIntCore 1 (by decide)))⟩
+
+def xor_i32_agreement (program : Program) : Prop :=
+  ∀ (x y : I32), Agrees (SignedModel.xor_i32 x y) signed program "xor_i32" [.num x.val, .num y.val]
+
+theorem xor_i32_agrees (program : Program) (h : xor_i32.accepts program = true) :
+    xor_i32_agreement program := by
+  intro x y
+  refine agrees (Spec.symbol h) ?_ (x ^^^ y) rfl ?_
+  · exact pairOk x y
+  change Outcome.ok (bitwise Nat.xor x.val y.val) = .ok (signed (x ^^^ y))
+  rw [xorBits]
