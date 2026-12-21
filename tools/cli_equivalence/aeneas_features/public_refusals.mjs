@@ -29,7 +29,9 @@ const inventory = digest(names.map(id => {
   const row = prior.cases[id];
   return [id, row.bindings, row.reference.refused ?? row.reference.artifacts, row.reference.argv.slice(3)];
 }));
-assert.equal(inventory, '1d0836d56e5b9cf9351ab829e9fc901d14483fa3b8c91131a78b5b9b4e22aa57');
+// The archived reader now names Charon 0.1.343 in the wrong-version
+// diagnostic. That single substitution accounts for the new fingerprint.
+assert.equal(inventory, '97939f92db497d85ef32d7a3978d00e006a4e411fbf54c022b737ee840f51268');
 const expected = {
   ...reviewed.refused,
   nested: 'record returns require unhosted owned collections',
