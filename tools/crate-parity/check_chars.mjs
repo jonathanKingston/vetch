@@ -10,6 +10,12 @@ const names = ["is_regular_line_terminator", "is_irregular_line_terminator", "is
 assert.deepEqual(Object.keys(lines), [...names].sort());
 assert.deepEqual(Object.keys(chars), ["is_line_terminator"]);
 const predicates = [...names.map(name => lines[name]), chars.is_line_terminator];
+const xid = [];
+for (const stem of ["xid_ascii", "xid_ascii-wasm"]) {
+  const module = await import(pathToFileURL(join(dir, stem + ".mjs")));
+  assert.deepEqual(Object.keys(module), ["is_xid_continue", "is_xid_start"]);
+  xid.push([module.is_xid_start, module.is_xid_continue]);
+}
 const results = readFileSync(0);
 const readers = [];
 assert.equal(results.length, 4 + (0x110000 - 0x800) * 5);
@@ -30,6 +36,11 @@ for (let point = 0; point <= 0x10ffff; point++) {
   for (const read of readers) {
     if (read(input + "X") !== first) assert.fail(`syn next_chr disagrees at U+${point.toString(16)}`);
   }
+  for (const [start, more] of xid) {
+    if (start(input) !== Boolean(expected & 16) || more(input) !== Boolean(expected & 32)) {
+      assert.fail(`isolated unicode-ident ASCII branch disagrees at U+${point.toString(16)}`);
+    }
+  }
   for (let i = 0; i < predicates.length; i++) {
     const observed = predicates[i](input);
     if (observed !== Boolean(expected & (1 << i))) {
@@ -38,7 +49,7 @@ for (let point = 0; point <= 0x10ffff; point++) {
   }
 }
 const hostile = { toString() { throw new Error("unexpected coercion"); } };
-for (const predicate of predicates) {
+for (const predicate of [...predicates, ...xid.flat()]) {
   assert.equal(predicate.length, 1);
   for (const bad of [null, 10, "", "ab", "🦀a", "e\u0301", "\ud800", "\udfff", new String("a"), hostile]) {
     assert.throws(() => predicate(bad), TypeError);
@@ -46,3 +57,4 @@ for (const predicate of predicates) {
 }
 console.log(`Oxc character predicates agree with Rust on all ${row} Unicode scalar values.`);
 console.log(`syn next_chr agrees with Rust on ${(row + 1) * readers.length} host and wasm32 cases.`);
+console.log("Both isolated unicode-ident ASCII branches agree with Rust on all 128 ASCII inputs per target.");
