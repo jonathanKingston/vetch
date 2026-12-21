@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>js-dom location verification</title>
+<p id="result">WAITING</p>
+<p id="href"></p><p id="path"></p><p id="search"></p><p id="hash"></p>
+<script type="module">
+// Runs examples/location-dom, compiled from Rust, against the checked DOM host.
+import { mount, unmount } from "./dist/location-dom.mjs";
+import { start, dom_location_href } from "./dist/dom-checked.mjs";
+
+const result = document.querySelector("#result");
+// The test harness checks the final URL (with its query), so keep it.
+const original = location.href;
+const text = selector => document.querySelector(selector).textContent;
+
+function equal(actual, expected, label) {
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    throw new Error(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+}
+
+try {
+  history.replaceState(null, "", "/test.html?q=1");
+  const changed = new Promise(resolve => addEventListener("hashchange", resolve, { once: true }));
+  const stop = start(mount, unmount);
+  equal([text("#href"), text("#path"), text("#search")],
+        [`${location.origin}/test.html?q=1`, "/test.html", "?q=1"], "location parts");
+  equal(location.hash, "#ready", "hash set");
+  await changed;
+  // Rust's listener was added after the page's, so let it run first.
+  await new Promise(resolve => setTimeout(resolve, 0));
+  equal(text("#hash"), "#ready", "hashchange read");
+  stop();
+  // Outside a callback there is no handle scope, so the host refuses.
+  let refused = false;
+  try { dom_location_href(1); } catch (error) { refused = error instanceof TypeError; }
+  equal(refused, true, "stale handle");
+  history.replaceState(null, "", original);
+  result.textContent = "LOCATION DOM PASS";
+} catch (error) {
+  history.replaceState(null, "", original);
+  result.textContent = `LOCATION DOM FAIL: ${error.message}`;
+}
+</script>
