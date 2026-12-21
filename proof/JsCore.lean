@@ -120,6 +120,9 @@ inductive Expr where
   | newMap (weak : Bool)
   /-- `receiver.get(..)`, `.has(..)` or `.set(..)` on a `Map` or `WeakMap`. -/
   | mapCall (op : MapOp) (receiver : Expr) (args : List Expr)
+  /-- `receiver.charCodeAt(index)`: the UTF-16 code unit of a string at an
+  index inside it (outside, JavaScript gives `NaN`, which is not modeled). -/
+  | charCodeAt (receiver index : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -268,8 +271,17 @@ def store : Locals → Name → Value → Except Fault Locals
 canonical round trip. This fold, unlike String.toNat?, reduces in the kernel. -/
 def decimalValue (ds : List Char) : Nat := ds.foldl (fun n c => n * 10 + (c.toNat - '0'.toNat)) 0
 
+/-- A string's UTF-16 code units, as JavaScript indexes it: one unit for a
+scalar below `0x10000`, a surrogate pair otherwise. -/
+def utf16Units (c : Char) : List Nat :=
+  if c.toNat < 0x10000 then [c.toNat]
+  else [0xD800 + (c.toNat - 0x10000) / 0x400, 0xDC00 + (c.toNat - 0x10000) % 0x400]
+
+def utf16 (s : String) : List Nat := s.toList.flatMap utf16Units
+
 def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
   match v with
+  | .str s => if key == "length" then .ok (.num (utf16 s).length) else .error .stuck
   | .ref a => match h[a]? with
     | some (.record fields) | some (.dense fields) => match fields.lookup key with
       | some v => .ok v
@@ -583,6 +595,14 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         let (rv, h) ← evalExpr f p path ls h r
         let (vs, h) ← evalList f p path ls h args
         mapCall h op rv vs
+    | .charCodeAt a i => do
+        let (x, h) ← evalExpr f p path ls h a
+        let (y, h) ← evalExpr f p path ls h i
+        match x, y with
+        | .str s, .num n => match (utf16 s)[n.toNat]? with
+          | some u => if 0 ≤ n then return (.num u, h) else .error .stuck
+          | none => .error .stuck
+        | _, _ => .error .stuck
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)
   | 0, _, _, _, _, _ => .error .fuel

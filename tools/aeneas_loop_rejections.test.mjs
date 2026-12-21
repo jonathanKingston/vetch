@@ -477,12 +477,27 @@ test('combined Option captures bind current model and positive source bytes',()=
  for(const model of Object.keys(format.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
   assert.deepEqual(format.models[model],decimal.models[model],model);
  for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(format.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ const parse=JSON.parse(readCapture('parse-text-loop-replay'));
+ const formatLink=hash(readCapture('format-text-loop-replay'));
+ assert.equal(formatLink,'e0ce10c8f15d52df1a961ba06c74da952a4132d9daabad3c36126b6c3097582c');
+ // Adding Tree.parseOr leaves both adapter refusals byte-identical to the
+ // u64-values receipt again (re-captured). AeneasUnsigned's source is
+ // unchanged; its olean changes with AeneasScalar's.
+ assert.deepEqual(parse,{...format,sourceBase:'0cfb19264e0db5c8b08970b3caee516c9515ba79',
+  previousSha256:formatLink,models:parse.models,parseTextRefusalsMatch:'u64-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(parse.models).sort(),Object.keys(format.models).sort());
+ for(const model of Object.keys(parse.models))if(!['AeneasScalar','AeneasEncoding','AeneasUnsigned'].includes(model))
+  assert.deepEqual(parse.models[model],format.models[model],model);
+ assert.equal(parse.models.AeneasUnsigned.sourceSha256,format.models.AeneasUnsigned.sourceSha256);
+ for(const model of ['AeneasScalar','AeneasEncoding','AeneasUnsigned'])assert.match(parse.models[model].compiledSha256,/^[0-9a-f]{64}$/);
  for(const [model,row] of Object.entries(replay.models)){
   const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
-  // The format-text link (format!) rewrites AeneasScalar and AeneasEncoding;
-  // the decimal-text link (to_string) only AeneasScalar. Earlier links keep
-  // their captured bytes.
-  assert.equal(format.models[model].sourceSha256,active,model);
+  // The parse-text and format-text links rewrite AeneasScalar and
+  // AeneasEncoding; the decimal-text link (to_string) only AeneasScalar.
+  // Earlier links keep their captured bytes.
+  assert.equal(parse.models[model].sourceSha256,active,model);
+  if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(active,format.models[model].sourceSha256,model);
+  else assert.equal(format.models[model].sourceSha256,active,model);
   if(model==='AeneasScalar'){
    assert.equal(decimal.models[model].sourceSha256,'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1');
    assert.equal(joined64.models[model].sourceSha256,'1a5452585ae91a1a515a606b316e3b15b723d829faa4c5d938b69b75ba0d3774');

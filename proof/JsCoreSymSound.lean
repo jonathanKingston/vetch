@@ -148,6 +148,23 @@ theorem evalE_append (params : Ctx) (locals more : List Value) :
     | some en =>
       rw [mapAfter_append params locals more s i w en hm]
       simpa [hm] using h
+  | parseOr sg a b iha ihb =>
+    intro v h
+    simp only [evalE] at h ⊢
+    cases ha : evalE params locals a with
+    | none => simp [ha] at h
+    | some va =>
+      rw [iha va ha]; rw [ha] at h
+      cases va with
+      | str t =>
+        simp only at h ⊢
+        by_cases hl : (utf16 t).length < 9007199254740992
+        · rw [ite_eq_left hl] at h ⊢
+          cases hp : TextParse.parse sg (utf16 t) with
+          | some n => simp only [hp] at h ⊢; exact h
+          | none => simp only [hp] at h ⊢; exact ihb v h
+        · rw [ite_eq_right hl] at h; cases h
+      | _ => simp at h
 
 theorem hasTy_u32 {v : Value} (h : hasTy v .u32) : ∃ n, v = .num n ∧ 0 ≤ n ∧ n ≤ u32Max := by
   cases v <;> simp_all [hasTy]
@@ -377,6 +394,8 @@ def SVal.Den (lv : List Value) : SVal → Value → Prop
   | .ppay i vars, v => PayArg ps base i vars v
   | .ptoken r s i, v => TokenArg ps base r s i v
   | .pmap s i, v => ∃ m en, mapRef ps s i = some m ∧ v = .ref m ∧ m < base ∧ ps.heap[m]? = some (.map en)
+  | .parsed sg t, v => ∃ s, evalE ps lv t = some (.str s) ∧ (utf16 s).length < 9007199254740992 ∧
+      v = ParseHelper.jsParse sg (utf16 s)
 
 def SlotDen (lv : List Value) (s : Slot) (b : Binding) : Prop :=
   s.name = b.name ∧ (b.constant = true → s.constant = true) ∧ SVal.Den ps base lv s.value b.value
@@ -1329,6 +1348,7 @@ theorem den_append {lv : List Value} (more : List Value) :
   | .ppay _ _, _, h => h
   | .ptoken _ _ _, _, h => h
   | .pmap _ _, _, h => h
+  | .parsed _ t, _, ⟨x, he, hl, hv⟩ => ⟨x, evalE_append ps lv more t _ he, hl, hv⟩
 
 theorem envDen_append {lv : List Value} (more : List Value) {env : SEnv} {ls : Locals}
     (h : EnvDen ps base lv env ls) : EnvDen ps base (lv ++ more) env ls :=
@@ -1384,7 +1404,7 @@ theorem evalE_below (L M : List Value) : ∀ s : SExpr, SExpr.below L.length s =
   | .boolean _, _ => rfl
   | .less a b, h | .greater a b, h | .lessEq a b, h | .greaterEq a b, h | .equal a b, h
   | .different a b, h | .plus a b, h | .rem a b, h | .bit _ a b, h | .sum _ a b, h
-  | .shl a b, h | .shr a b, h | .concat a b, h => by
+  | .shl a b, h | .shr a b, h | .concat a b, h | .parseOr _ a b, h => by
     simp only [SExpr.below, Bool.and_eq_true] at h
     simp only [evalE, evalE_below L M a h.1, evalE_below L M b h.2]
   | .not a, h | .toU32 a, h => by
@@ -1412,6 +1432,10 @@ theorem den_below {L M : List Value} {v : SVal} {w : Value} (hb : SVal.below L.l
   | scalar s t =>
     simp only [SVal.below] at hb
     exact ⟨by rw [← evalE_below L M s hb]; exact h.1, h.2⟩
+  | parsed sg t =>
+    simp only [SVal.below] at hb
+    obtain ⟨x, he, hl, hv⟩ := h
+    exact ⟨x, by rw [← evalE_below L M t hb]; exact he, hl, hv⟩
   | _ => exact h
 
 theorem callerHeap_below {L M : List Value} {l : Option MapLog} (hb : l.all (MapLog.below L.length) = true) :
@@ -2390,6 +2414,13 @@ theorem den_fix {lv lv' : List Value} (ext : ∃ more, lv' = lv ++ more) {v : SV
   | ppay _ _ => exact h1
   | ptoken _ _ _ => exact h1
   | pmap _ _ => exact h1
+  | parsed sg t =>
+    obtain ⟨x0, he0, hl0, hv0⟩ := h0
+    obtain ⟨x1, he1, _, hv1⟩ := h1
+    have e := evalE_append ps lv more t _ he0
+    rw [he1] at e
+    cases e
+    exact ⟨x0, he0, hl0, hv1⟩
 
 theorem fieldsDen_fix {lv lv' : List Value} (ext : ∃ more, lv' = lv ++ more) :
     ∀ {r : SRecord} {fs0 fs1 : List (Name × Value)},
@@ -2527,7 +2558,7 @@ theorem gen_count (as pin : List Name) : ∀ (n : Nat) (env : SEnv),
         simp only [stateCount, isState, hc, Bool.not_false, Bool.true_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
           Nat.zero_add]
         exact gen_count as pin n rest
-      | ref _ | bytes _ | havoc | null | str _ | pobj _ _ | ppay _ _ | ptoken _ _ _ | pmap _ _ =>
+      | ref _ | bytes _ | havoc | null | str _ | pobj _ _ | ppay _ _ | parsed _ _ | ptoken _ _ _ | pmap _ _ =>
         simp only [stateCount, isState, hc, hv, Bool.not_false, Bool.true_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
           Nat.zero_add]
         exact gen_count as pin n rest
@@ -2624,7 +2655,7 @@ theorem gen_sound (as pin : List Name) {lv : List Value} : ∀ (env : SEnv) (ls 
         · simpa [HeadOK, hst] using hok
         · obtain ⟨h1, h2⟩ := hX X ext hx
           exact ⟨.cons ⟨hn, hc, trivial⟩ h1, .cons (fun _ => trivial) h2⟩
-      | ref _ | bytes _ | havoc | null | str _ | pobj _ _ | ppay _ _ | ptoken _ _ _ | pmap _ _ =>
+      | ref _ | bytes _ | havoc | null | str _ | pobj _ _ | ppay _ _ | parsed _ _ | ptoken _ _ _ | pmap _ _ =>
         obtain ⟨hok, vs, hvs, hX⟩ := gen_sound as pin rest ls n hrest
         have hst : isState pin b = false := by simp [isState, hb]
         refine ⟨?_, vs, hvs, fun X ext hx => ?_⟩
@@ -2845,6 +2876,22 @@ theorem args_sim {p : Program} {path : String} {rhs : St → Expr → Option (ST
           evalList_lift hrest ok_ne_fuel (Nat.le_max_right f f'), bind, Except.bind, pure, Except.pure]
     · intro f hcv
       exact ⟨f + 1, by simp [evalList, hcv, bind, Except.bind]⟩
+
+/-- What Rust's `parse` reads is in range of its type. -/
+theorem parse_hasTy {sg : Bool} {us : List Nat} {m : Int} (h : TextParse.parse sg us = some m) :
+    hasTy (.num m) (if sg then .i32 else .u32) := by
+  cases us with
+  | nil => simp [TextParse.parse] at h
+  | cons x rest =>
+    unfold TextParse.parse at h
+    simp only at h
+    by_cases he : (if (sg && x == 45 || x == 43) = true then rest else x :: rest).isEmpty = true
+    · rw [ite_eq_left he] at h; cases h
+    · rw [ite_eq_right he] at h
+      obtain ⟨v, hd, hv⟩ := Option.map_eq_some_iff.mp h
+      have hle := ParseHelper.digitsGo_le hd (Nat.zero_le _)
+      subst hv
+      cases sg <;> cases hx : (x == 45) <;> simp_all [hasTy, TextParse.limit, u32Max] <;> omega
 
 def Good (p : Program) (k : Nat) : Prop :=
   (∀ path sh n g vs T, symCall k p path sh n g vs = some T → ∀ lv ws h, L2 (SVal.Den ps base lv) vs ws →
@@ -3266,64 +3313,118 @@ theorem call_good : ∀ path sh n g vs T, symCall (k + 1) p path sh n g vs = som
           exact insert_sim ps base hr hins hw hvs hh hn
       · cases hs
     · split at hs
-      · -- an entry guard
-        have hgd := ‹guardTy? fn = some _›
-        split at hs
-        · rename_i htt
-          subst htt
+      · -- `$parse_decimal`: its local is defined exactly when the text is short enough
+        rename_i t sg hg _ _ _
+        simp only [Option.some.injEq] at hs; subst hs
+        rcases hvs with _ | ⟨hw1, hrest⟩
+        rcases hrest with _ | ⟨hw2, hnil⟩
+        rcases hnil with _ | _
+        rename_i w1 w2
+        obtain ⟨ht1, ht2⟩ := hw1
+        obtain ⟨hb1, -⟩ := hw2
+        simp only [evalE, Option.some.injEq] at hb1; subst hb1
+        cases w1 <;> simp only [hasTy] at ht2
+        rename_i str
+        unfold Sim
+        by_cases hL : (utf16 str).length < 9007199254740992
+        · have hc := ParseHelper.parse_call hr hg sg hL h
+          have ev : ∃ v0, evalE ps lv (.parseOr sg t (.lit 0)) = some v0 := by
+            simp only [evalE, ht1, ite_eq_left hL]
+            split
+            · exact ⟨_, rfl⟩
+            · exact ⟨.num 0, by simp [evalE, u32Max]⟩
+          obtain ⟨v0, hv0⟩ := ev
+          simp only [STree.run, hv0]
+          exact ⟨_, _, hc, ⟨str, evalE_append ps lv [v0] t _ ht1, hL, rfl⟩, heapDen_append _ hh, by simp [hn]⟩
+        · simp [STree.run, evalE, ht1, hL]
+      · -- `$parsed_or`
+        rename_i sg t f ty hg _ _ _
+        by_cases hty : ty = (if sg then .i32 else .u32)
+        · rw [if_pos hty] at hs
           simp only [Option.some.injEq] at hs; subst hs
-          rcases hvs with _ | ⟨hw, hnil⟩
+          rcases hvs with _ | ⟨hw1, hrest⟩
+          rcases hrest with _ | ⟨hw2, hnil⟩
           rcases hnil with _ | _
-          rename_i w
-          have hc := guard_call hr hgd w h
-          have hok' : ∀ {t' : Ty}, hasTy w t' → okTy h w t' = true := by
-            intro t' ht'
-            cases t' with
-            | bytes => exact absurd ht' (by cases w <;> simp [hasTy])
-            | u32 => exact (okTy_iff _ _ (by decide)).2 ht'
-            | u8 => exact (okTy_iff _ _ (by decide)).2 ht'
-            | bool => exact (okTy_iff _ _ (by decide)).2 ht'
-            | i32 => exact (okTy_iff _ _ (by decide)).2 ht'
-            | wide => exact (okTy_iff _ _ (by decide)).2 ht'
-            | obj _ => exact absurd ht' (by cases w <;> simp [hasTy])
-            | pay _ => exact absurd ht' (by cases w <;> simp [hasTy])
-            | u64 => exact (okTy_iff _ _ (by decide)).2 ht'
-            | mapToken _ _ => exact absurd ht' (by cases w <;> simp [hasTy])
-            | text => exact (okTy_iff _ _ (by decide)).2 ht'
-          have hok := hok' hw.2
-          simp only [hok, ↓reduceIte] at hc
-          exact ⟨30, _, hc, rfl, hh, hn⟩
-        · cases hs
-      · -- any other function is inlined
-        rename_i vs _ _ _ _ _ _
-        split at hs
-        · rename_i hlen
-          simp only [bind, Option.bind] at hs
-          cases hb : symList k p path' ⟨paramSlots fn.params vs, sh, n⟩ fn.body with
-          | none => simp [hb] at hs
-          | some body =>
-            simp only [hb] at hs
-            have hbody := ih.2.2.2.2 path' _ _ body hb lv (bindParams fn.params ws) h
-              ⟨params_den fn.params hvs hlen, hh, hn⟩
-            refine graft_sim hs hbody (D := fun c _ => finish c) ?_ ?_ ?_
-            · intro a lv' c t' hG hrun hk
-              obtain ⟨fl, ls', h'⟩ := c
-              cases a with
-              | next st' =>
-                simp only [endCall, Option.some.injEq] at hk; subst hk
-                obtain ⟨rfl, -, hh', hn'⟩ := hG
-                exact ⟨0, _, rfl, rfl, hh', hn'⟩
-              | ret v sh' n' =>
-                simp only [endCall, Option.some.injEq] at hk; subst hk
-                obtain ⟨w, rfl, hw, hh', hn'⟩ := hG
-                exact ⟨0, _, rfl, hw, hh', hn'⟩
-              | brk _ _ => simp [endCall] at hk
-              | cont _ _ => simp [endCall] at hk
-            · intro a lv' c t' f f' r _ _ _ hc hd _
-              exact ⟨f + 1, by rw [callFunction_body hr, hc]; exact hd⟩
-            · intro f hc
-              exact ⟨f + 1, by rw [callFunction_body hr, hc]; rfl⟩
-        · cases hs
+          rename_i r w
+          obtain ⟨str, ht1, hL, hr1⟩ := hw1
+          obtain ⟨hf1, hf2⟩ := hw2
+          have hc := ParseHelper.parsedOr_call hr hg r w h
+          unfold Sim
+          cases hp : TextParse.parse sg (utf16 str) with
+          | some m =>
+            have hv : evalE ps lv (.parseOr sg t f) = some (.num m) := by simp [evalE, ht1, hL, hp]
+            have hr' : r = .num m := by rw [hr1]; simp [ParseHelper.jsParse, hp]
+            subst hr'
+            simp only [STree.run, hv]
+            refine ⟨10, _, hc, ⟨by simp [evalE, ← hn], ?_⟩, heapDen_append _ hh, by simp [hn]⟩
+            simp only [reduceCtorEq, ↓reduceIte]
+            rw [hty]; exact parse_hasTy hp
+          | none =>
+            have hv : evalE ps lv (.parseOr sg t f) = some w := by simp [evalE, ht1, hL, hp, hf1]
+            have hr' : r = .undef := by rw [hr1]; simp [ParseHelper.jsParse, hp]
+            subst hr'
+            simp only [STree.run, hv]
+            exact ⟨10, _, hc, ⟨by simp [evalE, ← hn], by simpa using hf2⟩, heapDen_append _ hh, by simp [hn]⟩
+        · rw [if_neg hty] at hs; cases hs
+      · split at hs
+        · -- an entry guard
+          have hgd := ‹guardTy? fn = some _›
+          split at hs
+          · rename_i htt
+            subst htt
+            simp only [Option.some.injEq] at hs; subst hs
+            rcases hvs with _ | ⟨hw, hnil⟩
+            rcases hnil with _ | _
+            rename_i w
+            have hc := guard_call hr hgd w h
+            have hok' : ∀ {t' : Ty}, hasTy w t' → okTy h w t' = true := by
+              intro t' ht'
+              cases t' with
+              | bytes => exact absurd ht' (by cases w <;> simp [hasTy])
+              | u32 => exact (okTy_iff _ _ (by decide)).2 ht'
+              | u8 => exact (okTy_iff _ _ (by decide)).2 ht'
+              | bool => exact (okTy_iff _ _ (by decide)).2 ht'
+              | i32 => exact (okTy_iff _ _ (by decide)).2 ht'
+              | wide => exact (okTy_iff _ _ (by decide)).2 ht'
+              | obj _ => exact absurd ht' (by cases w <;> simp [hasTy])
+              | pay _ => exact absurd ht' (by cases w <;> simp [hasTy])
+              | u64 => exact (okTy_iff _ _ (by decide)).2 ht'
+              | mapToken _ _ => exact absurd ht' (by cases w <;> simp [hasTy])
+              | text => exact (okTy_iff _ _ (by decide)).2 ht'
+            have hok := hok' hw.2
+            simp only [hok, ↓reduceIte] at hc
+            exact ⟨30, _, hc, rfl, hh, hn⟩
+          · cases hs
+        · -- any other function is inlined
+          rename_i vs _ _ _ _ _ _ _ _
+          split at hs
+          · rename_i hlen
+            simp only [bind, Option.bind] at hs
+            cases hb : symList k p path' ⟨paramSlots fn.params vs, sh, n⟩ fn.body with
+            | none => simp [hb] at hs
+            | some body =>
+              simp only [hb] at hs
+              have hbody := ih.2.2.2.2 path' _ _ body hb lv (bindParams fn.params ws) h
+                ⟨params_den fn.params hvs hlen, hh, hn⟩
+              refine graft_sim hs hbody (D := fun c _ => finish c) ?_ ?_ ?_
+              · intro a lv' c t' hG hrun hk
+                obtain ⟨fl, ls', h'⟩ := c
+                cases a with
+                | next st' =>
+                  simp only [endCall, Option.some.injEq] at hk; subst hk
+                  obtain ⟨rfl, -, hh', hn'⟩ := hG
+                  exact ⟨0, _, rfl, rfl, hh', hn'⟩
+                | ret v sh' n' =>
+                  simp only [endCall, Option.some.injEq] at hk; subst hk
+                  obtain ⟨w, rfl, hw, hh', hn'⟩ := hG
+                  exact ⟨0, _, rfl, hw, hh', hn'⟩
+                | brk _ _ => simp [endCall] at hk
+                | cont _ _ => simp [endCall] at hk
+              · intro a lv' c t' f f' r _ _ _ hc hd _
+                exact ⟨f + 1, by rw [callFunction_body hr, hc]; exact hd⟩
+              · intro f hc
+                exact ⟨f + 1, by rw [callFunction_body hr, hc]; rfl⟩
+          · cases hs
 
 theorem rhs_good : ∀ path st e T, symRhs (k + 1) p path st e = some T → ∀ lv ls h, Corr ps base lv st ls h →
     Sim ps lv T (GV ps base) (fun f => evalExpr f p path ls h e) := by
@@ -3666,7 +3767,7 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
       | none => simp [ho] at hs
       | some v0 =>
         cases v0 with
-        | scalar _ _ | undef | bytes _ | havoc | null | str _ | pobj _ _ | ppay _ _ | ptoken _ _ _ | pmap _ _ => simp [ho] at hs
+        | scalar _ _ | undef | bytes _ | havoc | null | str _ | pobj _ _ | ppay _ _ | parsed _ _ | ptoken _ _ _ | pmap _ _ => simp [ho] at hs
         | ref a =>
         cases hr : st.heap.objs[a]? with
         | none => simp [ho, hr] at hs
@@ -4466,6 +4567,7 @@ theorem canon_eval (ps : Ctx) (lv : List Value) : ∀ s : SExpr, evalE ps lv s.c
   | shl a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | shr a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | concat a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
+  | parseOr sg a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | byteAt i a iha => simp only [SExpr.canon, evalE, iha]
   | param _ | «local» _ | lit _ | boolean _ | byteLen _ | null | undef | str _ | pfield _ _ | tagIs _ _ | big _
   | mapHas _ _ _ _ | mapGet _ _ _ _ | mapSize _ _ _ => rfl
@@ -4573,7 +4675,8 @@ theorem unbind_eval (ps : Ctx) (L R : List Value) (x : Value) (n i : Nat) (hn : 
         rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
   | less a b iha ihb | greater a b iha ihb | lessEq a b iha ihb | greaterEq a b iha ihb
   | equal a b iha ihb | different a b iha ihb | plus a b iha ihb | rem a b iha ihb
-  | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb | concat a b iha ihb =>
+  | bit _ a b iha ihb | sum _ a b iha ihb | shl a b iha ihb | shr a b iha ihb | concat a b iha ihb
+  | parseOr _ a b iha ihb =>
     simp only [SExpr.unbind, evalE, iha, ihb]
   | «not» a iha => simp only [SExpr.unbind, evalE, iha]
   | toU32 a iha => simp only [SExpr.unbind, evalE, iha]

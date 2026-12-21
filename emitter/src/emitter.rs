@@ -424,6 +424,8 @@ enum Helper {
     UnwrapOr,
     UnwrapOk,
     UnwrapOkOr,
+    ParseDecimal,
+    ParsedOr,
     Checked,
     FloatCast,
     // Modules without an opaque map keep the original combined text block.
@@ -605,6 +607,37 @@ function $checked_i32_rem(left, right) {
             Self::UnwrapOkOr => {
                 r#"function $unwrap_ok_or(result, fallback) {
   return Object.hasOwn(result, "ok") ? result.ok : fallback;
+}"#
+            }
+            // Each step starts within 32 bits, so even the first overflowing
+            // multiply-add is exact in JS. Unlike parseInt, consume all input.
+            // A parse error is `undefined`: the opaque ParseIntError is never
+            // observed, only discarded by `unwrap_or` (`$parsed_or`). Digits,
+            // signs and the UTF-16 units of any other character never collide,
+            // so reading code units agrees with Rust reading UTF-8 bytes.
+            Self::ParseDecimal => {
+                r#"function $parse_decimal(text, signed) {
+  const length = text.length;
+  if (length === 0) return undefined;
+  const first = text.charCodeAt(0);
+  const negative = signed && first === 45;
+  let i = negative || first === 43 ? 1 : 0;
+  if (i === length) return undefined;
+  const limit = signed ? (negative ? 2147483648 : 2147483647) : 4294967295;
+  let value = 0;
+  while (i < length) {
+    const digit = text.charCodeAt(i) - 48;
+    if (digit < 0 || digit > 9) return undefined;
+    value = value * 10 + digit;
+    if (value > limit) return undefined;
+    i += 1;
+  }
+  return negative ? 0 - value : value;
+}"#
+            }
+            Self::ParsedOr => {
+                r#"function $parsed_or(result, fallback) {
+  return result === undefined ? fallback : result;
 }"#
             }
             // `Range::next` and `RangeInclusive::next` for u32 and i32
@@ -2398,6 +2431,31 @@ impl<'a> FunctionEmitter<'a> {
         }
     }
 
+    /// Recognise only Result<u32/i32, core::num::error::ParseIntError>.
+    /// The opaque error stays private: only unwrap_or can discard it. This
+    /// does not make ParseIntError a supported record or public result type.
+    fn decimal_result(&self, ty: &Type) -> Option<bool> {
+        let Type::Adt(adt) = ty else { return None };
+        let [ok, err] = adt.generics.get("types")?.as_slice() else {
+            return None;
+        };
+        let ok: Untagged<Type> = decode(ok).ok()?;
+        let err: Untagged<Type> = decode(err).ok()?;
+        let Type::Adt(error) = err.get() else {
+            return None;
+        };
+        let meta = &self.module.records.get(&error.id)?.item_meta;
+        if !self.module.is_result(adt)
+            || meta.is_local
+            || !matches!(meta.name.as_slice(), [root, num, module, item]
+                if root.ident() == Some("core") && num.ident() == Some("num")
+                    && module.ident() == Some("error") && item.ident() == Some("ParseIntError"))
+        {
+            return None;
+        }
+        (ok.get().unsigned("U32") || ok.get().i32()).then_some(ok.get().i32())
+    }
+
     /// `unwrap`, `expect` and `unwrap_or` on `Option<u32>`/`Option<i32>` and
     /// on default-mode `Result<T, E>`. Rust's panic message is not observable
     /// here (every panic is `Error("Rust panic")`), so `expect` ignores it.
@@ -2421,7 +2479,10 @@ impl<'a> FunctionEmitter<'a> {
             && owner.ident() == Some("result")
             && matches!(receiver, Type::Adt(adt) if self.module.owned_result(adt)
                 && matches!(self.module.result_sides(adt), Ok((result::Side::Unit | result::Side::Value(_), _))));
-        if !option && !result {
+        let parsed = owner.ident() == Some("result")
+            && name == "unwrap_or"
+            && self.decimal_result(receiver).is_some();
+        if !option && !result && !parsed {
             return None;
         }
         let (helper, function) = match (name, operands, option) {
@@ -2433,6 +2494,7 @@ impl<'a> FunctionEmitter<'a> {
             ("expect", [_, message], false) if message.ty().borrowed_str() => {
                 (Helper::UnwrapOk, "$unwrap_ok")
             }
+            ("unwrap_or", [_, _], _) if parsed => (Helper::ParsedOr, "$parsed_or"),
             ("unwrap_or", [_, _], true) => (Helper::UnwrapOr, "$unwrap_or"),
             ("unwrap_or", [_, _], false) => (Helper::UnwrapOkOr, "$unwrap_ok_or"),
             _ => return None,
@@ -2704,6 +2766,19 @@ impl<'a> FunctionEmitter<'a> {
                 return Err("generic call".into());
             }
             return Ok(format!("{}({joined})", self.module.function_name(decl)?));
+        }
+        if name == "parse"
+            && matches!(meta.name.as_slice(), [root, owner, PathPart::Other(_), _]
+                if root.ident() == Some("core") && owner.ident() == Some("str"))
+            && let [text] = call.args.as_slice()
+            && text.ty().borrowed_str()
+            && let Type::Adt(result) = destination
+            && reference.generics.get("types") == result.generics.get("types")
+            && let Some(signed) = self.decimal_result(destination)
+        {
+            self.emission.helpers.insert(Helper::ParseDecimal);
+            self.emission.split_text = true;
+            return Ok(format!("$parse_decimal({joined}, {signed})"));
         }
         if let Some((code, helper)) = scalar_method(meta, name, &call.args, &args, destination)? {
             if self.module.bindings.checked_add_only {

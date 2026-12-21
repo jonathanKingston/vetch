@@ -762,6 +762,13 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.equal(hash(decimalLink),'27e3f95ace5a3dfc8b34dd7420c83ec58e84d049925a01a58e37bc3bc9d71874');
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/format-text-enum-replay.json',import.meta.url))),{
   ...JSON.parse(fs.readFileSync(decimalLink)),sourceBase:'b35b960abf80ca99be204f0d0cc0a86b34f82118',previousSha256:hash(decimalLink),
+  exporterSha256:'68ad486e703294d32a9d069d3d40607b9000c6bddc1a00d98c1abeba029921bf',
+ });
+ // Reading str::parse (Tree.parseOr) leaves both refusals unchanged.
+ const formatLink=new URL('./fixtures/format-text-enum-replay.json',import.meta.url);
+ assert.equal(hash(formatLink),'2f57604be23baf8707d0d74ca8b4772f6e2dbe85ae8727cfb74ae3191492ceb2');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/parse-text-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(formatLink)),sourceBase:'0cfb19264e0db5c8b08970b3caee516c9515ba79',previousSha256:hash(formatLink),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

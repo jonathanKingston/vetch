@@ -137,12 +137,13 @@ FIXTURES = [
      ["definitions", "definition_slot", "replace"], ["--borrowed-text", "--text-maps"]),
     ("FormatMacro", "tools/format_macro.rs", "format_macro", "FormatMacroSource",
      ["format_label"], ["--format-text"]),
+    ("StrParse", "tools/str_parse.rs", "str_parse", "StrParseSource", ["parse_u32", "parse_i32"], ["--parse-text"]),
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
 DEFAULT_EMITTER = {"DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps", "FormatMacro"}
+                   "TextMaps", "FormatMacro", "StrParse"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -291,6 +292,8 @@ EQUIVALENT = {
 # The default emitter's spellings: checked helpers from scalar.mjs and numbered locals.
 # Helper edits skip the module's own `function $u32_*` definitions and change call sites.
 DEFAULT_MUTATIONS = {
+    "decimal limit excluded": (r"if \(value > limit\)", "if (value >= limit)"),
+    "parse sign dropped": (r"return negative \? 0 - value : value;", "return value;"),
     "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
     "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
@@ -709,6 +712,53 @@ def bind_format(text):
     return text.replace(header, header + "public import AeneasFormat\n")
 
 
+# `str::parse` is `FromStr::from_str`; the pinned Aeneas release leaves it,
+# `ParseIntError` and the `u32`/`i32` `FromStr` impls opaque. Give each its
+# meaning: `parse` calls the instance, the impls are the model in
+# proof/AeneasParse.lean, and the error is `Unit` (`unwrap_or` discards it).
+# The bodies then call the model directly, as `bind_format` does.
+PARSE_AXIOMS = {
+    "axiom core.num.error.ParseIntError : Type\n":
+        "abbrev core.num.error.ParseIntError : Type := Unit\n",
+    ("axiom core.str.Str.parse\n"
+     "  {F : Type _} {Clause0_Err : Type _} (traitsFromStrInst :\n"
+     "  core.str.traits.FromStr F Clause0_Err) :\n"
+     "  Str → Result (core.result.Result F Clause0_Err)\n"):
+        ("def core.str.Str.parse\n"
+         "  {F : Type _} {Clause0_Err : Type _} (traitsFromStrInst :\n"
+         "  core.str.traits.FromStr F Clause0_Err) :\n"
+         "  Str → Result (core.result.Result F Clause0_Err) := traitsFromStrInst.from_str\n"),
+    ("axiom U32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+     "  : Str → Result (core.result.Result Std.U32 core.num.error.ParseIntError)\n"):
+        ("def U32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+         "  : Str → Result (core.result.Result Std.U32 core.num.error.ParseIntError) := AeneasParse.fromStrU32\n"),
+    ("axiom I32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+     "  : Str → Result (core.result.Result Std.I32 core.num.error.ParseIntError)\n"):
+        ("def I32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+         "  : Str → Result (core.result.Result Std.I32 core.num.error.ParseIntError) := AeneasParse.fromStrI32\n"),
+}
+PARSE_CALLS = {"core.str.Str.parse U32.Insts.CoreStrTraitsFromStrParseIntError": "AeneasParse.fromStrU32",
+               "core.str.Str.parse I32.Insts.CoreStrTraitsFromStrParseIntError": "AeneasParse.fromStrI32"}
+
+
+def bind_parse(text):
+    """Link a generated `str::parse` of `u32` or `i32`, if there is one, to `AeneasParse`."""
+    if "core.str.Str.parse" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1:
+        raise AssertionError("unexpected generated header")
+    for axiom, definition in PARSE_AXIOMS.items():
+        if text.count(axiom) > 1:
+            raise AssertionError("duplicate opaque parse declaration")
+        text = text.replace(axiom, definition)
+    for call, model in PARSE_CALLS.items():
+        text = text.replace(call, model)
+    if "axiom core.str" in text or "axiom core.num" in text or re.search(r"(?<!def )core\.str\.Str\.parse", text):
+        raise AssertionError("unexpected str::parse use")
+    return text.replace(header, header + "public import AeneasParse\n")
+
+
 def run(cmd, env=None, check=True):
     result = subprocess.run([str(c) for c in cmd], env=env, capture_output=True, text=True)
     if check and result.returncode != 0:
@@ -828,7 +878,7 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_text_maps(bind_format(bind_decimal(generated.read_text()))))
+    generated.write_text(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:
