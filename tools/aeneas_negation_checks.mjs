@@ -63,7 +63,10 @@ function checkAuthority(text, llbc, width, op, bind) {
   ]) {
     const bad = structuredClone(llbc);
     const method = bad.translated.fun_decls[items[0].def_id].Ok;
-    change(method,bad.translated.type_decls[method.signature.output.Untagged.Adt?.id].Ok);
+    const option = op === 'checked_neg'
+      ? bad.translated.type_decls[method.signature.output.Untagged.Adt.id].Ok
+      : undefined;
+    change(method, option);
     assert.throws(() => bind(text,bad), {name:'AssertionError'});
   }
   for (const changed of [
