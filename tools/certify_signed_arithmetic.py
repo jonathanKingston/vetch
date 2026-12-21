@@ -1,12 +1,14 @@
-"""Direct shared i32 arithmetic, comparison and captured FnOnce certificates."""
+"""Direct shared 32-bit arithmetic, comparison and captured FnOnce certificates."""
 
 from dataclasses import dataclass
 import re
 
 import certify_direct
 
-GROUPS = {"SignedArithmetic", "SignedOrder", "ClosureOnce"}
+GROUPS = {"SignedArithmetic", "SignedOrder", "ClosureOnce", "CheckedOptions"}
 UNARY = {"neg_i32", "offset", "sign"}
+UNSIGNED = {"checked_add_u32", "checked_sub_u32"}
+OPTIONS = UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
 ORDER = {"less_i32", "at_most_i32", "sign"}
 
 # The pinned matcher cannot compile the negative BitVec pattern. The positive
@@ -62,6 +64,17 @@ CONTROLS = {
     "at_most_i32": [Control("wrong", "at most made strict", " <= ", " < ", (-1, -1))],
     "sign": [Control("negative", "wrong negative pattern", " = -1;", " = -2;", (-1,)),
              Control("positive", "wrong positive result", " = 3;", " = 4;", (1,))],
+    # Option overflow returns a normal result, never an overflow exception.
+    # Change both the arithmetic and a boundary that affects the public value.
+    "checked_add_i32": [Control("wrong", "addition made subtraction", r" \+ ", " - ", (-3, 2)),
+                        Control(*UPPER, (MAX, 1))],
+    "checked_sub_i32": [Control("wrong", "subtraction made addition", " - ", " + ", (MAX, -1)),
+                        Control(*LOWER, (MIN, 1))],
+    "checked_add_u32": [Control("wrong", "addition made subtraction", r"( = \$\w+) \+ (\$\w+;)",
+                                r"\1 - \2", (2**32 - 1, 1)),
+                        Control("upper", "maximum rejected", " > 0xffffffff", " > 0xfffffffe", (2**32 - 1, 0))],
+    "checked_sub_u32": [Control("wrong", "subtraction made addition", " - ", " + ", (0, 1)),
+                        Control("lower", "one rejected", r" < 0 \?", " < 2 ?", (1, 0))],
     "once": [Control("swapped", "captures swapped", CAPTURES, r" = \1(\3, \2);", (5, 2)),
              Control("repeated", "second capture lost", CAPTURES, r" = \1(\2, \2);", (MAX, -1), True)],
 }
@@ -74,7 +87,8 @@ def edits(fn, text):
 
 def sample(fn, case, control):
     inputs = ", ".join(f".num ({x})" for x in control.args)
-    args = " ".join(f"(I32.ofIntCore ({x}) (by decide))" for x in control.args)
+    mk = "U32.ofNatCore" if fn in UNSIGNED else "I32.ofIntCore"
+    args = " ".join(f"({mk} ({x}) (by decide))" for x in control.args)
     rust = f"(SignedModel.{fn} {args})"
     if control.overflow:
         if fn == "offset":
@@ -85,12 +99,13 @@ def sample(fn, case, control):
             proof = ("(by change IScalar.tryMk .I32 2147483648 = .fail .integerOverflow; "
                      "simp [IScalar.tryMk, IScalar.tryMkOpt])")
         expected = f"overflow {rust} {proof}"
-    elif fn in {"less_i32", "at_most_i32"}:
+    elif fn in {"less_i32", "at_most_i32", "checked_sub_i32"}:
         expected = f"boolean {rust}"
     else:
-        ty = "U32" if fn == "sign" else "I32"
+        ty = "U32" if fn == "sign" or fn in UNSIGNED else "I32"
         expected = f"word (fun x : {ty} => x.val) {rust}"
-    return f'def {case} : Sample :=\n  ⟨"{fn}", [{inputs}], {expected}⟩\n'
+    private = "true" if fn in OPTIONS else "false"
+    return f'def {case} : Sample :=\n  ⟨"{fn}", [{inputs}], {expected}, {private}⟩\n'
 
 
 def certificate(source, exports, preflight):
@@ -111,6 +126,8 @@ open Aeneas Aeneas.Std JsCore"""]
                   read("Checked"), read("CheckedBits")]
         if set(exports) - ORDER:
             pieces.append(read("Arithmetic"))
+        if OPTIONS.intersection(exports):
+            pieces.append(read("CheckedOptions"))
     pieces.append(read("Samples"))
     if "offset" in exports:
         pieces.append(read("OffsetSource"))
@@ -130,7 +147,8 @@ open Aeneas Aeneas.Std JsCore"""]
     pieces.append(read("Quote"))
     bind("Actual", "actual.mjs")
     for fn in exports:
-        tys = "[.i32]" if fn in UNARY else "[.i32, .i32]"
+        ty = ".u32" if fn in UNSIGNED else ".i32"
+        tys = f"[{ty}]" if fn in UNARY else f"[{ty}, {ty}]"
         pieces.append(f"""theorem accepts_{fn} : (entry Actual.program "{fn}" {tys}).isSome = true := by
   decide_closed_kernel
 {read(fn)}
@@ -143,6 +161,10 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
     for fn, case, control in tests:
         bind("Wrong_" + case, f"{case}.mjs")
         reduce = f"  unfold {case}\n  rw [offset_source]\n" if fn == "offset" and not control.overflow else ""
+        if fn in OPTIONS:
+            # Unfold the extracted lift/bind with Aeneas's bind_ok theorem
+            # before evaluating the concrete public-result comparison.
+            reduce = f"  unfold {case}\n  simp only [SignedModel.{fn}, Aeneas.Std.lift, bind_ok]\n"
         pieces.append(f"""theorem refused_{case} :
     {case}.refutes Actual.program Wrong_{case}.program = true := by
 {reduce}  decide_closed_kernel
