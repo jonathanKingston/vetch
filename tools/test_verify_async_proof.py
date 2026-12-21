@@ -182,6 +182,27 @@ class AsyncProofTests(unittest.TestCase):
                 self.assertFalse(proof.checked_claims(subprocess.CompletedProcess([], 0, short, ""), claims))
 
 
+class AsyncDemoTests(unittest.TestCase):
+    def test_stage_only_the_two_generated_kernels_and_public_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            modules = Path(tmp)
+            site = modules / "site"
+            (modules / "input.llbc").write_text("private")
+            (modules / "controlled.mjs").write_bytes(b"single")
+            with self.assertRaises(FileNotFoundError):
+                verify_async.stage_demo(modules, site)
+            self.assertFalse(site.exists())
+            (modules / "sequence.mjs").write_bytes(b"pair")
+            verify_async.stage_demo(modules, site)
+            self.assertEqual({p.name for p in site.iterdir()},
+                             {"controlled.mjs", "sequence.mjs", "driver.mjs", "browser.mjs",
+                              "demo.mjs", "index.html", "message.txt"})
+            self.assertEqual((site / "controlled.mjs").read_bytes(), b"single")
+            self.assertEqual((site / "sequence.mjs").read_bytes(), b"pair")
+            with self.assertRaises(FileExistsError):
+                verify_async.stage_demo(modules, site)
+
+
 class AsyncBatchTests(unittest.TestCase):
     def test_sequence_uses_fresh_protocol_and_does_not_reuse_failed_build(self):
         def build(cmd, env):
@@ -311,10 +332,16 @@ class AsyncEvidenceTests(unittest.TestCase):
             path = f"work/G{name}.lean"
             rows.append({"rust": name, "export": name, "certificate": path})
             (self.directory / path).write_text(
-                'theorem bytes_match0 : javascript0 = include_str "../../task.mjs" := by rfl\n'
-                'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n'
-                'def modules : List (String × List Char) := [("task.mjs", characters0)]\n'
-                'def program : Program := (parseProgramChars modules).getD []\n'
+                f'import JsCoreParse\nimport AeneasJsCoreCheck\nimport Artifact{name}\n\n'
+                'set_option maxRecDepth 100000\n\n'
+                f'namespace G{name}\nopen JsCore\n\n-- Source.\n'
+                'def javascript0 : String := ""\n\ndef characters0 : List Char := []\n\n'
+                'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n\n'
+                '-- Independently read the browser artifact during elaboration.\n'
+                'theorem bytes_match0 : javascript0 = include_str "../../task.mjs" := by rfl\n\n'
+                'def modules : List (String × List Char) := [("task.mjs", characters0)]\n\n'
+                '/-- The program the shared JsCore parser reads from those bytes. -/\n'
+                'def program : Program := (parseProgramChars modules).getD []\n\n'
                 'theorem parses : parseProgramChars modules = some program :=\n'
                 '  eq_some_getD (by decide +kernel)\n'
                 f"#print axioms G{name}.e0_{name}_agrees\n#print axioms G{name}.e0_{name}_rejects\n")
@@ -368,6 +395,7 @@ class AsyncEvidenceTests(unittest.TestCase):
         self.seal()
         proof.check_inputs(self.module, self.source)
         for malformed in (
+            direct.replace("Artifacttask", "Artifactother"), reflected.replace("Artifacttask", "Artifactother"),
             direct + receipt, helper + direct, direct.replace(parsed, literal),
             direct.replace(decision, "by check_js_parse"), direct.replace("characters0)]", "other)]"),
             reflected.replace(receipt, ""), reflected.replace(helper, ""),

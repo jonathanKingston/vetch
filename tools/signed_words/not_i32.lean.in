@@ -1,0 +1,18 @@
+def wrong_not_i32 : Sample :=
+  ⟨"not_i32", [.num (-1)], word (fun v : I32 => v.val)
+    (SignedModel.not_i32 (I32.ofIntCore (-1) (by decide)))⟩
+
+def not_i32_agreement (p : Program) : Prop :=
+  ∀ (x : I32),
+    WordAgreement (SignedModel.not_i32 x) signed p "not_i32" [.num x.val]
+
+theorem not_i32_agrees (p : Program)
+    (he : (entry p "not_i32" [.i32]).isSome = true)
+    (hop : ∀ x : Int, body p "not_i32" [.i32] [.num x] = .ok (bitwise Nat.xor x (-1), []))
+    : not_i32_agreement p := by
+  intro x
+  refine checkedWord he ?_ ?_
+  · change allOk [] [signed x] [.i32] = true
+    simp only [allOk, signedOk, Bool.true_and]
+  rw [hop, notBits]
+  exact .inl ⟨~~~x, rfl, rfl⟩

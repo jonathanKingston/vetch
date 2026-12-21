@@ -18,6 +18,19 @@ ROOT = compile_async.ROOT
 SPIKE = ROOT / "examples/async-proof-spike"
 
 
+def stage_demo(modules, site):
+    """Publish only the two tested kernels, their host and the local example."""
+    demo = SPIKE / "demo"
+    sources = (modules / "controlled.mjs", modules / "sequence.mjs",
+               SPIKE / "driver.mjs", SPIKE / "browser.mjs",
+               demo / "demo.mjs", demo / "message.txt", demo / "index.html")
+    files = {path.name: path.read_bytes() for path in sources}
+    site.mkdir(parents=True, exist_ok=False)
+    for name, data in files.items():
+        with (site / name).open("xb") as output:
+            output.write(data)
+
+
 def check_proofs(proofs, jobs, certify):
     """Run each fixture once. Keep the requested order for focused failure reruns."""
     names = list(dict.fromkeys(proofs))
@@ -69,9 +82,12 @@ def check(bundle, modules, *, upstream=None, both=False, proofs=(), mutations=Fa
                     cwd=ROOT, env=env, check=True)
     if chrome:
         flags = ["--chrome-no-sandbox"] if no_sandbox else []
-        with TIMINGS.stage("async browser promises, timers and fetch"):
+        with TIMINGS.stage("async browser promises, timers and fetch"), tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "site"
+            stage_demo(modules, site)
             TIMINGS.run(["node", ROOT / "tools/verify_async_browser.mjs", modules / "controlled.mjs",
-                         modules / "sequence.mjs", "--chrome", chrome, *flags], cwd=ROOT, env=env, check=True)
+                         modules / "sequence.mjs", "--demo", site, "--chrome", chrome, *flags],
+                        cwd=ROOT, env=env, check=True)
     if not proofs:
         print("Async runtime checks passed. Lean was not requested.")
         return
@@ -122,6 +138,7 @@ def check(bundle, modules, *, upstream=None, both=False, proofs=(), mutations=Fa
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="pinned Aeneas bundle")
+    parser.add_argument("--demo", type=Path, metavar="SITE", help="publish a browser demo in a fresh directory")
     parser.add_argument("--output", type=Path, help="fresh directory to keep artifacts")
     parser.add_argument("--both-profiles", action="store_true", help="also replay with the ordinary shared profile")
     parser.add_argument("--check-upstream", type=Path, metavar="BUNDLE", help="isolated Charon 0.1.341 or 0.1.343 cross-check")
@@ -145,6 +162,12 @@ def main():
         parser.error("VETCH_AENEAS_FIXTURE_WORKERS must be 1 or 2")
     if args.chrome_no_sandbox and not args.chrome:
         parser.error("--chrome-no-sandbox needs --chrome")
+    if args.demo:
+        if os.path.lexists(args.demo):
+            parser.error("--demo requires a fresh directory")
+        for path in (args.output, args.timings_json):
+            if path and path.resolve().is_relative_to(args.demo.resolve()):
+                parser.error("keep verification outputs outside the demo directory")
     if args.output:
         args.output.mkdir(parents=True, exist_ok=False)
     directory = (nullcontext(args.output) if args.output else tempfile.TemporaryDirectory(prefix="vetch-async-"))
@@ -154,6 +177,9 @@ def main():
                   upstream=args.check_upstream.resolve() if args.check_upstream else None,
                   proofs=proofs, mutations=args.mutations, chrome=args.chrome, no_sandbox=args.chrome_no_sandbox,
                   jobs=args.jobs or int(workers))
+            if args.demo:
+                stage_demo(Path(out), args.demo)
+                print(f"Async browser demo in {args.demo}")
     finally:
         TIMINGS.write(args.timings_json)
 

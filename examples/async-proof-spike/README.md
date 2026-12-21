@@ -20,6 +20,31 @@ Run from the repository root after the [pinned setup](../../CI.md). Set
 `AENEAS_DIR` to the unpacked bundle. The output directory must be fresh.
 No Lean build or alternative toolchain is needed for the runtime checks.
 
+### Try the browser example
+
+Build and check the tasks, then serve only the [demo](demo/index.html)
+directory on loopback. Choose a fresh directory each time.
+
+```sh
+python3 tools/verify_async.py "$AENEAS_DIR" --demo target/async-site &&
+  python3 -m http.server 8000 --bind 127.0.0.1 --directory target/async-site
+```
+
+Open `http://127.0.0.1:8000/`. The page runs a local promise, fetches the
+included [message](demo/message.txt), starts a short timer and awaits two
+replies. Try **Start 30 s timer** and **Cancel timer**. Cancelling before
+the timer fires releases one wait and one frame without a wake. The
+[page script](demo/demo.mjs) counts true results of the generated wake
+functions and reads drop counts from the live handles. The host and
+scheduler are tested separately from the Lean proofs.
+
+The site contains the two emitted kernels, two host modules, HTML, page
+script and text input. Add `--chrome /path/to/chrome` to check the staged
+page and buttons in Chromium. Use a separate `--output` directory if you
+also need the compiler artifacts. Stop the server with Ctrl+C.
+
+### Use the modules directly
+
 ```sh
 python3 tools/verify_async.py "$AENEAS_DIR" --output target/async-demo
 ```
@@ -296,7 +321,7 @@ still starts at that synchronous model.
 
 ### Conditional first polls
 
-This [separate experiment](first-poll/check.py) only accepts the exact
+By default this [experiment](first-poll/check.py) accepts only the exact
 Linux x86-64 extractions of [noawait](noawait.rs) and [ready](ready.rs).
 Keep the pinned Lean libraries in `AENEAS_DIR` and choose either
 upstream bundle from the table above.
@@ -345,6 +370,52 @@ layout interpretation, transparent Pin projection preserving the sole
 pointer, no observable reads through aliases, and nonthrowing standard
 drop. It does not verify general Rust pointer semantics, suspension,
 cancellation, panic cleanup, compiler correctness or a JavaScript engine.
+
+### One suspension and resumption
+
+Run the [pending example](pending.rs) separately using the December 21
+Linux x86-64 bundle. This experiment exercises a real suspension and a
+manual second poll. The future does not request a wake.
+
+```sh
+python3 -B examples/async-proof-spike/first-poll/check.py \
+  "$AENEAS_DIR" "$UPSTREAM" target/two-polls --pending --shared
+```
+
+The [native driver](first-poll/pending/subject.rs) runs all four combinations
+of `start` and `resume` on 196,608 input words. Each row disposes of the
+frame exactly once. A poll is event 0 and cancellation is event 2.
+
+| Stop | Returned trace | Rust tag at drop | Shared phases |
+| --- | --- | --- | --- |
+| Before polling | `Before` | 0 | 0 → 3 |
+| After suspension | `Once(Pending)` | 3 | 0 → 1 → 3 |
+| After resumption | `Twice(Pending, Ready(x.wrapping_add(1)))` | 1 | 0 → 1 → 2 |
+
+Both polls are inlined into the optimized driver. Charon leaves the
+standalone poll methods opaque. Raw Aeneas must still reject the child
+store into the inactive variant. The [reviewed derivative](first-poll/suspension.py)
+models the initialized field as `PendingOnce`, constructs `Suspend0` before
+borrowing its child, moves the unique loan into Pin, uses its pointer
+directly for the flag write and rebuilds `Returned` with the captured word.
+It keeps both flag tests, both frame matches and both writes of tag 3.
+The 16-byte frame holds the capture at byte 0, the child value at 4, its
+flag at 8 and the tag at 12.
+
+The [Lean model](first-poll/pending/Suspend.lean) checks the selected
+instructions in each original and rewritten path, including the generated
+destructor. Its three arms return unit. This child owns a bool and a word.
+A control suppresses the flag update and [proves](first-poll/pending/Unmarked.lean)
+that the second poll stays pending. For every input and stop choice the
+[shared proof](first-poll/pending/Calls.lean) checks the corresponding
+public calls on the freshly parsed module, including no wake, cancellation,
+closed states and the completed value.
+
+The same extraction, projection, pointer and nonthrowing-drop assumptions
+apply. The model assumes that no code observes the early tag change or
+uses the transferred reference again. It covers these successful paths,
+without proving the original Rust memory operations, general suspension,
+custom destructors, scheduling or wake callbacks.
 
 ## Earlier experiments
 

@@ -1,15 +1,16 @@
 // Drive the generated controlled future with real browser host operations.
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { parseArgs } from "node:util";
 import { waitForCompletion } from "./browser_completion.mjs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { chrome: { type: "string" }, "chrome-no-sandbox": { type: "boolean" } },
+  options: { demo: { type: "string" }, chrome: { type: "string" }, "chrome-no-sandbox": { type: "boolean" } },
 });
-if (![1, 2].includes(positionals.length) || !values.chrome) {
-  throw Error("usage: node tools/verify_async_browser.mjs controlled.mjs [sequence.mjs] --chrome PATH [--chrome-no-sandbox]");
+if (![1, 2].includes(positionals.length) || !values.chrome || (values.demo && positionals.length !== 2)) {
+  throw Error("usage: node tools/verify_async_browser.mjs controlled.mjs [sequence.mjs [--demo SITE]] --chrome PATH [--chrome-no-sandbox]");
 }
 const withSequence = positionals.length === 2;
 
@@ -197,10 +198,62 @@ async function exercise(bytes, withSequence) {
   }
 }
 
+// Exercise the same page and controls a developer serves, including a second
+// timer after cancellation. The host checks above still observe stream close.
+async function exerciseDemo(bytes) {
+  const frame = document.createElement("iframe");
+  await new Promise(resolve => {
+    frame.onload = resolve;
+    frame.src = "/demo/index.html";
+    document.body.append(frame);
+  });
+  const doc = frame.contentDocument;
+  const start = doc.querySelector("#start"), cancel = doc.querySelector("#cancel");
+  function row(id, ...expected) {
+    const cells = Array.from(doc.getElementById(id).cells).slice(1);
+    if (cells.length !== expected.length || cells.some((cell, i) => cell.textContent !== String(expected[i]))) {
+      throw Error("Unexpected demo row " + id + " " + cells.map(cell => cell.textContent));
+    }
+  }
+  async function idle() {
+    while (start.disabled) {
+      if (doc.querySelector("#status").textContent.includes("failed")) throw Error("Demo failed");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    if (!cancel.disabled) throw Error("Stale timer cancellation");
+  }
+  await idle();
+  row("promise", 42, 1, 1, 1);
+  row("fetch", bytes + 1, 1, 1, 1);
+  row("short", 7, 1, 1, 1);
+  row("pair", 42, 2, 2, 1);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    start.click();
+    row("long", "Waiting", 0, 0, 0);
+    if (!start.disabled || cancel.disabled) throw Error("Incorrect timer controls");
+    cancel.click();
+    await idle();
+    row("long", "Cancelled", 0, 1, 1);
+  }
+  frame.remove();
+}
+
 const modules = new Map([["/controlled.mjs", await readFile(positionals[0])]]);
 if (withSequence) modules.set("/sequence.mjs", await readFile(positionals[1]));
 for (const file of ["browser.mjs", "driver.mjs"]) {
   modules.set("/" + file, await readFile(new URL("../examples/async-proof-spike/" + file, import.meta.url)));
+}
+const demo = new Map();
+if (values.demo) {
+  const files = ["browser.mjs", "controlled.mjs", "demo.mjs", "driver.mjs", "index.html", "message.txt", "sequence.mjs"];
+  const actual = (await readdir(values.demo)).sort();
+  if (JSON.stringify(actual) !== JSON.stringify(files)) throw Error("Unexpected demo files");
+  for (const name of files) {
+    const data = await readFile(join(values.demo, name));
+    const expected = modules.get("/" + name);
+    if (expected && !data.equals(expected)) throw Error("Stale demo file " + name);
+    demo.set("/demo/" + name, data);
+  }
 }
 const unicode = "café e\u0301 🦊";
 const page = `<!doctype html><meta charset="utf-8"><p id="result">WAITING</p>
@@ -208,6 +261,7 @@ const page = `<!doctype html><meta charset="utf-8"><p id="result">WAITING</p>
 const status = document.querySelector("#result");
 try {
   await (${exercise})(${Buffer.byteLength(unicode)}, ${withSequence});
+  if (${Boolean(values.demo)}) await (${exerciseDemo})(${demo.get("/demo/message.txt")?.length});
   status.textContent = "ASYNC BROWSER PASS";
 } catch (error) {
   status.textContent = "FAIL " + String(error);
@@ -223,6 +277,10 @@ const server = createServer((req, res) => {
   res.setHeader("Cache-Control", "no-store");
   if (path === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end(page);
   if (modules.has(path)) return res.writeHead(200, { "Content-Type": "text/javascript" }).end(modules.get(path));
+  if (demo.has(path)) {
+    const type = path.endsWith(".html") ? "text/html" : path.endsWith(".mjs") ? "text/javascript" : "text/plain";
+    return res.writeHead(200, { "Content-Type": type }).end(demo.get(path));
+  }
   if (path === "/unicode") return res.end(unicode);
   if (path === "/sequence/data") return res.end("x".repeat(32));
   if (path === "/sequence/slow") {
@@ -267,6 +325,7 @@ try {
     "/unicode", "/missing", "/slow", "/request/slow", "/request/aborted", "/group/slow", "/group/aborted",
   ];
   if (withSequence) required.push("/sequence/data", "/sequence/slow", "/sequence/aborted");
+  required.push(...demo.keys());
   for (const path of required) {
     if (!requests.has(path)) throw Error("Missing browser request " + path);
   }

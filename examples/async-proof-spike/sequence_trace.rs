@@ -19,12 +19,12 @@ use std::{
     future::Future,
     io::{self, Write},
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicUsize, Ordering::SeqCst},
     },
     task::{Context, Poll, Wake, Waker},
 };
-use vetch_async_host::{Lifecycle, channel};
+use vetch_async_host::{Lifecycle, Sender, channel};
 
 struct Stamp {
     poll: usize,
@@ -41,11 +41,23 @@ impl Wake for Stamp {
     }
 }
 
-struct Disposal<'a>(&'a Cell<usize>);
+struct Disposal<'a> {
+    frames: &'a Cell<usize>,
+    senders: &'a [Sender; 2],
+}
 
 impl Drop for Disposal<'_> {
     fn drop(&mut self) {
-        self.0.set(self.0.get() + 1);
+        // Check here, before recording the parent drop. Looking only after
+        // drop(frame) would also pass if the parent were released first.
+        if !std::thread::panicking() {
+            for sender in self.senders {
+                let child = sender.lifecycle();
+                assert_eq!(child.receiver_drops, 1, "receiver outlived its frame");
+                assert!(!child.registered && !child.has_payload);
+            }
+        }
+        self.frames.set(self.frames.get() + 1);
     }
 }
 
@@ -89,7 +101,12 @@ fn replay(out: &mut impl Write, inputs: [u32; 2], events: &[u8]) -> io::Result<(
     let drops = Cell::new(0);
     // Tuple fields drop in declaration order. Record disposal after the
     // future and its captures have actually gone out of scope.
-    let mut frame = Some((Box::pin(sequence::sequence(a, b)), Disposal(&drops)));
+    let parent = Disposal {
+        frames: &drops,
+        senders: &senders,
+    };
+    let mut frame = Some((Box::pin(sequence::sequence(a, b)), parent));
+    let mut latest = Weak::new();
     let notified = Arc::new(AtomicUsize::new(0));
     let mut polls = 0;
     let mut result = None;
@@ -100,10 +117,12 @@ fn replay(out: &mut impl Write, inputs: [u32; 2], events: &[u8]) -> io::Result<(
         let token = match event {
             b'0' if frame.is_some() => {
                 polls += 1;
-                let waker = Waker::from(Arc::new(Stamp {
+                let stamp = Arc::new(Stamp {
                     poll: polls,
                     notified: notified.clone(),
-                }));
+                });
+                latest = Arc::downgrade(&stamp);
+                let waker = Waker::from(stamp);
                 let task = &mut frame.as_mut().unwrap().0;
                 match task.as_mut().poll(&mut Context::from_waker(&waker)) {
                     Poll::Pending => format!("P{polls}"),
@@ -149,6 +168,9 @@ fn replay(out: &mut impl Write, inputs: [u32; 2], events: &[u8]) -> io::Result<(
         let life = senders.each_ref().map(|s| s.lifecycle());
         state = phase(life, frame.is_none(), result.is_some(), polls > 0);
         let held = life.iter().filter(|s| s.registered).count();
+        // Clones of the same Waker share one Stamp and therefore just
+        // one reference to notified. Check both the owner and its clones.
+        assert_eq!(latest.strong_count(), held, "wrong waker retained");
         assert_eq!(Arc::strong_count(&notified), 1 + held, "waker escaped");
         assert_eq!(drops.get(), usize::from(frame.is_none()));
     }
@@ -185,6 +207,7 @@ fn replay(out: &mut impl Write, inputs: [u32; 2], events: &[u8]) -> io::Result<(
         assert_eq!(life.suspension_drops, life.suspension_starts);
         assert!(!life.registered && !life.has_payload);
     }
+    assert_eq!(latest.strong_count(), 0);
     assert_eq!(Arc::strong_count(&notified), 1);
     assert_eq!(notified.load(SeqCst), 0);
     Ok(())

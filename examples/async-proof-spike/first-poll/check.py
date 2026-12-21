@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Conditional first-poll experiment. No compiler or certificate imports this script."""
+"""Conditional polling experiments. No compiler or certificate imports this script."""
 import argparse
 from copy import deepcopy
 from difflib import unified_diff
@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import poll_path
+import suspension
 
 HERE = Path(__file__).resolve().parent
 # The complete x86_64-unknown-linux-gnu input and output, including layout,
@@ -19,6 +20,9 @@ HERE = Path(__file__).resolve().parent
 CASES = {
     "noawait": ("add", "082f96c93da7be913c7042a1d4466230efdcff8f664ff12a5e142433b4c8f960"),
     "ready": ("awaiting", "67f20f28b9db3c1806f2d00aae2bdc6e643f9760993460b739da5d4b5b98b315"),
+}
+SUBJECTS = {**CASES,
+    "pending": ("with_pending", "f0751440197e139325373406dd92961f9807e5e593d821b797d1177096022a8d"),
 }
 LLBC = {
     "0.1.341": {
@@ -28,6 +32,8 @@ LLBC = {
                   "d4a025cc1aeb47af0f87f5d05437c192bb2f2dc5a7c4408b1c955d859988ec18"),
     },
     "0.1.343": {
+        "pending": ("21b5fb50986c1dbbd0be1bdfc1b5f67abe5c898eb1377f7f4e87abbf73b349a0",
+                    "74c283735d13192b557b4bf541bcb8bec6d6d9f1ac353fe9aa2ad52b054abf7f"),
         "noawait": ("ec0a61fd8a5945700c8e2c62f2bd336a1750230e9ddb4d38f268c5a562515c92",
                     "9b586555b2dddc2eb15fdbeb22fadf2518ec24c3d5f9ecc3d5891d506751c48a"),
         "ready": ("522549947d98beeb54de7665e197ae09d536d75b212d5058de3b234f9307ed15",
@@ -66,26 +72,21 @@ def run(folder, label, *command, status=0, timeout=90, **extra):
 
 
 def extract(folder, upstream, case):
-    name, source = CASES[case]
+    name, source = SUBJECTS[case]
     original = (HERE.parent / f"{case}.rs").read_bytes()
     require(sha256(original).hexdigest() == source, "unexpected source revision")
     (folder / "original.rs").write_bytes(original)
-    (folder / "subject.rs").write_text(
-        "mod original;\npub fn drive(x:u32)->core::task::Poll<u32>{\n"
-        f" let pinned=core::pin::pin!(original::{name}(x));\n"
-        " pinned.poll(&mut core::task::Context::from_waker(core::task::Waker::noop()))\n}\n")
-    (folder / "observe.rs").write_text(
-        "pub fn observe(x:u32)->core::task::Poll<u32>{subject::drive(x)}\n")
-    run(folder, "native", "rustc", *RUST, "--crate-type=lib", "-Copt-level=3",
-        "-Zmir-strip-debuginfo=all-locals", "-Zinline-mir=yes", "-Zinline-mir-threshold=1000",
-        "-Zinline-mir-hint-threshold=1000", "-Zalways-encode-mir", "subject.rs", "--emit=mir,llvm-ir,link")
-    flags = ["--include=subject", "--include=core::pin::Pin", "--include=core::pin::PinMacroHelper"]
-    if case == "ready":
-        flags.extend(["--include=core::future::ready::Ready", "--include=core::pin::helper::PinHelper"])
-    run(folder, "extract", upstream / "charon", "rustc", "--preset=aeneas", "--mir=optimized",
-        "--sysroot=default", "--no-dedup-serialized-ast", *flags, "--collect-instantiated-layouts",
-        "--dest-file=Raw.llbc", "--", *RUST, "--crate-type=lib", "--extern", "subject=libsubject.rlib", "observe.rs")
-    (folder / "oracle.rs").write_text("""fn main() {
+    if case == "pending":
+        for file in ("subject.rs", "observe.rs", "oracle.rs"):
+            copyfile(HERE / "pending" / file, folder / file)
+    else:
+        (folder / "subject.rs").write_text(
+            "mod original;\npub fn drive(x:u32)->core::task::Poll<u32>{\n"
+            f" let pinned=core::pin::pin!(original::{name}(x));\n"
+            " pinned.poll(&mut core::task::Context::from_waker(core::task::Waker::noop()))\n}\n")
+        (folder / "observe.rs").write_text(
+            "pub fn observe(x:u32)->core::task::Poll<u32>{subject::drive(x)}\n")
+        (folder / "oracle.rs").write_text("""fn main() {
     for lo in 0..=u16::MAX as u32 {
         for x in [lo, u32::MAX - lo, lo * 0x10001] {
             assert_eq!(subject::drive(x), core::task::Poll::Ready(x.wrapping_add(1)));
@@ -93,6 +94,20 @@ def extract(folder, upstream, case):
     }
 }
 """)
+    run(folder, "native", "rustc", *RUST, "--crate-type=lib", "-Copt-level=3",
+        "-Zmir-strip-debuginfo=all-locals", "-Zinline-mir=yes", "-Zinline-mir-threshold=1000",
+        "-Zinline-mir-hint-threshold=1000", "-Zalways-encode-mir", "subject.rs", "--emit=mir,llvm-ir,link")
+    flags = ["--include=subject", "--include=core::pin::Pin", "--include=core::pin::PinMacroHelper"]
+    if case == "ready":
+        flags.extend(["--include=core::future::ready::Ready", "--include=core::pin::helper::PinHelper"])
+    if case == "pending":
+        # The optimized driver has both child polls inlined. Omit only the
+        # standalone poll bodies. The real destructor remains reachable.
+        flags.extend(["--include=core::pin::helper::PinHelper", "--opaque=subject::original::_::poll",
+                      "--opaque=subject::original::with_pending::_::poll"])
+    run(folder, "extract", upstream / "charon", "rustc", "--preset=aeneas", "--mir=optimized",
+        "--sysroot=default", "--no-dedup-serialized-ast", *flags, "--collect-instantiated-layouts",
+        "--dest-file=Raw.llbc", "--", *RUST, "--crate-type=lib", "--extern", "subject=libsubject.rlib", "observe.rs")
     run(folder, "oracle", "rustc", *RUST, "--extern", "subject=libsubject.rlib", "oracle.rs")
     run(folder, "compare", "./oracle")
     return (folder / "Raw.llbc").read_bytes()
@@ -120,6 +135,16 @@ def derive(case, raw, version):
         driver = driver["Ok"]
     body = driver["body"]["Structured"]["body"]
     nodes = dict(statements(body))
+    if case == "pending":
+        flag = suspension.rewrite(doc, nodes)
+        model = json.dumps(doc, separators=(",", ":")).encode()
+        require(sha256(model).hexdigest() == after, "unexpected pending derivative")
+        # The changed child never records its first poll. It must still
+        # return Pending on the second call for every input.
+        require(flag == {"Bool": True}, "missing child flag update")
+        flag["Bool"] = False
+        return model, json.dumps(doc, separators=(",", ":")).encode()
+
     ready = case == "ready"
     init, tag, add = (16, 70, 67) if ready else (13, 35, 32)
     # This rustc layout stores x at byte zero and the tag at byte 4 or 12.
@@ -149,7 +174,7 @@ def derive(case, raw, version):
     return model, json.dumps(doc, separators=(",", ":")).encode()
 
 
-def verify(folder, libraries, changed):
+def verify(folder, libraries, changed, case):
     # Only the template filenames change. The axiom check below requires that
     # the generated driver and its claims are independent of those placeholders.
     lean = ["lean", "-j1", "-DwarningAsError=true", f"--root={folder}"]
@@ -159,16 +184,22 @@ def verify(folder, libraries, changed):
         if part.endswith("External"):
             (folder / (base + "_Template.lean")).rename(folder / (base + ".lean"))
         if changed and part != "Funs":
-            # Only the arithmetic control can use modules from its own positive
+            # Only a changed driver can reuse modules from its own positive
             # build. Check every dependency in order and always rebuild Funs.
             positive = folder.parent / "positive"
             require((folder / (base + ".lean")).read_bytes() == (positive / (base + ".lean")).read_bytes(),
-                    f"arithmetic control also changed {base}")
+                    f"control also changed {base}")
             for suffix in (".olean", ".olean.private", ".olean.server", ".ir", ".ir.sig"):
                 copyfile(positive / (base + suffix), folder / (base + suffix))
             continue
         require(not run(folder, part, *lean, "-o", base + ".olean", base + ".lean", **path),
                 f"unexpected Lean output compiling {base}")
+
+    if case == "pending":
+        proof = "Unmarked" if changed else "Suspend"
+        copyfile(HERE / "pending" / (proof + ".lean"), folder / (proof + ".lean"))
+        prove(folder, libraries, proof)
+        return
 
     for proof in (["Subtracted", "Observed"] if changed else ["Observed"]):
         source = proof + ".lean"
@@ -196,21 +227,33 @@ def verify(folder, libraries, changed):
         require(output.splitlines() == expected, f"unexpected axioms in {source}, see {folder}")
 
 
+SHARED = {"exact_file": "does not depend on any axioms",
+          **dict.fromkeys(("parses", "plus_one", "shared_result"), FOUNDATIONS)}
 CLAIMS = {
+    "Suspend": {"Verification.nextWord": "does not depend on any axioms",
+                **dict.fromkeys(("observe.subject.drive", "observe.observe", "Verification.driver_correct",
+                                 "Verification.observer_correct", "Verification.both_polls"), FOUNDATIONS),
+                "saved_child": "depends on axioms: [propext]"},
+    "Unmarked": {"unmarked": "depends on axioms: [propext, Quot.sound]", "never_ready": FOUNDATIONS},
     "Frame": {"preserve_capture": "depends on axioms: [propext, Quot.sound]",
               "consume_locally": "depends on axioms: [propext]"},
     "Projected": dict.fromkeys(("original", "derived", "reduce_poll"), FOUNDATIONS),
-    "Shared": {"exact_file": "does not depend on any axioms",
-               **dict.fromkeys(("parses", "plus_one", "shared_result", "polls"), FOUNDATIONS)},
+    "Shared": {**SHARED, "polls": FOUNDATIONS},
+    "PendingShared": {**SHARED, "controls": FOUNDATIONS, "polls": FOUNDATIONS},
 }
 
 
 def prove(folder, libraries, module):
-    extra = [] if module == "Shared" else ["-o", module + ".olean"]
-    output = run(folder, module, "lean", "-j1", "-M2500", "-DElab.async=false", "-DwarningAsError=true",
+    shared = module.endswith("Shared")
+    memory = "-M4096" if shared else "-M2500"
+    extra = [] if shared or module == "Unmarked" else ["-o", module + ".olean"]
+    output = run(folder, module, "lean", "-j1", memory, "-DElab.async=false", "-DwarningAsError=true",
                  f"--root={folder}", *extra, folder / (module + ".lean"), timeout=300,
                  LEAN_PATH=str(folder) + os.pathsep + libraries)
-    expected = [f"'FirstPoll.{name}' {deps}" for name, deps in CLAIMS[module].items()]
+    expected = []
+    for name, deps in CLAIMS[module].items():
+        qualified = name if "." in name else "FirstPoll." + name
+        expected.append(f"'{qualified}' {deps}")
     require(output.splitlines() == expected, f"unexpected axioms in {module}, see {folder}")
 
 
@@ -237,22 +280,28 @@ def check(folder, upstream, case, version, libraries):
             (folder / "changes.diff").write_text("".join(unified_diff(
                 before.splitlines(True), after.splitlines(True), "raw", "derived")))
             positive = (work / "Model/Funs.lean").read_bytes()
+        elif case == "pending":
+            require(positive != (work / "Model/Funs.lean").read_bytes(), "flag update had no effect")
         else:
             old, new = b"Std.U32.wrapping_add x 1#u32", b"Std.U32.wrapping_sub x 1#u32"
             require(positive.count(old) == 1 and (work / "Model/Funs.lean").read_bytes() == positive.replace(old, new),
                     "the generated driver did not follow the arithmetic change")
-        verify(work, libraries, label == "changed")
+        verify(work, libraries, label == "changed", case)
     work = folder / "positive"
-    poll_path.generate(case, raw, before, after, work)
+    if case == "pending":
+        suspension.generate(before, after, work / "Projected.lean")
+    else:
+        poll_path.generate(case, raw, before, after, work)
     prove(work, libraries, "Projected")
-    print(f"{case}: 196608 native calls, expected raw rejection, projected path, all-u32 proof and control passed",
+    count = 786432 if case == "pending" else 196608
+    print(f"{case}: {count} native calls, expected raw rejection, projected path, all-u32 proof and control passed",
           flush=True)
 
 
 def verify_shared(root, case, bundle, compiler, env):
     folder = root / case
     work = folder / "positive"
-    entry, digest = CASES[case]
+    entry, digest = SUBJECTS[case]
     module = work / "kernel.mjs"
     compiler.compile_task(bundle, folder / "original.rs", module, env)
     manifest = json.loads(module.with_suffix(".async.json").read_bytes())
@@ -260,14 +309,16 @@ def verify_shared(root, case, bundle, compiler, env):
             "shared compilation did not use the reviewed source and task")
     code = module.read_bytes()
     (work / "entry").write_text(entry)
-    copyfile(HERE / "Shared.lean", work / "Shared.lean")
-    prove(work, str(root) + os.pathsep + env["LEAN_PATH"], "Shared")
+    proof, fragment = (("PendingShared", "pending/Calls.lean") if case == "pending"
+                       else ("Shared", "ReadyCalls.lean"))
+    (work / (proof + ".lean")).write_text((HERE / "Shared.lean").read_text() + (HERE / fragment).read_text())
+    prove(work, str(root) + os.pathsep + env["LEAN_PATH"], proof)
     require(code == module.read_bytes() and (work / "entry").read_text() == entry,
             "shared module or export changed during verification")
     print(f"{case}: checked exact shared step, wake and value for every u32 ({sha256(code).hexdigest()})")
 
 
-def check_shared(root, bundle):
+def check_shared(root, bundle, cases=CASES):
     repo = HERE.parents[2]
     sys.path.insert(0, str(repo / "tools"))
     import compile_async
@@ -278,7 +329,7 @@ def check_shared(root, bundle):
     env.pop("LEAN_PATH", None)
     compile_async.build(env)
     with certify_crate.checker_environment(repo, bundle, env) as ready:
-        for name in CASES:
+        for name in cases:
             verify_shared(root, name, bundle, compile_async, ready)
 
 
@@ -288,12 +339,15 @@ def main():
     cli.add_argument("upstream", type=Path, help="isolated December 14 or 21 Linux x86_64 bundle")
     cli.add_argument("output", type=Path, help="fresh output directory")
     cli.add_argument("--shared", action="store_true", help="also compile and prove exact shared exports")
+    cli.add_argument("--pending", action="store_true",
+                     help="check only the two-poll driver (December 21 bundle)")
     args = cli.parse_args()
     root, upstream = args.output.resolve(), args.upstream.resolve()
     hashes = tuple(sha256((upstream / name).read_bytes()).hexdigest()
                    for name in ("charon", "charon-driver", "aeneas"))
     require(hashes in BUNDLES, "unexpected Charon and Aeneas bundle")
     version, revision, release = BUNDLES[hashes]
+    require(not args.pending or version == "0.1.343", "pending requires the December 21 bundle")
     root.mkdir(parents=True)
     require(run(root, "charon", upstream / "charon", "version").strip() == f"{version} ({revision})",
             "unexpected Charon revision")
@@ -305,12 +359,14 @@ def main():
     require((project / "lean-toolchain").read_text().strip() == "leanprover/lean4:v4.36.0", "wrong Lean pin")
     libraries = run(root, "libraries", "lake", "--dir", project, "--keep-toolchain", "env", "printenv",
                     "LEAN_PATH", LEAN_PATH="").strip()
-    copyfile(HERE / "Frame.lean", root / "Frame.lean")
-    prove(root, libraries, "Frame")
-    for name in CASES:
+    cases = ("pending",) if args.pending else CASES
+    if not args.pending:
+        copyfile(HERE / "Frame.lean", root / "Frame.lean")
+        prove(root, libraries, "Frame")
+    for name in cases:
         check(root / name, upstream, name, version, str(root) + os.pathsep + libraries)
     if args.shared:
-        check_shared(root, args.pinned.resolve())
+        check_shared(root, args.pinned.resolve(), cases)
 
 
 if __name__ == "__main__":
