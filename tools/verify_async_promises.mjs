@@ -1,0 +1,175 @@
+// Deterministic host-boundary checks on a real emitted Receiver kernel.
+// Live HTTP stream teardown is checked separately in Chromium.
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import { fromPromise, afterTimer, fetchLength } from "../examples/async-proof-spike/browser.mjs";
+
+const kernel = await import(pathToFileURL(process.argv[2]));
+const renamed = Object.fromEntries(Object.entries(kernel).map(([name, value]) =>
+  [name.replace(/^controlled/, "read"), value]));
+assert.equal(await fromPromise(renamed, () => 41, "read").result, 42);
+assert.equal(await afterTimer(renamed, 0, 41, "read").result, 42);
+assert.throws(() => fromPromise(renamed, () => assert.fail("unknown operation started")), TypeError);
+// A permanently pending unit task has no receiver. Do not start an operation
+// with no registration to deliver it to.
+const parked = { idle_step: () => 1, idle_wake: () => false };
+assert.throws(() => fromPromise(parked, () => assert.fail("missing receiver"), "idle"), TypeError);
+function released(handle, phase) {
+  assert.equal(handle.phase, phase);
+  assert.deepEqual(handle.lifecycle, { frameDrops: 1, suspensionStarts: 1, suspensionDrops: 1 });
+  assert.equal(handle.cancel(), false);
+}
+
+// A signal must not run a continuation until its wake has been queued.
+for (const cancel of [true, false]) {
+  const source = Promise.withResolvers();
+  let evaluated = 0, wakes = 0, aborts = 0;
+  let abortReason;
+  const observed = {
+    ...kernel,
+    controlled_wake(phase, event) {
+      const wake = kernel.controlled_wake(phase, event);
+      if (wake) wakes++;
+      return wake;
+    },
+    controlled(value) {
+      evaluated++;
+      return kernel.controlled(value);
+    },
+  };
+  const handle = fromPromise(observed, signal => {
+    signal.addEventListener("abort", () => {
+      aborts++;
+      abortReason = signal.reason;
+    }, { once: true });
+    return source.promise;
+  });
+  assert.equal(handle.phase, 1);
+  source.resolve(0xffffffff);
+  await Promise.resolve();
+  assert.equal(handle.phase, 4);
+  assert.equal(wakes, 1);
+  assert.equal(evaluated, 0);
+  if (cancel) {
+    assert.equal(handle.cancel(), true);
+    assert.equal(abortReason.name, "AbortError");
+    await assert.rejects(handle.result, reason => reason === abortReason);
+    released(handle, 3);
+    assert.equal(aborts, 1);
+    assert.equal(evaluated, 0);
+  } else {
+    assert.equal(await handle.result, 0);
+    released(handle, 2);
+    assert.equal(aborts, 0);
+    assert.equal(evaluated, 1);
+  }
+}
+
+// A kernel error during cancellation takes priority over the default
+// AbortError. Both the operation and its caller see the same failure.
+const dropFailure = Error("receiver drop failed");
+let operationSignal;
+const failingDrop = fromPromise({
+  ...kernel,
+  controlled_step(phase, event) {
+    if (event === 2) throw dropFailure;
+    return kernel.controlled_step(phase, event);
+  },
+}, signal => {
+  operationSignal = signal;
+  return new Promise(() => {});
+});
+assert.equal(failingDrop.cancel(), true);
+assert.equal(operationSignal.reason, dropFailure);
+await assert.rejects(failingDrop.result, reason => reason === dropFailure);
+released(failingDrop, 3);
+
+for (const input of [-1, 0x100000000, 1.5, NaN, Infinity, 10n, "5", null, undefined]) {
+  const invalid = fromPromise(kernel, async () => input);
+  await assert.rejects(invalid.result, RangeError);
+  released(invalid, 3);
+}
+const error = Error("host failure");
+for (const start of [
+  () => { throw error; },
+  () => Promise.reject(error),
+  () => ({ get then() { throw error; } }),
+  () => ({ then() { throw error; } }),
+]) {
+  const rejected = fromPromise(kernel, start);
+  await assert.rejects(rejected.result, cause => cause === error);
+  released(rejected, 3);
+}
+const once = fromPromise(kernel, () => ({
+  then(resolve, reject) { resolve(41); reject(error); resolve(99); throw error; },
+}));
+assert.equal(await once.result, 42);
+released(once, 2);
+
+// Promise.resolve may return the original native promise. Even if it has
+// an own then method, its actual rejection still needs a handler.
+const decorated = Promise.reject(error);
+decorated.then = () => { throw Error("Used the instance's then method"); };
+const observed = fromPromise(kernel, () => decorated);
+await assert.rejects(observed.result, cause => cause === error);
+released(observed, 3);
+
+// Cancellation during a kernel call must not settle the handle while the
+// driver still owns a live frame. A caught refusal permits normal progress.
+for (const caught of [false, true]) {
+  const operation = fromPromise({
+    ...kernel,
+    controlled_wake(phase, event) {
+      if (event === 1) {
+        if (caught) assert.throws(() => operation.cancel(), /Reentrant/);
+        else operation.cancel();
+      }
+      return kernel.controlled_wake(phase, event);
+    },
+  }, () => 41);
+  if (caught) assert.equal(await operation.result, 42);
+  else await assert.rejects(operation.result, /Reentrant/);
+  released(operation, caught ? 2 : 3);
+}
+
+const url = new URL("data:text/plain,abc");
+Object.defineProperty(url, "signal", { get() { throw Error("Unexpected URL.signal read"); } });
+assert.equal(await fetchLength(kernel, url).result, 4);
+const input = new Request(url, { signal: AbortSignal.abort(error) });
+const refused = fetchLength(kernel, input);
+await assert.rejects(refused.result, cause => cause === error);
+released(refused, 3);
+const owned = new Request(url);
+const stopped = fetchLength(kernel, owned);
+assert(stopped.cancel());
+await assert.rejects(stopped.result, { name: "AbortError" });
+assert.equal(owned.signal.aborted, false);
+released(stopped, 3);
+const late = Promise.withResolvers();
+const abandoned = fromPromise(kernel, () => late.promise);
+assert(abandoned.cancel());
+late.reject(error);
+await assert.rejects(abandoned.result, { name: "AbortError" });
+released(abandoned, 3);
+
+const first = Promise.withResolvers();
+const second = Promise.withResolvers();
+const a = fromPromise(kernel, () => first.promise);
+const b = fromPromise(kernel, () => second.promise);
+second.resolve(100);
+assert.equal(await b.result, 101);
+assert.equal(a.phase, 1);
+first.resolve(12);
+assert.equal(await a.result, 13);
+released(a, 2);
+released(b, 2);
+
+assert.throws(() => afterTimer(kernel, -1, 0), RangeError);
+const timer = afterTimer(kernel, 0, 41);
+assert.equal(await timer.result, 42);
+released(timer, 2);
+const cancelled = afterTimer(kernel, 10000, 41);
+assert(cancelled.cancel());
+await assert.rejects(cancelled.result, { name: "AbortError" });
+released(cancelled, 3);
+console.log("Shared promise and timer continuations, queued cancellation and task isolation passed.");

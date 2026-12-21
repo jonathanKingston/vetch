@@ -33,7 +33,8 @@ def check_proofs(proofs, jobs, certify):
         return [name for name in names if not pending[name].result()]
 
 
-def check(bundle, modules, *, upstream=None, both=False, proofs=(), mutations=False, jobs=1):
+def check(bundle, modules, *, upstream=None, both=False, proofs=(), mutations=False,
+          chrome=None, no_sandbox=False, jobs=1):
     """Always rebuild. A directory of outputs is evidence, never a cache of successful checks."""
     env = extraction_env(bundle, aeneas=bool(proofs))
     env.update(LEAN_NUM_THREADS="1", PYTHONDONTWRITEBYTECODE="1")
@@ -62,6 +63,13 @@ def check(bundle, modules, *, upstream=None, both=False, proofs=(), mutations=Fa
 
     with TIMINGS.stage("async Rust and shared JavaScript"):
         replay(ROOT, bundle, env, modules, alternate=alternate)
+        TIMINGS.run(["node", ROOT / "tools/verify_async_promises.mjs", modules / "controlled.mjs"],
+                    cwd=ROOT, env=env, check=True)
+    if chrome:
+        flags = ["--chrome-no-sandbox"] if no_sandbox else []
+        with TIMINGS.stage("async browser promises, timers and fetch"):
+            TIMINGS.run(["node", ROOT / "tools/verify_async_browser.mjs", modules / "controlled.mjs",
+                         modules / "sequence.mjs", "--chrome", chrome, *flags], cwd=ROOT, env=env, check=True)
     if not proofs:
         print("Async runtime checks passed. Lean was not requested.")
         return
@@ -121,6 +129,8 @@ def main():
     parser.add_argument("--mutations", action="store_true", help="kernel rejection tests for the requested proofs")
     parser.add_argument("--jobs", type=int, choices=(1, 2),
                         help="concurrent proof fixtures (default VETCH_AENEAS_FIXTURE_WORKERS or 1)")
+    parser.add_argument("--chrome", type=Path, help="add live browser integration checks")
+    parser.add_argument("--chrome-no-sandbox", action="store_true")
     parser.add_argument("--timings-json", type=Path)
     args = parser.parse_args()
     proofs = FIXTURES if args.proofs else args.proof_case
@@ -131,6 +141,8 @@ def main():
     workers = os.environ.get("VETCH_AENEAS_FIXTURE_WORKERS", "1") if proofs and not args.jobs else "1"
     if workers not in ("1", "2"):
         parser.error("VETCH_AENEAS_FIXTURE_WORKERS must be 1 or 2")
+    if args.chrome_no_sandbox and not args.chrome:
+        parser.error("--chrome-no-sandbox needs --chrome")
     if args.output:
         args.output.mkdir(parents=True, exist_ok=False)
     directory = (nullcontext(args.output) if args.output else tempfile.TemporaryDirectory(prefix="vetch-async-"))
@@ -138,7 +150,8 @@ def main():
         with directory as out, TIMINGS.stage("async verification"):
             check(args.bundle.resolve(), Path(out).absolute(), both=args.both_profiles,
                   upstream=args.check_upstream.resolve() if args.check_upstream else None,
-                  proofs=proofs, mutations=args.mutations, jobs=args.jobs or int(workers))
+                  proofs=proofs, mutations=args.mutations, chrome=args.chrome, no_sandbox=args.chrome_no_sandbox,
+                  jobs=args.jobs or int(workers))
     finally:
         TIMINGS.write(args.timings_json)
 

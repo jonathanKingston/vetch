@@ -2581,9 +2581,10 @@ def verify_all(args):
         with TIMINGS.stage("native dependency comparisons"):
             verify_crates(ROOT, bundle, native_env, temp)
         verify_certify_crate(bundle, native_env, temp)
-        with TIMINGS.stage("async Rust, shared JavaScript and Lean"):
+        with TIMINGS.stage("async Rust, shared JavaScript, browser and Lean"):
+            flags = ["--chrome-no-sandbox"] if args.chrome_no_sandbox else []
             run([sys.executable, "-B", "tools/verify_async.py", bundle,
-                 "--both-profiles", "--proofs", "--mutations"])
+                 "--both-profiles", "--proofs", "--mutations", "--chrome", args.chrome, *flags])
         # Reuse the same LLBC files, native references and runtime already checked above.
         run(["node", "tools/verify_retirement.mjs", temp, retirement,
              ROOT / "target/emitter/debug", ROOT / "node_modules/typescript/bin/tsc"])

@@ -7,6 +7,7 @@ import * as wake from "./wake_once.mjs";
 import * as one from "./controlled.mjs";
 import * as two from "./sequence.mjs";
 import { createTask, createSequence, type Waker } from "./driver.mjs";
+import { fromPromise, fromSequence, afterTimer, fetchLength } from "./browser.mjs";
 
 const waker: Waker = { wakeByRef() {} };
 const task = createTask(ready, "awaiting", 41);
@@ -31,6 +32,21 @@ createTask(one, "controlled").signal(3);
 const pair = createSequence(two, "sequence");
 pair.signal(1, 2);
 const drops: number = pair.lifecycle.receiverDrops;
+const done: Promise<number> = fromPromise(one, signal => signal.aborted ? 0 : Promise.resolve(42)).result;
+fromSequence(two, () => 11, () => 31).cancel();
+afterTimer(one, 10, 41).cancel();
+fetchLength(one, new URL("https://example.invalid")).cancel();
+
+const named = {
+  load: one.controlled, load_step: one.controlled_step,
+  load_wake: one.controlled_wake, load_register: one.controlled_register,
+};
+fromPromise(named, () => 32, "load");
+const batch = {
+  pair: two.sequence, pair_step: two.sequence_step,
+  pair_wake: two.sequence_wake, pair_register: two.sequence_register,
+};
+fromSequence(batch, () => 11, () => 31, "pair");
 
 // @ts-expect-error Ready requires an input.
 createTask(ready, "awaiting");
@@ -46,6 +62,14 @@ createSequence(one, "controlled");
 pair.signal(2, 7);
 // @ts-expect-error A number cannot replace the waker.
 pair.poll(1);
+// @ts-expect-error The host can only deliver a number.
+fromPromise(one, async () => "bad");
+// @ts-expect-error A renamed receiver must specify its name.
+fromPromise(named, () => 1);
+// @ts-expect-error A single registered receiver cannot serve as a pair.
+fromSequence(one, () => 1, () => 2, "controlled");
+// @ts-expect-error A direct continuation has no registration.
+afterTimer(ready, 1, 1, "awaiting");
 // @ts-expect-error Callers cannot reset the phase or the lifecycle.
 task.phase = 0;
 // @ts-expect-error The observed drop count is readonly.
