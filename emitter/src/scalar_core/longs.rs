@@ -1,7 +1,6 @@
 //! Fixed-width u64 operations, independent of the pointer profile.
-mod widen;
+pub(crate) mod widen;
 use super::{Env, Lower, Result, c, l, ty, words};
-pub(crate) use widen::byte_to_size;
 
 const LONG: c::Type = c::Type::UInt(c::UInt::U64);
 
