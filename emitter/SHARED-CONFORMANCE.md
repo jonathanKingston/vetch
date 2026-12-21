@@ -40,9 +40,7 @@ of the ordinary root count.
   [import policy](../counter-host-bindings.json) must agree with the
   production binding names. Untyped bindings remain insufficient.
 * [Unsigned word operations](../tools/verify_shared_words.mjs) cover twelve
-  exports, including checked multiply, division, remainder and shifts. The
-  [integer lemmas](../proof/LlbcWords.lean) assume the stated rounding
-  properties.
+  exports, including checked multiply, division, remainder and shifts.
 * [Signed and float operations](LLBC-SIGNED-FLOAT.md) include all 30
   signed/float exports, seven signed word exports and both signed generic
   selections. Their [differential](../tools/verify_shared_signed_float.mjs)
@@ -50,21 +48,15 @@ of the ordinary root count.
 * [Integer method checks](../tools/verify_shared_methods.mjs) cover all 23
   wrapping and checked u32 and i32 exports. Checked operations produce private
   Option values. A separate sentinel consumer distinguishes zero from absence.
-  The [arithmetic models](../proof/LlbcMethods.lean) do not verify the printer
-  or the identity of Charon's standard library declarations.
 * [Loop panic checks](../tools/verify_llbc_loop_panic.mjs) reuse all eleven
   Rust loop roots. They pin production bindings, modules, declarations and
   runtime from `3769bd9c`. Charon can place a witnessed literal panic inside
   the loop or at its break destination. Both edges must be terminal and have
   silent cleanup. A separate [delayed panic](../tools/verify_llbc_literal_panic.mjs)
-  distinguishes overflow from an explicit trap inside Core. The [loop
-  model](../proof/LlbcLiteralPanic.lean) preserves bounded observations given
-  identical continuing edges. It assumes the witness checker and CFG builder
-  identify those edges correctly.
+  distinguishes overflow from an explicit trap inside Core.
 * [Private record branches](../tools/verify_shared_branching.mjs) exercise
   the effectful match subject, returning and panicking arms, and short-circuit
-  calls. The [join model](../proof/PrivateScalarExits.lean) intersects only
-  paths that continue. It assumes the storage and loan checks succeed.
+  calls.
 * [Generic calls](../tools/verify_shared_generics.mjs) cover twelve exports
   together, including bounded specialization, local trait dispatch and private
   immutable receivers. The [source equations](../proof/SharedGenerics.lean)
@@ -151,9 +143,7 @@ to the shared Oxc product boundary. A getter may change between the initial
 guard and the selected projection. A malformed later value fails the
 projection check even where the old emitter returns it.
 
-The [Lean model](../proof/LiveFunctionalFields.lean) proves stable-input
-agreement and the branch and failure schedules after the guard. It leaves
-the correspondence to the Rust pass and JS printing open. The
+The
 [browser controls](../tools/aeneas_live_product_checks.mjs) compare changing
 properties and thrown identities. A functional value does not certify the
 source borrowing mode or any writeback. This path supplies no mutable
@@ -517,9 +507,7 @@ two formals aliasing one object, reentry, checked overflow and every
 exception prefix. After a successful guard the old emitter can coerce
 a malformed getter result in arithmetic. Both shared paths reject it.
 Three such controls are tracked separately from the native cases.
-The [model](../proof/LiveFunctionalFields.lean) proves ordered reads,
-failure prefixes and stable agreement for two fields after validation.
-It assumes the checked operator. A [separate certificate](../proof/AeneasJsCoreFields.lean)
+A [certificate](../proof/AeneasJsCoreFields.lean)
 checks the exact generated JavaScript for the two-u32 layout, including
 the entry guards and checked addition and subtraction. This covers stable
 data properties in JsCore. The LLBC schedule check and its connection to
@@ -1732,8 +1720,6 @@ the exact JavaScript to the source for stable data properties in JsCore.
 The checker also proves refusal of invalid modeled inputs. It checks each
 single-export module independently and retains the original five-export
 arithmetic certificate.
-[LiveFunctionalFields](../proof/LiveFunctionalFields.lean) models the
-selected observation and the order of effects.
 
 The text boundary of the opt-in field update reader also accepts a
 consumed record containing standard strings and unsigned words when
@@ -1754,12 +1740,7 @@ is refused. No field read or release can register a host operation.
 
 [The fixture](../tools/aeneas_owned_projection.mjs) checks the extracted
 source and callee equations, exact functional document and forged claims.
-[The terminal read model](../proof/LiveFunctionalFields.lean) assumes
-validation has succeeded and dropping the product needs no user action.
-Stable fields agree with a pure projection. A changing getter observes
-the current receiver and a throwing getter stops the trace in that
-state. The model does not prove the Charon drop checker or the JavaScript
-printer. [Runtime controls](../tools/aeneas_owned_projection_cases.mjs)
+[Runtime controls](../tools/aeneas_owned_projection_cases.mjs)
 cover reentrancy, aliasing and the final read. A value that first becomes
 invalid at that read raises a range error on the shared routes. The
 original emitter returns that invalid value.

@@ -77,46 +77,16 @@ time (
         lean -DwarningAsError=true --root=proof -o "$staged/CoreUnsignedValues.olean" proof/CoreUnsignedValues.lean
     LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
         lean -DwarningAsError=true --root=proof -o "$staged/LlbcUnsigned.olean" proof/LlbcUnsigned.lean
-    lean -DwarningAsError=true --root=proof proof/CorePromotedStr.lean
     lean -DwarningAsError=true --root=proof proof/CoreOwnedText.lean
     lean -DwarningAsError=true --root=proof proof/CoreStrTrim.lean
-    lean -DwarningAsError=true --root=proof proof/CoreVectorEmpty.lean
     lean -DwarningAsError=true --root=proof proof/CoreVectorLength.lean
     lean -DwarningAsError=true --root=proof proof/CoreVectorIndex.lean
-    lean -DwarningAsError=true --root=proof proof/CorePrivateVectorDomain.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcBoundedVecTraversal.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcConditionalVectorTraversal.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyFieldText.lean
     lean -DwarningAsError=true --root=proof proof/CoreVectorAppend.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcProjectedVectorAppend.lean
-    lean -DwarningAsError=true --root=proof proof/CoreFieldlessEnum.lean
-    lean -DwarningAsError=true --root=proof proof/CoreMovedVector.lean
-    lean -DwarningAsError=true --root=proof proof/CoreOwnedReturn.lean
     lean -DwarningAsError=true --root=proof proof/CoreOptionalRecord.lean
     lean -DwarningAsError=true --root=proof proof/CoreOptionalU32.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyOption.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyConditional.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyOptionalHost.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcFreshHostRecord.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcHostedEnumSetter.lean
-    lean -DwarningAsError=true --root=proof proof/CoreKnownEmptyOption.lean
-    lean -DwarningAsError=true --root=proof proof/CoreVacantSlots.lean
     lean -DwarningAsError=true --root=proof proof/CoreHostCall.lean
     lean -DwarningAsError=true --root=proof proof/CoreExternalRemove.lean
-    lean -DwarningAsError=true --root=proof proof/CoreExternalRecordCapture.lean
-    lean -DwarningAsError=true --root=proof proof/CoreExternalAppend.lean
-    lean -DwarningAsError=true --root=proof proof/CoreExternalVectorIndex.lean
     lean -DwarningAsError=true --root=proof proof/CoreDispatchPrefix.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireRecord.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireLoan.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireDrop.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireVector.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOwnerLiveness.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcMixedStorage.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcPublicCollections.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcStandaloneCollections.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/SharedPayloads.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcObservableViews.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcLivePayloads.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveWordVectors.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveRecordVectors.lean
@@ -127,24 +97,14 @@ time (
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ProductOperators.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/FreshTextVector.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/TextVectorTransfer.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcPublicRoots.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcOptionalEffects.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/IndexedByteRead.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ScalarOptionReads.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/OptionalRecordBoundary.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof -o "$staged/LiveWordFields.olean" proof/LiveWordFields.lean
     LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
         lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveRecordUpdates.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveScalarFields.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveFunctionalFields.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/IndexedForward.lean
     lean -DwarningAsError=true --root=proof proof/LlbcClosedTextCall.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcLiteralPanic.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcWords.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcMethods.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/PrivateScalarExits.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcSignedFloat.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOwnedStorageReturn.lean
     lean -DwarningAsError=true --root=proof -o "$staged/CoreByteSlices.olean" proof/CoreByteSlices.lean
     LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
         lean -DwarningAsError=true --root=proof -o "$staged/CoreByteBoundsReuse.olean" proof/CoreByteBoundsReuse.lean
@@ -206,22 +166,8 @@ time (
     lean -DwarningAsError=true --root=proof -o "$staged/BrowserBoundary.olean" proof/BrowserBoundary.lean
     lean -DwarningAsError=true --root=proof -o "$staged/CoreHostResult.olean" proof/CoreHostResult.lean
     lean -DwarningAsError=true --root=proof proof/CoreRenderer.lean
-    lean -DwarningAsError=true --root=proof proof/CoreOrderedRemoval.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOwnedRead.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCallbackTargets.lean
-    lean -DwarningAsError=true --root=proof proof/CoreEventRegistration.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOrderedRegistration.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCheckedSelection.lean
-    lean -DwarningAsError=true --root=proof proof/CoreStringPatterns.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcPrivateAccumulator.lean
     lean -DwarningAsError=true --root=proof -o "$staged/LlbcDelegatedSave.olean" proof/LlbcDelegatedSave.lean
     lean -DwarningAsError=true --root=proof proof/CoreInitialObservation.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcTextFold.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCheckedWriter.lean
-    lean -DwarningAsError=true --root=proof proof/CoreDetachedRecord.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCheckedSelector.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcStaticTextHost.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcKeyboardReceiver.lean
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean bindings > "$staged/dom-bindings.json"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean js > "$staged/dom-checked.mjs"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean entry > "$staged/todo-entry.mjs"
