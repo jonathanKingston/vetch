@@ -17,6 +17,9 @@ fn paint(state: u32) {
         0.47,
         relay_mask(state),
     );
+    if map_open() {
+        scene::chart(state);
+    }
 }
 
 pub fn mount() {
@@ -30,6 +33,7 @@ pub fn mount() {
     let _ = listen_button("#tune", 4);
     let _ = listen_button("#restart", 5);
     let _ = listen_button("#repair", 6);
+    let _ = listen_button("#map-toggle", 7);
     paint(state);
     message("Tune the three stations, then take the lift.");
 }
@@ -53,6 +57,9 @@ pub fn keyboard(event: u32) {
     } else if is_key(event, "f") {
         prevent(event);
         control(6);
+    } else if is_key(event, "m") {
+        prevent(event);
+        control(7);
     }
 }
 
@@ -73,7 +80,14 @@ fn near(x: f64, y: f64, ox: f64, oy: f64) -> bool {
 }
 pub fn control(action: u32) {
     let s = current_state();
+    if action == 7 {
+        set_map(if map_open() { "false" } else { "true" });
+        paint(s);
+        return;
+    }
+    spanner("");
     if action == 5 {
+        set_map("false");
         set_x(s, 3.5);
         set_y(s, 4.35);
         set_heading(s, -1.9);
@@ -126,6 +140,7 @@ fn station(s: u32, action: u32, bit: u32, tuned: &str) {
     let repaired = repaired_mask(s);
     if action == 6 {
         set_repaired(s, repaired | bit);
+        spanner("engaged");
         message("Station repaired. Use it to tune the relay.");
     } else if repaired & bit == 0 {
         message("Repair the station first.");

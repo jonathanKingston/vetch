@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Run from anywhere. The argument is the Pages route directory to stage.
+# Run from anywhere. Pass a fresh directory for the four local outputs.
 set -eu
 if [ "$#" -ne 1 ]; then
     printf 'usage: %s OUTPUT_DIRECTORY\n' "$0" >&2
