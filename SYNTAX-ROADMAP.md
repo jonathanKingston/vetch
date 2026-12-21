@@ -138,13 +138,18 @@ python3 tools/probe_crates.py --aeneas-dir "$AENEAS_DIR" --crate bytecount --cra
 `examples` checks 12,055 calls across three local Cargo libraries using
 their actual editions, including 336 expected panics. `crates` builds the
 [native oracle](tools/crate-parity) with locked, offline dependencies.
-The 151,476 cases exercise 21 unmodified functions in seven packages.
+The 160,710 cases exercise 21 unmodified functions in seven packages.
 They include 1,792 nom predicate calls, 512 vsimd calls, 512 percent-encoding
 calls, 196 Oxc string pairs, four Oxc branch hints, 222 minimal-lexical
 masks (28 panics), 14,096 phf_shared displacements, 249 ptrhash checks and
-133,632 bytecount folds plus 261 filtered counts. The four branch-hint
+142,848 bytecount folds plus 279 filtered counts. The four branch-hint
 cases run in both the three-export Oxc module and the two-export proof module,
-giving 151,480 result comparisons. The [Unicode checks](tools/verify_char_predicates.py)
+giving 160,714 result comparisons. The optimized native routine supplies a
+second oracle for both bytecount folds, including lengths just below, at and
+above word, SIMD and accumulation boundaries. The models cover the short
+path. The shared compiler still refuses the full dispatcher.
+
+The [Unicode checks](tools/verify_char_predicates.py)
 also extract four pure predicates directly from two checksummed Oxc sources
 and compare each on every Unicode scalar, 4,448,256 comparisons in total.
 They also check the same private `syn::lit::next_chr` body in two locked
