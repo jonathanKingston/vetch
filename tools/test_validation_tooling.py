@@ -216,11 +216,17 @@ class CrateExportTests(unittest.TestCase):
                 self.assertEqual(source.read_text(), f"CrateModel.{ns[1:]}")
                 self.assertEqual(json.loads(unit.read_text())["functions"][0]["name"], source.read_text())
                 path = "../other.mjs" if fault == "wrong_module" else command[14]
-                text = f"theorem bytes_match0 : javascript0 = include_str {json.dumps(path)} := by rfl\n"
-                text += "theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n"
+                artifact = "Artifactother" if fault == "wrong_import" else module
+                text = "import JsCore.Reflect\nimport JsCoreParse\nimport AeneasJsCoreCheck\n"
+                text += f"import {artifact}\n\nset_option maxRecDepth 100000\n\nnamespace {ns}\nopen JsCore\n\n-- Source.\n"
+                text += 'def javascript0 : String := ""\n\ndef characters0 : List Char := []\n\n'
+                text += "theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n\n"
+                text += "-- Independently read the browser artifact during elaboration.\n"
+                text += f"theorem bytes_match0 : javascript0 = include_str {json.dumps(path)} := by rfl\n\n"
                 spec = json.dumps(output.name)
-                text += f"def modules : List (String × List Char) := [({spec}, characters0)]\n"
-                text += f"def program : Program := [({spec}, jsCoreModule! javascript0)]\n"
+                text += f"def modules : List (String × List Char) := [({spec}, characters0)]\n\n"
+                text += "/-- The program the shared JsCore parser reads from those bytes. -/\n"
+                text += f"def program : Program := [({spec}, jsCoreModule! javascript0)]\n\n"
                 text += "theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n"
                 text += f"#print axioms {ns}.parses\n"
                 if fault == "wrong_program":
@@ -288,7 +294,7 @@ class CrateExportTests(unittest.TestCase):
                       "driver_extra", "driver_failed", "missing_agrees", "missing_rejects", "missing_generated_rejects",
                       "wrong_alias", "kernel_silent", "kernel_sorry", "kernel_stderr", "kernel_failed", "unsupported",
                       "wrong_program", "wrong_parse", "missing_parse", "bad_parse_axiom",
-                      "changed_bytes", "wrong_module", "wrong_source"]:
+                      "changed_bytes", "wrong_module", "wrong_source", "wrong_import"]:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder, \
                     patch("lean_checker.build_checker") as build, patch.dict(os.environ, LEAN_PATH=""), \
                     redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
@@ -766,11 +772,28 @@ class ReflectedCertificateTests(unittest.TestCase):
         ns, entry = config["namespace"], config["modules"][0][1]
         return ns, entry, (Path(__file__).resolve().parents[1] / f"proof/generated/{ns}.lean").read_text()
 
+    def test_output_filenames_use_lean_string_literals(self):
+        self.assertEqual(certify_crate.lean_string("part\rname.mjs"), r'"part\x0dname.mjs"')
+        self.assertEqual(certify_crate.lean_string('part "quote" é.mjs'), r'"part \"quote\" é.mjs"')
+        self.assertEqual(certify_crate.lean_string("a\\b\tc\nd.mjs"), r'"a\\b\tc\nd.mjs"')
+
     def test_public_artifacts_prove_the_parser_matches_the_quoted_program(self):
         for build in counter.BUILDS:
             with self.subTest(build=build):
                 ns, entry, proof = self.certificate(build)
                 self.assertTrue(certify_crate.reflected_binding(proof, ns, entry, f"../../dist/{entry}"))
+
+    def test_a_commented_binding_cannot_hide_a_sibling_include(self):
+        ns, entry, proof = self.certificate("scanner")
+        include = f"../../dist/{entry}"
+        line = f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl'
+        other = line.replace(include, "../sibling/" + entry)
+        prefix, bindings = proof.split("theorem characters_match0", 1)
+        bindings = "theorem characters_match0" + bindings
+        for changed in (proof.replace(line, other + "\n/-\n" + line + "\n-/"),
+                        prefix + "/-\n" + bindings + "\n-/\n" + bindings.replace(line, other),
+                        proof.replace("import JsCore.Reflect", "import Other")):
+            self.assertFalse(certify_crate.reflected_binding(changed, ns, entry, include))
 
     def test_refusal_requires_a_successful_parser_proof_and_the_right_kernel_failure(self):
         ns, entry, proof = self.certificate("scanner")

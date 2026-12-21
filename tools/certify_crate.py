@@ -170,17 +170,50 @@ def checked_claims(result, claims):
                     for name in claims))
 
 
-def reflected_binding(proof, namespace, module, include):
+# Lean's Char.quoteCore uses hexadecimal escapes for control characters
+# other than tab and LF. JSON and Lean disagree on e.g. CR in filenames.
+_LEAN_ESCAPES = {i: f"\\x{i:02x}" for i in (*range(32), 127)}
+_LEAN_ESCAPES.update(str.maketrans({'\n': r'\n', '\t': r'\t', '\\': r'\\', '"': r'\"'}))
+
+
+def lean_string(value):
+    """Match the pinned Lean reprStr for a String literal."""
+    return '"' + value.translate(_LEAN_ESCAPES) + '"'
+
+
+def reflected_binding(proof, namespace, module, include, *, artifact=None):
     """The literal program has to be related to the sole module by a kernel theorem."""
-    specifier = json.dumps(module, ensure_ascii=False)
-    path = json.dumps(include, ensure_ascii=False)
-    lines = proof.splitlines()
-    return (f"theorem bytes_match0 : javascript0 = include_str {path} := by rfl" in lines
-            and "theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl" in lines
-            and f"def modules : List (String × List Char) := [({specifier}, characters0)]" in lines
-            and f"def program : Program := [({specifier}, jsCoreModule! javascript0)]" in lines
-            and "theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n" in proof
-            and f"#print axioms {namespace}.parses" in lines)
+    specifier = lean_string(module)
+    path = lean_string(include)
+    # Require the generated declaration sequence from the start of the file.
+    # A line in a block comment or multiline literal can otherwise disguise a
+    # proof about a different file, even when Lean checks the latter correctly.
+    anchor = (
+        "theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n\n"
+        "-- Independently read the browser artifact during elaboration.\n"
+        f"theorem bytes_match0 : javascript0 = include_str {path} := by rfl\n\n"
+        f"def modules : List (String × List Char) := [({specifier}, characters0)]\n\n"
+        "/-- The program the shared JsCore parser reads from those bytes. -/\n"
+        f"def program : Program := [({specifier}, jsCoreModule! javascript0)]\n\n"
+        "theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n"
+    )
+    prefix, found, rest = proof.partition(anchor)
+    imports, _, declarations = prefix.partition("\n\n")
+    if not found or not re.fullmatch(r"import [\w.]+(?:\nimport [\w.]+)*", imports):
+        return False
+    lines = imports.splitlines()
+    # Fixture and Cargo drivers supply the source module tied to this export.
+    # Standalone browser checkers have their own imports and no such module.
+    if "import JsCore.Reflect" not in lines or (artifact is not None and lines[-3:] != [
+            "import JsCoreParse", "import AeneasJsCoreCheck", f"import {artifact}"]):
+        return False
+    return bool(re.fullmatch(
+        r"(?:set_option [\w.]+ \w+\n)+\n"
+        rf"namespace {re.escape(namespace)}\nopen [\w. ]+\n\n-- [^\n]*\n"
+        r'def javascript0 : String := "(?:[^"\\\n]|\\.)*"\n\n'
+        r"def characters0 : List Char := \[(?:'(?:[^'\\\n]|\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.))'(?:,\s+)?)*\]\n\n",
+        declarations)
+        and rest.splitlines().count(f"#print axioms {namespace}.parses") == 1)
 
 
 def parser_checked(result, namespace):
@@ -247,8 +280,8 @@ def certify(root, bundle, llbc, exports, work, module, env):
             detail = reason.group(1) if reason else first_line(driver.stderr or driver.stdout)
             results[rust] = (False, f"the checker could not read it: {detail}")
             continue
-        proof = certificate.read_text() if certificate.is_file() else ""
-        if not reflected_binding(proof, namespace, module.name, include):
+        proof = certificate.read_text() if certificate.is_file() and not certificate.is_symlink() else ""
+        if not reflected_binding(proof, namespace, module.name, include, artifact=source.stem):
             results[rust] = (False, "missing certificate binding to the parsed shared module")
             continue
         kernel = run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={work}",
