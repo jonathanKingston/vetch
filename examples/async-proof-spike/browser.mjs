@@ -171,11 +171,23 @@ export function fetchLength(kernel, url, name = "controlled") {
     // Normalize in the current realm before composing the request's own
     // signal with the operation. Passing only one would override the other.
     const request = new Request(url);
-    const response = await fetch(request, { signal: AbortSignal.any([signal, request.signal]) });
+    const combined = AbortSignal.any([signal, request.signal]);
+    combined.throwIfAborted();
+    // A data or blob URL has no network connection to abort. In Node 24,
+    // aborting fetch between the local response and the first read can
+    // throw outside its promise. Cancel the response stream instead.
+    const local = request.url.startsWith("data:") || request.url.startsWith("blob:");
+    const response = await fetch(request, { signal: local ? null : combined });
     if (!response.ok) {
       await response.body?.cancel();
       throw new Error(`HTTP ${response.status}`);
     }
-    return (await response.arrayBuffer()).byteLength;
+    if (!local) return (await response.arrayBuffer()).byteLength;
+    let length = 0;
+    await response.body?.pipeTo(new WritableStream({
+      write(chunk) { length += chunk.byteLength; },
+    }), { signal: combined });
+    combined.throwIfAborted();
+    return length;
   }, name);
 }

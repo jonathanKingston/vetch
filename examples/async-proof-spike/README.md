@@ -100,8 +100,11 @@ stop even after the group rejects. Explicit cancellation also aborts the
 active signal and suppresses queued and late callbacks.
 
 `fetchLength` accepts a URL or a `Request`. It combines the request’s own signal
-with the task signal using `AbortSignal.any`. Either one can abort the fetch. A
-user-supplied operation that ignores its signal may keep running in the host.
+with the task signal using `AbortSignal.any`. Either signal can stop a network
+request. For `data:` and `blob:` URLs the adapter counts bytes as they arrive and
+cancels the local body stream. This avoids an uncaught error in Node 24 when
+cancellation races with delivery of a local response. A user-supplied operation
+that ignores its signal may keep running in the host.
 
 `fromSequence` starts each operation only after its receiver registers.
 The second start follows delivery and consumption of the first result. Each
