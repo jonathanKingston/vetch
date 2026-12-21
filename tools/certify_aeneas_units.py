@@ -15,7 +15,7 @@ that function, so the module holds it and what it calls. Every listed
 export must be certified against its Aeneas tree in the same way, and the edits
 in DEFAULT_MUTATIONS must be refuted.
 Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
-SignedBitwise, SignedCasts and CheckedBits use one LLBC and shared module per selection
+SignedBitwise, SignedCasts, SignedWrapping and CheckedBits each use one LLBC and shared module
 and prove all-input agreement with the fresh Aeneas definitions directly.
 Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
@@ -165,6 +165,8 @@ FIXTURES = [
     ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"]),
     ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["equal_i32", "i32_to_u32", "u32_to_i32"]),
+    ("SignedWrapping", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
+     ["wrapping_add_i32", "wrapping_sub_i32", "wrapping_mul_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
      ["direct", "captured", "bumped", "selected_bump"]),
     # Record parameters cross the boundary as objects of their named fields; the
@@ -187,7 +189,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
-                   "CheckedBits"}
+                   "CheckedBits", "SignedWrapping"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).

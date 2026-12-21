@@ -791,6 +791,16 @@ class SignedWordTests(unittest.TestCase):
             harness.certify_signed.check(ROOT, ROOT, out, "shared", {}, fixture,
                                           partial, self.fail, preflight=False)
 
+    def test_wrapping_edits_are_independent_in_a_group(self):
+        direct = harness.certify_signed
+        original = ["$a + $b >>> 0;", "$a - $b >>> 0;", "($a & 65535) * $b + (($a >>> 16) * $b << 16) >>> 0;"]
+        replacements = ["$a - $b >>> 0;", "$a + $b >>> 0;", "($a & 65535) * $b + (($a >>> 16) * $b << 15) >>> 0;"]
+        group, = harness.selected_fixtures(["SignedWrapping"])
+        for i, fn in enumerate(group[4]):
+            expected = original.copy()
+            expected[i] = replacements[i]
+            self.assertEqual(direct.edit(fn, "\n".join(original)), "\n".join(expected))
+
     def test_unique_edits_and_proof_reports(self):
         direct = harness.certify_signed
         for fn, (old, new) in direct.EDITS.items():

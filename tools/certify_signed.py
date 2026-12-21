@@ -4,7 +4,7 @@ import json
 import os
 import re
 
-GROUPS = {"SignedBitwise", "SignedCasts", "CheckedBits"}
+GROUPS = {"SignedBitwise", "SignedCasts", "CheckedBits", "SignedWrapping"}
 EDITS = {
     "and_i32": (" & ", " | "),
     "or_i32": (" | ", " & "),
@@ -12,6 +12,11 @@ EDITS = {
     "equal_i32": (" === ", " !== "),
     "i32_to_u32": (" >>> 0;", " >>> 1;"),
     "u32_to_i32": (" | 0;", " | 1;"),
+    # Require a variable operand to distinguish the addition from the
+    # sum of partial products in the wrapping multiplication.
+    "wrapping_add_i32": (" + $", " - $"),
+    "wrapping_sub_i32": (" - $", " + $"),
+    "wrapping_mul_i32": (" << 16)", " << 15)"),
 }
 DIRECT = {
     "not_i32": ("[.i32]", " ^ ", " & ", ("wrong",)),
@@ -85,6 +90,8 @@ def certificate(source, exports, preflight):
     pieces = [read("Checked")]
     if direct:
         pieces.append(read("CheckedBits"))
+    if any(fn.startswith("wrapping_") for fn in exports):
+        pieces.append(read("Wrapping"))
     pieces.extend(map(read, exports))
     if preflight:
         if direct:
