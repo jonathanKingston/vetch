@@ -16,7 +16,7 @@ const sha = path => createHash('sha256').update(readFileSync(path)).digest('hex'
 const write = (path, data) => writeFileSync(path, JSON.stringify(data, null, 2)+'\n', {flag:'wx'});
 const run = (bin,args) => spawnSync(bin,args,{cwd:root,encoding:'utf8',timeout:120_000});
 const negatives = [
-  ['unsupported','rotate','scalar Core requires local normal callees'],
+  ['unsupported','reverse','scalar Core requires local normal callees'],
   ['closure_callback','mount','scalar Core requires local normal callees'],
   ['unsupported_match','signed_match','record/scalar frontend refuses reference or unsupported type'],
   ['owned_drop','release','scalar Core refuses statement/effect'],

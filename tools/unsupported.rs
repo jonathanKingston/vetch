@@ -1,3 +1,3 @@
-pub fn rotate(value: u32) -> u32 {
-    value.rotate_left(3)
+pub fn reverse(value: u32) -> u32 {
+    value.reverse_bits()
 }

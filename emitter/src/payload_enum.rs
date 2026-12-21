@@ -423,6 +423,13 @@ impl Module {
         }
         for item in items {
             let item: Untagged<Type> = decode(item)?;
+            // Derived `PartialEq` on an enum matches on `(&self, &other)`.
+            if let Type::Ref(_, base, Mutability::Shared) = item.get()
+                && let Type::Adt(inner) = base.get()
+                && (self.is_payload_enum(inner) || self.u32_variants(inner).is_ok())
+            {
+                continue;
+            }
             self.payload(item.get(), 8)?;
         }
         Ok(items.len())

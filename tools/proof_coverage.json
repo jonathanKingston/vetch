@@ -1,5 +1,5 @@
 {
-  "certified_percent": 59.4,
+  "certified_percent": 54.8,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -149,12 +149,48 @@
       "u32_to_f64",
       "u32_to_i32"
     ],
+    "tools/std_methods.rs": [
+      "abs_diff_i32",
+      "abs_diff_u32",
+      "abs_i32",
+      "bit_counts",
+      "clone_then_mutate",
+      "copy_is_independent",
+      "default_point",
+      "max_i32",
+      "points_differ",
+      "points_equal",
+      "pow_i32",
+      "pow_u32",
+      "power_of_two",
+      "rotate",
+      "saturating_i32",
+      "saturating_u32",
+      "signed_bit_counts",
+      "signum_i32",
+      "tagged_equal",
+      "unsigned_abs_i32"
+    ],
+    "tools/text_iterators.rs": [
+      "byte_sum",
+      "high_bytes",
+      "longest_piece",
+      "owned_len",
+      "piece_count",
+      "words"
+    ],
     "tools/unwrap.rs": [
       "check_unwrap",
       "checked",
       "half_expect",
       "half_or",
       "half_unwrap"
+    ],
+    "tools/vec_loops.rs": [
+      "grid_sum",
+      "in_stock",
+      "name_bytes",
+      "total_qty"
     ],
     "tools/wrapping_checked.rs": [
       "checked_add_i32",

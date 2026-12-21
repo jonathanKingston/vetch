@@ -223,6 +223,14 @@ fn f64_literal(value: f64) -> String {
 }
 
 /// The name of a scalar type the default emitter holds as a JS value.
+/// `ty` with every reference layer removed.
+fn deref_all(mut ty: &Type) -> &Type {
+    while let Type::Ref(_, inner, _) = ty {
+        ty = inner.get();
+    }
+    ty
+}
+
 fn scalar_name(ty: &Type) -> Option<&'static str> {
     [("U8", "u8"), ("U32", "u32"), ("Usize", "usize")]
         .into_iter()
@@ -387,6 +395,57 @@ fn scalar_method(
         ("checked_neg", [_], [x]) if !unsigned => {
             (format!("$checked_i32_sub(0, {x})"), Some(Helper::Checked))
         }
+        ("pow", [_, b], [x, y]) if amount(b) && returns_self => {
+            let kind = if unsigned { "u32" } else { "i32" };
+            (format!("$pow_{kind}({x}, {y})"), Some(Helper::IntMethods))
+        }
+        ("abs", [_], [x]) if !unsigned && returns_self => {
+            (format!("$abs_i32({x})"), Some(Helper::IntMethods))
+        }
+        ("unsigned_abs", [_], [x]) if !unsigned && destination.unsigned("U32") => {
+            (format!("(Math.abs({x}) >>> 0)"), None)
+        }
+        ("abs_diff", [_, b], [x, y]) if same(b) && destination.unsigned("U32") => {
+            (format!("(Math.abs({x} - {y}) >>> 0)"), None)
+        }
+        ("signum", [_], [x]) if !unsigned && returns_self => (format!("Math.sign({x})"), None),
+        ("saturating_add" | "saturating_sub", [_, b], [x, y]) if same(b) && returns_self => {
+            let (low, high) = if unsigned {
+                ("0", "0xffffffff")
+            } else {
+                ("-0x80000000", "0x7fffffff")
+            };
+            let op = if name == "saturating_add" { "+" } else { "-" };
+            (
+                format!("Math.min(Math.max({x} {op} {y}, {low}), {high})"),
+                None,
+            )
+        }
+        ("count_ones", [_], [x]) if destination.unsigned("U32") => {
+            (format!("$count_ones({x})"), Some(Helper::IntMethods))
+        }
+        ("leading_zeros", [_], [x]) if destination.unsigned("U32") => {
+            (format!("Math.clz32({x})"), None)
+        }
+        ("trailing_zeros", [_], [x]) if destination.unsigned("U32") => {
+            (format!("$trailing_zeros({x})"), Some(Helper::IntMethods))
+        }
+        ("is_power_of_two", [_], [x]) if unsigned && destination.boolean() => {
+            (format!("({x} !== 0 && ({x} & ({x} - 1)) === 0)"), None)
+        }
+        ("rotate_left" | "rotate_right", [_, b], [x, y])
+            if unsigned && amount(b) && returns_self =>
+        {
+            let direction = if name == "rotate_left" {
+                "left"
+            } else {
+                "right"
+            };
+            (
+                format!("$rotate_{direction}({x}, {y})"),
+                Some(Helper::IntMethods),
+            )
+        }
         _ => return Err(format!("unsupported integer method {name:?}")),
     };
     Ok(Some(code))
@@ -437,6 +496,9 @@ enum Helper {
     TextMap,
     Push,
     Patterns,
+    IntMethods,
+    Clamp,
+    Split,
 }
 
 impl Helper {
@@ -545,6 +607,69 @@ function $i32_div(left, right) {
 function $i32_rem(left, right) {
   if (right === 0 || (left === -0x80000000 && right === -1)) throw new Error("Rust panic");
   return (left % right) | 0;
+}"#
+            }
+            // Rust's `split("")` yields "" before and after every char;
+            // other patterns split exactly as `String.prototype.split`.
+            Self::Split => {
+                r#"function $split(text, pattern) {
+  return pattern === "" ? ["", ...Array.from(text), ""] : text.split(pattern);
+}"#
+            }
+            Self::Clamp => {
+                r#"function $clamp(value, low, high) {
+  if (low > high) throw new Error("Rust panic");
+  return value < low ? low : value > high ? high : value;
+}"#
+            }
+            Self::IntMethods => {
+                r#"function $pow_u32(base, exp) {
+  let acc = 1;
+  while (exp > 0) {
+    if (exp & 1) {
+      acc *= base;
+      if (acc > 0xffffffff) throw new Error("Rust panic");
+      if (exp === 1) return acc;
+    }
+    exp = Math.floor(exp / 2);
+    base *= base;
+    if (base > 0xffffffff) throw new Error("Rust panic");
+  }
+  return acc;
+}
+function $pow_i32(base, exp) {
+  let acc = 1;
+  while (exp > 0) {
+    if (exp & 1) {
+      acc *= base;
+      if (acc < -0x80000000 || acc > 0x7fffffff) throw new Error("Rust panic");
+      if (exp === 1) return acc | 0;
+    }
+    exp = Math.floor(exp / 2);
+    base *= base;
+    if (base > 0x7fffffff) throw new Error("Rust panic");
+  }
+  return acc | 0;
+}
+function $abs_i32(value) {
+  if (value === -0x80000000) throw new Error("Rust panic");
+  return Math.abs(value);
+}
+function $count_ones(value) {
+  let count = 0;
+  for (let bits = value >>> 0; bits !== 0; bits >>>= 1) count += bits & 1;
+  return count;
+}
+function $trailing_zeros(value) {
+  return value === 0 ? 32 : 31 - Math.clz32(value & -value);
+}
+function $rotate_left(value, amount) {
+  const n = amount & 31;
+  return ((value << n) | (value >>> ((32 - n) & 31))) >>> 0;
+}
+function $rotate_right(value, amount) {
+  const n = amount & 31;
+  return ((value >>> n) | (value << ((32 - n) & 31))) >>> 0;
 }"#
             }
             Self::U32Ops => {
@@ -905,6 +1030,9 @@ enum RangeIter {
     Chars,
     /// `.enumerate()` of any of the others: `{ inner, count }`.
     Enumerate(Inner),
+    /// `str::split(&str)`: `{ array, index }` over the pieces, which are
+    /// computed up front (the text is immutable while it is borrowed).
+    Split,
 }
 
 /// The iterator inside an `Enumerate`.
@@ -943,7 +1071,7 @@ impl RangeIter {
             Self::StepBy => Inner::StepBy,
             Self::Slice => Inner::Slice,
             Self::Chars => Inner::Chars,
-            Self::Enumerate(_) => return None,
+            Self::Enumerate(_) | Self::Split => return None,
         })
     }
 
@@ -951,6 +1079,7 @@ impl RangeIter {
     fn next(self) -> (Helper, &'static str) {
         let inner = match self {
             Self::Enumerate(_) => return (Helper::Enumerate, "$enumerate_next"),
+            Self::Split => return (Helper::SliceIter, "$slice_next"),
             other => other.inner().expect("not enumerate"),
         };
         match inner {
@@ -1046,9 +1175,16 @@ impl Module {
         matches!(ty, Type::Ref(_, base, Mutability::Shared)
         if matches!(base.get(), Type::Adt(vec) if self.std_type(vec, "alloc", "vec", "Vec")
             && matches!(vec.generics.get("types").map(Vec::as_slice), Some([item])
-                if decode::<Untagged<Type>>(item).is_ok_and(|item| {
-                    !matches!(item.get(), Type::Ref(..)) && Self::copy_scalar(item.get())
-                }))))
+                if decode::<Untagged<Type>>(item).is_ok_and(|item| self.slice_item(item.get())))))
+    }
+
+    /// An element `for x in &v` and `.iter()` can walk: a scalar, or in the
+    /// owned subset any owned value (records, `String`, nested `Vec`s). The
+    /// loop sees shared borrows, which may alias the JS element.
+    fn slice_item(&self, item: &Type) -> bool {
+        !matches!(item, Type::Ref(..))
+            && (Self::copy_scalar(item)
+                || self.bindings.owned_collections && self.owned_type(item).is_ok())
     }
 
     fn names_collection(&self, ty: &Type, depth: usize) -> bool {
@@ -1117,6 +1253,16 @@ impl Module {
         if path == ["core", "str", "iter", "Chars"] {
             return Some(RangeIter::Chars);
         }
+        // `str::bytes()` walks the UTF-8 encoding, a `Uint8Array`.
+        if path == ["core", "str", "iter", "Bytes"] {
+            return Some(RangeIter::Slice);
+        }
+        if path == ["core", "str", "iter", "Split"]
+            && let Some([pattern]) = adt.generics.get("types").map(Vec::as_slice)
+            && decode::<Untagged<Type>>(pattern).is_ok_and(|pattern| pattern.get().borrowed_str())
+        {
+            return Some(RangeIter::Split);
+        }
         let [inner] = adt.generics.get("types").map(Vec::as_slice)? else {
             return None;
         };
@@ -1128,8 +1274,7 @@ impl Module {
                 .map(RangeIter::Enumerate);
         }
         if path == ["core", "slice", "iter", "Iter"] {
-            return (!matches!(inner.get(), Type::Ref(..)) && Self::copy_scalar(inner.get()))
-                .then_some(RangeIter::Slice);
+            return self.slice_item(inner.get()).then_some(RangeIter::Slice);
         }
         let inclusive = self.range_kind(inner.get())?;
         match (path.as_slice(), inclusive) {
@@ -1157,6 +1302,30 @@ impl Module {
             format!("$rust_{name}${}", decl.def_id)
         } else {
             format!("$rust_{name}")
+        })
+    }
+
+    /// `isize`, which only appears as an enum discriminant in this subset.
+    fn discriminant_isize(ty: &Type) -> bool {
+        matches!(ty, Type::Scalar(Scalar::Integer(IntegerType::Signed(name))) if name == "Isize")
+    }
+
+    /// A local record whose fields are all scalars or payload enums, which
+    /// are immutable JS values, so a shallow spread copies it.
+    fn copy_record(&self, adt: &Adt) -> bool {
+        if self.closure_state(adt) || self.fields(adt).is_err() {
+            return false;
+        }
+        let Some(decl) = self.records.get(&adt.id) else {
+            return false;
+        };
+        let Ok(RecordKind::Struct(fields)) = decode(&decl.kind) else {
+            return false;
+        };
+        fields.iter().all(|field| {
+            let ty = field.ty.get();
+            Self::copy_scalar(ty) && !matches!(ty, Type::Ref(..))
+                || matches!(ty, Type::Adt(adt) if self.is_payload_enum(adt))
         })
     }
 
@@ -1719,6 +1888,14 @@ impl<'a> FunctionEmitter<'a> {
                     || ty.f64()
                     || ty.boolean()
                     || ty.char_()
+                    || Module::discriminant_isize(ty)
+                    // A shared borrow of an enum or a local record freezes it,
+                    // so copies of the reference may alias it (derived
+                    // `PartialEq` copies `&self` and `&other` into a tuple).
+                    || matches!(ty, Type::Ref(_, base, Mutability::Shared)
+                        if matches!(base.get(), Type::Adt(adt) if self.module.u32_variants(adt).is_ok()
+                            || self.module.is_payload_enum(adt)
+                            || self.module.fields(adt).is_ok()))
                     // A JS function reference is immutable, like the fn pointer it lowers.
                     || matches!(ty, Type::FnPtr(_))
                     || matches!(ty, Type::Adt(adt) if self.module.u32_variants(adt).is_ok()
@@ -1735,6 +1912,14 @@ impl<'a> FunctionEmitter<'a> {
                         && matches!(ty, Type::Ref(_, base, Mutability::Shared)
                             if base.get().builtin("Str") || self.module.owned_type(base.get()).is_ok())))
                 {
+                    // A `Copy` record holds only `Copy` fields. Records of
+                    // scalars and payload enums copy with a shallow spread,
+                    // since those field values are immutable in JS.
+                    if let Type::Adt(adt) = ty
+                        && self.module.copy_record(adt)
+                    {
+                        return Ok(format!("{{ ...{} }}", self.place(place, false)?));
+                    }
                     return Err("copies of non-scalar places are outside the subset".into());
                 }
                 self.place(place, false)
@@ -1761,6 +1946,8 @@ impl<'a> FunctionEmitter<'a> {
                 let both_i32 = left.ty().i32() && right.ty().i32();
                 let both_f64 = left.ty().f64() && right.ty().f64();
                 let both_char = left.ty().char_() && right.ty().char_();
+                let both_tags =
+                    Module::discriminant_isize(left.ty()) && Module::discriminant_isize(right.ty());
                 if !target.boolean()
                     || !(both_u32
                         || both_u8
@@ -1768,7 +1955,8 @@ impl<'a> FunctionEmitter<'a> {
                         || both_bool
                         || both_i32
                         || both_f64
-                        || both_char)
+                        || both_char
+                        || both_tags)
                 {
                     return Err(
                         "equality requires matching u8, u32, u64, i32, f64 or bool operands and a bool result"
@@ -2002,6 +2190,23 @@ impl<'a> FunctionEmitter<'a> {
             {
                 Ok(format!("!({})", self.operand(operand)?))
             }
+            // Derived `PartialEq` on an enum compares `isize` discriminants
+            // for equality only, so any injective JS value will do: the
+            // number of a fieldless enum, or the `$tag` of a payload enum.
+            Rvalue::Discriminant(place) if Module::discriminant_isize(target) => {
+                let Type::Adt(adt) = place.ty.get() else {
+                    return Err("expected an enum discriminant".into());
+                };
+                if module.is_payload_enum(adt) {
+                    return Ok(format!(
+                        "{}.{}",
+                        self.place(place, false)?,
+                        crate::enum_bindings::TAG_KEY
+                    ));
+                }
+                module.u32_variants(adt)?;
+                self.place(place, false)
+            }
             Rvalue::Discriminant(place) if target.unsigned("U32") => {
                 let Type::Adt(adt) = place.ty.get() else {
                     return Err("expected an enum discriminant".into());
@@ -2021,15 +2226,17 @@ impl<'a> FunctionEmitter<'a> {
                         && *mutability == Mutability::Shared
                         && (ty.builtin("Str")
                             || matches!(ty, Type::Array(..))
-                            || matches!(ty, Type::Slice(item, _)
-                                if !matches!(item.get(), Type::Ref(..)) && Module::copy_scalar(item.get()))
+                            || matches!(ty, Type::Slice(item, _) if module.slice_item(item.get()))
                             || matches!(ty, Type::Adt(adt) if module.is_payload_enum(adt))
                             // A shared borrow freezes its place, so the value stands in for it.
                             || ((ty.unsigned("U32") || ty.boolean())
                                 && matches!(&borrow.place.kind, PlaceKind::Projection(base, Projection::Field(Some(_), _))
                                     if matches!(base.ty.get(), Type::Adt(adt) if module.is_payload_enum(adt)))
                             // The same holds for any scalar: `&x` is `x` while the borrow lives.
-                            || ty.unsigned("U8") || ty.word() || ty.i32() || ty.f64() || ty.boolean()))
+                            || ty.unsigned("U8") || ty.word() || ty.i32() || ty.f64() || ty.boolean()
+                            // and for a shared borrow of a shared scalar borrow.
+                            || matches!(ty, Type::Ref(_, inner, Mutability::Shared)
+                                if Module::copy_scalar(inner.get()))))
                     {
                         return self.place(&borrow.place, false);
                     }
@@ -2401,6 +2608,21 @@ impl<'a> FunctionEmitter<'a> {
             {
                 Some(format!("{{ text: {value}, index: 0 }}"))
             }
+            ("bytes", [text], [value])
+                if text.ty().borrowed_str()
+                    && module.range_iter(destination) == Some(RangeIter::Slice) =>
+            {
+                self.emission.helpers.insert(Helper::Text);
+                Some(format!("{{ array: $utf8.encode({value}), index: 0 }}"))
+            }
+            ("split", [text, pattern], [value, by])
+                if text.ty().borrowed_str()
+                    && pattern.ty().borrowed_str()
+                    && module.range_iter(destination) == Some(RangeIter::Split) =>
+            {
+                self.emission.helpers.insert(Helper::Split);
+                Some(format!("{{ array: $split({value}, {by}), index: 0 }}"))
+            }
             ("enumerate", [iter], [value])
                 if module
                     .range_iter(iter.ty())
@@ -2421,9 +2643,18 @@ impl<'a> FunctionEmitter<'a> {
                 Some(value.clone())
             }
             ("next", [receiver], [value])
-                if module.scalar_option(destination)
-                    && matches!(receiver.ty(), Type::Ref(_, range, Mutability::Mut)
-                        if module.range_iter(range.get()).is_some()) =>
+                if matches!(receiver.ty(), Type::Ref(_, range, Mutability::Mut)
+                if match module.range_iter(range.get()) {
+                    Some(RangeIter::Split) => module.optional_str(destination),
+                    Some(RangeIter::Slice) if module.bindings.owned_collections =>
+                        module.scalar_option(destination)
+                            || matches!(destination, Type::Adt(option) if module.is_option(option)
+                                && module.option_item(option).is_some_and(|item|
+                                    matches!(item.get(), Type::Ref(_, base, Mutability::Shared)
+                                        if module.slice_item(base.get())))),
+                    Some(_) => module.scalar_option(destination),
+                    None => false,
+                }) =>
             {
                 let Type::Ref(_, range, _) = receiver.ty() else {
                     return None;
@@ -2527,6 +2758,35 @@ impl<'a> FunctionEmitter<'a> {
                         decode::<Untagged<Type>>(item)
                             .is_ok_and(|item| self.module.owned_type(item.get()).is_ok())
                     })
+            })
+    }
+
+    /// The JS name of method `wanted` in the local trait impl `trait_ref`
+    /// points at, when that impl is not generic.
+    fn local_impl_method(&self, trait_ref: &Value, wanted: &str) -> Option<String> {
+        let target = &trait_ref["skip_binder"]["Untagged"]["kind"]["TraitImpl"];
+        let id = target["id"].as_u64()?;
+        if ["types", "const_generics", "trait_refs"].iter().any(|key| {
+            target["generics"][*key]
+                .as_array()
+                .is_some_and(|args| !args.is_empty())
+        }) {
+            return None;
+        }
+        let implementation = self
+            .module
+            .trait_impls
+            .iter()
+            .find(|item| item["def_id"].as_u64() == Some(id))?;
+        implementation["methods"]
+            .as_array()?
+            .iter()
+            .find_map(|method| {
+                let function = Id::try_from(method["skip_binder"]["id"].as_u64()?).ok()?;
+                let decl = self.module.functions.get(&function)?;
+                (decl.item_meta.is_local && short_name(&decl.item_meta).ok()? == wanted)
+                    .then(|| self.module.function_name(decl).ok())
+                    .flatten()
             })
     }
 
@@ -2796,7 +3056,7 @@ impl<'a> FunctionEmitter<'a> {
             if self.module.bindings.checked_add_only {
                 return Err("add-only runtime requested for a non-add scalar operation".into());
             }
-            if helper.is_some() && !self.module.scalar_option(destination) {
+            if helper == Some(Helper::Checked) && !self.module.scalar_option(destination) {
                 return Err("checked arithmetic must produce Option<u32> or Option<i32>".into());
             }
             self.emission.helpers.extend(helper);
@@ -2864,6 +3124,31 @@ impl<'a> FunctionEmitter<'a> {
         if let Some(code) = self.range_call(meta, name, &call.args, &args, destination) {
             return Ok(code);
         }
+        if let Some(code) = self.scalar_trait_call(meta, name, &call.args, &args, destination) {
+            return Ok(code);
+        }
+        // `!=` on a type whose `PartialEq` is derived or hand-written locally
+        // runs the trait's provided `ne`, which is `!eq`.
+        if name == "ne"
+            && destination.boolean()
+            && matches!(
+                meta.name
+                    .iter()
+                    .map(PathPart::ident)
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                [Some("core"), Some("cmp"), Some("PartialEq"), Some("ne")]
+            )
+            && let [trait_ref] = reference
+                .generics
+                .get("trait_refs")
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+            && let Some(eq) = self.local_impl_method(trait_ref, "eq")
+            && let [left, right] = args.as_slice()
+        {
+            return Ok(format!("!{eq}({left}, {right})"));
+        }
         if let [root, owner, PathPart::Other(_), _] = meta.name.as_slice()
             && root.ident() == Some("core")
         {
@@ -2888,6 +3173,59 @@ impl<'a> FunctionEmitter<'a> {
             }
         }
         Err(format!("foreign Rust call {name:?}"))
+    }
+
+    /// `Ord::min`/`max`/`clamp` and `Default::default` on integer, `bool`
+    /// and `char` scalars, as used by derives and everyday code.
+    fn scalar_trait_call(
+        &mut self,
+        meta: &ItemMeta,
+        name: &str,
+        operands: &[Operand],
+        args: &[String],
+        destination: &Type,
+    ) -> Option<String> {
+        let path: Vec<Option<&str>> = meta.name.iter().map(PathPart::ident).collect();
+        let ordered = |ty: &Type| scalar_name(ty).filter(|name| *name != "f64");
+        let same = |a: &Type, b: &Type| ordered(a).is_some() && ordered(a) == ordered(b);
+        match (path.as_slice(), name, operands, args) {
+            (
+                [Some("core"), Some("cmp"), Some("impls" | "Ord"), ..],
+                "min" | "max",
+                [a, b],
+                [x, y],
+            ) if same(a.ty(), b.ty()) && same(a.ty(), destination) => {
+                let op = if name == "min" { "<=" } else { ">=" };
+                // Rust's `max` returns the second argument when equal; for
+                // scalars equal values are indistinguishable.
+                Some(format!("({x} {op} {y} ? {x} : {y})"))
+            }
+            (
+                [Some("core"), Some("cmp"), Some("impls" | "Ord"), ..],
+                "clamp",
+                [a, b, c],
+                [x, low, high],
+            ) if same(a.ty(), b.ty()) && same(a.ty(), c.ty()) && same(a.ty(), destination) => {
+                self.emission.helpers.insert(Helper::Clamp);
+                Some(format!("$clamp({x}, {low}, {high})"))
+            }
+            // `==` through references to scalars, as derived `PartialEq`
+            // compares the `&&T` bindings of a payload match.
+            ([Some("core"), Some("cmp"), Some("impls"), ..], "eq" | "ne", [a, b], [x, y])
+                if destination.boolean() && same(deref_all(a.ty()), deref_all(b.ty())) =>
+            {
+                let op = if name == "eq" { STRICT_EQ } else { STRICT_NE };
+                Some(format!("({x} {op} {y})"))
+            }
+            ([Some("core"), Some("default"), ..], "default", [], []) => {
+                // `char` is its code point in JS, so '\0' is 0.
+                match scalar_name(destination)? {
+                    "bool" => Some("false".into()),
+                    _ => Some("0".into()),
+                }
+            }
+            _ => None,
+        }
     }
 
     fn switch(&mut self, switch: &Switch, depth: usize, lines: &mut Vec<String>) -> Result<()> {

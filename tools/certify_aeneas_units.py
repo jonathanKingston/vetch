@@ -36,6 +36,7 @@ from test_validation import require_rejection
 
 # name, Rust source, crate, Aeneas namespace, exports that must certify[, extra exporter flags]
 FIXTURES = [
+    ("StdMethods", "tools/std_methods.rs", "std_methods", "StdMethodsSource", ["min_u32", "clamp_u32"]),
     ("Sections", "tools/aeneas_sections.rs", "sections", "SectionsSource",
      ["flip", "one", "put", "difference"]),
     ("Stores", "tools/aeneas_field_stores.rs", "stores", "StoresSource",
@@ -144,7 +145,7 @@ FIXTURES = [
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
 DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps", "FormatMacro", "StrParse"}
+                   "TextMaps", "FormatMacro", "StrParse", "StdMethods"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).

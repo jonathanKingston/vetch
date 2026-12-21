@@ -31,6 +31,13 @@ They can also return local records and `Result`. Inside the crate you can use:
 - Local structs, `&mut` borrows of locals and fields, methods, direct calls, and
   `?` on `Result` with a local error type.
 - Generic functions and traits with static dispatch (monomorphised).
+- `#[derive(Clone, Copy, PartialEq, Eq, Default)]` on structs of scalars and
+  enums, and `PartialEq` on enums with payloads. `#[derive(Debug)]` and
+  `Display`/`Debug` impls are accepted but dropped, since nothing in the
+  subset can format. `min`, `max` and `clamp` on integers, and `pow`, `abs`,
+  `unsigned_abs`, `abs_diff`, `signum`, `saturating_add`/`saturating_sub`,
+  `count_ones`, `leading_zeros`, `trailing_zeros`, `is_power_of_two` and
+  `rotate_left`/`rotate_right` on `u32`/`i32`, panicking where Rust does.
 - Closures, capturing or not, called directly or passed to a generic `F: Fn*`
   parameter, and `map`, `and_then`, `filter`, `is_some_and`, `is_none_or`,
   `map_or`, `unwrap_or_else` and `or_else` on a supported `Option` with a
@@ -46,8 +53,10 @@ collection subset automatically (the same as `"owned_collections": true` in
 `push_str`, `+=` and `clear` on a local or field `String`, `+ &str`,
 `to_string`/`to_owned`/`clone`, `==`/`!=`, `len`, `is_empty`, `contains`,
 `starts_with`/`ends_with`, `replace`, `strip_prefix`/`strip_suffix`,
-`split_once`, `trim`, and `Vec::new`, `push`, `pop`, `len`, indexing, `remove`
-and `for x in &v` / `v.iter()`. In this subset, `chars()` and
+`split_once`, `trim`, `for piece in text.split(sep)` with a `&str`
+separator, `for b in text.bytes()`, and `Vec::new`, `push`, `pop`, `len`, indexing, `remove`
+and `for x in &v` / `v.iter()`, including vectors of records, `String`s and
+vectors. In this subset, `chars()` and
 `chars().enumerate()` iterate Unicode scalar values. A local `char` can be
 compared or pushed onto a local `String`. See the [collection fixture](tools/collections.rs)
 for examples, including a private helper returning `Option<String>`.
@@ -85,7 +94,7 @@ most likely to hit:
 | An `Option` payload or operation outside the active subset | Unsupported enum or payload shape | Match explicitly or use a supported record or local enum |
 | `usize` public parameters | `public inputs must be u32, i32, f64 or bool` | Pass `u32` |
 | Exported `char` parameters or results | Unsupported public type | Pass or return a string |
-| `format!`, `split`, or unsupported `Vec<String>` methods | `foreign Rust call …` | Build a local string, use `split_once`, or use the vector methods above |
+| `format!` outside plain templates, `split` with a `char` or closure pattern, or unsupported `Vec<String>` methods | `unknown variant \`Char\``, `foreign Rust call …` | Build a local string, split on a `&str`, or use the vector methods above |
 | A `&mut String` parameter | `unsupported write place` | Return the new `String` |
 | Other std methods (`unwrap_err`, …), or a named `fn` passed to `Option::map` | `foreign Rust call "NAME"`, `function pointers need a checked callback state` | `match` explicitly, or wrap the `fn` in a closure |
 | Unsupported non-scalar `const` items or tuple shapes | `const items must be u8, u32, usize, i32, f64 or bool`, `only non-generic named records…` | Inline the value, use a struct |

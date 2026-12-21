@@ -13,7 +13,7 @@
 //! then dropped, because they have no JS form of their own.
 
 use serde_json::{Map, Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -425,6 +425,26 @@ pub fn run(translated: &mut Value) -> Result<()> {
         .into_iter()
         .filter_map(|decl| Some((id(&decl)?, decl)))
         .collect();
+    // `#[derive(Debug)]` (and hand-written `Display`/`Debug`) impls take a
+    // `&mut Formatter`, whose internals are `dyn Write`. Nothing in the subset
+    // can call them, so drop their methods rather than refuse the crate.
+    let formatting: BTreeSet<u64> = translated["trait_decls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|decl| {
+            let path = name(decl);
+            path == "core::fmt::Debug" || path == "core::fmt::Display"
+        })
+        .filter_map(|decl| decl["def_id"].as_u64())
+        .collect();
+    let mut decls = decls;
+    decls.retain(|_, decl| {
+        !(local(decl)
+            && decl["src"]["TraitImpl"]["trait_ref"]["id"]
+                .as_u64()
+                .is_some_and(|trait_id| formatting.contains(&trait_id)))
+    });
     let impls = translated["trait_impls"]
         .as_array()
         .into_iter()
