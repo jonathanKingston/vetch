@@ -135,22 +135,6 @@ private theorem list_bytes (bs : ByteArray) : bs.toList = bs.data.toList := by
   unfold ByteArray.toList
   simpa using loop 0 []
 
--- Decoding and then borrowing a Rust string preserves its complete slice.
--- The input slice supplies the usize bound, including on 64-bit targets.
-theorem borrowOwned_of_decode {view : Str} {text : String} (h : decode view = some text) :
-    borrowOwned text = .ok view := by
-  have roundTrip (b : U8) :
-      (⟨⟨(UInt8.ofNat b.val).toNat, (UInt8.ofNat b.val).toNat_lt⟩⟩ : U8) = b := by
-    apply UScalar.eq_of_val_eq
-    change (UInt8.ofNat b.val).toNat = b.val
-    exact Nat.mod_eq_of_lt b.hmax
-  have content : ownedBytes text = view.val := by
-    rw [ownedBytes, decode_exact h, list_bytes]
-    simp only [bytes, Array.toList_map, List.map_map, Function.comp_def, roundTrip]
-    exact List.map_id _
-  rw [borrowOwned, content, dite_eq_left view.property]
-  exact congrArg (fun v : Str => Result.ok v) (Slice.val_from view view.property)
-
 -- Copying a literal reads all its UTF-8 bytes, including embedded NULs.
 theorem toOwned_literal (text : String) (fits : text.toByteArray.size ≤ U32.max) :
     toOwned (Aeneas.Std.toStr text fits) = .ok text := by

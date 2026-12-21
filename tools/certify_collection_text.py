@@ -117,7 +117,7 @@ def certificate(source, exports, preflight):
             return certify_direct.template(source, stem, "CollectionCheck")
         return (source / f"{stem}.lean.in").read_text()
 
-    pieces = [read("Checked"), *map(read, exports)]
+    pieces = [read("Samples")]
     tests = [(case, fn, args) for fn in exports for case, _, _, _, args in CONTROLS[fn]]
     for case, fn, args in tests:
         inputs = ", ".join(f'.str "{s}"' for s in args)
@@ -131,8 +131,9 @@ def certificate(source, exports, preflight):
         pieces += [f"def selected : List Sample := [{samples}]\n", read("Preflight")]
         return "\n".join(pieces), [fn for _, fn, _ in tests]
 
-    pieces.insert(0, "import Lean\nimport JsCore.Reflect\nimport JsCoreDecide")
-    pieces.extend([read("Quote"), read("Exports")])
+    # Only the all-input proof needs the decoded-byte lemma from the maps checker.
+    pieces.insert(0, "import Lean\nimport JsCore.Reflect\nimport JsCoreDecide\nimport AeneasJsCoreMaps")
+    pieces.extend([read("Checked"), *map(read, exports), read("Quote"), read("Exports")])
     reports = []
 
     def bind(module, filename):
