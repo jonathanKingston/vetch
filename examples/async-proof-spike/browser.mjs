@@ -51,7 +51,7 @@ function run(task, starts) {
     disconnect = controller = undefined;
   }
 
-  function fail(error, abort = false) {
+  function fail(error, explicit = false) {
     if (settled) return false;
     // A callback inside poll/signal cannot cancel the borrowed frame. Let
     // the driver unwind first. Starting a host operation may still cancel.
@@ -65,14 +65,15 @@ function run(task, starts) {
     } catch (failure) {
       error = failure;
     }
-    if (abort && active) {
-      // The host holds the signal and may shadow its reason. Choose the
-      // reason before notification and settle even if abort itself fails.
+    if (active) {
+      // A failed start or a rejected Promise.all may leave a sibling
+      // operation running. Abort the current receiver on every failure.
+      // Preserve the original rejection, including an undefined reason.
       try {
-        if (error === undefined) error = AbortSignal.abort().reason;
+        if (explicit && error === undefined) error = AbortSignal.abort().reason;
         active.abort(error);
       } catch (failure) {
-        error = failure;
+        if (explicit) error = failure;
       }
     }
     reject(error);

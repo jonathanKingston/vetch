@@ -105,6 +105,19 @@ async function exercise(bytes, withSequence) {
   await fetch("/aborted");
   state(slow, 3);
 
+  // A rejected peer in a fail-fast group must release a pending body
+  // reader without requiring the caller to cancel a terminal handle.
+  let shared;
+  const group = fromPromise(kernel, async signal => {
+    shared = signal;
+    const response = await fetch("/group/slow", { signal });
+    await Promise.all([response.arrayBuffer(), Promise.reject(reason)]);
+    return 1;
+  });
+  await rejected(group, error => error === reason);
+  check(shared.aborted && shared.reason === reason, "failed group left its reader active");
+  await fetch("/group/aborted");
+
   // The caller's signal remains authoritative across realms. A pre-aborted
   // request must not reach the server, even with a second operation signal.
   const frame = document.body.appendChild(document.createElement("iframe"));
@@ -202,7 +215,7 @@ try {
 </script>`;
 const started = Promise.withResolvers(), aborted = Promise.withResolvers();
 const requestStarted = Promise.withResolvers(), requestAborted = Promise.withResolvers();
-const sequenceAborted = Promise.withResolvers();
+const sequenceAborted = Promise.withResolvers(), groupAborted = Promise.withResolvers();
 const requests = new Set();
 const server = createServer((req, res) => {
   const path = new URL(req.url, "http://127.0.0.1").pathname;
@@ -225,6 +238,12 @@ const server = createServer((req, res) => {
   }
   if (path === "/started") return started.promise.then(() => res.end());
   if (path === "/aborted") return aborted.promise.then(() => res.end());
+  if (path === "/group/slow") {
+    res.once("close", () => groupAborted.resolve());
+    res.write("partial grouped body");
+    return;
+  }
+  if (path === "/group/aborted") return groupAborted.promise.then(() => res.end());
   if (path === "/request/slow") {
     res.once("close", () => requestAborted.resolve());
     res.write("partial request body");
@@ -244,7 +263,9 @@ try {
     expected: "ASYNC BROWSER PASS",
   });
   if (requests.has("/never-sent")) throw Error("Pre-aborted request reached the server");
-  const required = ["/unicode", "/missing", "/slow", "/request/slow", "/request/aborted"];
+  const required = [
+    "/unicode", "/missing", "/slow", "/request/slow", "/request/aborted", "/group/slow", "/group/aborted",
+  ];
   if (withSequence) required.push("/sequence/data", "/sequence/slow", "/sequence/aborted");
   for (const path of required) {
     if (!requests.has(path)) throw Error("Missing browser request " + path);

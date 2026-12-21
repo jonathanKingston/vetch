@@ -68,12 +68,15 @@ if (typeof document !== "undefined") {
 
 The single-receiver Rust continuation adds one with wrapping arithmetic. A host
 operation delivers an unsigned 32-bit value, so `0xffffffff` becomes zero.
-`fromPromise` passes an `AbortSignal` to its start function. A rejected promise
-cancels the frame and propagates the error. Cancellation aborts the request
-and suppresses queued and late callbacks. `fetchLength` accepts a URL or a
-`Request`. It combines the request’s own signal with the task signal using
-`AbortSignal.any`. Either one can abort the fetch. A user-supplied operation
-that ignores its signal may keep running in the host.
+`fromPromise` passes an `AbortSignal` to its start function. A thrown error,
+a rejected promise or an invalid payload cancels the frame, aborts the active
+signal and propagates the error. This lets a sibling request in `Promise.all`
+stop even after the group rejects. Explicit cancellation also aborts the
+active signal and suppresses queued and late callbacks.
+
+`fetchLength` accepts a URL or a `Request`. It combines the request’s own signal
+with the task signal using `AbortSignal.any`. Either one can abort the fetch. A
+user-supplied operation that ignores its signal may keep running in the host.
 
 `fromSequence` starts each operation only after its receiver registers.
 The second start follows delivery and consumption of the first result. Each
