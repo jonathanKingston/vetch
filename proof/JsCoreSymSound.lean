@@ -542,7 +542,7 @@ theorem run_graft {α β : Type} (ps : Ctx) {k : α → Option (STree β)} :
       subst h
       simp only [STree.run]
       generalize checked op (evalE ps lv x) (evalE ps lv y) = o
-      rcases o with v | _ | _ | _ | _ | _ | _
+      rcases o with v | _ | _ | _ | _ | _ | _ | _ | _
       · exact ih T' ht _
       all_goals rfl
   | let_ e t ih =>
@@ -571,7 +571,7 @@ theorem run_graft {α β : Type} (ps : Ctx) {k : α → Option (STree β)} :
       | some vs =>
         simp only
         generalize iterate _ _ _ vs = o
-        rcases o with _ | _ | _ | _ | vs' | _ | _
+        rcases o with _ | _ | _ | _ | vs' | _ | _ | _ | _
         all_goals first | rfl | exact ih T' ht _
 
 /-- `C` (some fuel of it) does what the tree says, for every outcome. -/
@@ -3143,7 +3143,7 @@ theorem finishWith_run (ps : Ctx) (L : Out → Option Tree) : ∀ (T : STree Out
       simp only [h1, pure, Option.some.injEq] at ht; subst ht
       simp only [STree.run, evalT]
       generalize checked op (evalE ps lv a) (evalE ps lv b) = o
-      rcases o with v | _ | _ | _ | _ | _ | _
+      rcases o with v | _ | _ | _ | _ | _ | _ | _ | _
       · exact ih T' h1 _
       all_goals rfl
   | let_ e t ih =>
@@ -3171,7 +3171,7 @@ theorem finishWith_run (ps : Ctx) (L : Out → Option Tree) : ∀ (T : STree Out
         simp only
         rw [iterate_after _ (fun vs => evalT ps (lv ++ vs) T')]
         generalize iterate _ Outcome.exit _ vs = o
-        rcases o with _ | _ | _ | _ | vs' | _ | _
+        rcases o with _ | _ | _ | _ | vs' | _ | _ | _ | _
         all_goals first | rfl | exact ih T' h1 _
 
 /-! ### One step of a JS loop -/
@@ -4238,7 +4238,7 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
                 have hK := ihK vs2 ls' h' hl2 e1 e2 e3
                 revert hK
                 generalize iterate _ _ K vs2 = o
-                rcases o with _ | _ | _ | _ | vs' | _ | _ | _
+                rcases o with _ | _ | _ | _ | vs' | _ | _ | _ | _
                 · intro _; trivial
                 · intro ⟨f2, hx⟩; exact loop_again hfc hres hfl hx thrown_ne_fuel
                 · intro _; trivial
@@ -4246,6 +4246,7 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
                 · intro ⟨f2, ls'', h'', hx, hcr⟩
                   obtain ⟨F, hF⟩ := loop_again hfc hres hfl hx ok_ne_fuel
                   exact ⟨F, ls'', h'', hF, hcr⟩
+                · intro _; trivial
                 · intro _; trivial
                 · intro _; trivial
                 · intro _; trivial
@@ -4307,12 +4308,13 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
       simp only [STree.run, hvs0]
       revert hm
       generalize iterate _ _ ps.fuel vs0 = o
-      rcases o with _ | _ | _ | _ | vs' | _ | _ | _
+      rcases o with _ | _ | _ | _ | vs' | _ | _ | _ | _
       · intro _; trivial
       · intro hm; exact hm
       · intro _; trivial
       · intro _; trivial
       · intro ⟨f, ls', h', hx, hcr⟩; exact ⟨f, _, hx, rfl, hcr⟩
+      · intro _; trivial
       · intro _; trivial
       · intro _; trivial
       · intro _; trivial
@@ -4402,7 +4404,7 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
               have hK := ihK vs2 ls' h' hl2 e1 e2 e3
               revert hK
               generalize iterate _ _ K vs2 = o
-              rcases o with _ | _ | _ | _ | vs' | _ | _ | _
+              rcases o with _ | _ | _ | _ | vs' | _ | _ | _ | _
               · intro _; trivial
               · intro ⟨f2, hx⟩; exact loop_again hfc hres hfl hx thrown_ne_fuel
               · intro _; trivial
@@ -4410,6 +4412,7 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
               · intro ⟨f2, ls'', h'', w, hx, hcr⟩
                 obtain ⟨F, hF⟩ := loop_again hfc hres hfl hx ok_ne_fuel
                 exact ⟨F, ls'', h'', w, hF, hcr⟩
+              · intro _; trivial
               · intro _; trivial
               · intro _; trivial
               · intro _; trivial
@@ -4468,7 +4471,7 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
       simp only [STree.run, hvs0]
       revert hm
       generalize iterate _ _ ps.fuel vs0 = o
-      rcases o with _ | _ | _ | _ | vs' | _ | _ | _
+      rcases o with _ | _ | _ | _ | vs' | _ | _ | _ | _
       · intro _; trivial
       · intro hm; exact hm
       · intro _; trivial
@@ -4476,6 +4479,8 @@ theorem stmt_good : ∀ path st s T, symStmt (k + 1) p path st s = some T → �
       · intro ⟨f, ls', h', w, hx, hw, hhw, hl'⟩
         exact ⟨f, _, hx, w, rfl, hw, hhw, by simp [hn, hl']⟩
       · intro _; trivial
+      · intro _; trivial
+
       · intro _; trivial
       · intro _; trivial
 
@@ -4616,7 +4621,7 @@ theorem canonAt_eval (ps : Ctx) : ∀ (t : Tree) (lv : List Value),
       rw [this]
       simp only [evalT, canon_eval]
       generalize checked op (evalE ps lv a) (evalE ps lv b) = o
-      rcases o with v | _ | _ | _ | _ | _ | _
+      rcases o with v | _ | _ | _ | _ | _ | _ | _ | _
       · have := ih (lv ++ [v]); simp only [List.length_append, List.length_cons, List.length_nil] at this; exact this
       all_goals rfl
   | panic => intro lv; rfl
@@ -4626,7 +4631,7 @@ theorem canonAt_eval (ps : Ctx) : ∀ (t : Tree) (lv : List Value),
     cases evalE ps lv e with
     | some v => have := ih (lv ++ [v]); simp only [List.length_append, List.length_cons, List.length_nil] at this; exact this
     | none => rfl
-  | loop _ _ _ | next _ | exit _ | record _ | obj _ | wrote _ _ _ _ => intro lv; rfl
+  | loop _ _ _ | next _ | exit _ | record _ | obj _ | wrote _ _ _ _ | dense _ | fill _ _ => intro lv; rfl
 
 theorem unbind_eval (ps : Ctx) (L R : List Value) (x : Value) (n i : Nat) (hn : L.length = n)
     (hx : L[i]? = some x) : ∀ s : SExpr, evalE ps (L ++ x :: R) s = evalE ps (L ++ R) (s.unbind n i) := by
@@ -4707,7 +4712,7 @@ theorem unbind_evalT (ps : Ctx) (L : List Value) (x : Value) (n i : Nat) (hn : L
     obtain ⟨body', hb, rfl⟩ := h
     simp only [evalT, unbind_eval ps L R x n i hn hx]
     generalize checked op _ _ = o
-    rcases o with v | _ | _ | _ | _ | _ | _
+    rcases o with v | _ | _ | _ | _ | _ | _ | _ | _
     · have := ih body' (R ++ [v]) hb; simpa using this
     all_goals rfl
   | let_ e body ih =>
@@ -4719,7 +4724,7 @@ theorem unbind_evalT (ps : Ctx) (L : List Value) (x : Value) (n i : Nat) (hn : L
     | some v => have := ih body' (R ++ [v]) hb; simpa using this
     | none => rfl
   | panic => intro t' R h; simp only [Tree.unbind, Option.some.injEq] at h; subst h; rfl
-  | loop _ _ _ | next _ | exit _ | record _ | obj _ | wrote _ _ _ _ => intro t' R h; simp [Tree.unbind] at h
+  | loop _ _ _ | next _ | exit _ | record _ | obj _ | wrote _ _ _ _ | dense _ | fill _ _ => intro t' R h; simp [Tree.unbind] at h
 
 /-- The operations in `av` ran to these locals. -/
 def AvOk (ps : Ctx) (lv : List Value) (av : List (Op × SExpr × SExpr × Nat)) : Prop :=
@@ -4799,7 +4804,7 @@ theorem cseAt_eval (ps : Ctx) : ∀ (f : Nat) (t : Tree) (lv : List Value) (av :
         simp only [List.length_append, List.length_cons, List.length_nil] at this
         exact this
       | none => rfl
-    | ret _ | arith _ _ _ | panic | loop _ _ _ | next _ | exit _ | record _ | obj _ | wrote _ _ _ _ => rfl
+    | ret _ | arith _ _ _ | panic | loop _ _ _ | next _ | exit _ | record _ | obj _ | wrote _ _ _ _ | dense _ | fill _ _ => rfl
 
 theorem canon_evalT (ps : Ctx) (t : Tree) : evalT ps [] t.canon = evalT ps [] t :=
   canonAt_eval ps t []
@@ -5527,6 +5532,219 @@ theorem objFields_eval {ps : Ctx} {base : Nat} {lv : List Value} {sh : SHeap} {h
 
 /-! ## Soundness -/
 
+/-! ## A body ending in `Array(n).fill(v)` -/
+
+theorem fillTail_eq {body pre : List Stmt} {x : Name} {a b : Expr} (h : fillTail? body = some (pre, x, a, b)) :
+    body = pre ++ [.assign (.var x) .set (.arrayFill a b), .ret (some (.var x))] := by
+  unfold fillTail? at h
+  split at h
+  · rename_i y x' a' b' rpre hr
+    split at h
+    · rename_i hxy
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := h
+      subst hxy
+      have := congrArg List.reverse hr
+      simp only [List.reverse_reverse, List.reverse_cons] at this
+      rw [this]; simp
+    · cases h
+  · cases h
+
+theorem lookup_store : ∀ {ls ls' : Locals} {x : Name} {w : Value}, store ls x w = .ok ls' → lookup ls' x = .ok w
+  | [], _, _, _, h => by simp [store] at h
+  | b :: rest, ls', x, w, h => by
+    simp only [store] at h
+    by_cases hb : (b.name == x) = true
+    · rw [if_pos hb] at h
+      split at h
+      · cases h
+      · simp only [Except.ok.injEq] at h; subst h
+        simp [lookup, List.find?, hb]
+    · rw [if_neg hb] at h
+      simp only [bind, Except.bind, pure, Except.pure] at h
+      cases hr : store rest x w with
+      | error e => simp [hr] at h
+      | ok r =>
+        simp only [hr, Except.ok.injEq] at h; subst h
+        have := lookup_store hr
+        simp only [lookup] at this ⊢
+        simp only [List.find?, Bool.not_eq_true] at hb ⊢
+        simp only [hb]
+        exact this
+
+theorem execList_append_next {p : Program} {path : String} {tail : List Stmt} :
+    ∀ (pre : List Stmt) (f : Nat) (ls : Locals) (h : Heap) (ls' : Locals) (h' : Heap),
+    execList f p path ls h pre = .ok (.next, ls', h') → ∀ g r, execList g p path ls' h' tail = r →
+    r ≠ .error .fuel → ∃ F, execList F p path ls h (pre ++ tail) = r
+  | [], f, ls, h, ls', h', hpre, g, r, ht, hne => by
+    cases f with
+    | zero => simp [execList] at hpre
+    | succ f =>
+      simp only [execList, Except.ok.injEq, Prod.mk.injEq] at hpre
+      obtain ⟨-, rfl, rfl⟩ := hpre
+      exact ⟨g, by simpa using ht⟩
+  | s :: pre, f, ls, h, ls', h', hpre, g, r, ht, hne => by
+    cases f with
+    | zero => simp [execList] at hpre
+    | succ f =>
+      simp only [execList, bind, Except.bind] at hpre
+      cases hs : execStmt f p path ls h s with
+      | error e => simp [hs] at hpre
+      | ok res =>
+        obtain ⟨fl, ls1, h1⟩ := res
+        simp only [hs] at hpre
+        cases fl with
+        | next =>
+          obtain ⟨F, hF⟩ := execList_append_next pre f ls1 h1 ls' h' hpre g r ht hne
+          refine ⟨max F f + 1, ?_⟩
+          simp only [List.cons_append, execList, bind, Except.bind]
+          rw [execStmt_lift hs ok_ne_fuel (Nat.le_max_right _ _)]
+          exact execList_lift hF hne (Nat.le_max_left _ _)
+        | _ => simp [pure, Except.pure] at hpre
+
+theorem execList_append_error {p : Program} {path : String} {tail : List Stmt} :
+    ∀ (pre : List Stmt) (f : Nat) (ls : Locals) (h : Heap) (er : Fault),
+    execList f p path ls h pre = .error er → er ≠ .fuel → execList f p path ls h (pre ++ tail) = .error er
+  | [], f, ls, h, er, hp, hne => by
+    cases f with
+    | zero => simp [execList] at hp; exact absurd hp.symm hne
+    | succ f => simp [execList] at hp
+  | s :: pre, f, ls, h, er, hp, hne => by
+    cases f with
+    | zero => simp [execList] at hp; exact absurd hp.symm hne
+    | succ f =>
+      simp only [List.cons_append, execList, bind, Except.bind] at hp ⊢
+      cases hs : execStmt f p path ls h s with
+      | error e => simpa [hs] using hp
+      | ok res =>
+        obtain ⟨fl, ls1, h1⟩ := res
+        simp only [hs] at hp ⊢
+        cases fl with
+        | next => exact execList_append_error pre f ls1 h1 er hp hne
+        | _ => simp [pure, Except.pure] at hp
+
+theorem fill_export_sound {k : Nat} {p : Program} {path : String} {exported : Name} {tys : List Ty}
+    {m : Module} {localName e : Name} {fn : Function} {rest pre : List Stmt} {x : Name} {a b : Expr}
+    {T : STree Out} {tree : Tree}
+    (hm : p.lookup path = some m) (hx : m.exports.find? (·.2 == exported) = some (localName, e))
+    (hfn : m.function? localName = some fn) (hlen : fn.params.length = tys.length)
+    (hd : distinct fn.params = true)
+    (hg : checkGuards p path fn.params fn.params tys fn.body = some rest)
+    (hft : fillTail? rest = some (pre, x, a, b))
+    (ht : symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ pre = some T)
+    (hs : finishWith (fillLeaf x a b) T = some tree) (inputs : List Input) :
+    (allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = true → ∀ fuel,
+      match evalT ⟨(allocateAll [] inputs).1, (allocateAll [] inputs).2, fuel⟩ [] tree with
+      | .ok v => ∃ f h, callExport f p path exported inputs = .ok (v, h)
+      | .record fs => ∃ f h a, callExport f p path exported inputs = .ok (.ref a, h) ∧ h[a]? = some (.record fs)
+      | .obj rv => ∃ f h w, callExport f p path exported inputs = .ok (w, h) ∧ RValAt h (.obj rv) w
+      | .dense fs => ∃ f h a, callExport f p path exported inputs = .ok (.ref a, h) ∧ h[a]? = some (.dense fs)
+      | .panic => ∃ f, callExport f p path exported inputs = .error .thrown
+      | _ => True) ∧
+    (allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = false →
+      plainTys tys = true → ∃ f, callExport f p path exported inputs = .error .thrown) := by
+  have hrest := fillTail_eq hft
+  generalize hal : allocateAll [] inputs = al
+  obtain ⟨vs, h0⟩ := al
+  simp only
+  have hr := resolve_local hm hfn p.length
+  have hcall : ∀ f, callExport (f + 1) p path exported inputs =
+      execList f p path (bindParams fn.params vs) h0 fn.body >>= finish := by
+    intro f
+    rw [← callFunction_body hr]
+    simp [callExport, hm, hx, hal]
+  have hlk := lookups_bindParams fn.params vs hd
+  rw [hlen] at hlk
+  obtain ⟨hgood, hbad⟩ := guards_run fn.params fn.params tys fn.body rest hg (bindParams fn.params vs) _ h0 hlk
+    (bindParams_names fn.params vs)
+  constructor
+  · intro hok fuel
+    have hden := init_den vs h0 fuel fn.params tys 0 hlen (by simpa [hlen] using hok)
+    simp only [List.drop_zero] at hden
+    have hsim := good ⟨vs, h0, fuel⟩ h0.length p k |>.2.2.2.2 path _ pre T ht [] (bindParams fn.params vs) h0
+      ⟨hden, ⟨by simp, fun a r hr => by simp at hr, ⟨_, rfl, fun a cs _ h => h⟩⟩, rfl⟩
+    have htree := finishWith_run ⟨vs, h0, fuel⟩ (fillLeaf x a b) T tree hs []
+    unfold Sim at hsim
+    revert hsim htree
+    cases T.run ⟨vs, h0, fuel⟩ [] with
+    | ok o lv' =>
+      intro hsim htree
+      obtain ⟨t, hl, he⟩ := htree
+      rw [he]
+      cases o with
+      | next st =>
+        obtain ⟨f, ⟨fl, ls', h'⟩, hf, rfl, hen, hh', -⟩ := hsim
+        cases hlg : st.heap.log with
+        | some _ => simp [fillLeaf, hlg] at hl
+        | none =>
+        simp only [fillLeaf, hlg, bind, Option.bind] at hl
+        cases hxl : lookupS st.env x with
+        | none => simp [hxl] at hl
+        | some xv =>
+        cases hxs : storeS st.env x .havoc with
+        | none => simp [hxl, hxs] at hl
+        | some env2 =>
+        cases ha : pureE st.env st.heap a with
+        | none => simp [hxl, hxs, ha] at hl
+        | some va =>
+        cases hb : pureE st.env st.heap b with
+        | none => cases va <;> simp [hxl, hxs, ha, hb] at hl
+        | some vb =>
+        cases va with
+        | scalar sa ta =>
+          cases vb with
+          | scalar sb tb =>
+            cases tb <;> simp only [hxl, hxs, ha, hb, Option.some.injEq, reduceCtorEq] at hl
+            subst hl
+            obtain ⟨wa, hwa, fa, hfa⟩ := pureE_sound hen hh' p path a _ ha
+            obtain ⟨wb, hwb, fb, hfb⟩ := pureE_sound hen hh' p path b _ hb
+            obtain ⟨n, rfl, hevb, hn0, hn1⟩ := den_u32 hwb
+            obtain ⟨xw, hxw, -⟩ := lookupS_sound hen hxl
+            obtain ⟨ls'', hst, -⟩ := storeS_sound (w := .ref h'.length) hen (by trivial) hxs
+            have ea : evalExpr (fa + fb) p path ls' h' a = .ok (wa, h') := evalExpr_lift hfa ok_ne_fuel (by omega)
+            have eb : evalExpr (fa + fb) p path ls' h' b = .ok (.num n, h') := evalExpr_lift hfb ok_ne_fuel (by omega)
+            have hlt : n < 4294967296 := by unfold u32Max at hn1; omega
+            have htail : execList (fa + fb + 4) p path ls' h'
+                [.assign (.var x) .set (.arrayFill a b), .ret (some (.var x))] =
+                .ok (.ret (.ref h'.length), ls'',
+                  h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+              have hlk2 := lookup_store hst
+              have e1 : evalExpr (fa + fb + 1) p path ls' h' (.arrayFill a b) =
+                  .ok (.ref h'.length, h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+                simp only [evalExpr, ea, eb, bind, Except.bind]
+                rw [if_pos ⟨hn0, hlt⟩]
+              have s1 : execStmt (fa + fb + 2) p path ls' h' (.assign (.var x) .set (.arrayFill a b)) =
+                  .ok (.next, ls'', h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+                simp only [execStmt, hxw, e1, combine, hst, bind, Except.bind, pure, Except.pure]
+              have s2 : execStmt (fa + fb + 2) p path ls''
+                  (h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) (.ret (some (.var x))) =
+                  .ok (.ret (.ref h'.length), ls'', h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+                simp only [execStmt, evalExpr, hlk2, bind, Except.bind, pure, Except.pure]
+              have s1' := execStmt_lift s1 ok_ne_fuel (show fa + fb + 2 ≤ fa + fb + 3 by omega)
+              simp only [execList, s1', s2, bind, Except.bind, pure, Except.pure]
+            obtain ⟨F, hF⟩ := execList_append_next pre f _ _ ls' h' hf _ _ htail ok_ne_fuel
+            rw [← hrest] at hF
+            obtain ⟨F', hF'⟩ := hgood hok F _ hF ok_ne_fuel
+            simp only [evalT, hwa.1, hevb]
+            rw [if_pos ⟨hn0, hlt⟩]
+            exact ⟨F' + 1, _, h'.length, by rw [hcall, hF']; rfl, by simp⟩
+          | _ => simp [hxl, hxs, ha, hb] at hl
+        | _ => simp [hxl, hxs, ha, hb] at hl
+      | _ => simp [fillLeaf] at hl
+    | panic =>
+      intro hsim htree
+      rw [htree]
+      obtain ⟨f, hf⟩ := hsim
+      have hf' := execList_append_error (tail := [.assign (.var x) .set (.arrayFill a b), .ret (some (.var x))])
+        pre f _ _ _ hf (by simp)
+      rw [← hrest] at hf'
+      obtain ⟨F, hF⟩ := hgood hok f _ hf' thrown_ne_fuel
+      exact ⟨F + 1, by rw [hcall, hF]; rfl⟩
+    | stuck => intro _ htree; rw [htree]; trivial
+  · intro hbad' hp
+    obtain ⟨F, hF⟩ := hbad hbad' hp
+    exact ⟨F + 1, by rw [hcall, hF]; rfl⟩
+
 /-- **Soundness.** If `symExport` computes `tree`, calling the export with any
 arguments throws when some argument is not of its parameter type, and
 otherwise does what the tree computes (at any bound on loop iterations): it
@@ -5577,6 +5795,7 @@ def Lands (ctx : Ctx) (run : Nat → Except Fault (Value × Heap)) (w : Option (
   | .ok v => ∃ f h, run f = .ok (v, h) ∧ Keeps ctx.heap h w
   | .record fs => ∃ f h a, run f = .ok (.ref a, h) ∧ h[a]? = some (.record fs) ∧ Keeps ctx.heap h w
   | .obj rv => ∃ f h x, run f = .ok (x, h) ∧ RValAt h (.obj rv) x ∧ Keeps ctx.heap h w
+  | .dense fs => ∃ f h a, run f = .ok (.ref a, h) ∧ h[a]? = some (.dense fs) ∧ Keeps ctx.heap h w
   | .panic => ∃ f, run f = .error .thrown
   | .wrote s i en o => ∃ m, mapRef ctx s i = some m ∧ Lands ctx run (some (m, en)) o
   | _ => True
@@ -5609,6 +5828,120 @@ theorem keeps_some {ps : Ctx} {lv : List Value} {sh : SHeap} {h : Heap} {l : Map
     apply hk m _ hlt
     simp [List.getElem?_set_self hlt]
 
+/-- `fill_export_sound` for a call on any heap whose arguments pass the guards. -/
+theorem fill_with_sound {k : Nat} {p : Program} {path : String} {exported : Name} {tys : List Ty}
+    {m : Module} {localName e : Name} {fn : Function} {rest pre : List Stmt} {x : Name} {a b : Expr}
+    {T : STree Out} {tree : Tree}
+    (hm : p.lookup path = some m) (hx : m.exports.find? (·.2 == exported) = some (localName, e))
+    (hfn : m.function? localName = some fn) (hlen : fn.params.length = tys.length)
+    (hd : distinct fn.params = true)
+    (hg : checkGuards p path fn.params fn.params tys fn.body = some rest)
+    (hft : fillTail? rest = some (pre, x, a, b))
+    (ht : symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ pre = some T)
+    (hs : finishWith (fillLeaf x a b) T = some tree) (vs : List Value) (h0 : Heap)
+    (hok : allOk h0 (pad tys.length vs) tys = true) (fuel : Nat) :
+    Lands ⟨vs, h0, fuel⟩ (fun f => callExportWith f p path exported vs h0) none
+      (evalT ⟨vs, h0, fuel⟩ [] tree) := by
+  have hrest := fillTail_eq hft
+  have hr := resolve_local hm hfn p.length
+  have hcall : ∀ f, callExportWith (f + 1) p path exported vs h0 =
+      execList f p path (bindParams fn.params vs) h0 fn.body >>= finish := by
+    intro f
+    rw [← callFunction_body hr]
+    simp [callExportWith, hm, hx]
+  have hlk := lookups_bindParams fn.params vs hd
+  rw [hlen] at hlk
+  obtain ⟨hgood, -⟩ := guards_run fn.params fn.params tys fn.body rest hg (bindParams fn.params vs) _ h0 hlk
+    (bindParams_names fn.params vs)
+  have hden := init_den vs h0 fuel fn.params tys 0 hlen (by simpa [hlen] using hok)
+  simp only [List.drop_zero] at hden
+  have hsim := good ⟨vs, h0, fuel⟩ h0.length p k |>.2.2.2.2 path _ pre T ht [] (bindParams fn.params vs) h0
+    ⟨hden, ⟨by simp, fun a r hr => by simp at hr, ⟨_, rfl, fun a cs _ h => h⟩⟩, rfl⟩
+  have htree := finishWith_run ⟨vs, h0, fuel⟩ (fillLeaf x a b) T tree hs []
+  unfold Sim at hsim
+  revert hsim htree
+  cases T.run ⟨vs, h0, fuel⟩ [] with
+  | ok o lv' =>
+    intro hsim htree
+    obtain ⟨t, hl, he⟩ := htree
+    rw [he]
+    cases o with
+    | next st =>
+      obtain ⟨f, ⟨fl, ls', h'⟩, hf, rfl, hen, hh', -⟩ := hsim
+      cases hlg : st.heap.log with
+      | some _ => simp [fillLeaf, hlg] at hl
+      | none =>
+      simp only [fillLeaf, hlg, bind, Option.bind] at hl
+      cases hxl : lookupS st.env x with
+      | none => simp [hxl] at hl
+      | some xv =>
+      cases hxs : storeS st.env x .havoc with
+      | none => simp [hxl, hxs] at hl
+      | some env2 =>
+      cases ha : pureE st.env st.heap a with
+      | none => simp [hxl, hxs, ha] at hl
+      | some va =>
+      cases hb : pureE st.env st.heap b with
+      | none => cases va <;> simp [hxl, hxs, ha, hb] at hl
+      | some vb =>
+      cases va with
+      | scalar sa ta =>
+        cases vb with
+        | scalar sb tb =>
+          cases tb <;> simp only [hxl, hxs, ha, hb, Option.some.injEq, reduceCtorEq] at hl
+          subst hl
+          obtain ⟨wa, hwa, fa, hfa⟩ := pureE_sound hen hh' p path a _ ha
+          obtain ⟨wb, hwb, fb, hfb⟩ := pureE_sound hen hh' p path b _ hb
+          obtain ⟨n, rfl, hevb, hn0, hn1⟩ := den_u32 hwb
+          obtain ⟨xw, hxw, -⟩ := lookupS_sound hen hxl
+          obtain ⟨ls'', hst, -⟩ := storeS_sound (w := .ref h'.length) hen (by trivial) hxs
+          have ea : evalExpr (fa + fb) p path ls' h' a = .ok (wa, h') := evalExpr_lift hfa ok_ne_fuel (by omega)
+          have eb : evalExpr (fa + fb) p path ls' h' b = .ok (.num n, h') := evalExpr_lift hfb ok_ne_fuel (by omega)
+          have hlt : n < 4294967296 := by unfold u32Max at hn1; omega
+          have htail : execList (fa + fb + 4) p path ls' h'
+              [.assign (.var x) .set (.arrayFill a b), .ret (some (.var x))] =
+              .ok (.ret (.ref h'.length), ls'',
+                h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+            have hlk2 := lookup_store hst
+            have e1 : evalExpr (fa + fb + 1) p path ls' h' (.arrayFill a b) =
+                .ok (.ref h'.length, h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+              simp only [evalExpr, ea, eb, bind, Except.bind]
+              rw [if_pos ⟨hn0, hlt⟩]
+            have s1 : execStmt (fa + fb + 2) p path ls' h' (.assign (.var x) .set (.arrayFill a b)) =
+                .ok (.next, ls'', h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+              simp only [execStmt, hxw, e1, combine, hst, bind, Except.bind, pure, Except.pure]
+            have s2 : execStmt (fa + fb + 2) p path ls''
+                (h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) (.ret (some (.var x))) =
+                .ok (.ret (.ref h'.length), ls'', h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))]) := by
+              simp only [execStmt, evalExpr, hlk2, bind, Except.bind, pure, Except.pure]
+            have s1' := execStmt_lift s1 ok_ne_fuel (show fa + fb + 2 ≤ fa + fb + 3 by omega)
+            simp only [execList, s1', s2, bind, Except.bind, pure, Except.pure]
+          obtain ⟨F, hF⟩ := execList_append_next pre f _ _ ls' h' hf _ _ htail ok_ne_fuel
+          rw [← hrest] at hF
+          obtain ⟨F', hF'⟩ := hgood hok F _ hF ok_ne_fuel
+          simp only [evalT, hwa.1, hevb]
+          rw [if_pos ⟨hn0, hlt⟩]
+          have hk := keeps_none hh' hlg
+          refine ⟨F' + 1, h' ++ [.dense ((List.range n.toNat).map fun i => (toString i, wa))], h'.length,
+              show callExportWith (F' + 1) p path exported vs h0 = _ by rw [hcall, hF']; rfl, by simp, ?_,
+              fun m en h => by cases h⟩
+          intro i o hi _ ho
+          have := hk.1 i o hi (fun m en h => by cases h) ho
+          rw [List.getElem?_append_left (List.getElem?_eq_some_iff.mp this).1]; exact this
+        | _ => simp [hxl, hxs, ha, hb] at hl
+      | _ => simp [hxl, hxs, ha, hb] at hl
+    | _ => simp [fillLeaf] at hl
+  | panic =>
+    intro hsim htree
+    rw [htree]
+    obtain ⟨f, hf⟩ := hsim
+    have hf' := execList_append_error (tail := [.assign (.var x) .set (.arrayFill a b), .ret (some (.var x))])
+      pre f _ _ _ hf (by simp)
+    rw [← hrest] at hf'
+    obtain ⟨F, hF⟩ := hgood hok f _ hf' thrown_ne_fuel
+    exact ⟨F + 1, show callExportWith (F + 1) p path exported vs h0 = _ by rw [hcall, hF]; rfl⟩
+  | stuck => intro _ htree; rw [htree]; simp [Lands]
+
 /-- An export of an instantiated program, called with values `vs` on a heap
 `h0` that pass its guards: the tree's outcome is what the call returns, every
 object of `h0` stays, and a `Map` the tree says was written holds the written
@@ -5636,10 +5969,19 @@ theorem symExport_with_sound {k : Nat} {p : Program} {path : String} {exported :
     cases hg : checkGuards p path fn.params fn.params tys fn.body with
     | none => simp [hg] at hs
     | some rest =>
+    cases hft : fillTail? rest with
+    | some q =>
+      obtain ⟨pre, x, a, b⟩ := q
+      cases ht : symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ pre with
+      | none => simp [hg, hft, ht] at hs
+      | some T =>
+      simp only [hg, hft, ht] at hs
+      exact fill_with_sound hm hx hfn hlen hd hg hft ht hs vs h0 hok fuel
+    | none =>
     cases ht : symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ rest with
-    | none => simp [hg, ht] at hs
+    | none => simp [hg, hft, ht] at hs
     | some T =>
-    simp only [hg, ht] at hs
+    simp only [hg, hft, ht] at hs
     have hr := resolve_local hm hfn p.length
     have hcall : ∀ f, callExportWith (f + 1) p path exported vs h0 =
         execList f p path (bindParams fn.params vs) h0 fn.body >>= finish := by
@@ -5686,7 +6028,14 @@ theorem symExport_with_sound {k : Nat} {p : Program} {path : String} {exported :
           | some r =>
             obtain ⟨kind, fs⟩ := r
             cases kind with
-            | dense => simp [hsa] at hl
+            | dense =>
+              cases hsf : scalarFields fs with
+              | none => simp [hsa, hsf] at hl
+              | some sfs =>
+                simp only [hsa, hsf, Functor.map, Option.map_some, Option.some.injEq] at hl; subst hl
+                obtain ⟨fs', h1, h2⟩ := hh'.2.1 a _ hsa
+                simp only [evalT, scalarFields_eval h2 hsf, Lands]
+                exact ⟨F + 1, h', _, by rw [hcall, hF]; rfl, by simpa [ObjectKind.make] using h1, hk⟩
             | record =>
               cases hsf : scalarFields fs with
               | none =>
@@ -5740,6 +6089,7 @@ theorem symExport_sound {k : Nat} {p : Program} {path : String} {exported : Name
       | .ok v => ∃ f h, callExport f p path exported inputs = .ok (v, h)
       | .record fs => ∃ f h a, callExport f p path exported inputs = .ok (.ref a, h) ∧ h[a]? = some (.record fs)
       | .obj rv => ∃ f h w, callExport f p path exported inputs = .ok (w, h) ∧ RValAt h (.obj rv) w
+      | .dense fs => ∃ f h a, callExport f p path exported inputs = .ok (.ref a, h) ∧ h[a]? = some (.dense fs)
       | .panic => ∃ f, callExport f p path exported inputs = .error .thrown
       | _ => True) ∧
     (allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = false →
@@ -5762,10 +6112,19 @@ theorem symExport_sound {k : Nat} {p : Program} {path : String} {exported : Name
     cases hg : checkGuards p path fn.params fn.params tys fn.body with
     | none => simp [hg] at hs
     | some rest =>
+    cases hft : fillTail? rest with
+    | some q =>
+      obtain ⟨pre, x, a, b⟩ := q
+      cases ht : symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ pre with
+      | none => simp [hg, hft, ht] at hs
+      | some T =>
+      simp only [hg, hft, ht] at hs
+      exact fill_export_sound hm hx hfn hlen hd hg hft ht hs inputs
+    | none =>
     cases ht : symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ rest with
-    | none => simp [hg, ht] at hs
+    | none => simp [hg, hft, ht] at hs
     | some T =>
-    simp only [hg, ht] at hs
+    simp only [hg, hft, ht] at hs
     generalize hal : allocateAll [] inputs = al
     obtain ⟨vs, h0⟩ := al
     simp only
@@ -5812,7 +6171,14 @@ theorem symExport_sound {k : Nat} {p : Program} {path : String} {exported : Name
           | some r =>
             obtain ⟨kind, fs⟩ := r
             cases kind with
-            | dense => simp [hsa] at hl
+            | dense =>
+              cases hsf : scalarFields fs with
+              | none => simp [hsa, hsf] at hl
+              | some sfs =>
+                simp only [hsa, hsf, Functor.map, Option.map_some, Option.some.injEq] at hl; subst hl
+                obtain ⟨fs', h1, h2⟩ := hh'.2.1 a _ hsa
+                simp only [evalT, scalarFields_eval h2 hsf]
+                exact ⟨F + 1, h', _, by rw [hcall, hF]; rfl, by simpa [ObjectKind.make] using h1⟩
             | record =>
               cases hsf : scalarFields fs with
               | none =>

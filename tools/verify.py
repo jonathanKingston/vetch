@@ -520,6 +520,26 @@ def verify_collections(bundle, rust_env, temp):
          "tools/collections_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/collections.mjs", native, output])
 
+    output = emit_fixture("vec_macro", bundle, rust_env, temp)
+    native = temp / "vec-macro-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_macro_native.rs", "-o", native], env=rust_env)
+    cases = subprocess.check_output([native], text=True)
+    run(["node", "--input-type=module", "-e", """
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        import { pathToFileURL } from 'node:url';
+        const {list, repeated, empty} = await import(pathToFileURL(process.argv[1]));
+        for (const row of readFileSync(0, 'utf8').trim().split('\\n')) {
+            const [a, n, ...expected] = JSON.parse(row);
+            const make = () => [list(a, n), repeated(a, n), empty()];
+            const first = make();
+            assert.deepEqual(first, expected);
+            for (const values of first) values.push(42);
+            assert.deepEqual(make(), expected);
+        }
+    """, output], input=cases, text=True)
+
 
 @timed("opaque string-keyed definition maps")
 def verify_text_maps(bundle, rust_env, temp):
