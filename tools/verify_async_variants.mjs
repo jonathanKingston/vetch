@@ -47,7 +47,8 @@ pub async fn delta(first: Receiver, second: Receiver) -> u32 {
 `;
 
 // The child shadows its input only after the field initializer runs.
-// The two continuations also compute different values.
+// Keep the same ready sibling in both crates. Its local binds a u32,
+// independently of the child constructor in the other function.
 function suspended(name, type, action, continuation) {
   return `use std::{future::Future, pin::Pin, task::{Context, Poll},};
 pub struct ${type} { started: bool, payload: u32 }
@@ -64,6 +65,7 @@ pub async fn ${name}(input: u32) -> u32 {
     let input = ${type} { started: false, payload: input };
     input.await.${continuation}
 }
+pub async fn both(v: u32) -> u32 { ${bodies.both} }
 `;
 }
 
@@ -200,7 +202,8 @@ async function verify(source, kinds) {
       assert.equal(values.length, 4);
       const [x, value, polls, wakes] = values.map(Number);
       const kind = kinds[name];
-      assert.equal(polls, sync ? 1 : kind === "sequence" ? 3 : 2);
+      const eager = kind === "ready" || kind === "noawait";
+      assert.equal(polls, eager ? 1 : kind === "sequence" ? 3 : 2);
       assert.equal(wakes, mixed ? (1 << (polls - 1)) - 1 : Number(kind === "wake_once"));
       return [name, x, value, polls, wakes, kind];
     });
@@ -267,9 +270,9 @@ async function verify(source, kinds) {
 const kinds = Object.fromEntries(Object.keys(bodies).map((n) => [n, n in awaitAfter ? "ready" : "noawait"]));
 let count = await verify(immediate, kinds);
 count += await verify(suspended("after_pause", "Pause", "let _ = _ctx;", "wrapping_sub(9)"),
-  { after_pause: "pending_once" });
+  { after_pause: "pending_once", both: "ready" });
 count += await verify(suspended("after_wake", "Nudge", "_ctx.waker().wake_by_ref();", "wrapping_mul(3).wrapping_add(7)"),
-  { after_wake: "wake_once" });
+  { after_wake: "wake_once", both: "ready" });
 count += await verify(receivers, { offset: "controlled", delta: "sequence" });
 const profiles = emitters.length === 1 ? "one emitter" : `${emitters.length} emitters`;
 console.log(`Matched ${count} native async cases on ${profiles}.`);

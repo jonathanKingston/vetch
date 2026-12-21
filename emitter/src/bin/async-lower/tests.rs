@@ -178,6 +178,25 @@ fn let_await_preserves_the_protocol_and_operand_order() {
 }
 
 #[test]
+fn ready_result_bindings_can_coexist_with_a_custom_child() {
+    let expr = "core::future::ready(x.wrapping_mul(3)).await";
+    for fixture in [PASSIVE, WAKE] {
+        let direct =
+            format!("{fixture}\npub async fn eager(x: u32) -> u32 {{ {expr}.wrapping_sub(1) }}");
+        let mixed = direct.replace(expr, &format!("let reply = {expr}; reply"));
+        let (model, plan) = lower(&mixed).unwrap();
+        assert_eq!(model, lower(&direct).unwrap().0);
+        assert_eq!(plan["tasks"][1]["kind"], "ready");
+        assert_eq!(plan["tasks"][1]["await_after"], 1);
+        assert_eq!(plan["tasks"][1]["await_binding"], "reply");
+        refused(&mixed.replace("reply.wrapping_sub", "x.wrapping_sub"));
+
+        let (declaration, _) = fixture.split_once("pub async fn").unwrap();
+        refused(&mixed.replace(fixture, declaration));
+    }
+}
+
+#[test]
 fn let_await_cannot_introduce_a_second_source_or_effect() {
     let ready = "pub async fn f(x: u32) -> u32 {
         let reply = std::future::ready(x).await;
