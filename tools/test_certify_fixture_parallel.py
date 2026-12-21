@@ -730,7 +730,7 @@ class SignedWordTests(unittest.TestCase):
         fixtures = harness.selected_fixtures(direct.GROUPS)
         self.assertEqual({f[0] for f in fixtures}, direct.GROUPS)
         self.assertLessEqual(direct.GROUPS, harness.DEFAULT_EMITTER)
-        self.assertEqual({fn for f in fixtures for fn in f[4]}, direct.EDITS.keys())
+        self.assertEqual({fn for f in fixtures for fn in f[4]}, direct.EDITS.keys() | direct.DIRECT.keys())
         for f in fixtures:
             for fn in f[4]:
                 selected, = harness.selected_fixtures([f"{f[0]}.{fn}"])
@@ -741,6 +741,41 @@ class SignedWordTests(unittest.TestCase):
                                                 selected, probe=probe)
                         check.assert_called_once_with(ROOT, ROOT, ROOT / f[0], "shared", {}, selected,
                                                       harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_each_signed_shift_guard_has_its_own_control(self):
+        direct = harness.certify_signed
+        text = ("if ($s1 < 0 || $s1 >= 32) { throw 0; }\nconst $s2 = $s3 << $s1;\n"
+                "if ($s4 < 0 || $s4 >= 32) { throw 0; }\nconst $s5 = $s6 >>> $s4;\n")
+        for fn, rhs in (("shl_i32", "$s1"), ("shr_by_i32", "$s4")):
+            edits = {case: mutated for case, _, mutated in direct.edits(fn, text)}
+            self.assertEqual(edits[f"upper_{fn}"], text.replace(rhs + " >= 32", rhs + " >= 33"))
+            if fn == "shr_by_i32":
+                self.assertEqual(edits[f"negative_{fn}"], text.replace("$s4 < 0", "$s4 < -1"))
+            else:
+                self.assertNotIn(f"negative_{fn}", edits)
+            for broken in (text * 2, text.replace(rhs + " >= 32", rhs + " >= 30")):
+                with self.assertRaisesRegex(AssertionError, "expected one"):
+                    list(direct.edits(fn, broken))
+
+    def test_signed_word_panics_and_positive_proof_inventory(self):
+        direct = harness.certify_signed
+        fixture, = harness.selected_fixtures(["CheckedBits"])
+        exports = fixture[4]
+        self.assertEqual(exports, ["not_i32", "shl_i32", "shr_by_i32"])
+        proof, reports = direct.certificate(ROOT / "tools/signed_words", exports, False)
+        cases = ["wrong_not_i32", "wrong_shl_i32", "upper_shl_i32", "wrong_shr_by_i32",
+                 "upper_shr_by_i32", "negative_shr_by_i32"]
+        self.assertEqual(len(reports), 1 + 2 * len(exports) + 2 * len(cases))
+        for fn in exports:
+            self.assertIn(f"theorem checked_{fn} : {fn}_agreement Actual.program", proof)
+            self.assertIn(f"theorem guards_{fn} : RejectsInvalid Actual.program", proof)
+        for case in cases:
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"{case}.refutes Actual.program Wrong_{case}.program", proof)
+            self.assertIn(f"'SignedCheck.refused_{case}' {direct.AXIOMS}", reports)
+        diag, selected = direct.certificate(ROOT / "tools/signed_words", exports, True)
+        self.assertIn("def selected : List Sample := [" + ", ".join(cases) + "]", diag)
+        self.assertEqual(selected, [case.split("_", 1)[1] for case in cases])
 
     def test_partial_extraction_cannot_certify(self):
         out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "out"

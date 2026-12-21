@@ -1,0 +1,42 @@
+def wrong_shr_by_i32 : Sample :=
+  ⟨"shr_by_i32", [.num 4294967295, .num 1], word (fun v : U32 => v.val)
+    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore 1 (by decide)))⟩
+
+def upper_shr_by_i32 : Sample :=
+  ⟨"shr_by_i32", [.num 4294967295, .num 32], overflow
+    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore 32 (by decide))) rfl⟩
+
+def negative_shr_by_i32 : Sample :=
+  ⟨"shr_by_i32", [.num 4294967295, .num (-1)], overflow
+    (SignedModel.shr_by_i32 (U32.ofNatCore 4294967295 (by decide)) (I32.ofIntCore (-1) (by decide))) rfl⟩
+
+def shr_by_i32_agreement (p : Program) : Prop :=
+  ∀ (x : U32) (y : I32),
+    WordAgreement (SignedModel.shr_by_i32 x y) unsigned p "shr_by_i32" [.num x.val, .num y.val]
+
+theorem shr_by_i32_agrees (p : Program)
+    (he : (entry p "shr_by_i32" [.u32,.i32]).isSome = true)
+    (hop : ∀ x y : Int, body p "shr_by_i32" [.u32,.i32] [.num x, .num y] =
+      if y < 0 ∨ y >= 32 then .error .thrown else .ok (.num
+        ((toUint32 x) >>> (toUint32 y % 32)), []))
+    : shr_by_i32_agreement p := by
+  intro x y
+  refine checkedWord he (validUI x y) ?_
+  rw [hop]
+  change Matches (x.shiftRight_IScalar y) unsigned _
+  unfold UScalar.shiftRight_IScalar
+  by_cases lo : y.val ≥ 0
+  · rw [ite_eq_left lo]
+    unfold UScalar.shiftRight
+    change Matches (if y.val.toNat < 32 then _ else _) unsigned _
+    by_cases hi : y.val.toNat < 32
+    · have h : toUint32 y.val % 32 = y.val.toNat := by unfold toUint32; omega
+      rw [ite_eq_left hi, ite_eq_right (by omega), uintBits, h]
+      left
+      have shift : (x.val >>> y.val.toNat) = (x.bv >>> y.val.toNat).toNat :=
+        (BitVec.toNat_ushiftRight x.bv y.val.toNat).symm
+      exact ⟨_, rfl, by rw [shift]; rfl⟩
+    · rw [ite_eq_right hi, ite_eq_left (by omega)]
+      exact .inr ⟨rfl, rfl⟩
+  · rw [ite_eq_right lo, ite_eq_left (by omega)]
+    exact .inr ⟨rfl, rfl⟩
