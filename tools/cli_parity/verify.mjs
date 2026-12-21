@@ -404,7 +404,7 @@ const generated = run('lean',['-j1','-DwarningAsError=true','--run','proof/Valid
   'SharedLlbcCounterArtifact',certificate,entry,entry,candidate,'../../dist/'+entry],
   {LEAN_PATH:inputs});
 assert.equal(success(generated,'#217 regeneration'),'Counter JavaScript parsed; generated certificate requires kernel checking.\n');
-assert.equal(hash(certificate),'0b778f4f8c891b519e75c57bf4009086aa52d726696f4bb53f715a5a648b218c');
+assert.equal(hash(certificate),'08ca307236296d0b147cc5dbf053b85fa80e45654e9e7065a2e91d3900b1d265');
 report.regeneratedCertificate = hash(certificate);
 for (const [name,receipt] of Object.entries(report.inputs)) assert.equal(hash(join(inputs,name)),receipt.sha256);
 report.bindings = Object.fromEntries(['bindings','core-counter-bindings','counter-host-bindings','scanner-bindings',
