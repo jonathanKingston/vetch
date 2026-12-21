@@ -155,6 +155,23 @@ example : (tooBig.map fun p => match callExport 100 p "entry" "test" [] with
 example : widened.bind result = some (.big 18446744073709551616) := by decide +kernel
 example : widened.bind limbTree = none := by decide +kernel
 
+-- Number >> sign-extends the low 32 bits. A negative odd operand
+-- distinguishes flooring from truncation toward zero.
+example : (parse (chars! "return -3 >> 1;")).bind result = some (.num (-2)) := by decide +kernel
+example : (parse (chars! "return -3 >>> 1;")).bind result = some (.num 2147483646) := by decide +kernel
+example : binary .shr (.num 4294967295) (.num 0) = .ok (.num (-1)) := by rfl
+example : binary .shr (.num 2147483648) (.num (-1)) = .ok (.num (-1)) := by rfl
+example : binary .shr (.num (-3)) (.num 32) = .ok (.num (-3)) := by rfl
+example : binary .shr (.num 4294967297) (.num 33) = .ok (.num 0) := by rfl
+
+-- BigInt keeps high bits and does not mask the count. Mixed operands and
+-- negative BigInts are outside the evaluator's supported subset.
+example : binary .shr (.big 4294967296) (.big 32) = .ok (.big 1) := by rfl
+example : binary .shr (.big 8) (.num 1) = .error .stuck := by rfl
+example : binary .shr (.num 8) (.big 1) = .error .stuck := by rfl
+example : binary .shr (.big (-3)) (.big 1) = .error .stuck := by rfl
+example : binary .shr (.big 8) (.big 64) = .error .stuck := by rfl
+
 -- The upper 32 bits matter for both of these BigInt results.
 private def bigOperation (expr : List Char) := parse
   (chars! "const a = 18446744073709551615n; const b = 2n; return " ++ expr ++ chars! ";")

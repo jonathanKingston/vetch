@@ -13,7 +13,7 @@ and `const`, assignment (`=`, `+=`, `-=`) to locals and object fields, `if`,
 labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
 `return`, `throw`, calls, object literals, fixed dense array literals and own-slot accesses,
 `Uint8Array` length and indexing,
-`+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
+`+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
 `Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, exact `BigInt(x)` and `Number(x)` conversions, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
@@ -71,7 +71,7 @@ inductive BinOp where
   | shl
   /-- `*` of safe integers, rounded to a double. -/
   | mul
-  /-- `>>` on non-negative BigInts. -/
+  /-- `>>`: sign-extending on numbers and exact on non-negative BigInts. -/
   | shr
   deriving DecidableEq, Repr
 
@@ -419,6 +419,9 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .bxor, .num x, .num y => .ok (bitwise Nat.xor x y)
   -- The shift count is ToUint32 of the right operand, masked to five bits.
   | .ushr, .num x, .num y => .ok (.num ((toUint32 x) >>> (toUint32 y % 32)))
+  -- Number::signedRightShift applies ToInt32 before sign extension.
+  -- Lean's Int shift floors division by a power of two, including for negative inputs.
+  | .shr, .num x, .num y => .ok (.num (ofInt32Bits (toUint32 x) >>> (toUint32 y % 32)))
   -- Shifting the unsigned pattern and keeping 32 bits gives the same bits as ToInt32.
   | .shl, .num x, .num y => .ok (.num (ofInt32Bits ((toUint32 x <<< (toUint32 y % 32)) % 4294967296)))
   -- A product of safe integers, rounded to a double as JavaScript does; `-0`

@@ -19,12 +19,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def reflected_certificate(request):
-    _, ns, path, _, _, _, _, entry, _, _, include = request
+    _, ns, path, artifact, _, _, _, entry, _, _, include = request
     Path(path).write_text(
-        f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n'
-        'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n'
-        f'def modules : List (String × List Char) := [("{entry}", characters0)]\n'
-        f'def program : Program := [("{entry}", jsCoreModule! javascript0)]\n'
+        'import JsCore.Reflect\nimport JsCoreParse\nimport AeneasJsCoreCheck\n'
+        f'import {artifact}\n\nset_option maxRecDepth 100000\n\n'
+        f'namespace {ns}\nopen JsCore\n\n-- Source.\n'
+        'def javascript0 : String := ""\n\ndef characters0 : List Char := []\n\n'
+        'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n\n'
+        '-- Independently read the browser artifact during elaboration.\n'
+        f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl\n\n'
+        f'def modules : List (String × List Char) := [("{entry}", characters0)]\n\n'
+        '/-- The program the shared JsCore parser reads from those bytes. -/\n'
+        f'def program : Program := [("{entry}", jsCoreModule! javascript0)]\n\n'
         'theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n'
         f'#print axioms {ns}.parses\n'
         f'theorem e0_{ns[1:]}_checks : AeneasJsCoreCheck.chkTop tab\n    args = true := by\n'
@@ -75,6 +81,8 @@ class ReflectedFixtureTests(unittest.TestCase):
                         continue
                     if index == 3 and fault == "include":
                         row[-1] = "other.mjs"
+                    if index == 3 and fault == "artifact":
+                        row[3] = "otherArtifact"
                     reflected_certificate(row)
                 order = reversed(rows) if fault == "reordered" else rows
                 marker = "".join(f"Aeneas exports certified: 1 ({row[1][1:]}); not certified: 0.\n"
@@ -105,6 +113,7 @@ class ReflectedFixtureTests(unittest.TestCase):
     def test_one_generator_and_independent_bound_kernel_checks(self):
         self.exercise()
         faults = {"stale": "certificate already exists", "include": "missing reflected byte binding",
+                  "artifact": "missing reflected byte binding",
                   "positive-parser": "missing parser proof", "negative-parser": "missing parser proof",
                   "accepted": "not a semantic rejection"}
         for fault in ("missing", "reordered", "exit"):
@@ -750,7 +759,7 @@ class SignedWordTests(unittest.TestCase):
         fixtures = harness.selected_fixtures(direct.GROUPS)
         self.assertEqual({f[0] for f in fixtures}, direct.GROUPS)
         self.assertLessEqual(direct.GROUPS, harness.DEFAULT_EMITTER)
-        self.assertEqual({fn for f in fixtures for fn in f[4]}, direct.EDITS.keys())
+        self.assertEqual({fn for f in fixtures for fn in f[4]}, direct.EDITS.keys() | direct.DIRECT.keys())
         for f in fixtures:
             for fn in f[4]:
                 selected, = harness.selected_fixtures([f"{f[0]}.{fn}"])
@@ -761,6 +770,42 @@ class SignedWordTests(unittest.TestCase):
                                                 selected, probe=probe)
                         check.assert_called_once_with(ROOT, ROOT, ROOT / f[0], "shared", {}, selected,
                                                       harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_each_signed_shift_guard_has_its_own_control(self):
+        direct = harness.certify_signed
+        text = ("if ($s1 < 0 || $s1 >= 32) { throw 0; }\nconst $s2 = $s3 << $s1;\n"
+                "if ($s7 < 0 || $s7 >= 32) { throw 0; }\nconst $s8 = $s9 >> $s7;\n"
+                "if ($s4 < 0 || $s4 >= 32) { throw 0; }\nconst $s5 = $s6 >>> $s4;\n")
+        for fn, rhs in (("shl_i32", "$s1"), ("shr_i32", "$s7"), ("shr_by_i32", "$s4")):
+            edits = {case: mutated for case, _, mutated in direct.edits(fn, text)}
+            self.assertEqual(edits[f"upper_{fn}"], text.replace(rhs + " >= 32", rhs + " >= 33"))
+            if fn == "shr_by_i32":
+                self.assertEqual(edits[f"negative_{fn}"], text.replace("$s4 < 0", "$s4 < -1"))
+            else:
+                self.assertNotIn(f"negative_{fn}", edits)
+            for broken in (text * 2, text.replace(rhs + " >= 32", rhs + " >= 30")):
+                with self.assertRaisesRegex(AssertionError, "expected one"):
+                    list(direct.edits(fn, broken))
+
+    def test_signed_word_panics_and_positive_proof_inventory(self):
+        direct = harness.certify_signed
+        fixture, = harness.selected_fixtures(["CheckedBits"])
+        exports = fixture[4]
+        self.assertEqual(exports, ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"])
+        proof, reports = direct.certificate(ROOT / "tools/signed_words", exports, False)
+        cases = ["wrong_not_i32", "wrong_shl_i32", "upper_shl_i32", "wrong_shr_i32", "upper_shr_i32",
+                 "wrong_shr_by_i32", "upper_shr_by_i32", "negative_shr_by_i32"]
+        self.assertEqual(len(reports), 1 + 2 * len(exports) + 2 * len(cases))
+        for fn in exports:
+            self.assertIn(f"theorem checked_{fn} : {fn}_agreement Actual.program", proof)
+            self.assertIn(f"theorem guards_{fn} : RejectsInvalid Actual.program", proof)
+        for case in cases:
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"{case}.refutes Actual.program Wrong_{case}.program", proof)
+            self.assertIn(f"'SignedCheck.refused_{case}' {direct.AXIOMS}", reports)
+        diag, selected = direct.certificate(ROOT / "tools/signed_words", exports, True)
+        self.assertIn("def selected : List Sample := [" + ", ".join(cases) + "]", diag)
+        self.assertEqual(selected, [case.split("_", 1)[1] for case in cases])
 
     def test_partial_extraction_cannot_certify(self):
         out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "out"
@@ -774,6 +819,16 @@ class SignedWordTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "incomplete signed LLBC"):
             harness.certify_signed.check(ROOT, ROOT, out, "shared", {}, fixture,
                                           partial, self.fail, preflight=False)
+
+    def test_wrapping_edits_are_independent_in_a_group(self):
+        direct = harness.certify_signed
+        original = ["$a + $b >>> 0;", "$a - $b >>> 0;", "($a & 65535) * $b + (($a >>> 16) * $b << 16) >>> 0;"]
+        replacements = ["$a - $b >>> 0;", "$a + $b >>> 0;", "($a & 65535) * $b + (($a >>> 16) * $b << 15) >>> 0;"]
+        group, = harness.selected_fixtures(["SignedWrapping"])
+        for i, fn in enumerate(group[4]):
+            expected = original.copy()
+            expected[i] = replacements[i]
+            self.assertEqual(direct.edit(fn, "\n".join(original)), "\n".join(expected))
 
     def test_unique_edits_and_proof_reports(self):
         direct = harness.certify_signed

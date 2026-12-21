@@ -17,11 +17,12 @@ in DEFAULT_MUTATIONS must be refuted.
 Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
 REGISTRY_FIXTURES reuse the LLBC and combined module from an offline native
 comparison. These exports are tracked separately from the local source ledger.
-SignedBitwise and SignedCasts use one LLBC and shared module per selection
-and prove all-input agreement with the fresh Aeneas definitions directly.
-Each altered file must both fail the symbolic check and give a wrong value.
 VsimdHex uses a table invariant and an exhaustive byte proof instead of a
 scalar export tree. Both target models and their emitted bytes must agree.
+SignedBitwise, SignedCasts, SignedWrapping and CheckedBits each use one LLBC
+and shared module to prove all-input agreement with fresh Aeneas definitions.
+Each altered file must have a wrong result. CheckedBits proves the guarded
+body in JsCore directly, including integer overflow on invalid counts.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -170,8 +171,11 @@ FIXTURES = [
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
     ("SignedBitwise", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["and_i32", "or_i32", "xor_i32"]),
+    ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"]),
     ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["equal_i32", "i32_to_u32", "u32_to_i32"]),
+    ("SignedWrapping", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
+     ["wrapping_add_i32", "wrapping_sub_i32", "wrapping_mul_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
      ["direct", "captured", "bumped", "selected_bump"]),
     # Record parameters cross the boundary as objects of their named fields; the
@@ -193,7 +197,8 @@ FIXTURES = [
 DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts"}
+                   "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
+                   "CheckedBits", "SignedWrapping"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -1292,8 +1297,9 @@ class FixtureProofs:
 
 
 def checked_fixture(env, fn, js, certificate, *, reflected, module=None):
-    if reflected and (certificate != js.with_name(f"G{fn}.lean") or not reflected_binding(
-            certificate.read_text(), f"G{fn}", js.name, js.name)):
+    if reflected and (certificate != js.with_name(f"G{fn}.lean") or certificate.is_symlink()
+                      or not reflected_binding(certificate.read_text(), f"G{fn}", js.name, js.name,
+                                               artifact=f"{fn}Artifact")):
         raise AssertionError(f"{fn}: missing reflected byte binding")
     checked = kernel(env, certificate.parent, certificate, module=module)
     if reflected and not parser_checked(checked, f"G{fn}"):
@@ -1356,7 +1362,7 @@ def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=F
 
     if prepared is not None:
         edited = prepared.with_name(js.name)
-        if edited.parent == js.parent or edited.read_text() != mutated:
+        if edited.parent == js.parent or edited.is_symlink() or edited.read_bytes() != mutated.encode():
             raise AssertionError(f"{fn} mutation {label}: wrong edited bytes")
         check(edited, prepared)
     else:
