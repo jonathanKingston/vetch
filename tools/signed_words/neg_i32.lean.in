@@ -1,0 +1,11 @@
+theorem checked_neg_i32 (x : I32) :
+    WordAgreement (SignedModel.neg_i32 x) signed Actual.program "neg_i32" [.num x.val] := by
+  refine checkedWord accepts_neg_i32 (unaryOk x) ?_
+  suffices h : body Actual.program "neg_i32" [.i32] [.num x.val] =
+      answer (-x.val) by
+    rw [h]
+    exact arithmetic _
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  conv => lhs; whnf
+  resolve_frame
+  arithmetic_body (-x.val)

@@ -7,16 +7,20 @@ const [native, file, ...exports] = process.argv.slice(2);
 const js = await import(pathToFileURL(file));
 assert.deepEqual(Object.keys(js), [...exports].sort());
 const signed = [-2147483648, -2147483647, -65536, -1, 0, 1, 65535, 2147483647];
+// Include each side of offset's two underflow cutoffs and every sign arm.
+const signedArithmetic = [...signed, -2147483646, -2147483645, -2147483639, -2147483638, -3, 2, 3, 5];
 const unsigned = [0, 1, 2147483647, 2147483648, 4294967294, 4294967295];
 const counts = Array.from({length: 34}, (_, i) => i);
 const cases = [];
 for (const fn of exports) {
   const fromU32 = fn === "u32_to_i32" || fn === "shr_by_i32";
-  const unary = ["u32_to_i32", "i32_to_u32", "not_i32"].includes(fn);
+  const unary = ["u32_to_i32", "i32_to_u32", "not_i32", "neg_i32", "offset", "sign"].includes(fn);
+  const words = ["add_i32", "sub_i32", "neg_i32", "offset", "less_i32", "at_most_i32", "sign", "once"]
+    .includes(fn) ? signedArithmetic : signed;
   const unsignedCount = fn === "shl_i32" || fn === "shr_i32";
   const rhs = unsignedCount ? [...counts, 4294967295]
-    : fn === "shr_by_i32" ? [-2147483648, -1, ...counts, 2147483647] : signed;
-  for (const a of fromU32 ? unsigned : signed) {
+    : fn === "shr_by_i32" ? [-2147483648, -1, ...counts, 2147483647] : words;
+  for (const a of fromU32 ? unsigned : words) {
     if (unary) cases.push([fn, a]);
     else for (const b of rhs) cases.push([fn, a, b]);
   }
