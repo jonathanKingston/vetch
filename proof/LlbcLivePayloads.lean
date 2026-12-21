@@ -237,4 +237,39 @@ theorem signed_count :
 #print axioms signed_count
 #print axioms signed_fresh
 #print axioms signed_stops
+
+-- A pure matcher can collapse the second observation after a failed
+-- pattern. Keep it explicit at the browser boundary. The replay table
+-- must agree at the selected tag, even though a later read may change it.
+def rematch (read : Step σ ε ι) (first : ι → Bool)
+    (selected : Step σ ε α) (table : ι → α) : Step σ ε α :=
+  bindStep read fun tag =>
+    if first tag then selected else bindStep read fun later state => (.ok (table later), state)
+
+theorem rematch_stable (read : Step σ ε ι) (first : ι → Bool)
+    (selected : Step σ ε α) (table pureArm : ι → α) (s : σ) (tag : ι)
+    (stable : read s = (.ok tag,s)) (same : first tag = false → table tag = pureArm tag) :
+    rematch read first selected table s =
+      if first tag then selected s else (.ok (pureArm tag),s) := by
+  cases h : first tag with
+  | true => simp [rematch, bindStep, stable,h]
+  | false => simp [rematch, bindStep, stable,h,same h]
+
+theorem rematch_after_fallthrough (read : Step σ ε ι) (first : ι → Bool)
+    (selected : Step σ ε α) (table : ι → α) (s t u : σ) (tag next : ι)
+    (start : read s = (.ok tag,t)) (miss : first tag = false)
+    (later : read t = (.ok next,u)) :
+    rematch read first selected table s = (.ok (table next),u) := by
+  simp [rematch,bindStep,start,miss,later]
+
+theorem rematch_stops (read : Step σ ε ι) (first : ι → Bool)
+    (selected : Step σ ε α) (table : ι → α) (s t u : σ) (tag : ι) (token : ε)
+    (start : read s = (.ok tag,t)) (miss : first tag = false)
+    (later : read t = (.error token,u)) :
+    rematch read first selected table s = (.error token,u) := by
+  simp [rematch,bindStep,start,miss,later]
+
+#print axioms rematch_stable
+#print axioms rematch_after_fallthrough
+#print axioms rematch_stops
 end LlbcLivePayloads

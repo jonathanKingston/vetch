@@ -13,12 +13,14 @@ const cases = [];
 for (const x of unsigned) {
   cases.push(["direct", x], ["chained", x], ["flag", x]);
   for (const k of [0, 1, 2, 3, 10, 65535, MAX]) {
-    cases.push(["captured", x, k], ["generic", x, k], ["mapped", x, k],
+    cases.push(["captured", x, k], ["generic", x, k], ["mapped", x, k], ["bumped", x, k],
       ["chained_closure", x, k], ["filtered", x, k]);
   }
 }
 for (const n of [0, 1, 2, 10, 100, 1000]) {
-  for (const k of [0, 1, 2, 3, 7, MAX]) cases.push(["tally", n, k]);
+  for (const k of [0, 1, 2, 3, 7, MAX]) {
+    cases.push(["tally", n, k], ["tally_fields", n, k], ["running", n, k]);
+  }
 }
 for (const a of signed) {
   for (const b of signed) cases.push(["once", a, b], ["tests", a, b], ["fallback", a, b]);

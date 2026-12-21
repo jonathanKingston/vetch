@@ -4,10 +4,12 @@ use super::*;
 #[derive(PartialEq, Eq)]
 pub(super) enum OwnedType {
     Number,
+    Byte,
     I32,
     F64,
     Bool,
     Text,
+    TextMap,
     NumericEnum(Vec<u32>),
     List(Box<Self>),
     Option(Box<Self>),
@@ -24,9 +26,10 @@ pub(super) const ERR_KEY: &str = "err";
 impl OwnedType {
     pub(super) fn typescript(&self) -> String {
         match self {
-            Self::Number | Self::I32 | Self::F64 => "number".into(),
+            Self::Byte | Self::Number | Self::I32 | Self::F64 => "number".into(),
             Self::Bool => "boolean".into(),
             Self::Text => "string".into(),
+            Self::TextMap => "{ readonly [$mapKind]: \"u32\" }".into(),
             Self::NumericEnum(tags) => tags
                 .iter()
                 .map(u32::to_string)
@@ -54,10 +57,14 @@ impl OwnedType {
     pub(super) fn contract(&self) -> Result<String> {
         Ok(match self {
             Self::Number => "u32".into(),
+            Self::Byte => return Err("byte elements cannot cross the checked host boundary".into()),
             Self::I32 => "i32".into(),
             Self::F64 => "f64".into(),
             Self::Bool => "bool".into(),
             Self::Text => "text".into(),
+            Self::TextMap => {
+                return Err("opaque maps cannot cross the checked host boundary".into());
+            }
             Self::NumericEnum(_) => {
                 return Err("numeric enums cannot cross the checked host boundary".into());
             }
@@ -88,8 +95,21 @@ impl OwnedType {
         }
     }
 
+    pub(super) fn uses_list_helper(&self) -> bool {
+        match self {
+            Self::List(_) => true,
+            Self::Option(item) => item.uses_list_helper(),
+            Self::Result(ok, err) => ok.uses_list_helper() || err.uses_list_helper(),
+            Self::Record(_, fields) => fields.iter().any(|(_, field)| field.uses_list_helper()),
+            _ => false,
+        }
+    }
+
     pub(super) fn predicate(&self, value: &str, depth: usize) -> String {
         match self {
+            Self::Byte => {
+                format!("Number.isInteger({value}) && {value} >= 0 && {value} <= 255")
+            }
             Self::Number => {
                 format!("Number.isInteger({value}) && {value} >= 0 && {value} <= 0xffffffff")
             }
@@ -99,6 +119,7 @@ impl OwnedType {
             Self::F64 => format!("typeof {value} === \"number\""),
             Self::Bool => format!("typeof {value} === \"boolean\""),
             Self::Text => format!("$text({value})"),
+            Self::TextMap => format!("$maps.u32.has({value})"),
             Self::NumericEnum(tags) => {
                 let matches = tags
                     .iter()
@@ -147,6 +168,51 @@ impl OwnedType {
 }
 
 impl Module {
+    fn single_type(adt: &Adt) -> Option<Type> {
+        let [item] = adt.generics.get("types")?.as_slice() else {
+            return None;
+        };
+        let Untagged::Untagged(inner) = decode(item).ok()?;
+        Some(inner)
+    }
+
+    fn boxed_item(&self, ty: &Type) -> Option<Type> {
+        let Type::Adt(adt) = ty else { return None };
+        if adt.builtin.as_deref() != Some("Box") || !self.std_type(adt, "alloc", "boxed", "Box") {
+            return None;
+        }
+        Self::single_type(adt)
+    }
+
+    // Charon retains a conditional unwind drop of the macro's uninitialised
+    // allocation, even after rewriting its construction to Box::new.
+    pub(super) fn vec_scratch(&self, ty: &Type) -> bool {
+        let Some(Type::Adt(inner)) = self.boxed_item(ty) else {
+            return false;
+        };
+        let Some(decl) = self.records.get(&inner.id) else {
+            return false;
+        };
+        !decl.item_meta.is_local
+            && matches!(decl.item_meta.name.as_slice(), [krate, mem, owner, name]
+                if krate.ident() == Some("core") && mem.ident() == Some("mem")
+                    && owner.ident() == Some("maybe_uninit") && name.ident() == Some("MaybeUninit"))
+            && matches!(Self::single_type(&inner), Some(Type::Array(word, ..)) if word.get().unsigned("U32"))
+    }
+
+    pub(super) fn boxed_word_array(&self, ty: &Type) -> bool {
+        matches!(self.boxed_item(ty), Some(Type::Array(word, ..)) if word.get().unsigned("U32"))
+    }
+
+    pub(super) fn boxed_word_slice(&self, ty: &Type) -> bool {
+        matches!(self.boxed_item(ty), Some(Type::Slice(word, _)) if word.get().unsigned("U32"))
+    }
+
+    fn word_vector(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Adt(adt) if self.std_type(adt, "alloc", "vec", "Vec")
+            && Self::single_type(adt).is_some_and(|item| item.unsigned("U32")))
+    }
+
     pub(super) fn std_type(&self, adt: &Adt, krate: &str, owner: &str, name: &str) -> bool {
         self.records.get(&adt.id).is_some_and(|decl| {
             !decl.item_meta.is_local
@@ -219,7 +285,7 @@ impl Module {
             }))
     }
 
-    fn option_item(&self, adt: &Adt) -> Option<Untagged<Type>> {
+    pub(super) fn option_item(&self, adt: &Adt) -> Option<Untagged<Type>> {
         let [item] = adt.generics.get("types")?.as_slice() else {
             return None;
         };
@@ -231,7 +297,23 @@ impl Module {
     }
 
     pub(super) fn owned_type(&self, ty: &Type) -> Result<OwnedType> {
+        // Only top-level tokens. No nested map aliases in public records or lists.
+        if let Type::Adt(adt) = ty
+            && self.text_map(adt).is_some()
+        {
+            return Ok(OwnedType::TextMap);
+        }
         self.owned_type_at(ty, 8)
+    }
+
+    // Collection elements may be bytes without exposing standalone u8
+    // parameters or changing the Uint8Array contract for borrowed slices.
+    fn collection_item(&self, ty: &Type, depth: usize) -> Result<OwnedType> {
+        if ty.unsigned("U8") {
+            Ok(OwnedType::Byte)
+        } else {
+            self.owned_type_at(ty, depth)
+        }
     }
 
     fn owned_type_at(&self, ty: &Type, depth: usize) -> Result<OwnedType> {
@@ -263,7 +345,7 @@ impl Module {
                 return Err("expected one element type".into());
             };
             let element: Untagged<Type> = decode(element)?;
-            let item = Box::new(self.owned_type_at(element.get(), depth - 1)?);
+            let item = Box::new(self.collection_item(element.get(), depth - 1)?);
             return Ok(if self.is_option(adt) {
                 OwnedType::Option(item)
             } else {
@@ -321,7 +403,7 @@ impl Module {
     pub(super) fn owned_reference(&self, ty: &Type) -> bool {
         matches!(
             self.owned_type(ty),
-            Ok(OwnedType::List(_) | OwnedType::Record(..))
+            Ok(OwnedType::List(_) | OwnedType::Record(..) | OwnedType::TextMap)
         )
     }
 
@@ -330,6 +412,9 @@ impl Module {
             && self.owned_reference(base.get())
         {
             return self.owned_type(base.get());
+        }
+        if matches!(ty, Type::Adt(adt) if self.text_map(adt).is_some()) {
+            return Err("public map parameters must be borrowed".into());
         }
         // A shared `&[T]` of scalars reads the caller's array like `&Vec<T>`.
         if let Type::Ref(_, base, Mutability::Shared) = ty
@@ -373,12 +458,46 @@ impl FunctionEmitter<'_> {
         args: &[String],
         dest: &Type,
     ) -> Result<Option<String>> {
+        if let Some(code) = self.map_call(meta, name, operands, args, dest) {
+            return Ok(Some(code));
+        }
         let module = self.module;
+        // vec![word; n] evaluates word once, even for zero elements. Only
+        // scalar words are safe to repeat without implementing Clone.
+        if meta.diagnostic_item == "vec_from_elem"
+            && !meta.is_local
+            && let [word, count] = operands
+            && word.ty().unsigned("U32")
+            && count.ty().unsigned("Usize")
+            && module.word_vector(dest)
+        {
+            return Ok(Some(format!(
+                "((v, n) => Array(n).fill(v))({}, {})",
+                args[0], args[1]
+            )));
+        }
         let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
             return Ok(None);
         };
         let borrowed_str = |ty: &Type| matches!(ty, Type::Ref(_, base, Mutability::Shared) if base.get().builtin("Str"));
         let code = match (root.ident(), owner.ident(), name, operands) {
+            // vec![a, b] moves a fresh array into a Box, unsizes it,
+            // then consumes the box. The allocation is already a JS array.
+            (Some("alloc"), Some("boxed"), "new", [value @ Operand::Move(_)])
+                if !meta.is_local
+                    && meta.diagnostic_item == "box_new"
+                    && matches!(value.ty(),Type::Array(word,..) if word.get().unsigned("U32"))
+                    && module.boxed_word_array(dest) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("slice"), "into_vec", [value @ Operand::Move(_)])
+                if !meta.is_local
+                    && module.boxed_word_slice(value.ty())
+                    && module.word_vector(dest) =>
+            {
+                args[0].clone()
+            }
             (Some("alloc"), Some("vec"), "new", [])
                 if matches!(module.owned_type(dest), Ok(OwnedType::List(_))) =>
             {
@@ -394,7 +513,9 @@ impl FunctionEmitter<'_> {
                 if module
                     .vector_element(receiver.ty(), true)
                     .is_some_and(|item| {
-                        module.owned_type(value.ty()).is_ok_and(|ty| ty == item)
+                        module
+                            .collection_item(value.ty(), 8)
+                            .is_ok_and(|ty| ty == item)
                     })
                     && dest.unit() =>
             {
@@ -410,7 +531,7 @@ impl FunctionEmitter<'_> {
                     && matches!(dest, Type::Ref(_, item, kind)
                         if (*kind == Mutability::Mut) == (name == "index_mut")
                             && module.vector_element(receiver.ty(), name == "index_mut")
-                                .is_some_and(|element| module.owned_type(item.get()).is_ok_and(|ty| ty == element))) =>
+                                .is_some_and(|element| module.collection_item(item.get(), 8).is_ok_and(|ty| ty == element))) =>
             {
                 self.emission.helpers.insert(Helper::Index);
                 format!("$index({}, {})", args[0], args[1])
@@ -419,9 +540,11 @@ impl FunctionEmitter<'_> {
                 if offset.ty().unsigned("Usize")
                     && module
                         .vector_element(receiver.ty(), true)
-                        .is_some_and(|item| module.owned_type(dest).is_ok_and(|ty| ty == item)) =>
+                        .is_some_and(|item| {
+                            module.collection_item(dest, 8).is_ok_and(|ty| ty == item)
+                        }) =>
             {
-                self.emission.helpers.insert(Helper::Text);
+                self.emission.helpers.insert(Helper::Remove);
                 format!("$remove({}, {})", args[0], args[1])
             }
             (Some("alloc"), Some("string"), "from", [text])
@@ -430,6 +553,15 @@ impl FunctionEmitter<'_> {
                 args[0].clone()
             }
             (Some("alloc"), Some("string"), "new", []) if module.is_string(dest) => "\"\"".into(),
+            // Both 32-bit ranges are exact JS numbers, below the threshold
+            // where decimal conversion can use exponential notation.
+            (Some("alloc"), Some("string"), "to_string", [value])
+                if matches!(value.ty(), Type::Ref(_, base, Mutability::Shared)
+                    if base.get().i32() || base.get().unsigned("U32"))
+                    && module.is_string(dest) =>
+            {
+                format!("(\"\" + {})", args[0])
+            }
             // JS strings are immutable values, so copying text is the identity.
             (Some("alloc"), Some("string"), "to_string", [text])
                 if borrowed_str(text.ty()) && module.is_string(dest) =>
@@ -519,7 +651,7 @@ impl FunctionEmitter<'_> {
             (Some("core"), Some("str"), "len", [text])
                 if borrowed_str(text.ty()) && dest.unsigned("Usize") =>
             {
-                self.emission.helpers.insert(Helper::Text);
+                self.emission.helpers.insert(Helper::Utf8);
                 format!("$utf8.encode({}).length", args[0])
             }
             // A `&str` pattern: both strings are well formed, so the UTF-16

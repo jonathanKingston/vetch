@@ -3,6 +3,15 @@
 use core_ir::CompilationUnit;
 use llbc_emit_js::compilation::HostTargets;
 
+pub fn emit_byte_reads(
+    unit: &CompilationUnit,
+    mode: backend_js::ByteReads,
+) -> Result<(String, String), Box<dyn std::error::Error>> {
+    let module = backend_js::lower_unit_with_byte_reads(unit, mode)?;
+    let types = llbc_emit_js::declarations::emit(unit)?;
+    Ok((module.source().to_owned(), types))
+}
+
 pub fn emit_indexed(
     unit: &CompilationUnit,
     compact: bool,
@@ -12,9 +21,7 @@ pub fn emit_indexed(
     } else {
         backend_js::ByteReads::CheckEveryRead
     };
-    let module = backend_js::lower_unit_with_byte_reads(unit, mode)?;
-    let types = llbc_emit_js::declarations::emit(unit)?;
-    Ok((module.source().to_owned(), types))
+    emit_byte_reads(unit, mode)
 }
 
 pub fn emit(

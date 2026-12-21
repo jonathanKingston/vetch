@@ -58,6 +58,43 @@ pub fn compile_string_results(input: &[u8], spec: &[u8]) -> Result<Option<Result
         return Ok(None);
     }
     let (source, profile) = checked_llbc(input, &manifest)?;
+    checked(source, profile, manifest, None)
+}
+
+pub fn compile_aeneas_text_results(input: &[u8], spec: &[u8]) -> Result<Results> {
+    const INVALID: &str = "expected ordered text Result roots";
+    let mut manifest = checked_manifest(spec)?;
+    if !matches!(manifest.boundary, BoundarySpec::Text)
+        || manifest.roots.len() != manifest.exports.len()
+        || manifest
+            .exports
+            .iter()
+            .enumerate()
+            .any(|(i, e)| e.function != i)
+    {
+        return Err(INVALID.into());
+    }
+    let (source, plans) = crate::aeneas_core::text_results::lower(
+        input,
+        &manifest.roots,
+        manifest.source_artifacts.as_ref(),
+    )?;
+    manifest.roots = super::super::payloads::result_roots(&manifest.roots)?;
+    checked(
+        source,
+        core_ir::PointerWidth::Bits64,
+        manifest,
+        Some(&plans),
+    )?
+    .ok_or_else(|| INVALID.into())
+}
+
+fn checked(
+    source: l::Source,
+    profile: core_ir::PointerWidth,
+    manifest: super::super::Manifest,
+    plans: Option<&[Plan]>,
+) -> Result<Option<Results>> {
     let Some(decl) = l::result_schema::identify(&source)? else {
         return Ok(None);
     };
@@ -89,7 +126,7 @@ pub fn compile_string_results(input: &[u8], spec: &[u8]) -> Result<Option<Result
         return Err(SHAPE.into());
     }
     let mut functions = vec![];
-    for name in &manifest.roots {
+    for (index, name) in manifest.roots.iter().enumerate() {
         let mut matches = t.fun_decls.iter().flatten().filter(|f| {
             root(f) && f.item_meta.name.last().and_then(l::PathPart::ident) == Some(name)
         });
@@ -107,9 +144,15 @@ pub fn compile_string_results(input: &[u8], spec: &[u8]) -> Result<Option<Result
             .as_array()
             .is_some_and(|s| s.len() == 5)
         {
+            if plans.is_some() {
+                return Err(SHAPE.into());
+            }
             optional::lower(&source, d, &mut text, layout)?
         } else {
-            borrowed(&source, d, &mut text, layout)?
+            let plan = plans
+                .map(|p| p.get(index).copied().ok_or(SHAPE))
+                .transpose()?;
+            checked_borrowed(&source, d, &mut text, layout, plan)?
         };
         functions.push(ir);
     }
@@ -137,6 +180,16 @@ pub(super) fn borrowed(
     d: &l::Declaration,
     text: &mut Intrinsics,
     layout: TextOutput,
+) -> Result<Function> {
+    checked_borrowed(source, d, text, layout, None)
+}
+
+fn checked_borrowed(
+    source: &l::Source,
+    d: &l::Declaration,
+    text: &mut Intrinsics,
+    layout: TextOutput,
+    plan: Option<Plan>,
 ) -> Result<Function> {
     let b = &d.body["Structured"];
     let slots = b["locals"]["locals"].as_array().ok_or(SHAPE)?;
@@ -315,10 +368,36 @@ pub(super) fn borrowed(
     if ok[..8].iter().copied().ne(expected.iter()) {
         return Err(SHAPE.into());
     }
-    Ok(match error {
-        Some(e) => producer(view_index, flag_index, positive, e, Type::Str),
-        None => optional::producer(view_index, flag_index, positive, Type::Str),
-    })
+    let Some(error) = error else {
+        if plan.is_some() {
+            return Err(SHAPE.into());
+        }
+        return Ok(optional::producer(
+            view_index,
+            flag_index,
+            positive,
+            Type::Str,
+        ));
+    };
+    // Functional roles determine the emitted function. The Charon witness
+    // still authorizes the actual loan, conversion and both cleanup paths.
+    let witness = Plan {
+        view: view_index,
+        flag: flag_index,
+        positive,
+        error,
+    };
+    let selected = plan.unwrap_or(witness);
+    if selected != witness {
+        return Err("Aeneas text Result disagrees with the original Rust branches".into());
+    }
+    Ok(producer(
+        selected.view,
+        selected.flag,
+        selected.positive,
+        selected.error,
+        Type::Str,
+    ))
 }
 
 pub(super) fn error_literal(step: &Value, word: &Value) -> Result<(u32, Value)> {
@@ -331,7 +410,15 @@ pub(super) fn error_literal(step: &Value, word: &Value) -> Result<(u32, Value)> 
     Ok((n, literal))
 }
 
-pub(super) enum ErrorInput {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Plan {
+    pub(crate) view: usize,
+    pub(crate) flag: usize,
+    pub(crate) positive: bool,
+    pub(crate) error: ErrorInput,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ErrorInput {
     Literal(u32),
     Parameter(usize),
 }
