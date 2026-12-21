@@ -480,6 +480,167 @@ class ExportBatchTests(unittest.TestCase):
             launch.assert_not_called()
 
 
+class RegistryFixtureTests(unittest.TestCase):
+    ptrhash = ('const $x_result = $a_left * $b_right;\n'
+               'const $p = $f_checkedMulU64($left, $right);\n'
+               'const $n = 32n;\n'
+               'const $v = $a ^ $b;\n'
+               'const $c = 5871781006564002453n;\n'
+               'const $w = $c * $v % 18446744073709551616n;\n')
+
+    module = ('const $f = "lower_n_halfway() overflow in shl.";\n'
+              'if ($a) { const $z = 0n; } else { const $y = 0n; }\n'
+              'const $g = "lower_n_mask() overflow in shl.";\n'
+              'if ($c) { const $max = 64n; if ($d) { const $ones = 18446744073709551615n; } }\n'
+              'const $limit = 64n; const $v = $n < $limit;\n'
+              'const $h = "nth_bit() overflow in shl.";\n'
+              'if ($v) { const $one = 1n; } else { const $other = 1n; }\n')
+
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.replay = self.enterContext(patch.object(harness.crate_parity, "verify"))
+        self.prepare = self.enterContext(patch.object(harness, "prepare_llbc", return_value=(None, {})))
+        self.certify = self.enterContext(patch.object(harness, "certify"))
+        self.refute = self.enterContext(patch.object(harness, "refuted"))
+
+    def exercise(self, selector):
+        fixture, = harness.selected_fixtures([selector])
+        return harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default",
+                                       {}, "driver", fixture)
+
+    def check_replay(self, selector, names):
+        out = self.out / "MinimalLexical"
+        js = out / "minimal-lexical.mjs"
+
+        def replay(root, bundle, env, folder, *, emitter):
+            self.assertEqual((folder, emitter), (out, "default"))
+            self.assertFalse((folder / "scalar.mjs").exists())
+            (folder / "minimal-lexical.llbc").write_bytes(b"original LLBC\n")
+            js.write_text(self.module)
+
+        self.replay.side_effect = replay
+        result = self.exercise(selector)
+        self.replay.assert_called_once()
+        llbc = out / "MinimalLexical.llbc"
+        self.prepare.assert_called_once_with(ROOT, "bundle", {}, "driver", llbc, None, "Masks.mask", names)
+        self.assertEqual(llbc.read_bytes(), b"original LLBC\n")
+        self.assertEqual(result["exports"], names)
+        self.assertEqual([c.args[4] for c in self.certify.call_args_list], names)
+        for c in self.certify.call_args_list:
+            self.assertEqual(c.args[5], js)
+            self.assertTrue(c.kwargs["require_claims"])
+        mutations = [c.args for c in self.refute.call_args_list]
+        self.assertEqual([[args[4], args[3]] for args in mutations], result["mutations"])
+        self.assertEqual([args[4] for args in mutations], [fn for fn in names for _ in range(2)])
+        self.assertEqual(len({args[7] for args in mutations}), len(mutations))
+        for args in mutations:
+            self.assertEqual(args[5:7], (js, self.module))
+            self.assertNotEqual(args[7], self.module)
+
+    def test_all_claims_use_replayed_module(self):
+        self.check_replay("MinimalLexical", ["lower_n_halfway", "lower_n_mask", "nth_bit"])
+
+    def test_one_selector_preserves_all_exports_in_replayed_module(self):
+        self.check_replay("MinimalLexical.nth_bit", ["nth_bit"])
+
+    def test_ptrhash_active_edits_are_exact_and_unique(self):
+        for fn, changes in {
+            "fast_reduct32": [("32n;", "31n;"), ("$a_left * $b_right", "$a_left + $b_right"),
+                              ("$left, $right", "$left, $left")],
+            "hash_pilot": [("5871781006564002453n", "5871781006564002454n"),
+                           ("$a ^ $b", "$a | $b"), ("$a ^ $b", "$a ^ $a"),
+                           ("$c * $v", "$c * $c")],
+        }.items():
+            edits = dict(harness.registry_edits(fn, self.ptrhash))
+            self.assertEqual(list(edits.values()), [self.ptrhash.replace(a, b) for a, b in changes])
+            for stale in [self.ptrhash * 2, *edits.values()]:
+                with self.subTest(fn=fn, stale=stale), self.assertRaisesRegex(AssertionError, "exactly one target"):
+                    list(harness.registry_edits(fn, stale))
+
+    def test_ptrhash_preflight_requires_correspondence_for_supported_edits(self):
+        fixture, = harness.selected_fixtures(["PhfPtrhash"])
+        group = harness.certificate_preflight.Group(harness.BYTE_MUTATIONS)
+
+        def replay(root, bundle, env, folder, *, emitter):
+            (folder / "ptrhash.llbc").write_bytes(b"pair")
+            (folder / "ptrhash.mjs").write_text(self.ptrhash)
+
+        self.replay.side_effect = replay
+        harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {}, "driver", fixture,
+                                probe=group)
+        self.assertTrue(self.prepare.call_args.kwargs["preflight"])
+        self.assertEqual([m.export for m in group.models], ["fast_reduct32", "hash_pilot"])
+        self.assertEqual([len(m.cases) for m in group.models], [4, 5])
+        for model in group.models:
+            for label, _, expected in model.cases[1:]:
+                self.assertEqual(expected, {"symbolic", "mismatch"} if label == "pilot xor changed to or"
+                                 else {"mismatch"})
+
+    def test_two_registry_groups_share_one_isolated_native_run(self):
+        def replay(root, bundle, env, folder, *, emitter):
+            self.assertEqual(emitter, Path("default"))
+            for stem, body in [("minimal-lexical", self.module), ("ptrhash", self.ptrhash)]:
+                (folder / f"{stem}.llbc").write_bytes(stem.encode())
+                (folder / f"{stem}.mjs").write_text(body)
+                (folder / f"{stem}.d.mts").write_text("declarations")
+
+        self.replay.side_effect = replay
+        for workers in (1, 2):
+            out = self.out / str(workers)
+            manifest = out / "manifest.json"
+            args = ["scheduler", str(ROOT), "bundle", str(out), "compact", "default", "--only",
+                    "PhfPtrhash.hash_pilot,MinimalLexical.nth_bit"]
+            with patch.object(harness, "stage_driver"), patch.object(sys, "argv", args), \
+                    patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": str(workers),
+                                            "VETCH_AENEAS_FIXTURE_MANIFEST": str(manifest)}):
+                harness.main()
+            self.replay.assert_called_once()
+            self.assertFalse(self.replay.call_args.args[3].exists())
+            results = json.loads(manifest.read_text())
+            self.assertEqual([(r["fixture"], r["exports"]) for r in results],
+                             [("MinimalLexical", ["nth_bit"]), ("PhfPtrhash", ["hash_pilot"])])
+            self.assertEqual(len(results[1]["mutations"]), 4)
+            llbc = out / "PhfPtrhash/PhfPtrhash.llbc"
+            self.assertEqual(llbc.read_bytes(), b"ptrhash")
+            self.assertEqual((llbc.parent / "ptrhash.mjs").read_text(), self.ptrhash)
+            self.assertEqual((llbc.parent / "ptrhash.d.mts").read_text(), "declarations")
+            pair, = [c for c in self.prepare.call_args_list if c.args[4] == llbc]
+            self.assertEqual(pair.args[5:], (None, "PhfModel.ptrhash", ["hash_pilot"]))
+            self.assertEqual(self.certify.call_count, 2)
+            for call in self.certify.call_args_list:
+                self.assertTrue(call.kwargs["require_claims"])
+            for call in self.refute.call_args_list:
+                if call.args[4] == "hash_pilot":
+                    self.assertEqual(call.args[6], self.ptrhash)
+                    self.assertEqual(call.kwargs["require_translation"], call.args[3] != "pilot xor changed to or")
+            for mock in (self.replay, self.prepare, self.certify, self.refute):
+                mock.reset_mock()
+
+    def test_shared_parity_failure_cannot_publish_or_retry_partial_inputs(self):
+        self.replay.side_effect = ValueError("native mismatch")
+        replay = harness.registry_batch(ROOT, "bundle", {}, "default", self.out)
+        for fixture in harness.REGISTRY_FIXTURES:
+            with self.assertRaisesRegex(RuntimeError, "native mismatch"):
+                harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {},
+                                        "driver", fixture, registry=replay)
+        self.replay.assert_called_once()
+        for step in (self.prepare, self.certify, self.refute):
+            step.assert_not_called()
+
+    def test_parity_failure_stops_certification(self):
+        self.replay.side_effect = RuntimeError("native mismatch")
+        with self.assertRaisesRegex(RuntimeError, "native mismatch"):
+            self.exercise("MinimalLexical")
+        for step in (self.prepare, self.certify, self.refute):
+            step.assert_not_called()
+
+    def test_mutation_targets_must_be_unique(self):
+        for fn in harness.crate_parity.MASKS:
+            for text in ("", self.module * 2):
+                with self.subTest(fn=fn, text=text), self.assertRaisesRegex(AssertionError, "exactly one"):
+                    list(harness.registry_edits(fn, text))
+
+
 class PreflightTests(unittest.TestCase):
     def setUp(self):
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -646,8 +807,9 @@ class AeneasFixtureSchedulerTests(unittest.TestCase):
                 staged.append(module)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
-            def fixture(root, bundle, target, emitter, default_emitter, env, driver_dir, case):
+            def fixture(root, bundle, target, emitter, default_emitter, env, driver_dir, case, *, registry=None):
                 nonlocal counter
+                self.assertEqual(callable(registry), case[1] is None)
                 self.assertEqual(staged, [Path(driver_dir) / "ValidateAeneasJsMain.olean"])
                 self.assertTrue(staged[0].is_file())
                 name, _, _, _, exports, *_ = case

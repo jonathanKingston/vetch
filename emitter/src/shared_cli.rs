@@ -8,6 +8,7 @@ use core_ir::{Type, UInt};
 use llbc_emit_js::{
     compilation::{self, HostTargets},
     llbc,
+    public_roots::{self, Input},
 };
 use profiles::Route;
 use serde::{Deserialize, Deserializer, de};
@@ -114,7 +115,7 @@ fn manifest(
     bindings: &mut Bindings,
     public: &mut Selection,
     route: Route,
-    evidence: Option<&[u8]>,
+    evidence: Option<&Input>,
 ) -> Result<String> {
     let mut selected = bindings
         .export_only
@@ -228,11 +229,9 @@ fn manifest(
         return Err("missing public selection".into());
     }
     if !nested.is_empty() {
-        llbc_emit_js::public_roots::verify(
-            evidence.ok_or("missing nested root evidence")?,
-            &source.translated.crate_name,
-            &nested,
-        )?;
+        evidence
+            .ok_or("missing nested root evidence")?
+            .verify(&source.translated.crate_name, &nested)?;
     }
     if let Some(root) = &bindings.scalar_core_root {
         profiles::scalar_root(source, root, &roots)?;
@@ -255,7 +254,7 @@ enum Scope {
 }
 
 fn compile(
-    input: &[u8],
+    unit: &Input,
     bindings: &mut Bindings,
     authority: &mut Option<Vec<u8>>,
     public: &mut Selection,
@@ -263,6 +262,7 @@ fn compile(
     scope: Scope,
     mode: Mode,
 ) -> Result<(String, String)> {
+    let input = unit.bytes();
     let source: llbc::Source =
         serde_json::from_slice(input).map_err(|err| format!("LLBC JSON: {err}"))?;
     let hosted = source
@@ -304,7 +304,7 @@ fn compile(
     // their original crate-level selection rules.
     let evidence =
         (packaged && !hosted && !bindings.checked_add_only && bindings.scalar_core_root.is_none())
-            .then_some(input);
+            .then_some(unit);
     if route == Route::Named {
         let policy = authority
             .take()
@@ -688,12 +688,29 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
     let mut jobs = vec![(input, output)];
     let mut roots = None;
     let mut report = None;
+    let mut cargo = None;
     let options = if mode == Mode::Compiler {
         match options {
             [] => (),
             [flag, file] if (flag == "--export-arities" || flag == "--export-inventory")
                 && !file.is_empty() && !file.as_encoded_bytes().starts_with(b"--") => {
                 report = Some((flag, PathBuf::from(file)));
+            }
+            [flag, charon, package, args @ ..] if flag == "--cargo-roots" && !args.is_empty() => {
+                // The registry checks only use the current offline lockfile.
+                // Ordinary package selection can still create its first lock.
+                let paths = match args {
+                    [lock, offline, arities, file, paths @ ..]
+                        if lock == "--locked" && offline == "--offline"
+                            && arities == "--export-arities" && !paths.is_empty()
+                            && !file.is_empty() && !file.as_encoded_bytes().starts_with(b"--") => {
+                        report = Some((arities, PathBuf::from(file)));
+                        paths
+                    }
+                    _ => args,
+                };
+                cargo = Some((Path::new(charon), package.to_str().ok_or("expected UTF-8 package ID")?));
+                roots = Some(paths);
             }
             [flag, paths @ ..] if flag == "--selected-roots" && !paths.is_empty() => {
                 roots = Some(paths);
@@ -791,14 +808,28 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
         if output.extension().is_none_or(|s| s != "mjs") {
             return Err("expected .mjs output".into());
         }
-        let bytes = read(Path::new(input))?;
-        if let Some(paths) = roots {
+        let unit = if let Some(paths) = roots {
             let paths = paths
                 .iter()
                 .map(|s| s.to_str().ok_or("expected UTF-8 starting path"))
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            let document = serde_json::from_slice(&bytes).map_err(|e| format!("LLBC JSON: {e}"))?;
-            let names = llbc_emit_js::public_roots::selected_names(&document, &paths)?;
+            let (unit, names) = if let Some((charon, package)) = cargo {
+                public_roots::from_cargo(
+                    charon,
+                    package,
+                    &paths,
+                    Path::new(input),
+                    report.is_some(),
+                )?
+            } else {
+                let bytes = read(Path::new(input))?;
+                let document =
+                    serde_json::from_slice(&bytes).map_err(|e| format!("LLBC JSON: {e}"))?;
+                (
+                    Input::raw(bytes),
+                    public_roots::selected_names(&document, &paths)?,
+                )
+            };
             if let Some(mut filter) = bindings.export_only {
                 filter.sort();
                 if filter != names {
@@ -812,9 +843,12 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
                 .exports
                 .retain(|name, _| names.binary_search(name).is_ok());
             bindings.export_only = Some(names);
-        }
+            unit
+        } else {
+            Input::raw(read(Path::new(input))?)
+        };
         let (js, types) = compile(
-            &bytes,
+            &unit,
             &mut bindings,
             &mut policy,
             &mut public,
@@ -822,6 +856,9 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
             scope,
             mode,
         )?;
+        if cargo.is_some() {
+            files.push((PathBuf::from(input), unit.into_text()?));
+        }
         files.push((output.with_extension("d.mts"), types));
         files.push((output, js));
     }

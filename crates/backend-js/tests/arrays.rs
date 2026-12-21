@@ -648,3 +648,208 @@ fn instruction_error_order_is_preserved_even_when_array_result_is_unused() {
         }
     }
 }
+
+fn byte_lookup(bytes: &[u8]) -> Function {
+    let ty = Type::UInt(UInt::U8);
+    let n = bytes.len();
+    let mut steps: Vec<_> = bytes
+        .iter()
+        .enumerate()
+        .map(|(k, &b)| i(k + 1, Operation::Literal(u(UInt::U8, b.into()))))
+        .collect();
+    steps.extend([
+        i(
+            n + 1,
+            Operation::Array {
+                element: UInt::U8,
+                values: (1..=n).map(v).collect(),
+            },
+        ),
+        i(
+            n + 2,
+            Operation::Cast {
+                value: v(0),
+                target: UInt::Usize,
+            },
+        ),
+        i(
+            n + 3,
+            Operation::ArrayGet {
+                array: v(n + 1),
+                index: v(n + 2),
+            },
+        ),
+    ]);
+    function(vec![ty], ty, steps, n + 3)
+}
+
+fn lookup_unit(f: Function, width: PointerWidth) -> Result<CompilationUnit, UnitError> {
+    CompilationUnit::validate(
+        vec![f],
+        vec![Export {
+            name: "run".into(),
+            function: FunctionId(0),
+        }],
+        Boundary::CheckedRustScalars,
+        width,
+    )
+}
+
+#[test]
+fn closed_byte_table_has_one_dense_literal_and_checked_read_on_both_targets() {
+    for width in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        for n in [1, 5, 255, 256] {
+            let bytes: Vec<_> = (0..n).map(|ix| (97 * ix + 41) as u8).collect();
+            let unit = lookup_unit(byte_lookup(&bytes), width).unwrap();
+            for ix in 0..=255 {
+                assert_eq!(
+                    unit.functions()[0].execute(&[u(UInt::U8, ix)]),
+                    bytes
+                        .get(ix as usize)
+                        .map(|&b| u(UInt::U8, b.into()))
+                        .ok_or(ExecutionError::Trap(Trap::IndexOutOfBounds))
+                );
+            }
+            let module = backend_js::lower_unit(&unit).unwrap();
+            let js = module.source();
+            let literal = format!("{bytes:?}").replace(' ', "");
+            assert!(
+                js.split_whitespace()
+                    .collect::<String>()
+                    .contains(&format!("={literal};"))
+            );
+            assert_eq!(js.matches("const ").count(), 3);
+            assert!(js.contains(" >= ") && js.contains(".length"));
+            run(
+                js,
+                &format!(
+                    r#"
+                const bytes = {literal};
+                for (let ix = 0; ix < 256; ++ix) {{
+                    if (ix < bytes.length) assert.equal(m.run(ix), bytes[ix]);
+                    else assert.throws(() => m.run(ix), /Rust panic/);
+                }}
+                assert.equal(m.run(-0),bytes[0]);
+                for (const bad of [-1,256,1.5,Infinity,NaN,0n,Symbol(),null,"0",[],new Number(0),
+                        {{valueOf(){{assert.fail("coercion")}}}}]) {{
+                    assert.throws(() => m.run(bad), RangeError);
+                }}
+            "#
+                ),
+            );
+        }
+    }
+}
+
+#[test]
+fn closed_byte_table_never_absorbs_extra_uses_writes_or_traps() {
+    let base = byte_lookup(&[1, 2, 3]);
+    let check = |f, script: &str| {
+        let unit = lookup_unit(f, PointerWidth::Bits64).unwrap();
+        let module = backend_js::lower_unit(&unit).unwrap();
+        assert!(!module.source().contains("_table"));
+        run(module.source(), script);
+    };
+    for (slots, expected) in [
+        ([3, 2, 1], "[3,2,1]"), // reversed
+        ([1, 1, 3], "[1,1,3]"), // alias
+        ([1, 0, 3], "[1,1,3]"), // input
+    ] {
+        let mut f = base.clone();
+        f.blocks[0].instructions[3].operation = Operation::Array {
+            element: UInt::U8,
+            values: slots.map(v).to_vec(),
+        };
+        check(
+            f,
+            &format!("assert.deepEqual([0,1,2].map(m.run),{expected});"),
+        );
+    }
+    let mut f = base.clone();
+    f.blocks[0].instructions[4].operation = Operation::Cast {
+        value: v(2),
+        target: UInt::Usize,
+    };
+    check(f, "assert.equal(m.run(255),3);");
+    let mut f = base.clone();
+    f.blocks[0].terminator = Terminator::Return(v(1));
+    check(
+        f,
+        "assert.equal(m.run(2),1); assert.throws(()=>m.run(3),/Rust panic/);",
+    );
+    let mut f = base.clone();
+    f.blocks[0].instructions.insert(
+        3,
+        i(
+            7,
+            Operation::Binary {
+                ty: UInt::U8,
+                op: Arithmetic::Sub,
+                overflow: Overflow::Checked,
+                left: v(0),
+                right: v(1),
+            },
+        ),
+    );
+    check(
+        f,
+        "assert.throws(()=>m.run(0),/Rust panic/); assert.equal(m.run(1),2);",
+    );
+    for (array, expected) in [(4, 2), (7, 2), (8, 1), (9, 3)] {
+        let mut f = base.clone();
+        let steps = &mut f.blocks[0].instructions;
+        steps.pop();
+        steps.extend([
+            i(7, Operation::Copy(v(4))),
+            i(
+                8,
+                Operation::ArraySetCopy {
+                    array: v(7),
+                    index: v(5),
+                    value: v(1),
+                },
+            ),
+            i(
+                9,
+                Operation::ArraySetCopy {
+                    array: v(4),
+                    index: v(5),
+                    value: v(3),
+                },
+            ),
+            i(
+                6,
+                Operation::ArrayGet {
+                    array: v(array),
+                    index: v(5),
+                },
+            ),
+        ]);
+        check(
+            f,
+            &format!(
+                "assert.equal(m.run(1),{expected}); assert.throws(()=>m.run(3),/Rust panic/); assert.equal(m.run(1),{expected});"
+            ),
+        );
+    }
+    check(
+        byte_lookup(&[]),
+        "assert.throws(()=>m.run(0),/Rust panic/);",
+    );
+    check(byte_lookup(&[42; 257]), "assert.equal(m.run(255),42);");
+}
+
+#[test]
+fn invalid_byte_tables_fail_validation_before_lowering() {
+    let base = byte_lookup(&[1, 2, 3]);
+    for step in [
+        i(1, Operation::Literal(u(UInt::U8, 256))),
+        i(2, Operation::Literal(u(UInt::U8, 1))), // duplicate definition
+        i(1, Operation::Copy(v(999))),            // unbound
+        i(1, Operation::Copy(v(2))),              // forward reference
+    ] {
+        let mut f = base.clone();
+        f.blocks[0].instructions[0] = step;
+        assert!(lookup_unit(f, PointerWidth::Bits64).is_err());
+    }
+}

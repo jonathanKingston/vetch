@@ -695,6 +695,15 @@ fn scalar_into(
         }
     }
 
+    if complete_unit
+        && links.is_none()
+        && let Some(bytes) = arrays::byte_lookup(function)
+    {
+        let entry = m.symbol("block")?;
+        decls.push(arrays::lookup_body(m, &entry, bytes)?);
+        return Ok(entry);
+    }
+
     let mut long_helpers = BTreeMap::new();
     let mut arithmetic_helpers = words::ArithmeticHelpers::default();
     let mut usize64_helpers = unsigned::Usize64Helpers::default();

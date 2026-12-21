@@ -49,3 +49,70 @@ pub(crate) fn copy_helper(
         ],
     ))
 }
+
+/// Only the whole, closed byte lookup can use a dense literal directly.
+/// The validated input is a u8 on both targets, so widening it to usize
+/// cannot change its Number representation. Do not erase any other uses,
+/// reorder array slots, or skip an intervening instruction (even a trap).
+pub(crate) fn byte_lookup(function: &core_ir::ValidatedFunction) -> Option<Vec<u8>> {
+    use core_ir::{Operation, Terminator, UInt, Value};
+    let ir = function.ir();
+    let [block] = ir.blocks.as_slice() else {
+        return None;
+    };
+    let [(input, Type::UInt(UInt::U8))] = block.parameters.as_slice() else {
+        return None;
+    };
+    let [literals @ .., make, widen, get] = block.instructions.as_slice() else {
+        return None;
+    };
+    let Operation::Array {
+        element: UInt::U8,
+        values,
+    } = &make.operation
+    else {
+        return None;
+    };
+    if !(1..=256).contains(&literals.len())
+        || values.len() != literals.len()
+        || !matches!(widen.operation, Operation::Cast { value, target: UInt::Usize } if value == *input)
+        || !matches!(get.operation, Operation::ArrayGet { array, index } if array == make.result && index == widen.result)
+        || !matches!(block.terminator, Terminator::Return(id) if id == get.result)
+    {
+        return None;
+    }
+    literals
+        .iter()
+        .zip(values)
+        .map(|(def, id)| match def.operation {
+            Operation::Literal(Value::UInt {
+                ty: UInt::U8,
+                value,
+            }) if def.result == *id => u8::try_from(value).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn lookup_body(
+    m: &mut ModuleBuilder,
+    name: &Symbol,
+    bytes: Vec<u8>,
+) -> Result<Stmt, BuildError> {
+    let input = m.symbol("argument")?;
+    let table = m.symbol("table")?;
+    let output = m.symbol("value")?;
+    let values = bytes
+        .into_iter()
+        .map(|n| Expr::number(n.into()))
+        .collect::<Result<_, _>>()?;
+    Ok(Stmt::function(
+        name,
+        vec![input.clone()],
+        vec![
+            Stmt::constant(&table, Expr::record(values)),
+            Stmt::checked_array_read(&output, &table, &input),
+            Stmt::return_(Expr::local(&output)),
+        ],
+    ))
+}

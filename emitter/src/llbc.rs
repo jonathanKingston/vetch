@@ -113,6 +113,9 @@ pub struct Declaration {
 
 #[derive(Deserialize)]
 pub struct ItemMeta {
+    #[serde(default)]
+    #[allow(dead_code)] // The legacy binary does not check private byte tables.
+    pub has_errors: Option<bool>,
     pub name: Vec<PathPart>,
     pub is_local: bool,
     pub is_extern: bool,
