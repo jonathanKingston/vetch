@@ -54,6 +54,8 @@ WEB_PROFILES = {
     "pointer-events": ("pointer_events", "web_pointer_profile.rs"),
     "audio-buffer": ("audio_buffer", "audio_buffer_profile.rs"),
     "file-read": ("file_read", "web_file_profile.rs"),
+    "canvas-pixels": ("canvas_pixels", "canvas_pixels_profile.rs"),
+    "canvas-download": ("canvas_download", "canvas_download_profile.rs"),
 }
 
 
