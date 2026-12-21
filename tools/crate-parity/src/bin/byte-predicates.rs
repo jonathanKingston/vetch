@@ -40,28 +40,31 @@ fn outcome(input: &[u8], needle: u8, test: &str) -> bool {
     }
 }
 
-// Equality uses public memchr in the requested direction. For a reverse
-// inequality, ask nom for the first mismatch in a reversed copy, then
-// convert the match back into an index from the original start.
+// Ask nom for the first hit. For reverse searches use a reversed copy
+// and convert the result back to an index in the original byte sequence.
+fn predicate_position(input: &[u8], reverse: bool, test: impl Fn(u8) -> bool) -> Option<usize> {
+    if reverse {
+        let back: Vec<_> = input.iter().copied().rev().collect();
+        nom::InputIter::position(&back.as_slice(), test).map(|i| input.len() - 1 - i)
+    } else {
+        nom::InputIter::position(&input, test)
+    }
+}
+
 fn position(input: &[u8], needle: u8, test: &str, reverse: bool) -> Option<usize> {
     let find = if reverse {
         memchr::memrchr
     } else {
         memchr::memchr
     };
-    let mismatch = |needle| {
-        if reverse {
-            let back: Vec<_> = input.iter().copied().rev().collect();
-            nom::InputIter::position(&back.as_slice(), |b| b != needle).map(|i| input.len() - 1 - i)
-        } else {
-            nom::InputIter::position(&input, |b| b != needle)
-        }
-    };
     match test {
         "eq_star" => find(b'*', input),
         "eq_u8" | "first_eq_u8" => find(needle, input),
-        "ne_zero" => mismatch(0),
-        "ne_u8" | "first_ne_u8" => mismatch(needle),
+        "ne_zero" => predicate_position(input, reverse, |b| b != 0),
+        "ne_u8" | "first_ne_u8" => predicate_position(input, reverse, |b| b != needle),
+        "ne_ascii_zero" => predicate_position(input, reverse, |b| b != b'0'),
+        "outside_digits" => predicate_position(input, reverse, |b| !nom::character::is_digit(b)),
+        "outside_continuation" => predicate_position(input, reverse, |b| b >> 6 != 0b10),
         _ => panic!("unexpected position predicate {test}"),
     }
 }
@@ -153,6 +156,20 @@ fn main() {
     ] {
         for needle in 0..=u8::MAX {
             row("text", text.as_bytes(), needle);
+        }
+    }
+    // Replay both unchanged parsers on unsigned integers with a required
+    // non-digit suffix. Check the scans together, including all-zero runs.
+    for digits in ["0", "000", "01", "90", "00901", "10009"] {
+        for suffix in ["!", "é", "９", "🦀"] {
+            let text = format!("{digits}{suffix}");
+            let input = text.as_str();
+            type Error<'a> = nom::error::Error<&'a str>;
+            let full = nom::number::complete::recognize_float_parts::<_, Error>(input).unwrap();
+            let stream = nom::number::streaming::recognize_float_parts::<_, Error>(input).unwrap();
+            assert_eq!(full, stream);
+            let (rest, (_, part, _, _)) = full;
+            println!("nom\t{text}\t{part}\t{rest}");
         }
     }
 }

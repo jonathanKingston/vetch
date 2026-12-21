@@ -3,8 +3,9 @@
 //! and the closure before compiling the body to an ordinary typed loop.
 //! The Iter is fresh and private. Shared input aliases cannot escape the
 //! function. The only accepted callbacks are one comparison or standard
-//! ASCII class for any/all (optionally after copied), a literal or captured byte equality test for
-//! position/rposition, a checked comparison increment for fold, or
+//! ASCII class for any/all (optionally after copied), a literal or captured
+//! byte equality test or an outside-interval test for position/rposition
+//! over slices or UTF-8 views, a checked comparison increment for fold, or
 //! one optionally shifted byte comparison for filter followed by count,
 //! or a byte copy and optional widening for map followed by checked sum.
 mod authority;
@@ -125,6 +126,7 @@ enum Predicate {
     Capture(Comparison),
     Literal(Comparison, u8),
     Interval(u8, u8),
+    Outside(u8, u8),
 }
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Consumer {
@@ -322,11 +324,9 @@ pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
                     krate.ident() == Some("core")
                         && slice.ident() == Some("slice")
                         && iter.ident() == Some("iter")
-                        && if matches!(method.ident(), Some("position" | "rposition")) {
-                            bytes || needle_first
-                        } else {
-                            !needle_first && matches!(method.ident(), Some("fold" | "any" | "all"))
-                        }
+                        && (matches!(method.ident(), Some("position" | "rposition"))
+                            || !needle_first
+                                && matches!(method.ident(), Some("fold" | "any" | "all")))
                 })
         })
 }
@@ -417,7 +417,7 @@ pub(crate) fn lower(
             Some("fold") if *ty == usize_type() => Consumer::Fold(UInt::Usize),
             Some("any") => Consumer::Any,
             Some("all") => Consumer::All,
-            Some(name @ ("position" | "rposition")) if prefix.is_empty() => Consumer::Position {
+            Some(name @ ("position" | "rposition")) => Consumer::Position {
                 option: authority::position_option(source).ok_or(METHOD)?,
                 needle_first: d.signature["inputs"][0] == byte(),
                 reverse: name == "rposition",
@@ -444,7 +444,7 @@ pub(crate) fn lower(
         };
         let text = match prefix {
             [] => None,
-            [as_bytes] => Some(body::as_bytes(source, as_bytes)?),
+            [as_bytes] if !consumer.needle_first() => Some(body::as_bytes(source, as_bytes)?),
             _ => return Err(BAD.into()),
         };
         let (copied, callback, index) = if adapter.is_some() {
@@ -490,17 +490,17 @@ pub(crate) fn lower(
             | Consumer::MapCollect(..) => {
                 return Err(BAD.into());
             }
-            Consumer::Position { .. } => {
-                plan.short_root(d, None, start, None, call)?;
-                lower::position(&plan, plan.short_predicate(body)?)?
-            }
-            Consumer::Any | Consumer::All => {
+            Consumer::Position { .. } | Consumer::Any | Consumer::All => {
                 plan.short_root(d, prefix.first().copied(), start, adapter, call)?;
                 let predicate = plan.short_predicate(body)?;
                 if text.is_some() || capture == Capture::Char {
                     boundary = Boundary::CheckedRustText;
                 }
-                lower::short_circuit(&plan, predicate)?
+                if matches!(consumer, Consumer::Position { .. }) {
+                    lower::position(&plan, predicate)?
+                } else {
+                    lower::short_circuit(&plan, predicate)?
+                }
             }
         };
         functions.push(function);

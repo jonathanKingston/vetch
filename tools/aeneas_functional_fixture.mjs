@@ -28,9 +28,9 @@ export function functionalFixture({root, stage, bundle, lean, out, integrated}) 
     process.stdout.write(result.stdout ?? '');
     process.stderr.write(result.stderr ?? '');
   }
-  function capture(label, command, argv, input, cwd = out, timeout = 120_000) {
+  function capture(label, command, argv, input, cwd = out, timeout = 120_000, extra = {}) {
     const result = spawnSync(command, argv, {
-      cwd, env, input, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024,
+      cwd, env: {...env, ...extra}, input, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024,
     });
     for (const stream of ['stdout', 'stderr'])
       writeFileSync(join(out, label + '.' + stream), result[stream] ?? '');
@@ -141,5 +141,5 @@ run_cmd do
       assert(!lstatSync(path, { throwIfNoEntry: false }), path);
     }
   }
-  return {kernel, receipt, sha, save, invoke, run, extract, exportArgs, refused, checkFalseClaim};
+  return {kernel, receipt, sha, save, invoke, run, extract, exportArgs, refused, checkFalseClaim, leanPath: env.LEAN_PATH};
 }

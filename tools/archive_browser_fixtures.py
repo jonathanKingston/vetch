@@ -18,11 +18,12 @@ promoted-choices scalar-dispatch scalar-results sections selected-loops
 selected-remainder signed-casts signed-classification signed-copy-records signed-matches
 signed-operations tagged-reads tagged-results text-moves text-projections
 text-replacement vector-module word-bits word-methods word-outputs wrapping-neg
-wrapping-words
+wrapping-words record-module u8 outer-break loop-module named-factories standalone-json
 """.split()}
 # These adjacent producers reset their own directories, including nested
 # record witnesses. Save their previous evidence before they do so.
-RESET = {"aeneas-records", "aeneas-options", "empty-records"}
+RESET = {"aeneas-records", "aeneas-options", "empty-records", "aeneas-codec-actions",
+         "aeneas-collection-actions", "aeneas-storage-text"}
 
 
 def archive_previous(fixtures):

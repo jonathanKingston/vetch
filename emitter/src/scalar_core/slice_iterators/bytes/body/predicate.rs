@@ -4,6 +4,7 @@ use super::*;
 use crate::scalar_core::byte_slices;
 
 mod ascii;
+mod outside;
 const TEST: &str = "byte iterator requires an immutable comparison predicate";
 
 pub(in crate::scalar_core::slice_iterators::bytes) fn as_bytes(
@@ -16,6 +17,13 @@ pub(in crate::scalar_core::slice_iterators::bytes) fn as_bytes(
         byte_slices::Intrinsic::AsBytes(index) => Ok(index),
         _ => Err(BAD.into()),
     }
+}
+
+fn byte_literal(operand: &Value) -> Result<u8> {
+    operand["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"][1]
+        .as_str()
+        .and_then(|s| s.parse::<u8>().ok())
+        .ok_or_else(|| TEST.into())
 }
 
 fn reborrow(dest: Value, from: Value, ty: &Value) -> Value {
@@ -152,12 +160,16 @@ impl Plan<'_> {
             shared(&region(), &byte())
         };
         let mut types = vec![boolean(), receiver, self.bundle(&free(1)), item.clone()];
-        if d.body["Structured"]["body"]["statements"]
+        let statements = d.body["Structured"]["body"]["statements"]
             .as_array()
-            .ok_or(TEST)?
-            .iter()
-            .any(|s| s["kind"].get("Call").is_some())
+            .ok_or(TEST)?;
+        if matches!(self.consumer, Consumer::Position { .. })
+            && self.capture == Capture::None
+            && statements.iter().any(|s| s["kind"].get("Switch").is_some())
         {
+            return self.outside(d, types);
+        }
+        if statements.iter().any(|s| s["kind"].get("Call").is_some()) {
             return self.ascii(d, types);
         }
         types.push(byte());
@@ -221,10 +233,7 @@ impl Plan<'_> {
         let op = &actual.get(steps.len()).ok_or(TEST)?["Assign"][1]["BinaryOp"];
         let relation = comparison(&op[0]).ok_or(TEST)?;
         let (operand, literal) = if self.capture == Capture::None {
-            let n = op[2]["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"][1]
-                .as_str()
-                .and_then(|s| s.parse::<u8>().ok())
-                .ok_or(TEST)?;
+            let n = byte_literal(&op[2])?;
             (json!({"Const":int("U8",usize::from(n))}), Some(n))
         } else {
             (moved(l(right)), None)

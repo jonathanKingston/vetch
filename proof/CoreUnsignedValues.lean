@@ -88,6 +88,99 @@ theorem widening_representation_identity {small large value : Nat}
     encode (CoreScalar.cast large value) = encode value := by
   rw [CoreScalar.widening_identity range widths]
 
+/- Model the checked Number helpers on mathematical integers. Byte and word
+   subtraction share one negative-result guard. Only the addition limit varies.
+   Native Number evaluation (including -0) and printing are separate obligations. -/
+def checkedByteSum (left right : Nat) : CoreScalar.Outcome :=
+  if left + right > 255 then .error .overflow else .ok (left + right)
+
+def checkedDifference (left right : Nat) : CoreScalar.Outcome :=
+  let diff := (left : Int) - right
+  if diff < 0 then .error .underflow else .ok diff.toNat
+
+theorem checked_byte_sum_agrees (left right : Nat) :
+    checkedByteSum left right = CoreScalar.add 256 left right := by
+  unfold checkedByteSum CoreScalar.add CoreScalar.bounded
+  split <;> split <;> first | rfl | omega
+
+theorem checked_difference_agrees (left right : Nat) :
+    checkedDifference left right = CoreScalar.sub left right := by
+  unfold checkedDifference CoreScalar.sub
+  dsimp only
+  split <;> split
+  · omega
+  · rfl
+  · congr 1
+    omega
+  · omega
+
+theorem byte_intermediates_exact {a b : Nat} (ha : a < 256) (hb : b < 256) :
+    a + b ≤ safeMaximum ∧ -(safeMaximum : Int) ≤ (a : Int) - b ∧
+    (a : Int) - b ≤ safeMaximum := by
+  unfold safeMaximum
+  omega
+
+theorem byte_difference_then_sum (lo hi step : Nat) :
+    (do
+      let diff ← checkedDifference hi lo
+      checkedByteSum diff step) =
+    (do
+      let diff ← CoreScalar.sub hi lo
+      CoreScalar.add 256 diff step) := by
+  simp only [checked_difference_agrees, checked_byte_sum_agrees]
+
+/- Byte products never require binary64 rounding. The division model uses
+   the remainder first, so the final quotient is always an integer. The JS
+   zero-dividend case that retains the sign of zero has separate ABI tests. -/
+def checkedByteProduct (a b : Nat) : CoreScalar.Outcome :=
+  if a * b > 255 then .error .overflow else .ok (a * b)
+
+theorem checked_byte_product_agrees (a b : Nat) :
+    checkedByteProduct a b = CoreScalar.mul 256 a b := by
+  unfold checkedByteProduct CoreScalar.mul CoreScalar.bounded
+  split <;> split <;> first | rfl | omega
+
+theorem byte_product_exact {a b : Nat} (ha : a < 256) (hb : b < 256) :
+    a * b ≤ 65025 ∧ a * b ≤ safeMaximum := by
+  have h : a * b ≤ 255 * 255 := Nat.mul_le_mul (by omega) (by omega)
+  unfold safeMaximum
+  omega
+
+def exactQuotient (a b : Nat) : CoreScalar.Outcome :=
+  if b = 0 then .error .divisionByZero
+  else if a = 0 then .ok a else .ok ((a - a % b) / b)
+
+theorem exact_quotient_agrees (a b : Nat) :
+    exactQuotient a b = CoreScalar.divide a b := by
+  unfold exactQuotient CoreScalar.divide
+  by_cases hb : b = 0
+  · simp [hb]
+  by_cases ha : a = 0
+  · simp [ha, hb]
+  simp only [ha, hb, ite_false]
+  exact congrArg Except.ok Nat.div_eq_sub_mod_div.symm
+
+theorem byte_division_parts {a b : Nat} (ha : a < 256) (hb : b < 256) (h : b ≠ 0) :
+    a - a % b = b * (a / b) ∧ a / b < 256 ∧ a % b < 256 := by
+  have remainder := Nat.mod_lt a (Nat.pos_of_ne_zero h)
+  have quotient := Nat.div_le_self a b
+  have parts := Nat.mod_add_div a b
+  omega
+
+theorem zero_divisor_traps (a : Nat) :
+    exactQuotient a 0 = .error .divisionByZero ∧
+    CoreScalar.remainder a 0 = .error .divisionByZero := by
+  exact ⟨rfl, rfl⟩
+
+#print axioms checked_byte_product_agrees
+#print axioms byte_product_exact
+#print axioms exact_quotient_agrees
+#print axioms byte_division_parts
+#print axioms zero_divisor_traps
+#print axioms checked_byte_sum_agrees
+#print axioms checked_difference_agrees
+#print axioms byte_intermediates_exact
+#print axioms byte_difference_then_sum
 #print axioms decode_encode
 #print axioms encode_injective
 #print axioms strict_equality_iff
