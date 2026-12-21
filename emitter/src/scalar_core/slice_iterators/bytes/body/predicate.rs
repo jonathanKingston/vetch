@@ -32,6 +32,7 @@ impl Plan<'_> {
         d: &l::Declaration,
         text_call: Option<&Value>,
         start: &Value,
+        adapter: Option<&Value>,
         apply: &Value,
     ) -> Result<()> {
         let (iter_call, apply_call) = self.calls(d, start, apply)?;
@@ -46,13 +47,16 @@ impl Plan<'_> {
         };
         let receiver = types.len();
         let it = receiver + 1;
-        let view = it + 1;
-        let iterator = iter(self.iter, &region(), &byte());
-        types.extend([
-            borrow(&region(), &iterator, "Mut"),
-            iterator,
-            shared(&region(), &bytes),
-        ]);
+        let base = iter(self.iter, &region(), &byte());
+        let iterator = self
+            .copied
+            .map_or_else(|| base.clone(), |n| nominal(n, &base));
+        types.extend([borrow(&region(), &iterator, "Mut"), iterator]);
+        if adapter.is_some() {
+            types.push(base);
+        }
+        let view = types.len();
+        types.push(shared(&region(), &bytes));
         if text_call.is_some() {
             types.extend([shared(&region(), &bytes), input]);
         }
@@ -64,7 +68,8 @@ impl Plan<'_> {
         }
         let l = |i| place(i, &types[i]);
         let actual = self.steps(d, &types, receiver - 1).ok_or(BAD)?;
-        let mut steps = vec![live(0), live(receiver), live(it), live(view)];
+        let mut steps = vec![live(0)];
+        steps.extend((receiver..=view).map(live));
         if let Some(method) = text_call {
             let n = id(&method["kind"]["Fun"]).ok_or(BAD)?;
             let text = view + 2;
@@ -83,13 +88,20 @@ impl Plan<'_> {
         }
         let unit =
             json!({"Const":{"Untagged":{"kind":{"Adt":[null,[]]},"ty":tuple(self.tuple,&[])}}});
+        steps.push(call(l(view - 1), &iter_call, &[moved(l(view))]));
+        if let Some(method) = adapter {
+            let method = self
+                .context(d)
+                .and_then(|c| c.normalized(method))
+                .ok_or(BAD)?;
+            steps.extend([dead(view), call(l(it), &method, &[moved(l(it + 1))])]);
+        }
         steps.extend([
-            call(l(it), &iter_call, &[moved(l(view))]),
             set(
                 l(receiver),
                 json!({"Ref":{"place":l(it),"kind":"TwoPhaseMut","ptr_metadata":unit}}),
             ),
-            dead(view),
+            dead(it + 1),
             live(state),
         ]);
         let mut fields = Vec::new();
@@ -134,7 +146,11 @@ impl Plan<'_> {
             &(0..self.region_count()).map(free).collect::<Vec<_>>(),
         );
         let receiver = borrow(&region(), &env, "Mut");
-        let item = shared(&region(), &byte());
+        let item = if self.copied.is_some() {
+            byte()
+        } else {
+            shared(&region(), &byte())
+        };
         let mut types = vec![boolean(), receiver, self.bundle(&free(1)), item.clone()];
         if d.body["Structured"]["body"]["statements"]
             .as_array()
@@ -155,7 +171,7 @@ impl Plan<'_> {
         let rows = d.body["Structured"]["locals"]["locals"]
             .as_array()
             .ok_or(TEST)?;
-        let destructured = rows.len() == types.len() + extra + 1;
+        let destructured = self.copied.is_none() && rows.len() == types.len() + extra + 1;
         if destructured {
             types.push(byte());
         }
@@ -169,12 +185,17 @@ impl Plan<'_> {
         let actual = self.steps(d, &types, 2).ok_or(TEST)?;
         let l = |i| place(i, &types[i]);
         let proof = readonly_host_leaf::copy_u8(self.source)?;
+        let value = if self.copied.is_some() {
+            l(3)
+        } else {
+            deref(l(3), &byte())
+        };
         let mut steps = vec![
             live(0),
             live(3),
             set(l(3), json!({"Use":[moved(field(l(2),0,&item)),"No"]})),
             live(4),
-            read(l(4), copy(deref(l(3), &byte()), &proof)),
+            read(l(4), copy(value, &proof)),
         ];
         if destructured {
             steps.extend([live(5), read(l(5), copy(l(4), &proof))]);

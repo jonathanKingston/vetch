@@ -1,7 +1,7 @@
 namespace @module@
 def javascript : String := include_str "@filename@"
 
-def characters : List Char := signedChars! javascript
+def characters : List Char := literalChars! javascript
 
 theorem exact_file : String.ofList characters = javascript := by rfl
 

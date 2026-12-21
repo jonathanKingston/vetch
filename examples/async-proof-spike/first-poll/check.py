@@ -130,21 +130,25 @@ def derive(case, raw, version):
     require(sha256(raw).hexdigest() == before, "unreviewed first-poll LLBC")
     doc = json.loads(raw)
     require(doc["charon_version"] == version and doc["has_errors"] is False, "partial extraction")
-    driver = doc["translated"]["fun_decls"][22]
-    if version == "0.1.343":
-        driver = driver["Ok"]
-    body = driver["body"]["Structured"]["body"]
-    nodes = dict(statements(body))
     if case == "pending":
-        flag = suspension.rewrite(doc, nodes)
+        sys.path.insert(0, str(HERE.parents[2] / "tools"))
+        from pending.controls import check_selector
+        from pending.slots import rewrite
+        flag = rewrite(doc)
         model = json.dumps(doc, separators=(",", ":")).encode()
         require(sha256(model).hexdigest() == after, "unexpected pending derivative")
+        check_selector(raw, model, statements)
         # The changed child never records its first poll. It must still
         # return Pending on the second call for every input.
         require(flag == {"Bool": True}, "missing child flag update")
         flag["Bool"] = False
         return model, json.dumps(doc, separators=(",", ":")).encode()
 
+    driver = doc["translated"]["fun_decls"][22]
+    if version == "0.1.343":
+        driver = driver["Ok"]
+    body = driver["body"]["Structured"]["body"]
+    nodes = dict(statements(body))
     ready = case == "ready"
     init, tag, add = (16, 70, 67) if ready else (13, 35, 32)
     # This rustc layout stores x at byte zero and the tag at byte 4 or 12.

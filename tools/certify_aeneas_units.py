@@ -19,8 +19,9 @@ REGISTRY_FIXTURES reuse the LLBC and combined module from an offline native
 comparison. These exports are tracked separately from the local source ledger.
 VsimdHex uses a table invariant and an exhaustive byte proof instead of a
 scalar export tree. Both target models and their emitted bytes must agree.
-SignedBitwise, SignedCasts, SignedWrapping and CheckedBits each use one LLBC
-and shared module to prove all-input agreement with fresh Aeneas definitions.
+SignedBitwise, SignedCasts, SignedWrapping, CheckedBits and CollectionText
+each use one LLBC and shared module to prove all-input agreement with
+fresh Aeneas definitions and explicit standard-library models.
 Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
 
@@ -38,6 +39,7 @@ holding the checker lock over its rehashed Lake build.
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from hashlib import sha256
+from itertools import groupby
 import json
 import os
 from pathlib import Path
@@ -54,6 +56,7 @@ import crate_parity
 import certificate_preflight
 import certify_oxc_hints
 import certify_signed
+import certify_collection_text
 import certify_vsimd
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
@@ -170,6 +173,8 @@ FIXTURES = [
     ("GenericDispatch", "tools/aeneas_generics_fixture.rs", "aeneas_generics_fixture", "GenericDispatch",
      ["sizes", "padded"]),
     ("BitOpsArith", "tools/bit_ops.rs", "bit_ops", "BitOpsArithSource", ["mul_u32", "div_u32", "rem_u32", "even"]),
+    ("CollectionText", "tools/collections.rs", "collections", "CollectionModel",
+     ["copies", "different", "same", "shout"]),
     ("SignedBitwise", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["and_i32", "or_i32", "xor_i32"]),
     ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"]),
     ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
@@ -198,7 +203,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "OptionPredicates", "OrdMethods", "DefaultUnwrap", "ByteEmpty", "ByteIndex", "CompareNotUsize",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
-                   "CheckedBits", "SignedWrapping"}
+                   "CheckedBits", "SignedWrapping", "CollectionText"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -211,6 +216,7 @@ PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls", "
 REGISTRY_FIXTURES = [
     ("MinimalLexical", None, "minimal-lexical", "Masks.mask", list(crate_parity.MASKS)),
     ("PhfPtrhash", None, "ptrhash", "PhfModel.ptrhash", ["fast_reduct32", "hash_pilot"]),
+    ("NomPredicates", None, "nom", "NomPredicatesModel.character", list(crate_parity.NOM_PREDICATES)),
     certify_vsimd.FIXTURE,
     certify_oxc_hints.FIXTURE,
 ]
@@ -1261,6 +1267,43 @@ def generate_reflected(root, env, folder, requests):
                              f"{result.stdout}{result.stderr}")
 
 
+# Bound one Lean process to the largest measured edit batch. Large loop
+# functions have up to ten controls and can take minutes to check together.
+MAX_MUTATIONS_PER_KERNEL = 5
+
+
+def check_mutation_batch(env, paths):
+    """Share imports only. Keep each kernel diagnostic tied to its input."""
+    if not 2 <= len(paths) <= MAX_MUTATIONS_PER_KERNEL or len(set(paths)) != len(paths):
+        raise AssertionError("expected a bounded batch of distinct mutation certificates")
+    header = paths[0].read_text().partition("\n\n")[0]
+    if (not header or not all(re.fullmatch(r"import [\w.]+", line) for line in header.splitlines())
+            or any(not path.read_text().startswith(header + "\n\n") for path in paths)):
+        raise AssertionError("unexpected mutation certificate imports")
+    with tempfile.TemporaryDirectory(dir=paths[0].parent.parent) as scratch:
+        folder = Path(scratch)
+        (folder / "proofs.json").write_text(json.dumps([str(path) for path in paths]))
+        wrapper = folder / "CheckMutations.lean"
+        body = Path(__file__).with_name("CheckAeneasMutations.lean.in").read_text()
+        wrapper.write_text(header + "\n\n" + body)
+        result = kernel(env, folder, wrapper)
+
+    output = result.stdout
+    if result.returncode != 1 or result.stderr:
+        raise AssertionError(f"mutation batch failed (exit {result.returncode})\n{output}{result.stderr}")
+    results = []
+    for i, path in enumerate(paths):
+        start, end = f"VETCH_BEGIN_{i}\n", f"VETCH_END_{i}\n"
+        text, found, output = output.partition(end)
+        if (not found or not text.startswith(start)
+                or re.search(r"^VETCH_(?:BEGIN|END)_", text[len(start):], re.M)):
+            raise AssertionError(f"missing or reordered kernel diagnostics for {path}\n{result.stdout}")
+        results.append(subprocess.CompletedProcess(result.args, result.returncode, text[len(start):], result.stderr))
+    if output:
+        raise AssertionError(f"unexpected mutation batch output\n{output}")
+    return results
+
+
 class FixtureProofs:
     """One ordered batch per fixture, with a private module directory per edit."""
 
@@ -1269,39 +1312,56 @@ class FixtureProofs:
 
     def positive(self, root, env, out, label, fn, js, **claims):
         check = partial(certify, root, env, out, label, fn, js, **claims)
-        self.jobs.append((out, fn, js, None, check))
+        self.jobs.append((out, fn, js, None, env, check))
 
     def mutation(self, root, env, out, label, fn, js, text, mutated, **claims):
         if text != js.read_text() or mutated == text:
             raise AssertionError(f"{fn}: stale or unchanged mutation {label}")
         check = partial(refuted, root, env, out, label, fn, js, text, mutated, **claims)
-        self.jobs.append((out, fn, js, mutated, check))
+        self.jobs.append((out, fn, js, mutated, env, check))
 
-    def verify(self, root, driver_dir, folder):
+    def verify(self, root, driver_dir, folder, *, batch_mutations=False):
         # The generator reads explicit artifact and module paths. Each kernel
         # still uses its own source environment, including per-export LLBC.
         env = dict(os.environ, LEAN_PATH=f"{driver_dir}:{os.environ.get('LEAN_PATH', '')}")
         with tempfile.TemporaryDirectory(dir=folder) as scratch:
-            requests = []
-            for index, (out, fn, js, edit, _) in enumerate(self.jobs):
+            requests, tasks = [], []
+            for index, (out, fn, js, edit, source_env, check) in enumerate(self.jobs):
                 if edit is not None:
                     js = Path(scratch) / str(index) / js.name
                     js.parent.mkdir()
                     js.write_text(edit)
-                requests.append(["--reflected-kernel", f"G{fn}", str(js.with_name(f"G{fn}.lean")),
+                proof = js.with_name(f"G{fn}.lean")
+                tasks.append(((out, fn, source_env, edit is not None), proof, check))
+                requests.append(["--reflected-kernel", f"G{fn}", str(proof),
                                  f"{fn}Artifact", str(out / f"{fn}Artifact.lean"), str(out / f"{fn}.json"),
                                  str(out / f"{fn}.manifest.json"), js.name, js.name, str(js), js.name])
             generate_reflected(root, env, Path(scratch), requests)
-            for row, (_, _, _, _, check) in zip(requests, self.jobs, strict=True):
-                check(prepared=Path(row[2]))
+            for (_, _, source_env, edited), group in groupby(tasks, key=lambda task: task[0]):
+                jobs = list(group)
+                size = MAX_MUTATIONS_PER_KERNEL if batch_mutations and edited else 1
+                for offset in range(0, len(jobs), size):
+                    batch = jobs[offset:offset + size]
+                    if len(batch) == 1:
+                        _, proof, check = batch[0]
+                        check(prepared=proof)
+                        continue
+                    failures = check_mutation_batch(source_env, [proof for _, proof, _ in batch])
+                    for (_, proof, check), result in zip(batch, failures, strict=True):
+                        check(prepared=proof, batch_failure=result)
 
 
-def checked_fixture(env, fn, js, certificate, *, reflected, module=None):
+def checked_fixture(env, fn, js, certificate, *, reflected, module=None, batch_failure=None):
     if reflected and (certificate != js.with_name(f"G{fn}.lean") or certificate.is_symlink()
                       or not reflected_binding(certificate.read_text(), f"G{fn}", js.name, js.name,
                                                artifact=f"{fn}Artifact")):
         raise AssertionError(f"{fn}: missing reflected byte binding")
-    checked = kernel(env, certificate.parent, certificate, module=module)
+    if batch_failure is None:
+        checked = kernel(env, certificate.parent, certificate, module=module)
+    elif reflected and module is None and batch_failure.returncode == 1:
+        checked = batch_failure
+    else:
+        raise AssertionError(f"{fn}: unexpected batched kernel result")
     if reflected and not parser_checked(checked, f"G{fn}"):
         raise AssertionError(f"{fn}: missing parser proof\n{checked.stdout}{checked.stderr}")
     return checked
@@ -1348,13 +1408,14 @@ def copy_imports(edited, extra):
 
 
 def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False,
-            require_translation=False, prepared=None):
+            require_translation=False, prepared=None, batch_failure=None):
     """The kernel must refute the certificate of the edited module."""
     if mutated == text:
         raise AssertionError(f"{fn} mutation {label} left the bytes unchanged")
 
     def check(edited, certificate):
-        checked = checked_fixture(env, fn, edited, certificate, reflected=prepared is not None)
+        checked = checked_fixture(env, fn, edited, certificate, reflected=prepared is not None,
+                                  batch_failure=batch_failure)
         require_kernel_refusal(checked, certificate, f"{fn} mutation {label}",
                                guard=fn if literal else None, require_guard=label in BYTE_MUTATIONS,
                                translation=fn if require_translation else None,
@@ -1425,8 +1486,111 @@ PTRHASH_EDITS = {
 }
 
 
+def mask_edits(fn, text):
+    """Follow the enabled debug assertion, ignoring its unchecked twin.
+
+    Compact shared output inlines an arm. Ordinary shared output tail-calls
+    a block, sometimes another conditional. Restrict each lookup to the
+    chosen function or arm and keep offsets into the original module.
+    """
+    ident = r"\$\w+"
+
+    def one(pattern, scope=(0, len(text))):
+        matches = list(re.compile(pattern, re.M | re.S).finditer(text, *scope))
+        if len(matches) != 1:
+            raise AssertionError(f"{fn}: expected exactly one target for {pattern}")
+        return matches[0]
+
+    def body(name):
+        return one(rf"^function {re.escape(name)}\([^()\n]*\) \{{\n((?:[ \t][^\n]*\n)*)^\}}$").span(1)
+
+    def kernel(name):
+        entry = one(rf"^export \{{ ({ident}) as {re.escape(name)} \}};$")[1]
+        return one(rf"return ({ident}_kernel)\(", body(entry))[1]
+
+    def arm(scope, condition, side="yes"):
+        # Oxc indents nested braces. A sibling arm cannot supply a missing literal.
+        branch = one(rf"^(?P<i>[ \t]+)if \({re.escape(condition)}\) \{{\n"
+                     r"(?P<yes>.*?)^(?P=i)\} else \{\n(?P<no>.*?)^(?P=i)\}$", scope)
+        span = branch.span(side)
+        tail = re.compile(rf"\s*return ({ident}_block)\([^()]*\);\s*").fullmatch(text, *span)
+        if tail is None:
+            return span
+        one(rf"return {re.escape(tail[1])}\(")
+        return body(tail[1])
+
+    def compare(literal, op, scope, suffix=""):
+        return one(rf"const ({ident}) = (?P<value>{literal});\s*"
+                   rf"const (?P<test>{ident}) = {ident} {op} \1;{suffix}", scope)
+
+    def checked(name):
+        root = body(kernel(name))
+        flag = one(rf"const ({ident}) = true;\s*const ({ident}) = \1;", root)
+        active = arm(root, flag[2])
+        message = re.escape(f'"{name}() overflow in shl."')
+        limit = compare("64n", "<" if name == "nth_bit" else "<=", active,
+                        rf"\s*const {ident} = {message};")
+        return limit, arm(active, limit["test"])
+
+    def edit(label, match, value):
+        start, end = match.span("value")
+        return label, text[:start] + value + text[end:]
+
+    limit, active = checked(fn)
+    if fn == "lower_n_halfway":
+        zero = compare("0n", "===", active)
+        # Its second edit targets the actual callee of the nonzero case.
+        one(rf"= {re.escape(kernel('nth_bit'))}\(", arm(active, zero["test"], "no"))
+        bit_limit, _ = checked("nth_bit")
+        yield edit("zero case moved", zero, "1n")
+        yield edit("callee rejects bits 62 and 63", bit_limit, "62n")
+    elif fn == "lower_n_mask":
+        full = compare("64n", "===", active)
+        branch = arm(active, full["test"])
+        ones = one(rf"const ({ident}) = (?P<value>18446744073709551615n);", branch)
+        one(rf"const ({ident}) = {re.escape(ones[1])};\s*return \1;", branch)
+        yield edit("mask limit moved", full, "63n")
+        yield edit("all bits changed", ones, "18446744073709551614n")
+    elif fn == "nth_bit":
+        bit = one(rf"const ({ident}) = (?P<value>1n);\s*const (?P<result>{ident}) = "
+                  rf"{ident}_checkedShlU64\(\1, {ident}\);\s*return (?P=result);", active)
+        yield edit("last bit rejected", limit, "63n")
+        yield edit("bit moved", bit, "2n")
+
+
+def nom_edit(fn, text):
+    """Follow the named export to its kernel. Three separate predicates start at ASCII 48."""
+    def unique(pattern):
+        matches = re.findall(pattern, text, re.M)
+        if len(matches) != 1:
+            raise AssertionError(f"{fn}: expected exactly one nom target")
+        return matches[0]
+
+    def kernel(name):
+        entry = unique(rf"^export \{{ (\$\w+_entry) as {name} \}};$")
+        return unique(rf"^function {re.escape(entry)}\([^)]*\) \{{[^}}]*?return (\$\w+_kernel)\(")
+
+    prefix = rf"(^function {re.escape(kernel(fn))}\([^)]*\) \{{\s+const \$\w+ = \$\w+;\s+const \$\w+ = )"
+    if fn == "is_alphanumeric":
+        # The first arm must still accept 'A' independently of the numeric arm.
+        old, new = kernel("is_alphabetic"), kernel("is_digit")
+        label = "letter call changed to digit"
+    else:
+        bound = {"is_alphabetic": 65, "is_digit": 48, "is_hex_digit": 48,
+                 "is_oct_digit": 48, "is_space": 32, "is_newline": 10}[fn]
+        old, new = str(bound), str(bound + 1)
+        label = f"ASCII {bound} moved"
+    edited, count = re.subn(prefix + re.escape(old) + r"(?=;|\()", lambda m: m[1] + new, text, flags=re.M)
+    if count != 1 or edited == text:
+        raise AssertionError(f"{fn}: expected exactly one nom target for {label}")
+    return label, edited
+
+
 def registry_edits(fn, text):
     """Target the selected registry function in the complete module."""
+    if fn in crate_parity.NOM_PREDICATES:
+        yield nom_edit(fn, text)
+        return
     if fn in PTRHASH_EDITS:
         for label, (pattern, replacement, _) in PTRHASH_EDITS[fn].items():
             edited, count = re.subn(pattern, replacement, text)
@@ -1435,26 +1599,7 @@ def registry_edits(fn, text):
             yield label, edited
         return
 
-    def arm(name, before):
-        # The lowered debug_assert! introduces an identical unchecked computation
-        # in the else arm. Only the checked branch follows this assertion text.
-        message = re.escape(f'"{name}() overflow in shl."')
-        return rf"({message};\s*if \(\$\w+\) \{{[^}}]*?const \$\w+ = ){before};"
-
-    bit_limit = r"(const (\$\w+) = )64n;(?=\s*const \$\w+ = \$\w+ < \2;)"
-    patterns = {
-        "lower_n_halfway": [("zero case moved", arm("lower_n_halfway", "0n"), "1n"),
-                            ("callee rejects bits 62 and 63", bit_limit, "62n")],
-        "lower_n_mask": [("mask limit moved", arm("lower_n_mask", "64n"), "63n"),
-                         ("all bits changed", arm("lower_n_mask", "18446744073709551615n"), "18446744073709551614n")],
-        "nth_bit": [("last bit rejected", bit_limit, "63n"),
-                    ("bit moved", arm("nth_bit", "1n"), "2n")],
-    }
-    for label, pattern, replacement in patterns[fn]:
-        edited, count = re.subn(pattern, rf"\g<1>{replacement};", text)
-        if count != 1 or edited == text:
-            raise AssertionError(f"{fn}: expected exactly one target for {label}")
-        yield label, edited
+    yield from mask_edits(fn, text)
 
 
 def malformed_default(name, fn, text):
@@ -1475,6 +1620,10 @@ def malformed_default(name, fn, text):
         if count != 1:
             raise AssertionError(f"{fn}: expected one argument guard helper")
         return bad, "duplicate helper"
+
+
+DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_collection_text)
+                  for group in driver.GROUPS}
 
 
 def registry_batch(root, bundle, rust_env, emitter, driver_dir):
@@ -1538,7 +1687,8 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
             raise AssertionError(f"{name}.{fn}: no active registry mutations")
         for label, mutated in edits:
             mutation(root, env, out, label, fn, js, text, mutated,
-                     require_translation=fn in PTRHASH_EDITS and PTRHASH_EDITS[fn][label][2])
+                     require_translation=(fn in crate_parity.NOM_PREDICATES or
+                                          (fn in PTRHASH_EDITS and PTRHASH_EDITS[fn][label][2])))
             refused.append([fn, label])
     if probe is None:
         checks.verify(root, driver_dir, out_root / name)
@@ -1548,9 +1698,9 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
 def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, driver_dir, fixture, *,
                     probe=None, registry=None):
     name, source, crate, namespace, exports, *flags = fixture
-    if name in certify_signed.GROUPS:
-        return certify_signed.check(root, bundle, out_root / name, default_emitter, rust_env, fixture,
-                                    run, kernel, preflight=probe is not None)
+    if name in DIRECT_DRIVERS:
+        return DIRECT_DRIVERS[name].check(root, bundle, out_root / name, default_emitter, rust_env, fixture,
+                                          run, kernel, preflight=probe is not None)
     if source is None:
         return certify_registry(root, bundle, out_root, default_emitter, rust_env, driver_dir, fixture,
                                 probe=probe, registry=registry)
@@ -1647,7 +1797,8 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
                          })
                 refused.append([fn, label])
     if probe is None:
-        checks.verify(root, driver_dir, out_root / name)
+        checks.verify(root, driver_dir, out_root / name,
+                      batch_mutations=name in {"Loops", "Fields", "Paths", "Stores"})
     return {"fixture": name, "exports": certified, "mutations": refused}
 
 
@@ -1757,7 +1908,7 @@ def main():
             scalar = []
             for fixture, result in zip(selected, results, strict=True):
                 group = probes[fixture[0]]
-                if (fixture == certify_vsimd.FIXTURE or fixture[0] in certify_signed.GROUPS
+                if (fixture == certify_vsimd.FIXTURE or fixture[0] in DIRECT_DRIVERS
                         or fixture[0] == certify_oxc_hints.FIXTURE[0]):
                     edits = result["mutations"]
                     if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]

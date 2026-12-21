@@ -1,0 +1,5 @@
+theorem checked_copies {a : Str} {x : String} (ha : decode a = some x) :
+    Agreement (CollectionModel.copies a) .str Actual.program "copies" [.str x] :=
+  ⟨_, model_copies ha, rfl⟩
+
+theorem guards_copies : Guarded Actual.program "copies" 1 := by guard_one

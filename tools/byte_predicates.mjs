@@ -7,9 +7,14 @@ assert.ok(["4", "8"].includes(pointerBytes));
 const usize = pointerBytes === "4" ? "number" : "number | bigint";
 const module = await import(pathToFileURL(emitted));
 assert.deepEqual(Object.keys(module), [...names].sort());
+const native = names.filter(n => !n.includes("_copied_"));
+const copied = name => name.replace(/^(bytes|text)_(any|all)_/, "$1_copied_$2_");
+const pairs = native.filter(n => copied(n) !== n);
+assert.equal(pairs.length, 32);
+assert.deepEqual(names.filter(n => n.includes("_copied_")).sort(), pairs.map(copied).sort());
 const groups = {
-  bytes: names.filter(n => n.startsWith("bytes_")),
-  text: names.filter(n => n.startsWith("text_")),
+  bytes: native.filter(n => n.startsWith("bytes_")),
+  text: native.filter(n => n.startsWith("text_")),
 };
 assert.equal(groups.bytes.length, 54);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_collect_")).length, 4);
@@ -35,6 +40,7 @@ assert.deepEqual(signatures.sort(), expected.sort());
 const lines = readFileSync(0, "utf8").trimEnd().split("\n");
 assert.equal(lines.length, 261 * 8 + 12 * 256);
 let checked = 0;
+let copies = 0;
 let fromNom = 0;
 let positions = 0;
 let sums = 0;
@@ -73,6 +79,11 @@ for (const line of lines) {
     } else {
       assert.equal(result, expected, name + " " + line);
     }
+    if (copied(name) !== name) {
+      const fn = module[copied(name)];
+      assert.equal(Object.hasOwn(args, type) ? fn(input, args[type]) : fn(input), expected, copied(name));
+      copies++;
+    }
     if (["bytes_any_eq_char", "bytes_any_eq_u8", "text_any_find_u8"].includes(name)) fromNom++;
     checked++;
   }
@@ -80,6 +91,7 @@ for (const line of lines) {
 }
 assert.equal(positions, 25056);
 assert.equal(checked, 131184);
+assert.equal(copies, 72720);
 assert.equal(collections, 8352);
 assert.equal(sums, 12528);
 assert.equal(overflows, 48);
@@ -121,6 +133,13 @@ reads([], [], bytes => {
 });
 reads([1, 2, 3], [0, 1], bytes => assert.equal(contains_byte(bytes, 2), true));
 reads([1, 2, 3], [0, 1], bytes => assert.equal(all_below(bytes, 2), false));
+reads([], [], bytes => {
+  assert.equal(module.bytes_copied_any_eq_star(bytes), false);
+  assert.equal(module.bytes_copied_all_lt_u8(bytes, 0), true);
+});
+reads([1, 2, 3], [0, 1], bytes => assert.equal(module.bytes_copied_any_eq_u8(bytes, 2), true));
+reads([1, 2, 3], [0, 1], bytes => assert.equal(module.bytes_copied_all_lt_u8(bytes, 2), false));
+reads([97, 123, 98], [0, 1], bytes => assert.equal(module.bytes_copied_all_lower(bytes), false));
 reads([0, 65, 66], [0, 1], bytes => assert.equal(any_upper(bytes), true));
 reads([97, 123, 98], [0, 1], bytes => assert.equal(all_lower(bytes), false));
 reads([0, 1, 0, 1], [0, 1, 2, 3], bytes => assert.equal(module.bytes_count_plain_ne(bytes), 2));
@@ -184,11 +203,15 @@ const huge = length => Object.create(Uint8Array.prototype, {
   length: { value: length }, 0: { value: 7 }, 1: { get() { assert.fail("read beyond first match"); } },
   [length - 1]: { value: 7 }, [length - 2]: { get() { assert.fail("read beyond last match"); } },
 });
+assert.equal(module.bytes_copied_any_eq_u8(huge(0xffffffff), 7), true);
+assert.equal(module.bytes_copied_all_ne_u8(huge(0xffffffff), 7), false);
+assert.throws(() => module.bytes_copied_any_eq_u8(huge(0x100000000), 7), TypeError);
 assert.deepEqual(memchr(7, huge(0xffffffff)), { value: 0 });
 assert.throws(() => find(huge(0x100000000), 7), TypeError);
 assert.deepEqual(memrchr(7, huge(0xffffffff)), { value: 0xfffffffe });
 assert.throws(() => rfind(huge(0x100000000), 7), TypeError);
 for (const bad of [undefined, [], {}, null, new Int8Array(), new Uint16Array()]) {
+  assert.throws(() => module.bytes_copied_any_eq_star(bad), TypeError);
   assert.throws(() => any_nonzero(bad), TypeError);
   assert.throws(() => find(bad, 7), TypeError);
   assert.throws(() => memchr(7, bad), TypeError);
@@ -197,6 +220,7 @@ for (const bad of [undefined, [], {}, null, new Int8Array(), new Uint16Array()])
   assert.throws(() => module.bytes_collect_u8_copy(bad), TypeError);
 }
 for (const bad of [-1, 256, 1.5, 0n, NaN, "1"]) {
+  assert.throws(() => module.bytes_copied_all_lt_u8(new Uint8Array(), bad), RangeError);
   assert.throws(() => contains_byte(new Uint8Array(), bad), RangeError);
   assert.throws(() => find(new Uint8Array(), bad), RangeError);
   assert.throws(() => memchr(bad, new Uint8Array()), RangeError);
@@ -212,5 +236,5 @@ for (const bad of ["\ud800", "\udfff", null, 0]) {
 for (const bad of [-1, 2 ** 32, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => module.bytes_any_ge_u32(new Uint8Array(), bad), RangeError);
 }
-console.log(`Byte iterators matched ${checked} native results including ${fromNom} nom FindToken, ${positions} position calls, ${sums} sums and ${collections} collections. ` +
+console.log(`Byte iterators matched ${checked + copies} native results including ${copies} copied predicates, ${fromNom} nom FindToken, ${positions} position calls, ${sums} sums and ${collections} collections. ` +
   "Short-circuit reads and malformed inputs checked.");

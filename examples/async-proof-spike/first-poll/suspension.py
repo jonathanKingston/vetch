@@ -1,65 +1,10 @@
 """Select the three reviewed start/resume paths, including nested drop glue."""
-from copy import deepcopy
 import json
 
 DRIVER = "subject::drive"
 PIN_DROP = "core::pin::PinMacroHelper::{impl Destruct for PinMacroHelper<T>}::drop_glue"
 FRAME_DROP = "subject::original::with_pending::{async}::{impl Destruct for {async}}::drop_glue"
 STOPS = (("before", 0), ("once", 3), ("twice", 1))
-
-
-def rewrite(doc, nodes):
-    """View the initialized slot as PendingOnce on both inlined poll paths."""
-    types = doc["translated"]["type_decls"]
-
-    def layout(index):
-        return types[index]["Ok"]["layout"][0]["value"]
-
-    def size(index):
-        chosen = layout(index)["size"]["chosen"]["Untagged"]["Constant"]["Untagged"]
-        return chosen["kind"]["Integer"]["Unsigned"]
-
-    frame = layout(8)["variant_layouts"]
-    offsets = [[field["chosen"] for field in row["field_offsets"]] for row in frame]
-    tags = [row["tagger"] for row in frame]
-    fields = layout(10)["variant_layouts"][0]["field_offsets"]
-    if (size(8) != ["Usize", "16"] or offsets != [[0], [0], [0], [0, 4]]
-            or tags != [[[12, {"Unsigned": ["U8", str(i)]}]] for i in range(4)]
-            or size(10) != ["Usize", "8"] or [field["chosen"] for field in fields] != [4, 0]
-            or not all(layout(i)["repr"]["transparent"] is True for i in (11, 12))):
-        raise ValueError("unreviewed frame, child or Pin layout")
-
-    def assignment(i):
-        return nodes[i]["kind"]["Assign"]
-
-    # No code observes the original tag between initializing the child and
-    # publishing Suspend0. Retain both matches, both flag tests and tag-3 writes.
-    slot = types[8]["Ok"]["kind"]["Enum"][3]["fields"][1]
-    slot["ty"] = assignment(38)[0]["ty"]
-    for store, borrow, pin, read, branch, raw, cast, write, retag in (
-            (39, 56, 57, 63, 104, 86, 87, 90, 81),
-            (116, 133, 134, 140, 181, 163, 164, 167, 158)):
-        dest, state = nodes[retag]["kind"]["SetDiscriminant"]
-        returned = deepcopy(assignment(24)[1])
-        returned["Aggregate"][0]["Adt"][1] = state
-        nodes[retag]["kind"] = {"Assign": [dest, returned]}
-        suspend = deepcopy(assignment(24)[1])
-        suspend["Aggregate"][0]["Adt"][1] = 3
-        suspend["Aggregate"][1].append(assignment(store)[1]["Use"][0])
-        nodes[store]["kind"] = {"Assign": [dest, suspend]}
-
-        # Erase only the two MaybeUninit/ManuallyDrop field projections.
-        place = assignment(borrow)[1]["Ref"]["place"]
-        place["kind"] = place["kind"]["Projection"][0]["kind"]["Projection"][0]["kind"]
-        # Transfer the last use of the unique loan into Pin and update the
-        # flag through that pointer instead of the transparent raw helper.
-        pointer = assignment(pin)[1]["Aggregate"][1][0]
-        pointer["Move"] = pointer.pop("Read")
-        arm = nodes[branch]["kind"]["Switch"]["branches"][1]["statements"]
-        arm[:] = [stmt for stmt in arm if stmt["id"] not in (raw, cast)]
-        assignment(write)[0] = deepcopy(assignment(read)[1]["Use"][0]["Copy"][0])
-
-    return assignment(90)[1]["Use"][0]["Const"]["Untagged"]["kind"]
 
 
 def instructions(pretty, tag):

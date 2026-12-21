@@ -8,11 +8,12 @@ impl Plan<'_> {
         if self.capture != Capture::None {
             return Err(ASCII.into());
         }
-        let copied = d.body["Structured"]["locals"]["locals"]
-            .as_array()
-            .ok_or(ASCII)?
-            .len()
-            == 6;
+        let copied = self.copied.is_none()
+            && d.body["Structured"]["locals"]["locals"]
+                .as_array()
+                .ok_or(ASCII)?
+                .len()
+                == 6;
         if copied {
             types.push(byte());
         }
@@ -27,7 +28,11 @@ impl Plan<'_> {
             live(3),
             set(l(3), json!({"Use":[moved(field(l(2),0,&types[3])),"No"]})),
         ];
-        let item = deref(l(3), &byte());
+        let item = if self.copied.is_some() {
+            l(3)
+        } else {
+            deref(l(3), &byte())
+        };
         let base = if copied {
             expected.extend([
                 live(4),
