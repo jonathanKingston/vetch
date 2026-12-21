@@ -42,6 +42,25 @@ const named = {
   load_wake: one.controlled_wake, load_register: one.controlled_register,
 };
 fromPromise(named, () => 32, "load");
+// Omitting a name, including passing undefined, selects "controlled".
+function optionalName(label?: "load") {
+  const both = { ...one, ...named };
+  fromPromise(both, () => 32, label);
+  afterTimer(both, 10, 41, label);
+  fetchLength(both, "data:,hello", label);
+  // @ts-expect-error An optional name also requires the default export.
+  fromPromise(named, () => 32, label);
+  // @ts-expect-error A timer needs a receiver even if label is undefined.
+  afterTimer(named, 10, 41, label);
+  // @ts-expect-error A fetch needs a receiver even if label is undefined.
+  fetchLength(named, "data:,hello", label);
+}
+// @ts-expect-error A type argument alone cannot select a receiver at runtime.
+fromPromise<"load">(named, () => 32);
+// @ts-expect-error The renamed timer still requires an explicit name.
+afterTimer<"load">(named, 10, 41);
+// @ts-expect-error The renamed fetch still requires an explicit name.
+fetchLength<"load">(named, "data:,hello");
 const batch = {
   pair: two.sequence, pair_step: two.sequence_step,
   pair_wake: two.sequence_wake, pair_register: two.sequence_register,
