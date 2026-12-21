@@ -250,6 +250,28 @@ pub(crate) fn check_value_method_call(call: &l::CallStatement, receiver: l::Id) 
     Ok(())
 }
 
+impl l::Source {
+    /// Check the original target layout before matching the functional
+    /// decoder. Its constructor numbers are positions in declaration order.
+    pub fn checked_fieldless_tags(&self, slot: l::Id) -> Result<Vec<u32>> {
+        let d = self
+            .translated
+            .type_decls
+            .get(slot)
+            .and_then(Option::as_ref)
+            .filter(|d| d.def_id == slot)
+            .ok_or("invalid fieldless enum declaration identity")?;
+        let schema = check(self, d)?;
+        let variants = d.kind["Enum"]
+            .as_array()
+            .ok_or("missing fieldless enum variants")?;
+        if variants.iter().enumerate().any(|(i, v)| v["id"] != i) {
+            return Err("fieldless enum variant order mismatch".into());
+        }
+        Ok(schema.tags.into_values().collect())
+    }
+}
+
 fn check(source: &l::Source, declaration: &l::TypeDeclaration) -> Result<Schema> {
     let tags = l::u32_enum_variants(
         declaration,

@@ -247,13 +247,14 @@ fn checked_bytes_keep_their_width_and_traps_on_both_profiles() {
             ("Div", 255, 16, 15, 255, 0, Trap::DivisionByZero),
             ("Rem", 255, 16, 15, 255, 0, Trap::DivisionByZero),
         ] {
-            let mut f = function(
+            let f = function(
                 "run",
                 vec![ty("U8"), ty("U8")],
                 ty("U8"),
                 json!({"BinaryOp":[{op:"Panic"},copy(1,ty("U8")),copy(2,ty("U8"))]}),
             );
-            for unused in [false, true] {
+            for (unused, dead) in [(false, false), (true, false), (true, true)] {
+                let mut f = f.clone();
                 if unused {
                     // Overwriting the result must not discard the earlier panic.
                     f["body"]["Structured"]["body"]["statements"]
@@ -261,7 +262,26 @@ fn checked_bytes_keep_their_width_and_traps_on_both_profiles() {
                         .unwrap()
                         .insert(1, statement(json!({"Assign":[place(0,ty("U8")),{"Use":[copy(1,ty("U8")),null]}]})));
                 }
-                let unit = compile(&source(vec![f.clone()], bytes), &["run".into()]).unwrap();
+                if dead {
+                    // The same operation behind an endless loop is type-checked but never runs.
+                    f["body"]["Structured"]["body"]["statements"]
+                        .as_array_mut()
+                        .unwrap()
+                        .insert(
+                            0,
+                            statement(
+                                json!({"Loop":{"statements":[statement(json!({"Continue":0}))]}}),
+                            ),
+                        );
+                }
+                let unit = compile(&source(vec![f], bytes), &["run".into()]).unwrap();
+                if dead {
+                    assert_eq!(
+                        unit.execute(FunctionId(0), &[byte(x), byte(y)], 100),
+                        Err(ExecutionError::StepLimit)
+                    );
+                    continue;
+                }
                 assert_eq!(
                     unit.execute(FunctionId(0), &[byte(a), byte(b)], 100),
                     Ok(byte(if unused { a } else { expected }))

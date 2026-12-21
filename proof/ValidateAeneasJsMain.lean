@@ -404,11 +404,9 @@ private def pathRow? (rows : Array Json) (i : Nat) (field : Json) :
     x != y && #[fst,snd].all (fun f => (f.getObjVal? "ty").toOption == some field))
   return (ty,x,y)
 
-private def pathProof? (art entry exported callee : String) (index : Nat) (unit : Json)
+private def pathProof? (parsed : JsCore.Program) (art entry exported callee : String) (index : Nat) (unit : Json)
     (ps : Array Json) (result tree : Json) (direct : Bool) : Option (String × List String) := do
   guard (result == .str "u32" && (callee.splitOn ".").all simpleIdentifier)
-  let target ← (unit.getObjVal? "source_target").toOption
-  guard ((target.getObjValAs? Nat "pointer_bytes").toOption == some 8)
   let rows ← (unit.getObjValAs? (Array Json) "records").toOption
   let first ← ps[0]?
   let i ← (first.getObjValAs? Nat "record").toOption
@@ -426,6 +424,31 @@ private def pathProof? (art entry exported callee : String) (index : Nat) (unit 
   let param := fun (n : Nat) => Json.arr #[.str "param",toJson n]
   let field := fun (row n : Nat) (v : Json) => Json.arr #[.str "field",toJson row,toJson n,v]
   let row := Json.mkObj [("record",toJson i)]
+  -- A live entry binds one local before calling its unary worker. Leave
+  -- the initializer to the proof so bypassing the decoder fails the same
+  -- claim. The kernel rechecks each resolved body against the exact bytes.
+  if ps == #[row] && (unit.getObjVal? "source_target").isOk == false then
+    let (ty,x,y) ← pathRow? rows i (.str "u32")
+    let which ← if tree == .arr #[.str "ret",field i 0 (param 0)] then some false
+      else if tree == .arr #[.str "ret",field i 1 (param 0)] then some true else none
+    let m ← parsed.lookup entry
+    let (fn,_) ← m.exports.find? (·.2 == exported)
+    let entryFn ← m.function? fn
+    let [.decl _ [(_,some _)], .ret (some (.call _ [_]))] := entryFn.body | none
+    let proof := layout leaf x y ++
+      validation s!"RecordProjection.validates program {path} {key} {leaf} {which}" ++
+      s!"theorem {id}_agrees (p0 : _root_.{ty}) :\n" ++
+      s!"    AeneasJsCoreFields.Agrees (_root_.{callee} p0)\n" ++
+      s!"      (callExport 42 program {path} {key} [(AeneasJsCoreFields.row p0.{x} p0.{y}).input {leaf}]) :=\n" ++
+      s!"  AeneasJsCorePaths.project {id}_record p0.{x} p0.{y} ({art}.source_eq{index} p0) (by\n" ++
+      s!"    simp [{art}.program{index}, {art}.encodeRecord{i}, AeneasScalar.evalCalls,\n" ++
+      "      AeneasScalar.evalExpr, AeneasJsCoreFields.pick])\n\n" ++
+      s!"theorem {id}_rejects (inputs : List Input) (bad : RecordEntry.accepted {leaf} .same inputs = false) :\n" ++
+      s!"    callExport 42 program {path} {key} inputs = .error .thrown :=\n" ++
+      s!"  RecordProjection.denies {id}_record inputs bad\n\n"
+    return (proof,claims)
+  let target ← (unit.getObjVal? "source_target").toOption
+  guard ((target.getObjValAs? Nat "pointer_bytes").toOption == some 8)
   if ps == #[row,.str "bool"] then
     let (ty,x,y) ← pathRow? rows i (.str "u32")
     let .arr #[.str "branch",test,yArm,nArm] := tree | none
@@ -937,11 +960,10 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
   let mut texts : List (String × String × String) := []
   for (spec, file, incl) in modules do
     texts := texts ++ [(spec, ← IO.FS.readFile file, incl)]
-  if (JsCore.Parse.parseProgram (texts.map fun (s, t, _) => (s, t))).isNone then
+  let some parsed := JsCore.Parse.parseProgram (texts.map fun (s, t, _) => (s, t)) | do
     IO.eprintln "Aeneas translation validation rejected the JavaScript modules: they do not parse as JsCore."
     return 1
   let depth := functions.size
-  let parsed := (JsCore.Parse.parseProgram (texts.map fun (s, t, _) => (s, t))).getD []
   let store := mapsStore? parsed entry
   let mut needsMaps := false
   let mut mapCount := 0
@@ -980,7 +1002,7 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
       certified := certified ++ [exported]
       axioms := axioms ++ claims
     else if let some (pathProof,claims) := (if multi && views.isEmpty then
-        pathProof? art entry exported callee index unit ps result tree direct else none) then
+        pathProof? parsed art entry exported callee index unit ps result tree direct else none) then
       needsPaths := true
       body := body ++ (← if preflight then recordProbe (ident index exported) pathProof else pure pathProof)
       certified := certified ++ [exported]
@@ -1061,9 +1083,10 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
     s!"import JsCoreParse\nimport AeneasJsCoreCheck\nimport {artModule}\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
     "set_option maxRecDepth 100000\n" ++
-    -- A refuted `decide +kernel` makes the elaborator re-reduce the claim to word its error,
-    -- which can exhaust memory; a heartbeat cap makes it fall back to the kernel error.
-    "set_option maxHeartbeats 50000\n\n" ++
+    -- A single reflected export still carries all the other functions in the file.
+    -- Allow room to elaborate the character list and its equality to the exact bytes.
+    (if single then "set_option maxHeartbeats 200000\n\n"
+     else "set_option maxHeartbeats 50000\n\n") ++
     s!"namespace {ns}\n" ++
     "open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar\n\n" ++
     "-- Exact module bytes read by the driver; everything below is kernel-checked.\n" ++
@@ -1074,6 +1097,9 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
      else "def program : Program := (parseProgramChars modules).getD []\n\n") ++
     "theorem parses : parseProgramChars modules = some program :=\n" ++
     (if reflected then "  by check_js_parse\n\n" else "  eq_some_getD (by decide +kernel)\n\n") ++
+    -- Keep the original cap for every semantic claim. A refuted `decide +kernel`
+    -- can otherwise exhaust memory when producing the diagnostic.
+    (if single then "set_option maxHeartbeats 50000\n\n" else "") ++
     skippedText ++ (if skipped.isEmpty then "" else "\n") ++
     table ++ fnsOk ++
     body ++

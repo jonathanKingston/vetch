@@ -709,6 +709,59 @@ example : run 4 (· != 7) [5, 7, 7] 3 = ([(7, 2), (7, 1), (5, 0)], .ok (some 0))
 
 end ByteRPosition
 
+namespace ByteScan
+
+open ByteCount (Byte)
+
+/-- The emitted comparison carries the same byte to the upper test
+when the lower test fails to decide. -/
+def outside (lo hi b : Byte) : Bool :=
+  if b.toNat < lo.toNat then true else decide (hi.toNat < b.toNat)
+
+def source (lo hi b : Byte) : Bool :=
+  !(decide (lo.toNat ≤ b.toNat) && decide (b.toNat ≤ hi.toNat))
+
+theorem outside_eq (lo hi : Byte) : outside lo hi = source lo hi := by
+  funext b
+  by_cases low : b.toNat < lo.toNat
+  · simp [outside, source, low, Nat.not_le.mpr low]
+  · simp [outside, source, low, Nat.le_of_not_gt low]
+    by_cases high : hi.toNat < b.toNat
+    · simp [high, Nat.not_le.mpr high]
+    · simp [high, Nat.le_of_not_gt high]
+
+/-- A text search runs on UTF-8 bytes. In particular a hit can point
+inside a multibyte character. -/
+def bytes (s : String) : List Byte := s.toUTF8.data.toList.map UInt8.toBitVec
+
+theorem byte_length (s : String) : (bytes s).length = s.utf8ByteSize := by
+  rw [bytes, List.length_map, Array.length_toList]
+  rfl
+
+variable {s : String} {size : Nat}
+
+theorem forward (lo hi : Byte) (hs : s.utf8ByteSize < 2^32) (hw : 2^32 ≤ size) :
+    BytePosition.run size (outside lo hi) (bytes s) 0 =
+      (((bytes s).take ((bytes s).findIdx (source lo hi) + 1)).zipIdx 0,
+        .ok ((bytes s).findIdx? (source lo hi))) := by
+  rw [outside_eq, BytePosition.from_zero (by rwa [byte_length]) hw]
+
+theorem backward (lo hi : Byte) (hs : s.utf8ByteSize < 2^32) (hw : 2^32 ≤ size) :
+    ByteRPosition.run size (outside lo hi) (bytes s) (bytes s).length =
+      ((bytes s).zipIdx.reverse.take ((bytes s).reverse.findIdx (source lo hi) + 1),
+        .ok (((bytes s).reverse.findIdx? (source lo hi)).map
+          (fun j => s.utf8ByteSize - 1 - j))) := by
+  rw [outside_eq, ByteRPosition.from_end (by rwa [byte_length]) hw, byte_length]
+
+example : (bytes "🦀a🦀").findIdx? (· == 0xa6) = some 2 := by decide +kernel
+
+#print axioms outside_eq
+#print axioms byte_length
+#print axioms forward
+#print axioms backward
+
+end ByteScan
+
 #print axioms next_back_agrees
 #print axioms next_back_inclusive_agrees
 #print axioms next_back_in_bounds
