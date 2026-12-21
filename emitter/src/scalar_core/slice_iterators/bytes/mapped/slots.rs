@@ -2,7 +2,7 @@
 //! separately from the concrete calls checked in mapped.rs.
 use super::*;
 
-fn params(types: &[(&str, &str)], origin: &str, clauses: &[&Value]) -> Value {
+pub(super) fn params(types: &[(&str, &str)], origin: &str, clauses: &[&Value]) -> Value {
     let mut p = empty();
     p["types"] = Value::Array(
         types
@@ -19,10 +19,10 @@ fn params(types: &[(&str, &str)], origin: &str, clauses: &[&Value]) -> Value {
     p["trait_clauses"] = Value::Array(clauses.iter().enumerate().map(clause).collect());
     p
 }
-fn bound_clause(base: &Value) -> Value {
+pub(super) fn bound_clause(base: &Value) -> Value {
     witness(json!({"Clause":[{"Bound":[1,0]},{"regions":[]}]}), base)
 }
-fn slot_meta(entry: &Value, path: &str, diagnostic: Option<&str>) -> Option<()> {
+pub(super) fn slot_meta(entry: &Value, path: &str, diagnostic: Option<&str>) -> Option<()> {
     let meta: l::ItemMeta =
         serde_json::from_value(entry["skip_binder"]["item_meta"].clone()).ok()?;
     foreign(&meta, path, None, diagnostic).map(|_| ())
@@ -38,7 +38,7 @@ impl Plan<'_> {
         c: &Chain,
         owner: &l::TraitDeclaration,
         map: &l::Declaration,
-        sum: &l::Declaration,
+        end: &l::Declaration,
     ) -> Option<()> {
         let t = &self.source.translated;
         // Iter<'a, T>: Iterator<Item = &'a T>
@@ -129,7 +129,7 @@ impl Plan<'_> {
                 true,
             ),
             (
-                sum,
+                end,
                 mapped,
                 adapter,
                 output,
@@ -137,8 +137,11 @@ impl Plan<'_> {
                 false,
             ),
         ] {
+            let collect = matches!(self.consumer, Consumer::MapCollect(..));
             let (name, path, diag, offset) = if is_map {
                 ("map", MAP, Some("IteratorMap"), 3)
+            } else if collect {
+                ("collect", COLLECT, Some("iterator_collect_fn"), 2)
             } else {
                 ("sum", SUM, Some("iter_sum"), 2)
             };
@@ -151,7 +154,7 @@ impl Plan<'_> {
                 if is_map {
                     self.mapper(&v(1), item, &v(0))
                 } else {
-                    reference(c.sum_trait, &[&v(0), item])
+                    reference(c.result_trait, &[&v(0), item])
                 }
             };
             let method_signature = |subject: &Value, v: fn(usize) -> Value| {
@@ -163,6 +166,8 @@ impl Plan<'_> {
             };
             let generic = if is_map {
                 vec![("B", "Invariant"), ("F", "Invariant")]
+            } else if collect {
+                vec![("B", "Covariant")]
             } else {
                 vec![("S", "Covariant")]
             };
@@ -230,24 +235,24 @@ impl Chain {
     // integer, or a replacement for the primitive Sum::sum.
     pub(super) fn primitive_sum(&self, source: &l::Source, ty: &Value) -> Option<()> {
         let t = &source.translated;
-        let owner = t.trait_decls.get(self.sum_trait)?.as_ref()?;
+        let owner = t.trait_decls.get(self.result_trait)?.as_ref()?;
         let path = foreign(
             &owner.item_meta,
             "core::iter::traits::accum::Sum",
             None,
             None,
         )?;
-        indexed(t, json!({"TraitDecl":self.sum_trait}), &path)?;
+        indexed(t, json!({"TraitDecl":self.result_trait}), &path)?;
         let mut trait_params = empty();
         trait_params["types"] = json!([
             type_param(0, "Self", "Unknown"),
             type_param(1, "A", "Unknown")
         ]);
-        if owner.def_id != self.sum_trait
+        if owner.def_id != self.result_trait
             || t.trait_decls
                 .iter()
                 .flatten()
-                .filter(|d| d.def_id == self.sum_trait)
+                .filter(|d| d.def_id == self.result_trait)
                 .count()
                 != 1
             || owner.details.get("src")? != "Normal"
@@ -257,8 +262,8 @@ impl Chain {
         {
             return None;
         }
-        let binding = reference(self.sum_trait, &[ty, ty]);
-        let imp = implementation(t, self.sum_impl, &binding)?;
+        let binding = reference(self.result_trait, &[ty, ty]);
+        let imp = implementation(t, self.result_impl, &binding)?;
         impl_parameters(imp, empty())?;
         let [required] = owner.details.get("methods")?.as_array()?.as_slice() else {
             return None;
@@ -288,7 +293,7 @@ impl Chain {
             || prefix != imp["item_meta"]["name"].as_array()?.as_slice()
             || prefix.last()?["Impl"]["Trait"]["impl_trait"]["Untagged"]["skip_binder"] != binding
             || f.src
-                != json!({"TraitImpl":{"impl_ref":{"id":self.sum_impl,"generics":arguments(&[],&[])},
+                != json!({"TraitImpl":{"impl_ref":{"id":self.result_impl,"generics":arguments(&[],&[])},
                 "trait_ref":binding,"item_id":0,"reuses_default":false}})
             || f.body != "Opaque"
             || f.signature != signature(&[&input], ty)
@@ -306,7 +311,7 @@ impl Chain {
                 entry["params"].clone(),
                 params(&[("I", variance)], "WhereClauseOnFn", &[&need]),
             )?;
-            if entry["kind"] != json!({"TraitMethod":[self.sum_trait,0]}) {
+            if entry["kind"] != json!({"TraitMethod":[self.result_trait,0]}) {
                 return None;
             }
         }

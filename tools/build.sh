@@ -983,6 +983,10 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerSpec.olean" "$2/proof/ScannerSpec.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerValidation.olean" "$2/proof/ScannerValidation.lean"
         bash "$2/tools/lean_startup.sh" "$1" "$2"
+        if on_certs; then
+            check python3 "$2/tools/check_byte_sums.py" "$3" --stage "$1"
+            check python3 "$2/tools/check_byte_collect.py" "$3" --stage "$1"
+        fi
         # The historical modules are differential inputs only.
         check node "$2/tools/js_core_fuzz.mjs" --cases 0 --seed 1 --scalar "$1/dist/scalar.mjs" \
             --counter "$1/dist/counter.mjs" --scanner "$1/dist/scanner.mjs" --scalar-add "$1/dist/scalar-add.mjs" \

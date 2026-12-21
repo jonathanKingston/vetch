@@ -760,6 +760,43 @@ class GuardMutationTests(unittest.TestCase):
                 guards.caught(result([], status, out, err), "mutant")
 
 
+class ReflectedCertificateTests(unittest.TestCase):
+    def certificate(self, build):
+        config = counter.BUILDS[build]
+        ns, entry = config["namespace"], config["modules"][0][1]
+        return ns, entry, (Path(__file__).resolve().parents[1] / f"proof/generated/{ns}.lean").read_text()
+
+    def test_public_artifacts_prove_the_parser_matches_the_quoted_program(self):
+        for build in counter.BUILDS:
+            with self.subTest(build=build):
+                ns, entry, proof = self.certificate(build)
+                self.assertTrue(certify_crate.reflected_binding(proof, ns, entry, f"../../dist/{entry}"))
+
+    def test_refusal_requires_a_successful_parser_proof_and_the_right_kernel_failure(self):
+        ns, entry, proof = self.certificate("scanner")
+
+        def error(name):
+            line = next(i for i, text in enumerate(proof.splitlines(), 1) if text.startswith(f"theorem {name} "))
+            return f"{ns}.lean:{line}:0: error: (kernel) application type mismatch\n  decide (Computes program)\n"
+
+        checked = f"'{ns}.parses' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+        failed = error("scan_computes")
+
+        def check(output, text=proof, label="index-guard"):
+            return counter.check_refusal(subprocess.CompletedProcess([], 1, output, ""), text, ns, entry, label)
+
+        self.assertEqual(check(failed + checked), "kernel")
+        self.assertEqual(check(error("bytes_match0") + checked, label="stale-bytes"), "bytes")
+        for output in (failed, failed + checked.replace("propext", "sorryAx"),
+                       failed + checked + error("parses"), error("bytes_match0") + checked):
+            with self.subTest(output=output), self.assertRaises(AssertionError):
+                check(output)
+        with self.assertRaises(AssertionError):
+            check(failed + checked, proof.replace("jsCoreModule! javascript0", "jsCoreModule! other"))
+        with self.assertRaises(AssertionError):
+            check(failed + checked, label="stale-bytes")
+
+
 class CounterSchedulingTests(unittest.TestCase):
     def test_serial_mutations_run_once_in_order_with_original_files(self):
         for build, count in (("core", 14), ("llbc", 17)):

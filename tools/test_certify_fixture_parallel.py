@@ -744,6 +744,56 @@ class RegistryFixtureTests(unittest.TestCase):
                     list(harness.registry_edits(fn, text))
 
 
+class SignedWordTests(unittest.TestCase):
+    def test_dispatch_uses_shared_selected_roots(self):
+        direct = harness.certify_signed
+        fixtures = harness.selected_fixtures(direct.GROUPS)
+        self.assertEqual({f[0] for f in fixtures}, direct.GROUPS)
+        self.assertLessEqual(direct.GROUPS, harness.DEFAULT_EMITTER)
+        self.assertEqual({fn for f in fixtures for fn in f[4]}, direct.EDITS.keys())
+        for f in fixtures:
+            for fn in f[4]:
+                selected, = harness.selected_fixtures([f"{f[0]}.{fn}"])
+                self.assertEqual(selected[4], [fn])
+                for probe in (None, object()):
+                    with patch.object(direct, "check") as check:
+                        harness.certify_fixture(ROOT, ROOT, ROOT, "unused", "shared", {}, ROOT,
+                                                selected, probe=probe)
+                        check.assert_called_once_with(ROOT, ROOT, ROOT / f[0], "shared", {}, selected,
+                                                      harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_partial_extraction_cannot_certify(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "out"
+
+        def partial(cmd, env):
+            roots = [x for x in cmd if str(x).startswith("--start-from")]
+            self.assertEqual(roots, ["--start-from=crate::or_i32"])
+            (out / "SignedSource.llbc").write_text('{"has_errors": true}')
+
+        fixture, = harness.selected_fixtures(["SignedBitwise.or_i32"])
+        with self.assertRaisesRegex(AssertionError, "incomplete signed LLBC"):
+            harness.certify_signed.check(ROOT, ROOT, out, "shared", {}, fixture,
+                                          partial, self.fail, preflight=False)
+
+    def test_unique_edits_and_proof_reports(self):
+        direct = harness.certify_signed
+        for fn, (old, new) in direct.EDITS.items():
+            self.assertEqual(direct.edit(fn, old), new)
+            for ambiguous in ("", old + old):
+                with self.assertRaisesRegex(AssertionError, "expected one"):
+                    direct.edit(fn, ambiguous)
+            proof, expected = direct.certificate(ROOT / "tools/signed_words", [fn], False)
+            self.assertIn(f'include_str "{fn}.mjs"', proof)
+            self.assertIn(f"{fn}.refutes Actual.program Wrong_{fn}.program", proof)
+            reports = [f"'SignedCheck.{name}' {direct.AXIOMS}" for name in
+                       ("Actual.parsed", f"Wrong_{fn}.parsed", f"checked_{fn}", f"guards_{fn}", f"refused_{fn}")]
+            self.assertEqual(expected, reports)
+            for invalid in [reports[:-1], reports[::-1], [*reports[:-1], "'refused' depends on axioms: [sorryAx]"]]:
+                result = subprocess.CompletedProcess([], 0, "\n".join(invalid), "")
+                with self.assertRaisesRegex(AssertionError, "unexpected Lean"):
+                    direct.check_reports(result, expected, fn)
+
+
 class VsimdTests(unittest.TestCase):
     """The table certificate consumes both *actual* target extractions."""
     js = "if ($s5_value > 255) {}\n\t\t0,\n\t\t1,\n$s8_table[$s7_argument]\n"

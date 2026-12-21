@@ -116,6 +116,16 @@ fn main() {
                     "u8" | "u32" | "usize" => write!(line, "\t{sum}").unwrap(),
                     _ => panic!("unexpected sum width {width}"),
                 }
+            } else if let Some(test) = test.strip_prefix("collect_") {
+                let elements = nom::InputIter::iter_elements(&input);
+                match test.split_once('_').unwrap().0 {
+                    "u8" => write!(line, "\t{:?}", elements.collect::<Vec<_>>()).unwrap(),
+                    "u32" => {
+                        let words: Vec<u32> = elements.map(u32::from).collect();
+                        write!(line, "\t{words:?}").unwrap();
+                    }
+                    width => panic!("unexpected collect width {width}"),
+                }
             } else if let Some(test) = test.strip_prefix("count_") {
                 write!(line, "\t{}", filtered(input, test)).unwrap();
             } else {

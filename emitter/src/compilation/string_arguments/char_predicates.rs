@@ -4,7 +4,9 @@
 //! switch, short-circuit, call and lifetime validators. No integer can be
 //! converted back to a char through this subset.
 use super::{Program, Result, args, l, nominals, slot};
-use crate::scalar_core::{self, CallSignature, RecordContext, readonly_host_leaf as copy};
+use crate::scalar_core::{
+    self, CallSignature, RecordContext, ranges::evidence, readonly_host_leaf as copy,
+};
 use core_ir::{self as c, Type, UInt, ValueId as Id};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +22,12 @@ fn boolean() -> Value {
 }
 fn scalar() -> Value {
     json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}})
+}
+fn loan(ty: &Value) -> bool {
+    ty["Untagged"]["Ref"][1] == character()
+}
+fn supported(ty: &Value) -> bool {
+    *ty == character() || *ty == boolean() || loan(ty)
 }
 fn id(v: &Value) -> Result<usize> {
     v.as_u64()
@@ -37,23 +45,21 @@ pub fn candidate(d: &l::Declaration) -> bool {
         && d.signature["output"] == boolean()
         && d.body["Structured"]["locals"]["locals"]
             .as_array()
-            .is_some_and(|slots| {
-                slots
-                    .iter()
-                    .all(|p| p["ty"] == character() || p["ty"] == boolean())
-            })
+            .is_some_and(|slots| slots.iter().all(|p| supported(&p["ty"])))
 }
 
 struct Erase<'a> {
     source: &'a l::Source,
     slots: &'a [Value],
     calls: BTreeSet<usize>,
+    receivers: BTreeSet<usize>,
+    regions: usize,
 }
 
 impl Erase<'_> {
     fn place(&self, p: &mut Value) -> Result<()> {
         let i = id(&p["kind"]["Local"])?;
-        check(*p == slot(i, self.slots.get(i).ok_or(BAD)?))?;
+        check(*p == slot(i, self.slots.get(i).ok_or(BAD)?) && !loan(&p["ty"]))?;
         if p["ty"] == character() {
             p["ty"] = scalar();
         }
@@ -121,8 +127,87 @@ impl Erase<'_> {
         }
     }
 
+    // The receiver is an immediate shared borrow of the char argument.
+    // Its only use must be the standard non-escaping, non-panicking method.
+    // Keep the slot and its storage edges, carrying the scalar read instead.
+    fn ascii(&mut self, borrow: &mut Value, next: &mut Value) -> Result<()> {
+        let a = &borrow["Assign"];
+        let receiver = id(&a[0]["kind"]["Local"])?;
+        let tmp = slot(receiver, self.slots.get(receiver).ok_or(BAD)?);
+        let input = slot(1, &self.slots[1]);
+        let metadata = &a[1]["Ref"]["ptr_metadata"]["Const"]["Untagged"]["ty"];
+        nominals::unit(self.source, metadata).map_err(|_| BAD)?;
+        let unit = json!({"Const":{"Untagged":{"ty":metadata,"kind":{"Adt":[null,[]]}}}});
+        let reference = |r: Value| json!({"Untagged":{"Ref":[r,character(),"Shared"]}});
+        let region = id(&tmp["ty"]["Untagged"]["Ref"][0]["Body"])?;
+        check(
+            self.receivers.insert(receiver)
+                && region < self.regions
+                && tmp["ty"] == reference(json!({"Body":region}))
+                && *borrow
+                    == json!({"Assign":[tmp,{"Ref":{"place":input,"kind":"Shared","ptr_metadata":unit}}]}),
+        )?;
+
+        let call = &next["Call"];
+        let method = &call["call"]["func"]["Regular"];
+        let n = id(&method["kind"]["Fun"])?;
+        let t = &self.source.translated;
+        let d = nominals::function(self.source, n).map_err(|_| BAD)?;
+        let path = evidence::foreign(
+            &d.item_meta,
+            "core::char::methods::impl::is_ascii",
+            None,
+            Some("char_is_ascii"),
+        )
+        .ok_or(BAD)?;
+        evidence::indexed(t, json!({"Fun":n}), &path).ok_or(BAD)?;
+        check(
+            t.fun_decls
+                .get(n)
+                .and_then(Option::as_ref)
+                .is_some_and(|f| std::ptr::eq(f, d))
+                && path[3]
+                    == json!({"Impl":{"Ty":{"params":nominals::binders(false),
+                "skip_binder":character(),"kind":"InherentImplBlock"}}})
+                && d.src == json!({"InherentImpl":{"self_ty":character()}})
+                && d.body == "Opaque"
+                && json!(d.generics) == nominals::binders(true)
+                && d.signature
+                    == nominals::signature(&[&reference(json!({"Var":{"Free":0}}))], &boolean()),
+        )?;
+
+        let call_region = id(&method["generics"]["regions"][0]["Body"])?;
+        let dest = &call["dest"];
+        let out = id(&dest["kind"]["Local"])?;
+        let unwind = &call["on_unwind"];
+        let cleanup = unwind["statements"].as_array().ok_or(BAD)?;
+        check(
+            call_region < self.regions
+                && call_region != region
+                && dest["ty"] == boolean()
+                && *dest == slot(out, self.slots.get(out).ok_or(BAD)?)
+                && cleanup.len() == 2
+                && cleanup[0]["kind"] == json!({"StorageDead":1})
+                && cleanup[1]["kind"] == "UnwindResume"
+                && *next
+                    == json!({"Call":{"dest":dest, "on_unwind":unwind,
+                "call":{"func":{"Regular":{"kind":{"Fun":n},"generics":args(json!([{"Body":call_region}]))}},
+                "safety":"Inherit","args":[{"Move":tmp}]}}}),
+        )?;
+
+        let temp = json!({"kind":{"Local":receiver},"ty":scalar()});
+        let scalar_input = json!({"kind":{"Local":1},"ty":scalar()});
+        // The incoming checked scalar is exactly the Rust code point.
+        let limit = json!({"Const":{"Untagged":{"ty":scalar(),
+            "kind":{"Integer":{"Unsigned":["U32","127"]}}}}});
+        *borrow = json!({"Assign":[temp,{"Use":[{"Move":scalar_input},"Yes"]}]});
+        *next = json!({"Assign":[dest,{"BinaryOp":["Le",{"Move":temp},limit]}]});
+        Ok(())
+    }
+
     fn block(&mut self, b: &mut Value) -> Result<()> {
-        for step in b["statements"].as_array_mut().ok_or(BAD)? {
+        let mut steps = b["statements"].as_array_mut().ok_or(BAD)?.iter_mut();
+        while let Some(step) = steps.next() {
             let k = &mut step["kind"];
             if matches!(k.as_str(), Some("Return" | "UnwindResume")) {
                 continue;
@@ -131,7 +216,9 @@ impl Erase<'_> {
             if k.get("StorageLive").is_some() || k.get("StorageDead").is_some() {
                 continue;
             }
-            if let Some(a) = k.get_mut("Assign") {
+            if k["Assign"][1].get("Ref").is_some() {
+                self.ascii(k, &mut steps.next().ok_or(BAD)?["kind"])?;
+            } else if let Some(a) = k.get_mut("Assign") {
                 let [dst, expr] = a.as_array_mut().ok_or(BAD)?.as_mut_slice() else {
                     return Err(BAD.into());
                 };
@@ -204,7 +291,7 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Value, BTreeSet<usize>)> {
                 p["index"] == i
                     && p["borrowck_constraints"] == json!([])
                     && p.get("drop_flag_for") == Some(&Value::Null)
-                    && (p["ty"] == character() || p["ty"] == boolean())
+                    && supported(&p["ty"])
             }),
     )?;
     let mut body = d.body.clone();
@@ -213,10 +300,15 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Value, BTreeSet<usize>)> {
         source,
         slots: original,
         calls: BTreeSet::new(),
+        receivers: BTreeSet::new(),
+        regions: id(&b["bound_body_regions"])?,
     };
     pass.block(&mut b["body"])?;
     for p in b["locals"]["locals"].as_array_mut().ok_or(BAD)? {
-        if p["ty"] == character() {
+        if loan(&p["ty"]) {
+            check(pass.receivers.remove(&id(&p["index"])?))?;
+            p["ty"] = scalar();
+        } else if p["ty"] == character() {
             p["ty"] = scalar();
         }
     }
