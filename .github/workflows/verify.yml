@@ -724,6 +724,8 @@ jobs:
         env:
           VETCH_AENEAS_FIXTURE_WORKERS: ${{ (github.event_name != 'workflow_dispatch' || inputs.parallel_aeneas_fixtures) && '2' || '1' }}
           VETCH_BUILD_SHARD: certs
+          VETCH_VERIFY_HEARTBEAT_SECONDS: '60'
+          VALIDATION_PROFILE_JSONL: ${{ runner.temp }}/certificate-shard-timings.jsonl
           VETCH_STORE_RECEIPT: ${{ runner.temp }}/certs-stores.sha256
         run: |
           source "$RUNNER_TEMP/compiler-toolchains/env.sh"
@@ -745,6 +747,7 @@ jobs:
           name: certificate-shard-log
           path: |
             ${{ runner.temp }}/certificate-shard.log
+            ${{ runner.temp }}/certificate-shard-timings.jsonl
             ${{ runner.temp }}/aeneas-fixture-manifest.json
             ${{ runner.temp }}/aeneas-fixture-coverage.json
           if-no-files-found: ignore
