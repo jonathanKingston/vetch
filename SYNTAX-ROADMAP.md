@@ -71,8 +71,9 @@ questions.
    replacement registrations and release of an unpolled receiver on cancel.
 4. Before broadening the grammar, connect the original coroutine to the
    lowered model, including cleanup. Pinned Charon 0.1.336 reports partial
-   extraction. An isolated 0.1.341 extracts elaborated and optimized MIR
-   but its paired Aeneas rejects a task-context conversion. Today the
+   extraction. In isolated tests, both 0.1.341 and 0.1.343 extract elaborated
+   and optimized MIR. Each paired Aeneas rejects a task-context conversion
+   across all seven examples, including the function with no await. The
    checked source frontend lowers a closed subset to synchronous Rust first.
    Lean starts with that model. The native and browser checks exercise the
    unproved source transformation and real scheduler separately.

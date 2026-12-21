@@ -294,18 +294,25 @@ The [two-root manifest](shared-llbc-counter.json) selects `update_count` and
 compares both JavaScript and declarations with the native differential replay.
 The earlier one-root alias fixture stays separate.
 
-All four counter certificates use [JsCoreDecide](proof/JsCoreDecide.lean)
-for the two closed `Computes` claims. It submits the same proof term as
-`decide +kernel` and reports the original kernel error directly. This keeps
-Lean from evaluating a rejected claim again while formatting the error.
-The parser, byte equalities and proof budgets are unchanged. The LLBC, Core, shared LLBC and scanner mutation suites run
-one case at a time. The Aeneas counter suite uses up to three workers. A timeout, process failure
-or resource error invalidates the run.
+The counter and scanner certificates use [JsCore.Reflect](proof/JsCore/Reflect.lean)
+to quote each parsed module once. The kernel checks that the characters
+match the file contents and proves `parseProgramChars modules = some program`
+for that exact syntax tree. Each `Computes` claim then uses the quoted tree
+without evaluating the parser again. [JsCoreDecide](proof/JsCoreDecide.lean)
+submits the same proof term as `decide +kernel` and reports the kernel
+error directly, avoiding another evaluation to format a failed check.
+
+For edits that reach the kernel, the harness requires a successful parser
+proof with the standard axiom list. A stale file must fail at `bytes_match0`.
+A semantic edit must fail at a `Computes` claim. The LLBC, Core, shared LLBC
+and scanner suites run one case at a time. The Aeneas counter suite uses up
+to three workers. A timeout, process failure or resource error invalidates
+the run.
 
 The generated statements cover both names.
 
-- `bytes_match` and `parses` connect the checked files to the parsed
-  program, including any imported helper.
+- `bytes_match0`, `characters_match0` and `parses` connect the checked
+  file to the parsed program.
 - `update_computes` and `update_mut_computes` relate the symbolic
   execution of both exports to the Aeneas tree.
 - `update_implements_model` and `update_mut_implements_model` give the
@@ -1085,8 +1092,8 @@ it derives model and stream theorems from one fact, `Computes program path`.
 following claims assume modeled byte arrays with stable contents and
 lengths at most `u32::MAX`, and `u32` state.
 
-- `bytes_match0` and `parses` connect the exact scanner module to the
-  parsed program, including its checked-add helper.
+- `bytes_match0`, `characters_match0` and `parses` connect the exact
+  scanner module to the quoted program, including its checked-add helper.
 - `scan_computes` extracts the scanner tree from `scan`.
 - `scan_implements_spec` gives the record `scanBytes` computes or a throw
   on heading-count overflow.
