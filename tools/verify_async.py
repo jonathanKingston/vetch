@@ -53,12 +53,14 @@ def check(bundle, modules, *, upstream=None, both=False, proofs=(), mutations=Fa
         with TIMINGS.stage(f"async compile {name}"):
             companion = compile_async.compile_task(bundle, source, module, env, upstream=upstream)
         if upstream:
-            from check_async_evidence import verify_bridge_rejections, verify_rejections
+            from check_async_evidence import verify_await_binding, verify_bridge_rejections, verify_rejections
 
             with TIMINGS.stage(f"async upstream controls {name}"):
                 verify_rejections(module.with_suffix(".upstream.llbc"), module.with_suffix(".async.json"),
                                   upstream / "charon", source)
                 verify_bridge_rejections(module, companion)
+                if name in ("ready", "controlled"):
+                    verify_await_binding(bundle, source, module, env, upstream)
 
     with TIMINGS.stage("async Rust and shared JavaScript"):
         replay(ROOT, bundle, env, modules, alternate=alternate)

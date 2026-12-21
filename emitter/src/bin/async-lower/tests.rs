@@ -155,6 +155,63 @@ fn ready_and_noawait_stay_lazy() {
 }
 
 #[test]
+fn let_await_preserves_the_protocol_and_operand_order() {
+    for (direct, expr, name) in [
+        (CONTROLLED, "receiver.await", "reply"),
+        (
+            "pub async fn offset(x: u32) -> u32 {
+                core::future::ready(x.wrapping_add(1)).await.wrapping_mul(3)
+            }",
+            "core::future::ready(x.wrapping_add(1)).await",
+            "x",
+        ),
+    ] {
+        let bound = direct.replace(expr, &format!("let {name} = {expr}; {name}"));
+        let (model, plan) = lower(direct).unwrap();
+        let (bound_model, mut bound_plan) = lower(&bound).unwrap();
+        assert_eq!(bound_model, model);
+        assert_eq!(bound_plan["source_sha256"], sha256_hex(&bound));
+        let task = bound_plan["tasks"][0].as_object_mut().unwrap();
+        assert_eq!(task.remove("await_binding"), Some(json!(name)));
+        assert_eq!(bound_plan["tasks"], plan["tasks"]);
+    }
+}
+
+#[test]
+fn let_await_cannot_introduce_a_second_source_or_effect() {
+    let ready = "pub async fn f(x: u32) -> u32 {
+        let reply = std::future::ready(x).await;
+        reply.wrapping_add(1)
+    }";
+    reject_edits(
+        ready,
+        &[
+            ("let reply", "let mut reply"),
+            ("let reply", "let ref reply"),
+            ("let reply", "let reply @ _"),
+            ("let reply", "let reply: u32"),
+            ("let reply", "#[cfg(any())] let reply"),
+            ("std::future::ready(x).await", "x"),
+            ("std::future::ready(x)", "other(x)"),
+            ("await;", "await else { return 0 };"),
+            ("reply.wrapping_add(1)", "x.wrapping_add(1)"),
+            ("reply.wrapping_add(1)", "core::future::ready(reply).await"),
+            ("reply.wrapping_add(1)", "drop(reply); x"),
+        ],
+    );
+    let controlled = CONTROLLED.replace("receiver.await", "let reply = receiver.await; reply");
+    reject_edits(
+        &controlled,
+        &[
+            ("receiver.await", "other.await"),
+            ("receiver.await", "(&mut receiver).await"),
+            ("receiver.await", "core::future::ready(3u32).await"),
+            ("reply.wrapping_add(1)", "receiver.await"),
+        ],
+    );
+}
+
+#[test]
 fn renamed_child_and_equivalent_spellings() {
     for fixture in [PASSIVE, WAKE] {
         let renamed = fixture

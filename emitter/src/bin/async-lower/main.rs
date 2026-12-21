@@ -38,18 +38,22 @@ fn argument(f: &syn::ItemFn, receiver: bool) -> Result<String> {
     input(&s.inputs[0], receiver)
 }
 
+fn immutable(pat: &Pat) -> Option<&syn::Ident> {
+    let Pat::Ident(binding) = pat else {
+        return None;
+    };
+    (binding.attrs.is_empty()
+        && binding.by_ref.is_none()
+        && binding.mutability.is_none()
+        && binding.subpat.is_none())
+    .then_some(&binding.ident)
+}
+
 fn input(parameter: &FnArg, receiver: bool) -> Result<String> {
     let FnArg::Typed(p) = parameter else {
         return Err(SIGNATURE.into());
     };
-    let Pat::Ident(binding) = &*p.pat else {
-        return Err(SIGNATURE.into());
-    };
     if !p.attrs.is_empty()
-        || !binding.attrs.is_empty()
-        || binding.by_ref.is_some()
-        || binding.mutability.is_some()
-        || binding.subpat.is_some()
         || if receiver {
             !matches!(&*p.ty, Type::Path(t) if t.qself.is_none() && t.path.is_ident("Receiver"))
         } else {
@@ -58,7 +62,7 @@ fn input(parameter: &FnArg, receiver: bool) -> Result<String> {
     {
         return Err(SIGNATURE.into());
     }
-    identifier(&binding.ident)
+    identifier(immutable(&p.pat).ok_or(SIGNATURE)?)
 }
 
 fn literal(expr: &Expr) -> Result<u32> {
@@ -87,6 +91,7 @@ fn standard(path: &syn::Path, name: &str) -> bool {
 struct ValuePlan {
     ops: Vec<(&'static str, u32)>,
     await_after: Option<usize>,
+    await_binding: Option<String>,
 }
 
 impl ValuePlan {
@@ -150,6 +155,34 @@ impl ValuePlan {
         }
     }
 
+    fn bind_await(
+        &mut self,
+        local: &syn::Local,
+        tail: &Expr,
+        arg: &str,
+        receiver: bool,
+    ) -> Result<Kind> {
+        const BINDING: &str = "expected a single immutable binding of an await result";
+        let binding = identifier(immutable(&local.pat).ok_or(BINDING)?)?;
+        let init = local.init.as_ref().ok_or(BINDING)?;
+        if !local.attrs.is_empty()
+            || init.diverge.is_some()
+            || !matches!(&*init.expr, Expr::Await(_))
+        {
+            return Err(BINDING.into());
+        }
+        // Read the initializer before introducing a shadowing name. The
+        // continuation must consume that u32 and cannot await again.
+        self.read(&init.expr, arg, receiver.then_some(arg))?;
+        self.read(tail, &binding, None)?;
+        self.await_binding = Some(binding);
+        Ok(if receiver {
+            Kind::Controlled
+        } else {
+            Kind::Ready
+        })
+    }
+
     fn operations(&self) -> Value {
         Value::Array(
             self.ops
@@ -195,10 +228,13 @@ fn task(
             }
         }
         [Stmt::Local(local), Stmt::Expr(tail, None)] if f.sig.asyncness.is_some() => {
-            let child = child.ok_or("unknown future type")?;
-            let binding = child.binding(local, &arg)?;
-            plan.read(tail, &arg, Some(&binding))?;
-            child.kind
+            if let Some(child) = child {
+                let binding = child.binding(local, &arg)?;
+                plan.read(tail, &arg, Some(&binding))?;
+                child.kind
+            } else {
+                plan.bind_await(local, tail, &arg, receiver)?
+            }
         }
         _ => return Err(VALUE.into()),
     };
@@ -269,6 +305,9 @@ fn lower(source: &str) -> Result<(String, Value)> {
                 json!({"name":name,"input":arg,"kind":kind.label(),"ops":plan.operations()});
             if kind == Kind::Ready {
                 description["await_after"] = json!(plan.await_after);
+            }
+            if let Some(binding) = plan.await_binding {
+                description["await_binding"] = json!(binding);
             }
             tasks.push(description);
         } else {

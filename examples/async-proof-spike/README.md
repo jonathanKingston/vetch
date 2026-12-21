@@ -106,6 +106,13 @@ self-referential frames remain outside this grammar. A valid Rust rewrite
 can therefore be refused. A successful runtime test alone cannot establish
 eligibility for a certificate.
 
+A single receiver or standard ready future can bind its result before the
+continuation, as in `let reply = ch.await; reply.wrapping_add(1)`. The
+binding must be an immutable identifier. It may shadow the input. The rest
+of the function must use that word directly or apply the wrapping operations
+above. The optional upstream comparison reconstructs the named local and
+checks its definition and uses in optimized LLBC.
+
 Every receiver starts fresh. The driver creates distinct channels with no
 prior poll, registration, buffered value or completion. A Rust caller could
 poll a receiver, send to it, then move it into an async function. That
