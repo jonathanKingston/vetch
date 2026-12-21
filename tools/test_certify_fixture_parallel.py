@@ -810,16 +810,38 @@ class OxcHintTests(unittest.TestCase):
             with self.subTest(template=template), self.assertRaisesRegex(AssertionError, "external Rust"):
                 self.module.prepare(self.out, ROOT / "tools/oxc-hints", out, translate, None)
 
+    @staticmethod
+    def branch(index, indent="\t"):
+        value = f"$s{index}_value"
+        return (f"{indent}const $s{index - 1}_value = void 0;\n"
+                f"{indent}const {value} = $s{index - 3}_argument;\n"
+                f"{indent}return {value};\n")
+
+    def test_both_profiles_change_only_the_selected_cold_return(self):
+        for first, second, indent in ((12, 20, "\t"), (7, 16, "\t\t")):
+            a, b = self.branch(first, indent), self.branch(second, indent)
+            hot = "return $s8_value;\n"
+            with self.subTest(first=first):
+                edits = list(self.module.edits(hot + a + b, ["likely", "unlikely"]))
+                self.assertEqual(edits, [
+                    ("likely", "false", hot + a.replace(f"return $s{first}_value;", "return true;") + b),
+                    ("unlikely", "true", hot + a + b.replace(f"return $s{second}_value;", "return false;")),
+                ])
+                for bad in (a, a + b + a, a + b.replace("return $s", "return $s9")):
+                    with self.assertRaisesRegex(AssertionError, "one cold branch"):
+                        list(self.module.edits(bad, ["likely"]))
+
     def test_selected_export_replays_the_full_module_and_only_its_own_mutation(self):
         raw = self.out / "original"
         raw.mkdir()
         (raw / "oxc-hints.llbc").write_text("original")
-        (raw / "oxc-hints.mjs").write_text("return $s12_value; return $s20_value;")
+        module = self.branch(12) + self.branch(20)
+        (raw / "oxc-hints.mjs").write_text(module)
         (raw / "oxc-hints.d.mts").write_text("declarations")
 
         def run(command, env):
             self.assertEqual(command[-2].read_bytes(), (raw / "oxc-hints.mjs").read_bytes())
-            self.assertEqual(command[-1].read_text(), "return $s12_value; return false;")
+            self.assertEqual(command[-1].read_text(), module.replace("return $s20_value;", "return false;"))
             return subprocess.CompletedProcess(command, 0, "[]\n[unlikely true]\n", "")
 
         fixture, = harness.selected_fixtures(["OxcHints.unlikely"])
@@ -998,6 +1020,22 @@ class PreflightTests(unittest.TestCase):
         self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\n")
         self.assertIn("Preflight passed for 1 exports and 4 edits or controls", self.output.getvalue())
         self.assertNotIn("exports certified", self.output.getvalue())
+
+    def test_direct_preflight_reports_and_checks_its_own_edits(self):
+        args = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
+                "--preflight", "--only", "OxcHints"]
+        row = {"fixture": "OxcHints", "exports": ["likely", "unlikely"],
+               "mutations": [["likely", "cold false"], ["unlikely", "cold true"]]}
+        with patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": "1"}), patch.object(sys, "argv", args), \
+                patch.object(harness, "certify_fixture", return_value=row), patch.object(harness, "stage_driver"), \
+                patch.object(harness.certificate_preflight, "evaluate") as scalar:
+            harness.main()
+            self.assertIn("Direct preflight OxcHints passed for 2 exports and 2 edits", self.output.getvalue())
+            self.assertNotIn("exports certified", self.output.getvalue())
+            row["mutations"].pop()
+            with self.assertRaisesRegex(AssertionError, "incomplete direct preflight"):
+                harness.main()
+            scalar.assert_not_called()
 
     def test_only_preflight_can_use_the_rehashed_lake_driver(self):
         stale, current = self.base / "old", self.base / "new"
