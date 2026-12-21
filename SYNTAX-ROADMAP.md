@@ -89,6 +89,15 @@ questions.
    at either stop. It requires the isolated 0.1.343 extractor and a reviewed
    rewrite of an inactive slot. Proving the selection itself, raw pointer
    operations, arbitrary destructors and wake callbacks remains open.
+5. The separate [raw coroutine replay](examples/async-proof-spike/raw-coroutine/README.md)
+   takes the original 0.1.343 constructor, poll methods and destructor
+   through a Python projection into Lean. The `ready`, `pending` and
+   `wake_once` examples need no LLBC rewrites in this check. The proof
+   covers stops before the first poll and after each valid poll, plus
+   agreement on all `u32` results for the exact shared exports. It assumes
+   the serializer, standard Pin and context behavior, and a callback that
+   cannot inspect an intermediate state. Raw wake requests precede tag
+   publication. Host callbacks observe the updated phase.
 
 ## Evidence behind the priorities
 
@@ -117,8 +126,8 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
-The local ledger registers **258 of 367** public fixture functions (70.3%).
-It includes 138 shared LLBC entries and 130 shared Aeneas scalar-unit
+The local ledger registers **266 of 367** public fixture functions (72.5%).
+It includes 146 shared LLBC entries and 130 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
 these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
@@ -127,9 +136,12 @@ registrations, including sign-extending shifts and invalid shift counts.
 `different`, `same` and `shout`, with explicit models for opaque library
 calls. [CollectionPop](tools/certify_collection_pop.py) checks the order
 of both pops and both checked operations while modeling the vector contents.
-Of the 109 unregistered functions, 75 fall into five groups. Start
-with the signed and floating-point fixture (27), wrapping and checked
-methods (15), collections (12), closures (12) and iterators (9). Prioritize
+Eight [signed and closure proofs](tools/certify_signed_arithmetic.py)
+cover checked arithmetic, comparisons, a signed match and one `FnOnce`
+with two integer captures. They bind the compact shared JS to the model.
+Of the 101 unregistered functions, 67 fall into five groups. Start
+with the signed and floating-point fixture (20), wrapping and checked
+methods (15), collections (12), closures (11) and iterators (9). Prioritize
 silent precision loss and missed panics within each group.
 
 Run `python3 tools/proof_coverage.py --json` for current registrations and

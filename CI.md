@@ -510,6 +510,10 @@ names. Omitting a selector runs all groups in that suite.
   stays intact. The harness regenerates source artifacts, emitted modules,
   positive certificates and mutations and checks the results in Lean.
   `--fixture CheckedBits` checks signed bit operations and shift panics.
+  `--fixture SignedArithmetic` checks addition, subtraction, negation and
+  a two-stage offset. `--fixture SignedOrder` checks comparisons and a
+  three-literal match. `--fixture ClosureOnce` exercises a closure with
+  two integer captures. These checks run against the compact shared module.
   `--fixture SignedWrapping` checks signed wrapping addition, subtraction
   and multiplication. `--fixture CollectionText` checks four text functions
   with explicit models for the library operations. `--fixture CollectionPop`

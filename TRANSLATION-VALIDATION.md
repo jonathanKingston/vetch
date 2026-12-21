@@ -1114,6 +1114,16 @@ the wrong program only fails to parse.
   a negative count and a count of at least 32 from a valid sign-extending
   shift. `SignedWrapping` covers `i32` addition, subtraction and multiplication
   including products that need more than 53 bits of intermediate precision.
+- [SignedArithmetic, SignedOrder and ClosureOnce](tools/certify_signed_arithmetic.py)
+  cover eight exports and 15 independent edits. The proofs distinguish
+  normal return from signed overflow, including both underflow points in
+  `offset`. The pinned Lean matcher cannot compile a negative bit-vector
+  pattern. The checker recognizes the entire extracted `sign` match and
+  spells the negative arm as `4294967295#iscalar`. The
+  [literal equality](tools/signed_words/sign.lean.in) follows by `rfl`.
+  The [closure proof](tools/signed_words/once.lean.in) executes the two
+  integer captures and checks subtraction. It makes no claim about
+  arbitrary captures or destruction.
 - `CollectionText` checks `copies`, `different`, `same` and `shout` over
   valid Rust UTF-8 slices. [Explicit definitions](tools/certify_collection_text.py)
   supply the selected opaque library operations. The proof relates an
