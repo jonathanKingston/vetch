@@ -163,10 +163,7 @@ bounds its length.
 
 `optional.mjs` checks both package profiles, identity, Unicode, getter
 order, throwing and reentrant calls, 25 LLBC mutations and 11 host policy
-refusals. `LlbcOptionalEffects.lean` models the owned move, single observation
-and bounded sequence of effectful steps. It assumes the private owner,
-effect-free release and validated host contracts. The correspondence of
-the executable recognizer and the JS backend with that model is open.
+refusals.
 
 ## Named callbacks
 
@@ -248,9 +245,7 @@ The five successful JSON profiles use the unchanged ten-root extraction.
 Each runs the original JSON oracle on both emitters. The shared modules
 also run the native Todo histories. Independent Rust visibility fixtures
 and changed LLBC documents exercise rejection with no new files.
-`LlbcPublicRoots.lean` checks uniqueness, visibility and refusal in the
-selection model. Rust parsing, extraction and their agreement with the
-modeled predicates remain assumptions.
+No Lean proof covers root selection.
 
 ## Owned return values
 
@@ -281,10 +276,7 @@ rejected program is never retried through the other payload compiler.
 `owned_outputs` compares the original module and selected function on
 host and wasm32, including a native field read, fresh object identity,
 embedded NUL and Unicode, strict TypeScript, matching repeat bytes and
-malformed source and user destructor refusals. The move model in
-`CoreMovedVector.lean` checks payload and cleanup flags through two
-transfers. It assumes the source slots and does not prove Rust drop
-reconstruction or JavaScript object identity.
+malformed source and user destructor refusals.
 
 ### Fresh vectors returned from scalar arguments
 
@@ -392,9 +384,7 @@ Nine scanner profiles run 4,247 histories each, plus 307 differential
 observations across them. Fourteen additional guard cases run 358
 comparisons including aliases, changing getters and injected exceptions.
 The original guarded bytes and their controls remain separately pinned.
-`IndexedByteRead.lean` checks the local indexing schedule with effectful
-getters and natural lengths. The loop recognizer, JavaScript coercions
-and emitted bytes are outside that model. The Core prefix check uses
+The Core prefix check uses
 instruction shape and proven aliases. Matching every source-level local
 use and loop transformation in the reference remains an open question.
 
