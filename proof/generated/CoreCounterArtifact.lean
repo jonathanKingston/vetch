@@ -1,4 +1,4 @@
-import JsCoreParse
+import JsCore.Reflect
 import JsCoreDecide
 import CounterSpec
 
@@ -189,10 +189,10 @@ theorem bytes_match0 : javascript0 = include_str "../../dist/counter-core.mjs" :
 def modules : List (String × List Char) := [("counter-core.mjs", characters0)]
 
 /-- The program the shared JsCore parser reads from those bytes. -/
-def program : Program := (parseProgramChars modules).getD []
+def program : Program := [("counter-core.mjs", jsCoreModule! javascript0)]
 
 theorem parses : parseProgramChars modules = some program :=
-  eq_some_getD (by decide +kernel)
+  by check_js_parse
 
 /-- Both exports compute the counter tree Aeneas exported for the Rust source. -/
 theorem update_computes : Computes program "counter-core.mjs" "update" := by decide_closed_kernel
@@ -232,3 +232,4 @@ end CoreCounterArtifact
 #print axioms CoreCounterArtifact.update_rejects
 #print axioms CoreCounterArtifact.update_mut_rejects
 #print axioms CoreCounterArtifact.update_mut_bounded
+#print axioms CoreCounterArtifact.parses
