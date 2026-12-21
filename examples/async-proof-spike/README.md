@@ -20,6 +20,31 @@ Run from the repository root after the [pinned setup](../../CI.md). Set
 `AENEAS_DIR` to the unpacked bundle. The output directory must be fresh.
 No Lean build or alternative toolchain is needed for the runtime checks.
 
+### Try the browser example
+
+Build and check the tasks, then serve only the [demo](demo/index.html)
+directory on loopback. Choose a fresh directory each time.
+
+```sh
+python3 tools/verify_async.py "$AENEAS_DIR" --demo target/async-site &&
+  python3 -m http.server 8000 --bind 127.0.0.1 --directory target/async-site
+```
+
+Open `http://127.0.0.1:8000/`. The page runs a local promise, fetches the
+included [message](demo/message.txt), starts a short timer and awaits two
+replies. Try **Start 30 s timer** and **Cancel timer**. Cancelling before
+the timer fires releases one wait and one frame without a wake. The
+[page script](demo/demo.mjs) counts true results of the generated wake
+functions and reads drop counts from the live handles. The host and
+scheduler are tested separately from the Lean proofs.
+
+The site contains the two emitted kernels, two host modules, HTML, page
+script and text input. Add `--chrome /path/to/chrome` to check the staged
+page and buttons in Chromium. Use a separate `--output` directory if you
+also need the compiler artifacts. Stop the server with Ctrl+C.
+
+### Use the modules directly
+
 ```sh
 python3 tools/verify_async.py "$AENEAS_DIR" --output target/async-demo
 ```

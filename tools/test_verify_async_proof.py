@@ -182,6 +182,27 @@ class AsyncProofTests(unittest.TestCase):
                 self.assertFalse(proof.checked_claims(subprocess.CompletedProcess([], 0, short, ""), claims))
 
 
+class AsyncDemoTests(unittest.TestCase):
+    def test_stage_only_the_two_generated_kernels_and_public_assets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            modules = Path(tmp)
+            site = modules / "site"
+            (modules / "input.llbc").write_text("private")
+            (modules / "controlled.mjs").write_bytes(b"single")
+            with self.assertRaises(FileNotFoundError):
+                verify_async.stage_demo(modules, site)
+            self.assertFalse(site.exists())
+            (modules / "sequence.mjs").write_bytes(b"pair")
+            verify_async.stage_demo(modules, site)
+            self.assertEqual({p.name for p in site.iterdir()},
+                             {"controlled.mjs", "sequence.mjs", "driver.mjs", "browser.mjs",
+                              "demo.mjs", "index.html", "message.txt"})
+            self.assertEqual((site / "controlled.mjs").read_bytes(), b"single")
+            self.assertEqual((site / "sequence.mjs").read_bytes(), b"pair")
+            with self.assertRaises(FileExistsError):
+                verify_async.stage_demo(modules, site)
+
+
 class AsyncBatchTests(unittest.TestCase):
     def test_sequence_uses_fresh_protocol_and_does_not_reuse_failed_build(self):
         def build(cmd, env):
