@@ -1,6 +1,8 @@
 import Aeneas
 import AeneasBorrowedText
 import AeneasDecimal
+import AeneasFormat
+import AeneasParse
 import AeneasSourceTarget
 import AeneasTextMap
 set_option Aeneas.customDoElab false
@@ -259,16 +261,21 @@ inductive TextOp where
       (value : String) (valueBound : value.toByteArray.size ≤ U32.max)
   /-- `x.to_string()` of an `i32` (`signed`) or a `u32`: its decimal text. -/
   | decimal (signed : Bool)
+  /-- A `bool` as `Display` writes it: `true` or `false`. -/
+  | boolText
+  /-- A `&str` as `Display` writes it: its text. -/
+  | strText
   deriving Repr
 
 def TextOp.input : TextOp → Scalar
   | .asStr => .string
   | .decimal signed => if signed then .i32 else .u32
+  | .boolText => .bool
   | _ => .str
 
 def TextOp.result : TextOp → Scalar
   | .isEmpty => .bool
-  | .toOwned | .replace .. | .decimal _ => .string
+  | .toOwned | .replace .. | .decimal _ | .boolText | .strText => .string
   | .trim | .asStr => .str
 
 mutual
@@ -316,6 +323,11 @@ inductive Tree where
   | mapInsert (product : Nat) (map key value : ScalarExpr)
   /-- `BTreeMap::new()`. -/
   | mapNew
+  /-- `format!` with plain `{}` placeholders: the template (rustc's byte
+  encoding) applied to the texts of the arguments (`AeneasFormat.interp`). -/
+  | format (template : List Nat) (args : List ScalarExpr)
+  /-- `text.parse::<u32>().unwrap_or(fallback)` (or `i32` when `signed`). -/
+  | parseOr (signed : Bool) (text fallback : ScalarExpr)
   deriving Repr
 inductive LoopStep where
   | cont (values : List ScalarExpr)
@@ -621,7 +633,31 @@ def evalText : TextOp → Option Value → Result Value
   | .asStr, some (.string owned) => do return .str (← AeneasBorrowedText.borrowOwned owned)
   | .decimal false, some (.uint x) => return .string (AeneasDecimal.text x.val)
   | .decimal true, some (.signed x) => return .string (AeneasDecimal.text x.val)
+  | .boolText, some (.boolean b) => return .string (toString b)
+  | .strText, some (.str view) => return .string ((AeneasBorrowedText.decode view).getD "")
   | _, _ => .fail .undef
+
+/-- The texts of `format!` arguments, each already a `String`. -/
+def formatTexts : List (Option Value) → Option (List String)
+  | [] => some []
+  | some (.string s) :: rest => (formatTexts rest).map (s :: ·)
+  | _ => none
+
+def evalFormat (template : List Nat) (args : List (Option Value)) : Result Value :=
+  match formatTexts args with
+  | some texts => do return .string (← AeneasFormat.run template texts)
+  | none => .fail .undef
+
+/-- `text.parse().unwrap_or(fallback)`: `str::parse` is `FromStr::from_str`,
+linked to the `AeneasParse` model. -/
+def evalParseOr : Bool → Option Value → Option Value → Result Value
+  | false, some (.str view), some (.uint f) => do
+    let r ← AeneasParse.fromStrU32 view
+    return .uint (core.result.Result.unwrap_or r f)
+  | true, some (.str view), some (.signed f) => do
+    let r ← AeneasParse.fromStrI32 view
+    return .signed (core.result.Result.unwrap_or r f)
+  | _, _, _ => .fail .undef
 
 -- A malformed nominal value or unobserved tag is distinct from Rust Err ().
 def decodeEnumResult (id : Nat) (tags : List Nat) : Option Value → Option (Option Value)
@@ -855,6 +891,8 @@ noncomputable def evalWith (params locals : List Value) : Tree → Result Value
   | .mapInsert product m k v =>
     evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
   | .mapNew => .ok (.textMap [])
+  | .format template args => evalFormat template (args.map (evalExpr params locals))
+  | .parseOr sg text fb => evalParseOr sg (evalExpr params locals text) (evalExpr params locals fb)
 noncomputable def evalStepWith (params locals : List Value) : LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with
       | some values => .ok (.cont values) | none => .fail .undef
@@ -1040,6 +1078,8 @@ def TextOp.prefix : TextOp → String
   | .replace needle _ value _ =>
       "[\"str_replace\"," ++ encodeStrLiteral needle ++ "," ++ encodeStrLiteral value ++ ","
   | .decimal signed => if signed then "[\"i32_to_string\"," else "[\"u32_to_string\","
+  | .boolText => "[\"bool_to_string\","
+  | .strText => "[\"str_to_string\","
 
 mutual
 def encode : Tree → String
@@ -1092,6 +1132,10 @@ def encode : Tree → String
   | .mapInsert product m k v => "[\"map_insert\"," ++ toString product ++ "," ++ encodeExpr m ++ "," ++
       encodeExpr k ++ "," ++ encodeExpr v ++ "]"
   | .mapNew => "[\"map_new\"]"
+  | .format template args => "[\"format\",[" ++ String.intercalate "," (template.map toString) ++ "],[" ++
+      String.intercalate "," (args.map encodeExpr) ++ "]]"
+  | .parseOr sg text fb => "[\"parse_or\"," ++ (if sg then "true" else "false") ++ "," ++
+      encodeExpr text ++ "," ++ encodeExpr fb ++ "]"
 def encodeStep : LoopStep → String
   | .cont values => "[\"continue\",[" ++ String.intercalate "," (values.map encodeExpr) ++ "]]"
   | .done value => "[\"done\"," ++ encodeExpr value ++ "]"
