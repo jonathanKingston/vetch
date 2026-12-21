@@ -7,6 +7,8 @@ const load = async name => {
 };
 try {
   const uiBytes = await load('./ui.wasm');
+  // Numeric IDs belong to ui.rs. The "js" URL selects the handwritten reference.
+  const modes = ['wasm', 'js', 'emitted', 'js-vm', 'wasm-vm'];
   const backends = new Map();
   let activeMode;
   function ensure(mode) {
@@ -28,7 +30,7 @@ try {
     }
     if (mode === 1) return (await import('./reference.mjs')).step;
     const {loadStep} = await import('./adapter.mjs');
-    const run = await loadStep(['', '', 'emitted', 'js-vm', 'wasm-vm'][mode]);
+    const run = await loadStep(modes[mode]);
     return (state,_n,x,y,twist)=>run(state,x,y,twist);
   }
   const colors = ['#f9f3e8','#f9f3e815','#2f52464a','#633b524e','#9e612d69'];
@@ -67,10 +69,16 @@ try {
         label.append(text+' ',control); controls.append(label);
       }
     },
-    option(id,value,ptr,len) { byId(ids[id]).add(new Option(str(ptr,len),value)); },
+    option(id,value,ptr,len) {
+      const select=byId(ids[id]), option=new Option(str(ptr,len),value);
+      if(modes[value]==='emitted')select.prepend(option);
+      else select.add(option);
+    },
     status(running,engine,count) {
       activeMode=engine;
-      const text=count.toLocaleString()+' points · '+byId('engine').options[engine].textContent;
+      const select=byId('engine');
+      select.value=String(engine);
+      const text=count.toLocaleString()+' points · '+select.selectedOptions[0].textContent;
       const entry=ensure(engine);
       if(entry.step)byId('status').textContent=text;
       else {
@@ -93,9 +101,9 @@ try {
   }});
   ui=uiExports;
   const points=()=>new Int32Array(ui.memory.buffer,ui.positions(),4096*4);
-  const initialMode = ({wasm:0,js:1,emitted:2,'js-vm':3,'wasm-vm':4})[new URLSearchParams(location.search).get('engine')]??0;
+  const requested = new URLSearchParams(location.search).get('engine');
+  const initialMode = modes.indexOf(modes.includes(requested) ? requested : 'emitted');
   ui.setup(Number(matchMedia('(prefers-reduced-motion: reduce)').matches), initialMode);
-  byId('engine').value=String(initialMode);
   ui.reset();
   byId('ui-size').textContent=uiBytes.byteLength.toLocaleString()+' B';
   requestAnimationFrame(function tick(ms){ui.tick(ms);requestAnimationFrame(tick);});

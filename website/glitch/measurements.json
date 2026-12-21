@@ -69,9 +69,9 @@
       {
         "file": "index.html",
         "raw": 3752,
-        "gzip": 1527,
-        "brotli": 1224,
-        "sha256": "7ad9b845d00e1310b511ed26cae2dacf530a08a09d82cbff073c7436c51c7855"
+        "gzip": 1526,
+        "brotli": 1222,
+        "sha256": "8818353968008e3f5add3f85757c975837c10dc4388d7482340825373d83c322"
       },
       {
         "file": "glitch.css",
