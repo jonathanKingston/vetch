@@ -189,8 +189,9 @@ The build runs [differential checks](tools/js_core_fuzz.mjs) against Node.
   fuel-exhausted cases to 2% for this batch.
 
 `tools/js_core_mutants.mjs` first checks the unchanged specification, then
-plants 28 semantic bugs one at a time. Run the complete set after changing
-the specification or generator.
+plants 30 semantic bugs one at a time. Two edits replace the signed shift
+with a zero-filling shift and truncated remainder with Euclidean remainder.
+Run the complete set after changing the specification or generator.
 
 ```sh
 node tools/js_core_mutants.mjs --cases 3000 --scalar dist/scalar.mjs \
