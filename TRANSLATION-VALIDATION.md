@@ -1076,6 +1076,12 @@ the wrong program only fails to parse.
   owned copy back to its borrowed bytes using the slice's own size bound.
   Node checks lone UTF-16 surrogates outside Lean's string domain. The
   proofs assume sufficient memory.
+- `CollectionPop` checks `pop_twice` on every pair of `u32` inputs. It uses
+  the fresh Aeneas loop with one explicit [model for `Vec::pop`](tools/certify_collection_pop.py).
+  The model returns the last element and remaining prefix, with an empty
+  case. The proof checks both overflow paths and the argument guards.
+  Allocation and capacity stay outside the claim. Four edits change the
+  executed result or the panic behavior on concrete inputs.
 
 #### Registry fixtures
 
@@ -1098,6 +1104,12 @@ valid bytes and booleans respectively.
   recognizes an inverted branch with its arms exchanged and a checked
   shift. Tightening the guard in `nth_bit` must also invalidate the proof
   for its caller `lower_n_halfway`.
+- `PhfDisplace` checks `phf_shared::displace` on all tuples of four `u32`
+  values. The harness matches the two opaque `Wrapping<u32>` methods and
+  supplies [modular addition and multiplication](tools/phf-displace/FunsExternal.lean).
+  The [proof](tools/phf-displace/Checked.lean.in) covers the full shared
+  module and invalid arguments in the model. The five controls alter the
+  low and high product halves, either addition and the last truncation.
 - `PhfPtrhash` checks `phf_shared::ptrhash::fast_reduct32` and
   `phf_shared::ptrhash::hash_pilot` in one module. The first combines
   widening, multiplication, a right shift and narrowing. The second
@@ -1129,8 +1141,7 @@ valid bytes and booleans respectively.
 and the active `ptrhash` feature during extraction. The harness requires
 the compiler to reject the same LLBC without the Cargo evidence.
 Lean checks the supplied models and module. Package identity, feature
-selection and Rust extraction remain assumptions. Other exports such
-as `phf_shared::displace` have separate native tests. The registry
+selection and Rust extraction remain assumptions. The registry
 harness is independent of `compile_crate.sh`, which does not accept
 `--start-from` together with `--certify`.
 

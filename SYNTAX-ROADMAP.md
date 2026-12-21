@@ -117,17 +117,19 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
-The local ledger registers **255 of 365** public fixture functions (69.9%).
-It includes 137 shared LLBC entries and 128 shared Aeneas scalar-unit
+The local ledger registers **256 of 365** public fixture functions (70.1%).
+It includes 138 shared LLBC entries and 128 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
 these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
 registrations, including sign-extending shifts and invalid shift counts.
 [CollectionText](tools/certify_collection_text.py) covers `copies`,
 `different`, `same` and `shout`, with explicit models for opaque library
-calls. Of the 110 unregistered functions, 76 fall into five groups. Start
+calls. [CollectionPop](tools/certify_collection_pop.py) checks the order
+of both pops and both checked operations while modeling the vector contents.
+Of the 109 unregistered functions, 75 fall into five groups. Start
 with the signed and floating-point fixture (27), wrapping and checked
-methods (15), collections (13), closures (12) and iterators (9). Prioritize
+methods (15), collections (12), closures (12) and iterators (9). Prioritize
 silent precision loss and missed panics within each group.
 
 Run `python3 tools/proof_coverage.py --json` for current registrations and
@@ -201,6 +203,8 @@ semantic edits. The native and proof checks include `lower_n_halfway`, which
 calls `nth_bit`. This extra function is outside the survey.
 `NomPredicates` checks all seven byte predicates from `nom` in one module.
 Each has a guard proof and a changed boundary or callee that must fail.
+`PhfDisplace` checks all four `u32` inputs of `phf_shared::displace`. The
+model supplies the two external `Wrapping<u32>` operations explicitly.
 The `PhfPtrhash` group checks `fast_reduct32` and `hash_pilot` in their
 shared module. The compiler validates the Cargo feature evidence during
 extraction. [The Lean claims](TRANSLATION-VALIDATION.md#registry-fixtures)
@@ -210,7 +214,9 @@ all 256 inputs. It checks that both targets produce identical model source,
 JavaScript and declarations before reusing a single kernel proof.
 `OxcHints` checks `likely` and `unlikely` for both boolean inputs. The
 external model gives `core::hint::cold_path()` its observable unit result.
-Changing either cold branch must invalidate its proof.
+Changing either cold branch must invalidate its proof. The six registry
+groups cover 16 exports with 30 semantic edits. Their results are separate
+from the 365 local fixture functions.
 
 The separate [survey](tools/probe_crates.py) uses the versions and checksums in
 `emitter/Cargo.lock`. It passes definition paths directly to Charon, including

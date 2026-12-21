@@ -511,16 +511,18 @@ names. Omitting a selector runs all groups in that suite.
   `--fixture CheckedBits` checks signed bit operations and shift panics.
   `--fixture SignedWrapping` checks signed wrapping addition, subtraction
   and multiplication. `--fixture CollectionText` checks four text functions
-  with explicit models for the library operations.
-  The following selectors exercise the five registry groups.
+  with explicit models for the library operations. `--fixture CollectionPop`
+  covers `pop_twice`, including checked multiplication and addition.
+  The following selectors exercise the six registry groups.
 
   `--fixture NomPredicates` checks all seven selected byte classifiers.
   `--fixture MinimalLexical` selects the three mask exports.
+  `--fixture PhfDisplace` checks the four-argument `displace` function.
   `--fixture PhfPtrhash` selects `fast_reduct32` and `hash_pilot`.
   `--fixture VsimdHex` checks all inputs of `vsimd::hex::unhex`.
   `--fixture OxcHints` checks both Oxc branch hints with an explicit
   no-op model for the external `core::hint::cold_path` call.
-  All five registry groups run in the full certificate job. When selected together,
+  All six registry groups run in the full certificate job. When selected together,
   they share one [locked native comparison](tools/crate_parity.py).
   Each certificate uses the LLBC and JavaScript from that comparison.
   Selecting one export retains the complete module for its group.
