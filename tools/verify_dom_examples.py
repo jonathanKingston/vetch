@@ -31,6 +31,9 @@ EXAMPLES = [
     ("events-dom", "events_dom", ["test.html"], "EVENTS DOM PASS",
      "Chromium passed js-dom input, focus and submit events: narrowed from Event "
      "in Rust, with data, inputType, relatedTarget and submitter read."),
+    ("location-dom", "location_dom", ["test.html"], "LOCATION DOM PASS",
+     "Chromium passed js-dom location: href, pathname and search read from Rust, "
+     "the hash set, and a hashchange listener reading it back."),
 ]
 
 

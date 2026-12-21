@@ -28,6 +28,7 @@ const CAPABILITIES: &[&str] = &[
     "consoleCall",
     "stringMap",
     "eventHandleRead",
+    "location",
     "stringMapCall",
     "invoke",
     "read",
@@ -131,6 +132,7 @@ fn receiver(kind: Receiver, params: &[Symbol], caps: &Capabilities) -> Expr {
         Receiver::Canvas => "canvas",
         Receiver::Context2d => "context2d",
         Receiver::Performance => "performance",
+        Receiver::Location => "location",
     };
     call(caps, name, vec![Expr::local(&params[0])])
 }
@@ -577,6 +579,7 @@ fn result_type(ty: Rust) -> Result<Value<'static>, String> {
         // The standard attribute is non-null; `None` mirrors web-sys.
         Rust::MaybePerformance => Ok(Value::Object("Performance")),
         Rust::DomStringMap => Ok(Value::Object("DOMStringMap")),
+        Rust::Location => Ok(Value::Object("Location")),
         // `style` is a CSSStyleProperties, which inherits CSSStyleDeclaration.
         Rust::CssStyleDeclaration => Ok(Value::Object("CSSStyleProperties")),
         Rust::MaybeElement => Ok(optional(Value::Object("Element"))),
@@ -597,7 +600,8 @@ fn lifter(result: Rust) -> Option<&'static str> {
         | Rust::DomRect
         | Rust::CssStyleDeclaration
         | Rust::MaybePerformance
-        | Rust::DomStringMap => Some("put"),
+        | Rust::DomStringMap
+        | Rust::Location => Some("put"),
         // Rust receives `Option<String>` as the emitter's `null` or `{ value }` form.
         Rust::MaybeString => Some("optional"),
         _ => None,

@@ -517,12 +517,10 @@ impl<'a> Candidate<'_, 'a> {
             Self::Mixin(MixinMember::Operation(op)) if op.stringifier.is_none() => {
                 Ok(method(&op.args.body, &op.return_type))
             }
+            // A stringifier attribute such as `Location.href` is still an
+            // ordinary attribute; only static ones are left out.
             Self::Interface(InterfaceMember::Attribute(attr))
-                if attr.modifier.is_none()
-                    || matches!(
-                        attr.modifier,
-                        Some(StringifierOrInheritOrStatic::Inherit(_))
-                    ) =>
+                if !matches!(attr.modifier, Some(StringifierOrInheritOrStatic::Static(_))) =>
             {
                 Ok(Signature::Attribute {
                     value: type_value(&attr.type_.type_),
