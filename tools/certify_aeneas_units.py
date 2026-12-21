@@ -17,6 +17,8 @@ in DEFAULT_MUTATIONS must be refuted.
 Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
 REGISTRY_FIXTURES reuse the LLBC and combined module from an offline native
 comparison. These exports are tracked separately from the local source ledger.
+VsimdHex uses a table invariant and an exhaustive byte proof instead of a
+scalar export tree. Both target models and their emitted bytes must agree.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -46,6 +48,7 @@ from time import monotonic
 
 import crate_parity
 import certificate_preflight
+import certify_vsimd
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
 from test_validation import require_rejection
@@ -195,6 +198,7 @@ PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls", "
 REGISTRY_FIXTURES = [
     ("MinimalLexical", None, "minimal-lexical", "Masks.mask", list(crate_parity.MASKS)),
     ("PhfPtrhash", None, "ptrhash", "PhfModel.ptrhash", ["fast_reduct32", "hash_pilot"]),
+    certify_vsimd.FIXTURE,
 ]
 GROUPS = [*FIXTURES, *REGISTRY_FIXTURES]
 DEFAULT_GROUPS = DEFAULT_EMITTER | {f[0] for f in REGISTRY_FIXTURES}
@@ -1493,11 +1497,15 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
         # Keep the native comparison inputs immutable. Each kernel checks an
         # exact private copy, including when one fixture selects a single root.
         folder = registry()
-        for suffix in (".llbc", ".mjs", ".d.mts"):
-            file = f"{package}{suffix}"
-            copyfile(folder / file, out / file)
+        targets = [package, f"{package}-wasm"] if fixture == certify_vsimd.FIXTURE else [package]
+        for target in targets:
+            for suffix in (".llbc", ".mjs", ".d.mts"):
+                file = f"{target}{suffix}"
+                copyfile(folder / file, out / file)
     # Aeneas uses the filename as a Lean module identifier. Only rename the input.
     llbc = (out / f"{package}.llbc").rename(out / f"{name}.llbc")
+    if fixture == certify_vsimd.FIXTURE:
+        return certify_vsimd.check(root, bundle, out, run, kernel, preflight=probe is not None)
     options = {"preflight": True} if probe else {}
     _, env = prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, exports, **options)
     checks = probe if probe is not None else FixtureProofs()
@@ -1724,11 +1732,21 @@ def main():
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 results = list(pool.map(check, selected))
         if preflight and not any(isinstance(result, Exception) for result in results):
-            for group, fixture in zip(probes.values(), selected, strict=True):
+            # VsimdHex compares the full input domain directly to its fresh
+            # Aeneas model. It has no scalar tree for the general preflight.
+            scalar = []
+            for fixture, result in zip(selected, results, strict=True):
+                group = probes[fixture[0]]
+                if fixture == certify_vsimd.FIXTURE:
+                    if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]):
+                        raise AssertionError(f"{fixture[0]}: incomplete table preflight")
+                    continue
                 if [m.export for m in group.models] != list(fixture[4]):
                     raise AssertionError(f"{fixture[0]}: incomplete preflight export inventory")
-            certificate_preflight.evaluate(root, driver_dir, probes.values(), run,
-                                           imports=preflight_imports(selected))
+                scalar.append(fixture)
+            if scalar:
+                certificate_preflight.evaluate(root, driver_dir, [probes[f[0]] for f in scalar], run,
+                                               imports=preflight_imports(scalar))
             return
     failed = [(f[0], result) for f, result in zip(selected, results, strict=True) if isinstance(result, Exception)]
     if failed:

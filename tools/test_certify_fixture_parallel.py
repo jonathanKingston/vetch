@@ -744,6 +744,94 @@ class RegistryFixtureTests(unittest.TestCase):
                     list(harness.registry_edits(fn, text))
 
 
+class VsimdTests(unittest.TestCase):
+    """The table certificate consumes both *actual* target extractions."""
+    js = "if ($s5_value > 255) {}\n\t\t0,\n\t\t1,\n$s8_table[$s7_argument]\n"
+
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.original = self.out / "original"
+        self.original.mkdir()
+        for suffix in ("", "-wasm"):
+            base = self.original / f"vsimd{suffix}"
+            base.with_suffix(".llbc").write_text("input" + suffix)
+            base.with_suffix(".mjs").write_text(self.js)
+            base.with_suffix(".d.mts").write_text("declarations")
+        self.module = harness.certify_vsimd
+
+    def exercise(self, fault=None, *, preflight=False):
+        def run(cmd, env=None):
+            if cmd[0] == self.out / "aeneas":
+                wasm = cmd[-1].parent.name == "wasm"
+                self.assertEqual(cmd[-1].read_text(), "input-wasm" if wasm else "input")
+                cmd[-1].with_suffix(".lean").write_text("other model" if wasm and fault == "model" else "model")
+                return subprocess.CompletedProcess(cmd, 0)
+            self.assertIn("--run", cmd)
+            self.assertEqual(cmd[-4].read_text(), self.js)
+            self.assertEqual([p.read_text() for p in cmd[-3:]], [s for _, s, _ in self.module.edits(self.js)])
+            errors = [[], [255], [48], [*range(48, 58), *range(65, 71), *range(97, 103)]]
+            if fault == "preflight":
+                errors[-1].pop()
+            output = "".join(json.dumps(e, separators=(",", ":")) + "\n" for e in errors)
+            return subprocess.CompletedProcess(cmd, 0, output, "")
+
+        def kernel(env, out, proof, *, module=None):
+            vs = self.module
+            if proof.stem == "Broken":
+                self.assertNotEqual(proof.with_name("vsimd.mjs").read_text(), self.js)
+                witness = 255 if proof.parent.name == "edit0" else 48
+                if fault == "witness":
+                    witness += 1
+                prop = f"decide (VsimdCheck.checkByte {witness} = true) = true"
+                msg = ("(kernel) application type mismatch id (Eq.refl true) "
+                       f"argument has type true = true but function has type {prop} → {prop}")
+                line = len(proof.read_text().splitlines())
+                output = "\n".join([*vs.PARSE, f"{proof}:{line}:1: error: {msg}"])
+                if fault == "parse":
+                    output = output.replace(vs.PARSE[-1], "missing parser proof")
+                return subprocess.CompletedProcess([], 0 if fault == "survived" else 1, output, "")
+            reports = {"VsimdHex": [], "HexProof": vs.TABLE,
+                       "CheckedModule": vs.PARSE, "Unhex": vs.CORRESPONDENCE}[proof.stem]
+            if proof.stem == "Unhex" and fault == "axioms":
+                reports = ["'VsimdCheck.unhex_correct' depends on axioms: [sorryAx]"]
+            return subprocess.CompletedProcess([], 0, "\n".join(reports), "")
+
+        trial = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.out)))
+        fixture, = harness.selected_fixtures(["VsimdHex.unhex"])
+        with patch.object(harness, "run", run), patch.object(harness, "kernel", kernel):
+            result = harness.certify_registry(ROOT, self.out, trial, "emitter", {}, "driver", fixture,
+                                               probe=object() if preflight else None, registry=lambda: self.original)
+        self.assertEqual(result, {"fixture": "VsimdHex", "exports": ["unhex"], "mutations": [
+            ["unhex", "strict guard"], ["unhex", "wrong digit"], ["unhex", "constant index"]]})
+        self.assertEqual((self.original / "vsimd.llbc").read_text(), "input")
+        self.assertEqual((self.original / "vsimd-wasm.llbc").read_text(), "input-wasm")
+
+    def test_both_widths_and_every_expected_disagreement(self):
+        self.exercise()
+        self.exercise(preflight=True)
+        with self.assertRaisesRegex(AssertionError, "unhex preflight"):
+            self.exercise("preflight", preflight=True)
+
+    def test_target_mismatch_and_stale_anchor_fail_before_proof(self):
+        for suffix in (".mjs", ".d.mts"):
+            path = self.original / f"vsimd-wasm{suffix}"
+            old = path.read_text()
+            path.write_text(old + "!")
+            with self.assertRaisesRegex(AssertionError, "differing target artifacts"):
+                self.exercise()
+            path.write_text(old)
+        with self.assertRaisesRegex(AssertionError, "differing target models"):
+            self.exercise("model")
+        for js in ("", self.js * 2):
+            with self.assertRaisesRegex(AssertionError, "unique unhex"):
+                list(self.module.edits(js))
+
+    def test_missing_proof_wrong_witness_or_unrelated_failure_is_not_evidence(self):
+        for fault in ("axioms", "witness", "parse", "survived"):
+            with self.subTest(fault=fault), self.assertRaises(AssertionError):
+                self.exercise(fault)
+
+
 class PreflightTests(unittest.TestCase):
     def setUp(self):
         self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
