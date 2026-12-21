@@ -26,12 +26,15 @@ const path = data => Array.from(data, (v,i)=>(i?'L':'M')+
 export async function mountSound({loadEngine, apply, defaultMode, param}) {
   const play=id('play'),engine=id('engine'),status=id('status'),cutoff=id('cutoff');
   const input=id('source'),bypass=id('bypass'),overlay=id('overlay');
+  const reference=id('reference-cutoff'), a=id('listen-a'), b=id('listen-b');
+  let active='a';
   const dryTrace=id('dry'),wetTrace=id('wet'),legend=id('dry-legend'),plot=id('plot');
   let filter,context,playing,generation=0,playVersion=0,redrawFrame=0;
   let dry=sourceSignal(input.value);
   const loaded=new Map();
   const startLabel=()=>input.value==='chord'?'Play chord':'Play sample';
-  const coefficient=()=>1-Math.exp(-2*Math.PI*Number(cutoff.value)/rate);
+  const coefficient=control=>1-Math.exp(-2*Math.PI*Number(control.value)/rate);
+  const selectedCutoff=()=>active==='b'?reference:cutoff;
   function compare(immediate=false) {
     const listenDry=bypass.checked;
     plot.dataset.listen=listenDry?'dry':'filtered';
@@ -41,10 +44,12 @@ export async function mountSound({loadEngine, apply, defaultMode, param}) {
     const showWet=overlay.checked||!listenDry;
     wetTrace.style.display=showWet?'':'none';
     id('wet-legend').hidden=!showWet;
-    id('audition').textContent=listenDry?'Original signal':'Filtered signal';
+    id('audition').textContent=listenDry?'Original signal':reference?`Cutoff ${active.toUpperCase()}: ${selectedCutoff().value} Hz`:'Filtered signal';
     if(playing){
       const time=context.currentTime;
-      for (const [gain,on] of [[playing.dryGain,listenDry],[playing.wetGain,!listenDry]]) {
+      const channel = listenDry ? 0 : active==='b' ? 2 : 1;
+      for (const [i,gain] of playing.gains.entries()) {
+        const on=i===channel;
         const target=on?.68:0;
         if(immediate)gain.setValueAtTime(target,time);
         else {gain.cancelScheduledValues(time);gain.setTargetAtTime(target,time,.008);}
@@ -53,10 +58,11 @@ export async function mountSound({loadEngine, apply, defaultMode, param}) {
   }
   function redraw() {
     id('value').value=cutoff.value+' Hz';
+    if(reference)id('reference-value').value=reference.value+' Hz';
     const begin=12000,end=12960;
     dryTrace.setAttribute('d',path(dry.slice(begin,end)));
     // Start the filter before the plotted window so a discontinuity isn't added to the trace.
-    if(filter)wetTrace.setAttribute('d',path(apply(dry.subarray(0,end),filter,coefficient()).subarray(begin)));
+    if(filter)wetTrace.setAttribute('d',path(apply(dry.subarray(0,end),filter,coefficient(selectedCutoff())).subarray(begin)));
     compare();
   }
   function stop() {
@@ -75,6 +81,15 @@ export async function mountSound({loadEngine, apply, defaultMode, param}) {
     redrawFrame=requestAnimationFrame(()=>{redrawFrame=0;redraw();});
   }
   cutoff.addEventListener('input',changeSignal);
+  if(reference){
+    reference.addEventListener('input',changeSignal);
+    for(const [button,slot] of [[a,'a'],[b,'b']])button.addEventListener('click',()=>{
+      active=slot;bypass.checked=false;
+      a.setAttribute('aria-pressed',String(slot==='a'));
+      b.setAttribute('aria-pressed',String(slot==='b'));
+      redraw();
+    });
+  }
   input.addEventListener('change',()=>{dry=sourceSignal(input.value);changeSignal();});
   bypass.addEventListener('change',()=>compare());
   overlay.addEventListener('change',()=>compare());
@@ -104,19 +119,20 @@ export async function mountSound({loadEngine, apply, defaultMode, param}) {
       context ??= new AudioContext();
       await context.resume();
       if(version!==playVersion)return;
-      const buffer=context.createBuffer(2,length,rate);
+      const channels=reference?3:2;
+      const buffer=context.createBuffer(channels,length,rate);
       buffer.copyToChannel(dry,0);
-      buffer.copyToChannel(apply(dry,filter,coefficient()),1);
-      const node=context.createBufferSource(),split=context.createChannelSplitter(2);
-      const original=context.createGain(),filtered=context.createGain();
+      buffer.copyToChannel(apply(dry,filter,coefficient(cutoff)),1);
+      if(reference)buffer.copyToChannel(apply(dry,filter,coefficient(reference)),2);
+      const node=context.createBufferSource(),split=context.createChannelSplitter(channels);
+      const outputs=Array.from({length:channels},()=>context.createGain());
       node.buffer=buffer;
       node.connect(split);
-      split.connect(original,0);split.connect(filtered,1);
-      original.connect(context.destination);filtered.connect(context.destination);
-      playing={node,dryGain:original.gain,wetGain:filtered.gain};
+      outputs.forEach((out,i)=>{split.connect(out,i);out.connect(context.destination);});
+      playing={node,gains:outputs.map(out=>out.gain)};
       compare(true);
       node.onended=()=>{
-        node.disconnect();split.disconnect();original.disconnect();filtered.disconnect();
+        node.disconnect();split.disconnect();outputs.forEach(out=>out.disconnect());
         if(playing?.node===node){playing=undefined;play.textContent=startLabel();}
       };
       node.start();

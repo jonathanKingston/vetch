@@ -7,3 +7,8 @@
 #plot[data-listen="filtered"] #wet{stroke-width:2.5}
 .legend [hidden]{display:none}
 @media(max-width:35rem){.controls{gap:.7rem}.controls label{min-width:min(100%,9rem)}.sound-toggles #audition{width:100%}}
+.filter-comparison{border:1px solid var(--line,#bbb09c);padding:.55rem .8rem;margin:0 0 1rem}
+.filter-comparison legend{font-weight:700;padding:0 .35rem}
+.filter-comparison p{font-size:.9rem;margin:.15rem 0 .55rem}
+.filter-comparison .controls,.filter-comparison .sound-toggles{margin-bottom:.45rem}
+.filter-comparison button[aria-pressed="false"]{background:none;color:var(--moss);border:1px solid currentColor}
