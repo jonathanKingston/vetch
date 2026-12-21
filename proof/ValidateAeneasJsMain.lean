@@ -31,7 +31,11 @@ to throw everywhere.
 With `--direct-kernel` the closed execution and translation goals use the
 same decidable proof term, without a second evaluation for diagnostics.
 
-usage: ValidateAeneasJsMain.lean [--lax] [--direct-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json
+With `--reflect-program`, strict closed-call certificates may prove several
+exports of the same standalone module against one kernel-checked syntax tree.
+It leaves the choice of execution and translation tactics unchanged.
+
+usage: ValidateAeneasJsMain.lean [--lax] [--reflect-program] [--direct-kernel|--reflected-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json
          MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+ -/
 
 open Lean
@@ -860,11 +864,14 @@ private def recordProbe (id proof : String) : IO String := do
 private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
   let lax := args.head? == some "--lax"
   let args := if lax then args.drop 1 else args
-  let reflected := args.head? == some "--reflected-kernel"
-  let direct := reflected || args.head? == some "--direct-kernel"
+  let quoteProgram := args.head? == some "--reflect-program"
+  let args := if quoteProgram then args.drop 1 else args
+  let single := args.head? == some "--reflected-kernel"
+  let reflected := quoteProgram || single
+  let direct := single || args.head? == some "--direct-kernel"
   let args := if direct then args.drop 1 else args
   let ns :: output :: artModule :: artFile :: unitFile :: manifestFile :: entry :: rest := args
-    | throw (IO.userError "usage: ValidateAeneasJsMain.lean [--lax] [--direct-kernel|--reflected-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+")
+    | throw (IO.userError "usage: ValidateAeneasJsMain.lean [--lax] [--reflect-program] [--direct-kernel|--reflected-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+")
   let some modules := triples rest
     | throw (IO.userError "modules are given as SPECIFIER FILE INCLUDE_PATH triples")
   let artText ← IO.FS.readFile artFile
@@ -874,9 +881,11 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
   let manifest ← IO.ofExcept (Json.parse (← IO.FS.readFile manifestFile))
   let functions ← IO.ofExcept (unit.getObjValAs? (Array Json) "functions")
   let exports ← IO.ofExcept (manifest.getObjValAs? (Array Json) "exports")
-  if reflected && (lax || preflight || !multi || exports.size != 1 ||
+  if single && (quoteProgram || exports.size != 1) then
+    throw (IO.userError "--reflected-kernel requires one export and implies --reflect-program")
+  if reflected && (lax || preflight || !multi || exports.isEmpty ||
       modules.length != 1 || modules.head?.map Prod.fst != some entry) then
-    throw (IO.userError "reflection requires one strict closed-call export and one standalone module")
+    throw (IO.userError "reflection requires strict closed-call exports and one standalone module")
   if preflight && (!multi || exports.size != 1 || modules.length != 1) then
     throw (IO.userError "preflight requires one closed-call fixture export and one standalone module")
   let typed : List (String × List (String × String)) := match unit.getObjValAs? (Array Json) "records" with
