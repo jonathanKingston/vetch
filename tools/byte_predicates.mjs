@@ -11,7 +11,8 @@ const groups = {
   bytes: names.filter(n => n.startsWith("bytes_")),
   text: names.filter(n => n.startsWith("text_")),
 };
-assert.equal(groups.bytes.length, 50);
+assert.equal(groups.bytes.length, 54);
+assert.equal(groups.bytes.filter(n => n.startsWith("bytes_collect_")).length, 4);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_sum_")).length, 6);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_position_")).length, 6);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_rposition_")).length, 6);
@@ -26,6 +27,7 @@ const expected = names.map(name => {
   const result = /^bytes_r?position_/.test(name) ? `null | { value: ${usize} }`
     : name.startsWith("bytes_sum_usize_") ? usize
     : name.startsWith("bytes_sum_") ? "number"
+    : name.startsWith("bytes_collect_") ? "Array<number>"
     : name.startsWith("bytes_count_") ? usize : "boolean";
   return `export function ${name}(${params}): ${result};`;
 });
@@ -36,6 +38,7 @@ let checked = 0;
 let fromNom = 0;
 let positions = 0;
 let sums = 0;
+let collections = 0;
 let overflows = 0;
 for (const line of lines) {
   const [kind, hex, byte, ...fields] = line.split("\t");
@@ -64,6 +67,9 @@ for (const line of lines) {
     if (/^bytes_r?position_/.test(name)) {
       assert.deepEqual(result, expected === null ? null : { value: expected }, name + " " + line);
       positions++;
+    } else if (name.startsWith("bytes_collect_")) {
+      assert.deepEqual(result, expected, name + " " + line);
+      collections++;
     } else {
       assert.equal(result, expected, name + " " + line);
     }
@@ -73,7 +79,8 @@ for (const line of lines) {
   if (kind === "bytes") assert.deepEqual(input, new Uint8Array(data));
 }
 assert.equal(positions, 25056);
-assert.equal(checked, 122832);
+assert.equal(checked, 131184);
+assert.equal(collections, 8352);
 assert.equal(sums, 12528);
 assert.equal(overflows, 48);
 assert.equal(fromNom, 7248);
@@ -118,6 +125,27 @@ reads([0, 65, 66], [0, 1], bytes => assert.equal(any_upper(bytes), true));
 reads([97, 123, 98], [0, 1], bytes => assert.equal(all_lower(bytes), false));
 reads([0, 1, 0, 1], [0, 1, 2, 3], bytes => assert.equal(module.bytes_count_plain_ne(bytes), 2));
 reads([0, 127, 255], [0, 1, 2], bytes => assert.equal(module.bytes_sum_usize_copy(bytes), 382));
+reads([0, 127, 255], [0, 1, 2], bytes => assert.deepEqual(module.bytes_collect_u32_copy(bytes), [0, 127, 255]));
+for (const name of groups.bytes.filter(n => n.startsWith("bytes_collect_"))) {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const first = module[name](bytes);
+  const second = module[name](bytes);
+  bytes[1] = 42;
+  first[0] = 99;
+  assert.deepEqual(first, [99, 2, 3]);
+  assert.deepEqual(second, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 42, 3]);
+  assert.notEqual(module[name](new Uint8Array()), module[name](new Uint8Array()));
+  assert.throws(() => module[name](shrinking()), /^Error: Rust panic$/);
+  if (pointerBytes === "4") {
+    // Exact-size collect rejects impossible allocations before reading.
+    const limit = name.startsWith("bytes_collect_u8_") ? 2 ** 31 : 2 ** 29;
+    const tooLong = Object.create(Uint8Array.prototype, {
+      length: { value: limit }, 0: { get() { assert.fail("read before reserve"); } },
+    });
+    assert.throws(() => module[name](tooLong), /^Error: Rust panic$/);
+  }
+}
 reads([255, 1, 2], [0, 1], bytes => assert.throws(() => module.bytes_sum_u8_deref(bytes), /^Error: Rust panic$/));
 reads([], [], bytes => assert.equal(memchr(9, bytes), null));
 reads([9, 2, 9], [0], bytes => assert.deepEqual(find(bytes, 9), { value: 0 }));
@@ -160,6 +188,7 @@ for (const bad of [undefined, [], {}, null, new Int8Array(), new Uint16Array()])
   assert.throws(() => memchr(7, bad), TypeError);
   assert.throws(() => memrchr(7, bad), TypeError);
   assert.throws(() => module.bytes_sum_usize_deref(bad), TypeError);
+  assert.throws(() => module.bytes_collect_u8_copy(bad), TypeError);
 }
 for (const bad of [-1, 256, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => contains_byte(new Uint8Array(), bad), RangeError);
@@ -177,5 +206,5 @@ for (const bad of ["\ud800", "\udfff", null, 0]) {
 for (const bad of [-1, 2 ** 32, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => module.bytes_any_ge_u32(new Uint8Array(), bad), RangeError);
 }
-console.log(`Byte iterators matched ${checked} native results including ${fromNom} nom FindToken, ${positions} position calls and ${sums} sums. ` +
+console.log(`Byte iterators matched ${checked} native results including ${fromNom} nom FindToken, ${positions} position calls, ${sums} sums and ${collections} collections. ` +
   "Short-circuit reads and malformed inputs checked.");

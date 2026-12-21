@@ -3,7 +3,7 @@
 use super::{Capture, Consumer, Plan, Predicate, Result};
 use core_ir::{
     Arithmetic, Block, BlockId, Comparison, Edge, Function, Instruction, Operation, Overflow,
-    Terminator, Type, UInt, Value, ValueId,
+    PointerWidth, Terminator, Trap, Type, UInt, Value, ValueId, VectorElement,
 };
 
 const TEST: BlockId = BlockId(1);
@@ -135,6 +135,7 @@ enum Increment {
     Compare(Comparison),
     Filter(super::FilterPredicate),
     Byte,
+    Collect(PointerWidth),
 }
 pub(super) fn function(width: UInt, initial: u64, predicate: Comparison) -> Function {
     accumulate(width, initial, Increment::Compare(predicate))
@@ -145,9 +146,18 @@ pub(super) fn filtered_count(test: super::FilterPredicate) -> Function {
 pub(super) fn mapped_sum(width: UInt) -> Function {
     accumulate(width, 0, Increment::Byte)
 }
+pub(super) fn mapped_collect(width: UInt, pointer: PointerWidth) -> Function {
+    accumulate(width, 0, Increment::Collect(pointer))
+}
 fn accumulate(width: UInt, initial: u64, increment: Increment) -> Function {
     let mut b = Builder::default();
-    let count = Type::UInt(width);
+    let element = VectorElement::UInt(width);
+    let accumulator = if matches!(increment, Increment::Collect(_)) {
+        Type::Vector(element)
+    } else {
+        Type::UInt(width)
+    };
+    let check_capacity = matches!(increment, Increment::Collect(PointerWidth::Bits32));
     let slice = b.arg(Type::ByteSlice);
     let (needle, comparison) = match increment {
         Increment::Compare(op) => (b.arg(BYTE), Some((op, None))),
@@ -155,16 +165,38 @@ fn accumulate(width: UInt, initial: u64, increment: Increment) -> Function {
             b.literal(UInt::U8, u64::from(test.limit)),
             Some((test.op, test.shift)),
         ),
-        // An unconditional sum needs no public predicate argument.
-        Increment::Byte => (b.literal(UInt::U8, 0), None),
+        // An unconditional map needs no public predicate argument.
+        Increment::Byte | Increment::Collect(_) => (b.literal(UInt::U8, 0), None),
     };
     let parameters = b.parameters.iter().map(|(_, t)| *t).collect();
     let cursor = Cursor::start(&mut b, slice, needle);
-    let initial = b.literal(width, initial);
-    let start = b.finish(Terminator::Jump(cursor.edge(TEST, &[initial])));
+    let initial = if matches!(accumulator, Type::Vector(_)) {
+        b.emit(Operation::VectorEmpty(element))
+    } else {
+        b.literal(width, initial)
+    };
+    let enter = cursor.edge(TEST, &[initial]);
+    let start = if check_capacity {
+        // Map over a slice preserves exact size. Vec reserves the entire
+        // allocation before the first read. A 64-bit isize fits every
+        // admitted JS byte view, even at four bytes per output element.
+        let first_invalid = (1_u64 << 31) / if width == UInt::U8 { 1 } else { 4 };
+        let limit = b.literal(UInt::Usize, first_invalid);
+        let condition = b.compare(SIZE, Comparison::Less, cursor.length, limit);
+        b.finish(Terminator::Branch {
+            condition,
+            yes: enter,
+            no: Edge {
+                target: BlockId(5),
+                arguments: vec![],
+            },
+        })
+    } else {
+        b.finish(Terminator::Jump(enter))
+    };
 
     let cursor = Cursor::params(&mut b);
-    let total = b.arg(count);
+    let total = b.arg(accumulator);
     let condition = cursor.has_byte(&mut b);
     let test = b.finish(Terminator::Branch {
         condition,
@@ -173,7 +205,7 @@ fn accumulate(width: UInt, initial: u64, increment: Increment) -> Function {
     });
 
     let cursor = Cursor::params(&mut b);
-    let total = b.arg(count);
+    let total = b.arg(accumulator);
     let byte = cursor.read(&mut b);
     let apply = if let Some((predicate, shift)) = comparison {
         // The checked shift amount is less than eight. Widen for Word32 and
@@ -213,12 +245,19 @@ fn accumulate(width: UInt, initial: u64, increment: Increment) -> Function {
     };
 
     let cursor = Cursor::params(&mut b);
-    let total = b.arg(count);
-    let increment = b.arg(count);
-    let sum = b.add(width, total, increment);
-    let next = cursor.next(&mut b, &[sum]);
+    let total = b.arg(accumulator);
+    let value = b.arg(Type::UInt(width));
+    let updated = if matches!(accumulator, Type::Vector(_)) {
+        b.emit(Operation::VectorAppendWithCapacityTrap {
+            vector: total,
+            value,
+        })
+    } else {
+        b.add(width, total, value)
+    };
+    let next = cursor.next(&mut b, &[updated]);
 
-    let value = b.arg(count);
+    let value = b.arg(accumulator);
     let result = if comparison.is_none() {
         value
     } else {
@@ -228,10 +267,18 @@ fn accumulate(width: UInt, initial: u64, increment: Increment) -> Function {
         })
     };
     let exit = b.finish(Terminator::Return(result));
+    let mut blocks = vec![start, test, apply, next, exit];
+    if check_capacity {
+        blocks.push(b.finish(Terminator::Trap(Trap::Explicit)));
+    }
     Function {
         parameters,
-        result: if comparison.is_none() { count } else { SIZE },
-        blocks: vec![start, test, apply, next, exit],
+        result: if comparison.is_none() {
+            accumulator
+        } else {
+            SIZE
+        },
+        blocks,
     }
 }
 

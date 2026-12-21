@@ -126,6 +126,7 @@ enum Consumer {
     Fold(UInt),
     FilterCount,
     MapSum(UInt),
+    MapCollect(UInt, usize),
     Any,
     All,
     Position {
@@ -139,7 +140,7 @@ impl Consumer {
         match self {
             Self::Fold(_) => "fold",
             Self::FilterCount => "filter",
-            Self::MapSum(_) => "map",
+            Self::MapSum(_) | Self::MapCollect(..) => "map",
             Self::Any => "any",
             Self::All => "all",
             Self::Position { reverse: true, .. } => "rposition",
@@ -150,7 +151,7 @@ impl Consumer {
         match self {
             Self::Fold(_) => "core::slice::iter::impl::fold",
             Self::FilterCount => "core::iter::traits::iterator::Iterator::filter",
-            Self::MapSum(_) => mapped::MAP,
+            Self::MapSum(_) | Self::MapCollect(..) => mapped::MAP,
             Self::Any => "core::slice::iter::impl::any",
             Self::All => "core::slice::iter::impl::all",
             Self::Position { reverse: true, .. } => "core::slice::iter::impl::rposition",
@@ -186,9 +187,11 @@ impl Consumer {
     }
     fn result(self) -> Value {
         match self {
-            Self::MapSum(UInt::U8) => byte(),
-            Self::Fold(UInt::U32) | Self::MapSum(UInt::U32) => word(),
-            Self::Fold(_) | Self::MapSum(_) => usize_type(),
+            Self::MapSum(UInt::U8) | Self::MapCollect(UInt::U8, _) => byte(),
+            Self::Fold(UInt::U32) | Self::MapSum(UInt::U32) | Self::MapCollect(UInt::U32, _) => {
+                word()
+            }
+            Self::Fold(_) | Self::MapSum(_) | Self::MapCollect(..) => usize_type(),
             _ => boolean(),
         }
     }
@@ -252,6 +255,7 @@ impl Plan<'_> {
         let result = match self.consumer {
             Consumer::Fold(_) | Consumer::FilterCount => usize_type(),
             Consumer::MapSum(_) => self.consumer.result(),
+            Consumer::MapCollect(_, vector) => nominal(vector, &self.consumer.result()),
             _ => self.consumer.short_output(),
         };
         if d.signature != signature(&inputs.iter().collect::<Vec<_>>(), &result) {
@@ -288,7 +292,7 @@ pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
                 .and_then(Option::as_ref)
                 .is_some_and(|d| {
                     if bytes
-                        && [Consumer::FilterCount.path(), mapped::SUM]
+                        && [Consumer::FilterCount.path(), mapped::SUM, mapped::COLLECT]
                             .iter()
                             .any(|path| {
                                 d.item_meta
@@ -366,7 +370,7 @@ pub(crate) fn lower(
             .filter_map(|s| s["kind"].get("Call"))
             .map(|site| &site["call"]["func"]["Regular"])
             .collect::<Vec<_>>();
-        if let [start, map, sum] = sites.as_slice()
+        if let [start, map, end] = sites.as_slice()
             && let Some(n) = id(&map["kind"]["Fun"])
             && nominals::function(source, n)?
                 .item_meta
@@ -375,7 +379,7 @@ pub(crate) fn lower(
                 .and_then(l::PathPart::ident)
                 == Some("map")
         {
-            functions.push(mapped::lower(source, d, &path, iter, [start, map, sum])?);
+            functions.push(mapped::lower(source, d, &path, iter, [start, map, end])?);
             continue;
         }
         if let [start, filter, count] = sites.as_slice()
@@ -445,7 +449,10 @@ pub(crate) fn lower(
                 let op = plan.fold_predicate(body)?;
                 lower::function(width, initial, op)
             }
-            Consumer::Fold(_) | Consumer::FilterCount | Consumer::MapSum(_) => {
+            Consumer::Fold(_)
+            | Consumer::FilterCount
+            | Consumer::MapSum(_)
+            | Consumer::MapCollect(..) => {
                 return Err(BAD.into());
             }
             Consumer::Position { .. } => {
