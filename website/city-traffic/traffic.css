@@ -52,3 +52,9 @@ input { width:100%; min-width:0; margin: .08rem 0 .6rem; accent-color: var(--mos
  .play { margin-bottom:.45rem; }
  aside { margin-top:.1rem; }
 }
+.experiment{margin-top:1.5rem;border-top:1px solid currentColor;padding-top:1rem}
+.experiment p{font-size:.92rem;margin:.4rem 0 .7rem}
+.experiment table{width:100%;border-collapse:collapse;font-size:.84rem;margin-top:.75rem}
+.experiment caption{text-align:left;font-weight:bold;margin-bottom:.35rem}
+.experiment th,.experiment td{padding:.3rem .15rem;text-align:right;border-bottom:1px solid currentColor;font-variant-numeric:tabular-nums}
+.experiment th:first-child{text-align:left}

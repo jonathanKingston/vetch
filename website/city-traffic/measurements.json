@@ -1,14 +1,20 @@
 {
   "traffic.mjs": {
-    "raw": 7983,
-    "gzip": 3322,
-    "brotli": 2891,
-    "sha256": "1e53f636bf686921c51d63a25f52ef971a40a17109601ee964aeff02cbe51058"
+    "raw": 9329,
+    "gzip": 3706,
+    "brotli": 3223,
+    "sha256": "6cadd33f684bd335ce9c13931acd705b1e0c6b67d4f8a14a486528fb0990e810"
+  },
+  "experiment.mjs": {
+    "raw": 569,
+    "gzip": 346,
+    "brotli": 279,
+    "sha256": "e92750d6ec46d57c7897289f52c8378d3328d072970bc665a6151f226e00c2fa"
   },
   "traffic.wasm": {
-    "raw": 3824,
-    "gzip": 2091,
-    "brotli": 1842,
-    "sha256": "e3016098efd36e80fdc8c5310a1f279a29fc99fff8ac20958568136f674584f6"
+    "raw": 4196,
+    "gzip": 2276,
+    "brotli": 2012,
+    "sha256": "3deebb785cb618e465e8fc72d59fb09dee467595eaee1d562c196a6a597dd308"
   }
 }

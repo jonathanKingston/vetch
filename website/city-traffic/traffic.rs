@@ -61,6 +61,34 @@ pub extern "C" fn step(period:u32,green:u32,demand:u32)->u32 {unsafe{
     *car=next;*age=waits; TICK=TICK.wrapping_add(1); waiting
 }}
 
+// Each experiment owns a separate instance and never touches the live map.
+static mut TRIAL_PEAK: u32 = 0;
+static mut TRIAL_TOTAL: u32 = 0;
+#[no_mangle]
+pub extern "C" fn trial_peak() -> u32 { unsafe { TRIAL_PEAK } }
+#[no_mangle]
+pub extern "C" fn trial_total() -> u32 { unsafe { TRIAL_TOTAL } }
+#[no_mangle]
+pub extern "C" fn trial(period: u32, green: u32, demand: u32, staggered: bool, ticks: u32) -> u32 {
+    unsafe {
+        for (i, light) in (&mut *core::ptr::addr_of_mut!(SIGNAL)).iter_mut().enumerate() {
+            if *light != 0 {
+                *light = if staggered && (i % W + i / W) % 2 != 0 { 2 } else { 1 };
+            }
+        }
+    }
+    reset();
+    let mut peak = 0;
+    let mut total = 0;
+    for _ in 0..ticks.min(240) {
+        let waiting = step(period, green, demand);
+        peak = peak.max(waiting);
+        total += waiting;
+    }
+    unsafe { TRIAL_PEAK = peak; TRIAL_TOTAL = total; }
+    crossed()
+}
+
 #[cfg(target_arch = "wasm32")]
 #[panic_handler]
 fn trap(_: &core::panic::PanicInfo) -> ! { core::arch::wasm32::unreachable() }
