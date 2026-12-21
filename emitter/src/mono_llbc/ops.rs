@@ -4,7 +4,7 @@
 use super::*;
 use builders::pointee;
 
-fn array_len(ty: &V) -> Result<usize> {
+pub(super) fn array_len(ty: &V) -> Result<usize> {
     let a = &ty["Untagged"]["Array"];
     if scalar(&a[0]) != "U8" {
         return Err("expected a byte array".into());

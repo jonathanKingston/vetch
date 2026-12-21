@@ -3,6 +3,7 @@
 //! the ordinary emitter's generic specialization pass. Follow declaration IDs
 //! from one public entry. Unsupported reachable bodies are compilation errors.
 mod builders;
+mod byte_reads;
 mod ops;
 mod word_arrays;
 use builders::mutable_scalar;
@@ -224,7 +225,18 @@ impl Module<'_> {
     }
 
     fn block(&mut self, b: &V, js: &mut String, indent: &str, depth: usize) -> Result<()> {
-        for stmt in list(&b["statements"])? {
+        let mut stmts = list(&b["statements"])?;
+        while let Some((stmt, rest)) = stmts.split_first() {
+            if let Some((src, dst)) = self.be_read(stmts) {
+                // Require the ordinary emitter to accept all three calls too.
+                for i in [0, 2, 4] {
+                    self.call(&stmts[i]["kind"]["Call"]["call"])?;
+                }
+                js.push_str(&format!("{indent}v{dst} = $readBE(v{src});\n"));
+                stmts = &stmts[6..];
+                continue;
+            }
+            stmts = rest;
             let (key, x) = tag(&stmt["kind"])?;
             let line = match key {
                 "StorageLive" | "StorageDead" => {
@@ -283,6 +295,11 @@ impl Module<'_> {
                     continue;
                 }
                 "Loop" => {
+                    if let Some(zip) = self.zip_be_loop(x) {
+                        js.push_str(&format!("{indent}$drainBE(v{zip});\n"));
+                    }
+                    // Preserve normal validation and emit the fallback even
+                    // for a match. It also performs the final exhaustion step.
                     js.push_str(&format!("{indent}while (true) {{\n"));
                     self.block(x, js, &format!("{indent}  "), depth + 1)?;
                     js.push_str(&format!("{indent}}}\n"));
@@ -407,6 +424,14 @@ impl Module<'_> {
         }
     }
 
+    fn emits_body(&self, d: &V, name: &str) -> bool {
+        d["item_meta"]["is_local"] == true
+            || self
+                .include
+                .iter()
+                .any(|dep| name.starts_with(&format!("{dep}::")))
+    }
+
     fn call(&mut self, call: &V) -> Result<String> {
         let i = id(&call["func"]["Regular"]["kind"]["Fun"])
             .map_err(|_| "expected direct monomorphic call")?;
@@ -416,12 +441,7 @@ impl Module<'_> {
             return Err("invalid callee or arity".into());
         }
         let name = path(d)?;
-        if d["item_meta"]["is_local"] == true
-            || self
-                .include
-                .iter()
-                .any(|dep| name.starts_with(&format!("{dep}::")))
-        {
+        if self.emits_body(d, &name) {
             self.pending.insert(i);
             return Ok(format!("$f{i}({})", args.join(", ")));
         }

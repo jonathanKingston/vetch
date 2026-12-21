@@ -24,11 +24,24 @@ class $Slots {
   }
 }
 function $mut(a) { return new $Slots(a); }
-function* $enumerate(items) {
-  let i = 0;
-  for (const value of items) yield [i++, value];
+class $Enumerate {
+  constructor(items) { this.items = items[Symbol.iterator](); this.i = 0; }
+  [Symbol.iterator]() { return this; }
+  next() {
+    const step = this.items.next();
+    return step.done ? step : {done: false, value: [this.i++, step.value]};
+  }
 }
+function $enumerate(items) { return new $Enumerate(items); }
 function $each(items, state, call) {
+  if (items instanceof $Enumerate && items.items instanceof $Slots) {
+    const slots = items.items;
+    while (slots.i < slots.a.length) {
+      const item = new $Slot(slots.a, slots.i++);
+      call(state, [[items.i++, item]]);
+    }
+    return [];
+  }
   for (const item of items) call(state, [item]);
   return [];
 }
@@ -118,6 +131,29 @@ function $next(it) {
   const x = it.next();
   return x.done ? {tag: 0} : {tag: 1, 0: x.value};
 }
+function $loadBE(bytes, j) {
+  return ((bytes[j] << 24) | (bytes[j+1] << 16) | (bytes[j+2] << 8) | bytes[j+3]) >>> 0;
+}
+// Drain complete pairs from a zip whose only Some action is a checked
+// big-endian load and store. Let normal next() handle exhaustion (including
+// a final left advance when the right side runs out) and all other shapes.
+function $drainBE(it) {
+  if (!(it instanceof $Zip) || it.done) return;
+  const left = it.left, right = it.right;
+  if (!(left instanceof $Slots) || !(right instanceof $Chunks) || right.n !== 4) return;
+  const words = left.a, bytes = right.bytes;
+  let i = left.i, j = right.i;
+  while (i < words.length && j + 4 <= bytes.length) {
+    words[i++] = $loadBE(bytes, j);
+    j += 4;
+  }
+  left.i = i;
+  right.i = j;
+}
+function $readBE(bytes) {
+  if (bytes.length !== 4) $panic();
+  return $loadBE(bytes, 0);
+}
 function $tryArray(a, n) {
   return a.length === n ? {tag: 0, 0: a.slice()} : {tag: 1};
 }
@@ -127,9 +163,16 @@ function $unwrap(x) {
 }
 function $be(x, n) {
   const out = new Uint8Array(n);
-  const view = new DataView(out.buffer);
-  if (n === 8) view.setBigUint64(0, x);
-  else view.setUint32(0, x);
+  if (n === 8) {
+    new DataView(out.buffer).setBigUint64(0, x);
+  } else {
+    // The emitter only admits u32 and u64 here. Each store truncates
+    // to one byte and the returned array remains independently owned.
+    out[0] = x >>> 24;
+    out[1] = x >>> 16;
+    out[2] = x >>> 8;
+    out[3] = x;
+  }
   return out;
 }
 function $overwrite(dest, src) {
@@ -965,6 +1008,7 @@ function $f106(v1, v2) {
     v13 = $zip(v14, v17);
     v12 = v13;
     v20 = v12;
+    $drainBE(v20);
     while (true) {
       v23 = v20;
       v22 = v23;
@@ -980,9 +1024,7 @@ function $f106(v1, v2) {
       v24 = v21[0][0];
       v25 = v21[0][1];
       v29 = v25;
-      v28 = $tryArray(v29, 4);
-      v27 = $unwrap(v28);
-      v26 = (((v27[0]<<24) | (v27[1]<<16) | (v27[2]<<8) | v27[3]) >>> 0);
+      v26 = $readBE(v29);
       v24.value = v26;
       continue;
     }
