@@ -410,20 +410,32 @@ memory and require the same edits. They also change a projection, a loan,
 a use, a pointer, a tag and cleanup independently. The selector must reject
 each change before editing either poll. Both full-file hashes remain required.
 
-The [Lean model](first-poll/pending/Suspend.lean) checks the selected
-instructions in each original and rewritten path, including the generated
-destructor. Its three arms return unit. This child owns a bool and a word.
+The [control replay](first-poll/pending/Control.lean) follows the original
+and rewritten Charon listings in Lean. Both arms of each normal branch
+reach the kernel. The caller's inputs, the saved child flag and the current
+tag select the path. While the tags differ, replay permits only the child
+operations and rejects an early frame match, tag load, resume decision,
+drop or return. The tag reads at frame matches and final cleanup agree
+on both listings. They are `[0]`, `[0, 3]` and `[0, 3, 1]` respectively for
+the three stops above.
+
+The [Lean model](first-poll/pending/Suspend.lean) requires every executed
+instruction to match those paths, including the generated destructor.
+Its three arms return unit. This child owns a bool and a word.
 A control suppresses the flag update and [proves](first-poll/pending/Unmarked.lean)
 that the second poll stays pending. For every input and stop choice the
 [shared proof](first-poll/pending/Calls.lean) checks the corresponding
 public calls on the freshly parsed module, including no wake, cancellation,
 closed states and the completed value.
 
-The same extraction, projection, pointer and nonthrowing-drop assumptions
-apply. The selector checks explicit uses in LLBC. It cannot exclude hidden
-aliases or prove that the earlier tag write is unobservable. A second Charon
-extraction exposes the transparent `MaybeUninit` union and `ManuallyDrop`
-struct. It checks their fields and generic layout expressions. Hiding just
+The experiment trusts extraction, the conversion of printed instructions
+to control structure, and the interpretation of Pin projections as accesses
+to the initialized child. The check rules out explicit early observations
+in this driver's normal control flow. It cannot exclude hidden aliases.
+Lifetime markers and unwind edges are omitted, and reaching either panic
+loop fails the replay. A second Charon extraction exposes the transparent
+`MaybeUninit` union and `ManuallyDrop` struct. It checks their fields and
+generic layout expressions. Hiding just
 those declarations must reproduce the original LLBC byte for byte. Aeneas
 cannot translate the union, so this evidence stays separate from the proof.
 The model covers successful paths, without proving Rust memory operations,

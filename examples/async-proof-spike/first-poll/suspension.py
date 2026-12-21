@@ -1,84 +1,94 @@
-"""Select the three reviewed start/resume paths, including nested drop glue."""
+"""Render the complete normal control tree. Lean chooses every live branch."""
 import json
+from pathlib import Path
 
 DRIVER = "subject::drive"
 PIN_DROP = "core::pin::PinMacroHelper::{impl Destruct for PinMacroHelper<T>}::drop_glue"
 FRAME_DROP = "subject::original::with_pending::{async}::{impl Destruct for {async}}::drop_glue"
-STOPS = (("before", 0), ("once", 3), ("twice", 1))
 
 
-def instructions(pretty, tag):
-    decisions = {"if copy start {": tag != 0, "if copy resume {": tag == 1,
-                 "if move _17 {": False, "if move _28 {": True}
-    variants = iter(("{async}::Unresumed", "{async}::Suspend0"))
-    drop_arm = {0: "0u32", 3: "3u32", 1: "_"}[tag]
-
+def program(pretty):
     def function(name):
         _, rest = pretty.split("// Full name: " + name + "\n")
         _, content = rest.split("\n{\n", 1)
         _, code = content.split("\n}\n", 1)[0].split("\n\n", 1)
-        return (yield from block(code.splitlines(), 4))
+        return block(code.splitlines(), 4)
 
     def block(lines, indent):
         pad = " " * indent
-        i = 0
+        ops, i = [], 0
         while i < len(lines):
             line = lines[i].strip()
             if not line or lines[i] != pad + line:
                 raise ValueError(f"unexpected statement nesting: {line}")
             i += 1
+            label = json.dumps(line)
             if line.startswith(("storage_live(", "storage_dead(")):
                 continue
             if line.startswith("↳⚡"):
                 while i < len(lines) and lines[i].startswith(pad + " "):
                     i += 1
                 continue
-            yield line
-            if line == "return":
-                return True
             if line.startswith("drop["):
                 target = PIN_DROP if "PinMacroHelper::" in line else FRAME_DROP
-                yield from function(target)
-                continue
-            if line.startswith("if "):
+                ops.append(f"Control.drop {label} {function(target)}")
+            elif line.startswith("if "):
                 mid = lines.index(pad + "} else {", i)
                 end = lines.index(pad + "}", mid + 1)
-                if decisions[line]:
-                    arm = lines[i:mid]
-                else:
-                    yield "} else {"
-                    arm = lines[mid + 1:end]
-                if (yield from block(arm, indent + 4)):
-                    return True
+                yes = block(lines[i:mid], indent + 4)
+                no = block(lines[mid + 1:end], indent + 4)
+                ops.append(f"branch {label} {yes} {no}")
                 i = end + 1
             elif line in ("match (*_9) {", "switch move _2 {"):
-                label = (drop_arm if line.startswith("switch") else next(variants)) + " => {"
-                end = lines.index(pad + "}", i)
-                start = lines.index(pad + "    " + label, i, end)
-                stop = lines.index(pad + "    },", start, end)
-                yield label
-                if (yield from block(lines[start + 1:stop], indent + 8)):
-                    return True
-                i = end + 1
-        return False
+                arms = []
+                while lines[i] != pad + "}":
+                    arm = lines[i].strip()
+                    if not arm.endswith(" => {") or lines[i] != pad + "    " + arm:
+                        raise ValueError(f"unexpected switch arm: {arm}")
+                    end = lines.index(pad + "    },", i + 1)
+                    body = block(lines[i + 1:end], indent + 8)
+                    arms.append(f"({json.dumps(arm)}, {body})")
+                    i = end + 1
+                ops.append(f"dispatch {label} [" + ",\n".join(arms) + "]")
+                i += 1
+            elif line == "loop {":
+                # The resumed-after-return and resumed-after-panic loops must
+                # be unreachable. Selecting either makes replay fail.
+                ops.append("blocked")
+                i = lines.index(pad + "}", i) + 1
+            else:
+                ops.append(f"line {label}")
+        return "[" + ",\n".join(ops) + "]"
 
-    return list(function(DRIVER))
+    return function(DRIVER)
 
 
 def generate(raw, derived, dest):
-    text = "import Suspend\nnamespace FirstPoll\nopen Aeneas Aeneas.Std Verification\n"
+    text = (Path(__file__).parent / "pending/Control.lean").read_text()
+    text += "\nnamespace FirstPoll\nopen Control Aeneas Aeneas.Std Verification\n"
     for label, view, source in (("original", "false", raw), ("derived", "true", derived)):
-        text += f"def {label} : Stop → Projection\n"
-        for stop, tag in STOPS:
-            lines = json.dumps(instructions(source, tag), indent=2)
-            text += f"  | .{stop} => ⟨body {view} .{stop}, {lines}, by rfl⟩\n"
+        text += f"""
+def {label}Program : List Action := {program(source)}
+
+def {label} (stop : Stop) : CheckedPath stop where
+  ops := body {view} stop
+  source := {label}Program
+  faithful := by
+    intro start resume h
+    subst stop
+    cases start <;> cases resume <;> rfl
+"""
     text += """
 theorem reduce_poll (x : U32) (start resume : Bool) :
     let stop := choose start resume
     let result := some (Stage.done stop.tag x (expected x start resume))
-    run x start resume (original stop).ops = result ∧
-    run x start resume (derived stop).ops = result ∧
+    replay originalProgram start resume = some (visible stop, (original stop).ops.flatMap Block.lines) ∧
+    replay derivedProgram start resume = some (visible stop, (derived stop).ops.flatMap Block.lines) ∧
+    FirstPoll.run x start resume (original stop).ops = result ∧
+    FirstPoll.run x start resume (derived stop).ops = result ∧
     observe.observe x start resume = .ok (expected x start resume) := by
+  let stop := choose start resume
+  refine ⟨(original stop).faithful start resume rfl, (derived stop).faithful start resume rfl, ?_⟩
   cases start <;> cases resume <;> exact ⟨rfl, rfl, observer_correct _ _ _⟩
 
 #print axioms original
