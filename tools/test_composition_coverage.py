@@ -26,16 +26,17 @@ class CompositionCoverageTests(unittest.TestCase):
             {"bytes_count_plain_eq", "bytes_count_plain_ne", "bytes_count_shr_i32_lt",
              "bytes_count_shr_u32_le", "bytes_count_shl_usize_gt", "bytes_count_shl_u8_ge"},
         )
-        self.assertEqual(
-            {name for name in generated["native"] if name.startswith("bytes_position_")},
-            {"bytes_position_eq_star", "bytes_position_ne_zero", "bytes_position_eq_u8",
-             "bytes_position_ne_u8", "bytes_position_first_eq_u8", "bytes_position_first_ne_u8"},
-        )
-        self.assertEqual(
-            {name for name in generated["native"] if name.startswith("bytes_rposition_")},
-            {"bytes_rposition_eq_star", "bytes_rposition_ne_zero", "bytes_rposition_eq_u8",
-             "bytes_rposition_ne_u8", "bytes_rposition_first_eq_u8", "bytes_rposition_first_ne_u8"},
-        )
+        for method in ("position", "rposition"):
+            for source, forms in (
+                ("bytes", ("eq_star", "ne_zero", "eq_u8", "ne_u8", "first_eq_u8", "first_ne_u8",
+                           "outside_digits", "outside_continuation")),
+                ("text", ("ne_ascii_zero", "eq_u8", "ne_u8", "outside_digits")),
+            ):
+                prefix = f"{source}_{method}_"
+                self.assertEqual(
+                    {name for name in generated["native"] if name.startswith(prefix)},
+                    {prefix + form for form in forms},
+                )
         self.assertEqual(
             {name for name in generated["native"] if name.startswith("bytes_sum_")},
             {f"bytes_sum_{width}_{form}" for width in ("u8", "u32", "usize")

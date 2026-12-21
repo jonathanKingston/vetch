@@ -460,14 +460,22 @@ project map, foreign declarations require the separate embedded static
 text policy. The chosen compiler still checks the source, host contracts
 and target identities. Altering the path alone has no effect. Changed
 policy content, a mismatched source or extra CLI options fail without a
-second attempt. Unhosted commands use the standalone semantics.
+second attempt. For unhosted scalar units without records, the reviewed
+executable permits byte signatures even with the owned-collection setting.
+No new collection layouts or host permissions follow from that setting.
 
 The [replay](reviewed.mjs) runs the 149 commands with an empty PATH.
 It requires 95 pairs from the standalone comparison and seven from the
 explicit hosted comparison. This covers all 101 valid legacy outputs
-and one repaired keyword declaration. It also checks all 47 refusals,
-strict TypeScript, repeated hosted builds from relocated inputs and 23
-negative controls. Exact JavaScript and declaration equality to the
+and one repaired keyword declaration. The historical replay still checks
+all 47 refusals. The reviewed package retains 45 of them. For the other
+two, [a separate comparison](current_bytes.mjs) requires the current
+default and reviewed executables to accept the same byte switch inputs.
+Each profile checks 2,560 executions, strict declaration compatibility,
+repeatable output and 28 refusals without output. The wasm32 profile
+also checks the Wasm control. These are current-only acceptances.
+The replay retains strict TypeScript, repeated hosted builds from
+relocated inputs and 23 negative controls. Exact JavaScript and declaration equality to the
 tested shared modules ties these results to the separate browser and
 host replays. Host implementations remain a deployment obligation.
 This packaging change adds no Core operation or general proof of CLI

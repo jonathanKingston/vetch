@@ -12,6 +12,23 @@ open AeneasJsCoreFields JsCore.Sym
 variable {p : Program} {path publicName : String} {s t : Layout} {op : JsCore.Scalar.Op}
 variable {model : Result U32} {tree : Result AeneasScalar.Value}
 
+theorem project {which : Bool} (pass : RecordProjection.validates p path publicName s which = true)
+    (x y : U32) (source : tree = (do return AeneasScalar.Value.uint (← model)))
+    (same : tree = .ok (.uint (pick x y which))) :
+    Agrees model (callExport 42 p path publicName [(row x y).input s]) := by
+  rw [RecordProjection.stable pass]
+  have read : (row x y).read which = ((pick x y which).val : Int) := by cases which <;> rfl
+  rw [read]
+  rw [same] at source
+  constructor
+  · intro v good
+    rw [good] at source
+    have eq : pick x y which = v := by simpa [Functor.map] using source
+    exact ⟨_,by rw [eq]⟩
+  · intro _ bad
+    rw [bad] at source
+    simp [Functor.map] at source
+
 theorem choice {yes no : Bool} (pass : RecordChoice.validates p path publicName s yes no = true)
     (x y : U32) (b : Bool)
     (source : tree = (do return AeneasScalar.Value.uint (← model)))

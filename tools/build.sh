@@ -1003,6 +1003,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasNominal.olean" "$2/proof/AeneasNominal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSourceTarget.olean" "$2/proof/AeneasSourceTarget.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasBorrowedText.olean" "$2/proof/AeneasBorrowedText.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextPrimitives.olean" "$2/proof/AeneasTextPrimitives.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextMap.olean" "$2/proof/AeneasTextMap.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFormat.olean" "$2/proof/AeneasFormat.lean"
@@ -1071,6 +1072,10 @@ time (
                 "$(command -v lean)" "$2/target/emitter"
             check node "$2/tools/verify_aeneas_revised_source.mjs" "$1" "$3" \
                 "$(command -v lean)" "$2/target/emitter"
+            if [[ -n ${AENEAS_REVISED_FULL_OUTPUT:-} ]]; then
+                check node "$2/tools/verify_aeneas_revised_source.mjs" --full-input "$1" "$3" \
+                    "$(command -v lean)" "$2/target/emitter"
+            fi
             check node "$2/tools/aeneas_return_checks.mjs" "$1" "$2"
             check node "$2/tools/aeneas_single_checks.mjs" "$1" "$2"
             check node "$2/tools/aeneas_loop_export.mjs" "$1" "$2"
@@ -1240,6 +1245,9 @@ time (
                 "$2/target/browser-fixtures/aeneas-owned-projection"
             check node "$2/tools/aeneas_vector_module.mjs" "$1" "$3" "$2/target/emitter/debug" \
                 "$2/target/browser-fixtures/aeneas-vector-module"
+            check node "$2/tools/aeneas_record_module.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-record-module" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_u8.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-u8" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-bits"
             check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-negation" --negate
             check node "$2/tools/aeneas_copy_choices.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-copy-choices" "$1/dist/scalar.mjs"
@@ -1267,6 +1275,8 @@ time (
             check node "$2/tools/aeneas_instances.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-instances" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_generic_module.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-generic-module" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_selected_loops.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-selected-loops" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_outer_break.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-outer-break" "$1/dist/scalar.mjs" "$2/target/browser-fixtures/aeneas-selected-loops/Full.llbc"
+            check node "$2/tools/verify_aeneas_loop_module.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-loop-module" "$1/dist/scalar.mjs" "$2/target/browser-fixtures/aeneas-selected-loops/Full.llbc"
             check node "$2/tools/aeneas_enum_helpers.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-enum-helpers" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_option_field_sums.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-option-field-sums" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_word_methods.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-methods"
@@ -1301,6 +1311,14 @@ time (
                 "$2/target/browser-fixtures/aeneas-text-moves" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_literal_replacement.mjs" "$1" "$3" "$2/target/emitter/debug" \
                 "$2/target/browser-fixtures/aeneas-text-replacement" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_named_factories.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/compact-scanner/debug/scalar-unit-emit" "$2/target/browser-fixtures/aeneas-named-factories" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_standalone_json.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-standalone-json" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_collection_actions.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_collection_text.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_text_projections.mjs" "$1" "$3" "$2/target/emitter/debug" \
                 "$2/target/browser-fixtures/aeneas-text-projections" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_text_values.mjs" "$1" "$3" "$(command -v lean)" "$2/target/emitter/debug"
@@ -1324,6 +1342,9 @@ time (
 if [[ ${VETCH_BUILD_SHARD:-all} == certs ]]; then
     echo "Certificate shard finished; the main shard builds fixtures and installs outputs."
     exit 0
+fi
+if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
+    bash "$app/tools/cli_equivalence/aeneas_features/retain_stage.sh" "$staged" "$LLBC_RETIREMENT_INPUTS/functional-stage"
 fi
 todo_shared_browser_output=${LLBC_TODO_SHARED_BROWSER_OUTPUT:-}
 if [[ -z $todo_shared_browser_output ]]; then

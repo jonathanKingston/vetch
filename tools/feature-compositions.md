@@ -64,9 +64,13 @@ inherited iterator methods, the byte’s `Copy` implementation and the
 Six more expressions exercise `filter(...).count()`
 with `|&&b| b` or `|b| **b` and a byte literal. Four of those expressions
 shift first, using `i32`, `u8`, `u32` and `usize` constants in the range 0–7.
-Six `position` and six `rposition` expressions find the first or last byte
-equal or unequal to a literal or a borrowed `u8` capture. They exercise
-both parameter orders.
+The 24 `position` and `rposition` expressions search byte slices and UTF-8
+text for literal and captured bytes or the first byte outside an inclusive
+interval. Slice searches exercise both parameter orders. In particular,
+`nom 7.1.3` uses `*c != b'0'` and `!(*c >= b'0' && *c <= b'9')` in both
+versions of `recognize_float_parts`. The generator specializes those
+searches to `&str` via `as_bytes()`. A match can point inside a multibyte
+character. The upper comparison uses the byte already read at this cursor.
 Six `map(...).sum()` expressions read borrowed bytes with `|&e| e` or
 `|e| *e`, either directly or widened to `u32` or `usize`. The compiler
 requires explicit overflow checks on the extraction and preserves the
@@ -82,7 +86,7 @@ for the wider form. Wasm32 refuses a requested
 allocation above `isize::MAX` bytes before reading the first element.
 These checks exercise ownership of returned arrays and the size guard.
 Physical allocation failure remains outside the model.
-Each target gets a single 92-export extraction. The same independent
+Each target gets a single 104-export extraction. The same independent
 [native oracle](crate-parity/src/bin/byte-predicates.rs) supplies expected
 results for host and wasm32 LLBC. Node executes the JavaScript from both.
 
@@ -90,16 +94,21 @@ results for host and wasm32 LLBC. Node executes the JavaScript from both.
 | --- | --- | ---: | ---: |
 | `&[u8]` | Six comparisons with a captured `u8`, byte literals, narrowing `u32` and `char` captures, ASCII membership, uppercase and lowercase | 52 | 108,576 |
 | `&[u8]` | Filtered counts with direct, left-shifted and right-shifted comparisons | 6 | 12,528 |
-| `&[u8]` | First matching index with literal and captured byte tests | 6 | 12,528 |
-| `&[u8]` | Last matching index with literal and captured byte tests | 6 | 12,528 |
+| `&[u8]` | First matching index with literal, captured byte and interval tests | 8 | 16,704 |
+| `&[u8]` | Last matching index with literal, captured byte and interval tests | 8 | 16,704 |
 | `&[u8]` | Checked sums of copied or widened bytes | 6 | 12,528 |
 | `&[u8]` | Fresh vectors of copied or widened bytes | 4 | 8,352 |
 | `&str` via `as_bytes()` | Byte equality with a literal or captured `u8`, ASCII digit | 12 | 36,864 |
+| `&str` via `as_bytes()` | First and last matching byte offsets with literal, captured byte and digit interval tests | 8 | 24,576 |
 
-Of these 203,904 comparisons per target, 14,496 use 7,248 calls to the locked
-`nom 7.1.3` implementations of `FindToken`. For index results, 6,264 call
-`memchr` and 6,264 call `memrchr` from `memchr 2.8.4`. Another 12,528 call
+Of these 236,832 comparisons per target, 14,496 use 7,248 calls to the locked
+`nom 7.1.3` implementations of `FindToken`. For index results, 9,336 call
+`memchr` and 9,336 call `memrchr` from `memchr 2.8.4`. Another 39,312 call
 `nom`’s `InputIter::position` on the original or reversed input.
+Another 24 cases combine the two emitted searches on decimal integers with
+a non-digit suffix. They check the integer and unconsumed text against
+both the complete and streaming `nom::number` parsers, including leading
+zeros, all-zero runs and multibyte suffixes.
 The expected JavaScript result is `null` or `{ value: index }`. Either
 direction stops on the first hit and reports the index from the original
 start. Forward traversal increments only after a miss with `index < length`.
@@ -114,10 +123,10 @@ directly. SIMD and unchecked word loads remain outside this coverage.
 The shared emitter receives composed Rust expressions. These comparisons
 do not add package exports to the fixed survey. The checks also cover
 TypeScript signatures, early exit with observable reads, subarrays, empty
-inputs, malformed JavaScript inputs and 53 corrupted LLBC witnesses.
+inputs, malformed JavaScript inputs and 65 corrupted LLBC witnesses.
 The reduced extraction also compiles both needle-first searches, a sum,
-a collection and both copied consumers in isolation, so the full module’s
-text inputs cannot mask a routing error.
+a collection, both copied consumers and two text searches in isolation.
+This catches routing errors that the full module’s other exports can mask.
 
 Separately, [crate parity](crate_parity.py) compiles the original
 `bytecount 0.6.9` functions `naive_count`, `naive_count_32` and
@@ -133,8 +142,11 @@ borrow evidence.
 
 The [Lean model](../proof/ScalarIterators.lean) proves that both shared
 predicate loops return the result of `List.any` or `List.all` with reads
-through the first decisive byte, or the full slice on a miss. It also proves
-the order of reads,
+through the first decisive byte, or the full slice on a miss. For text searches,
+`ByteScan` proves that the two comparisons implement the negated interval
+test and that forward and reverse scans visit the expected UTF-8 byte
+prefix or suffix and return the corresponding byte offset.
+The model also proves the order of reads,
 count through the first overflow, checked byte shifts and the specialized
 `naive_num_chars` predicate for a loop with stable reads. In particular,
 the predicate counts non-continuation bytes. Treating the count as the

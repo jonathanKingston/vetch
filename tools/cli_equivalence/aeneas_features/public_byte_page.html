@@ -1,0 +1,76 @@
+<!doctype html><meta charset="utf-8"><title>Public Aeneas byte commands</title>
+<body><p id="result">Checking byte views</p><script type="module">
+import {checkByteIndex} from './byte_index_cases.mjs';
+import {scannerCases, observeScanner, checkScannerBoundary, checkScannerChangingLength} from './scanner_unit_cases.mjs';
+
+function assert(ok, message = 'Assertion failed') { if (!ok) throw Error(message); }
+assert.equal = (a, b, message) => assert(Object.is(a, b), message ?? String(a) + ' differs from ' + String(b));
+assert.deepEqual = (a, b) => {
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return assert.equal(a, b);
+  assert.equal(Array.isArray(a), Array.isArray(b));
+  assert.equal(JSON.stringify(Object.keys(a)), JSON.stringify(Object.keys(b)));
+  for (const key of Object.keys(a)) assert.deepEqual(a[key], b[key]);
+};
+assert.throws = (fn, test) => {
+  try { fn(); }
+  catch (e) { assert(test === TypeError ? e.constructor === test : test(e)); return; }
+  throw Error('Expected a refusal');
+};
+
+function observe(action, stop) {
+  const events = [], marker = {};
+  const view = new Proxy(Uint8Array.of(35, 32), {
+    get(target, key) {
+      events.push(key);
+      if (events.length === stop) throw marker;
+      assert(events.length <= 16);
+      if (key === 'length' && events.filter(k => k === 'length').length > 2) return 0;
+      return Reflect.get(target, key, target);
+    }
+  });
+  try { return {events, result: action(view)}; }
+  catch (e) {
+    if (e === marker) return {events, marker: true};
+    assert.equal(e.constructor, Error);
+    assert.equal(e.message, 'Rust panic');
+    return {events, panic: true};
+  }
+}
+
+const {ids, expected} = await (await fetch('./inputs.json')).json();
+const histories = scannerCases();
+assert.equal(expected.length, histories.length);
+assert.equal(ids.length, 26);
+for (const id of ids) {
+  const before = await import('./reference/' + id + '.mjs');
+  const after = await import('./candidate/' + id + '.mjs');
+  if (before.read_byte) {
+    assert.equal(checkByteIndex(after.read_byte, before.read_byte, assert), 22);
+    continue;
+  }
+  if (id === 'guard-body-use') {
+    for (const row of histories)
+      assert.equal(observeScanner(after.scan, row), observeScanner(before.scan, row));
+    assert.deepEqual(after.scan(Uint8Array.of(65), 0, 5), {phase:2, headings:9});
+  }
+  if (id.startsWith('scanner-')) {
+    checkScannerBoundary(after.scan, assert);
+    for (const [i, row] of histories.entries())
+      assert.equal(observeScanner(after.scan, row), expected[i], id + '/' + i);
+    if (['scanner-host', 'scanner-wasm32', 'scanner-host-dist', 'scanner-wasm32-dist'].includes(id))
+      checkScannerChangingLength(after.scan, before.scan, assert);
+  }
+  const calls = before.scan ? [(api, x) => api.scan(x, 0, 0)]
+    : [(api, x) => api.guard_order(x, 0), (api, x) => api.other_slice(x, x),
+       (api, x) => api.other_slice(Uint8Array.of(8, 10), x)];
+  for (const call of calls) {
+    const trace = observe(x => call(before, x));
+    assert.deepEqual(observe(x => call(after, x)), trace);
+    for (let i = 1; i <= trace.events.length; i++) {
+      const thrown = {events: trace.events.slice(0, i), marker: true};
+      for (const api of [before, after]) assert.deepEqual(observe(x => call(api, x), i), thrown);
+    }
+  }
+}
+document.querySelector('#result').textContent = 'PUBLIC BYTE COMMANDS PASS';
+</script>

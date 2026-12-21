@@ -63,7 +63,7 @@ class MutationBatchTests(unittest.TestCase):
                 expected.append((f"G{fn}", edits[offset:offset + size]))
                 offset += size
             for edit in edits:
-                checks.mutation(ROOT, env, out, edit, fn, js, "original", edit, require_translation=True)
+                checks.mutation(ROOT, env, out, edit, fn, js, "original", edit)
         calls = []
 
         def generate(root, driver, folder, requests):
@@ -72,6 +72,14 @@ class MutationBatchTests(unittest.TestCase):
                     row[-1] = "different.mjs"
                 reflected_certificate(row)
                 proof = Path(row[2])
+                text = Path(row[-2]).read_text()
+                source = proof.read_text().replace('String := ""', f'String := "{text}"').replace(
+                    "List Char := []", f"List Char := {list(text)!r}")
+                if fault == "other-export":
+                    source = source.replace("e0_first_checks", "e0_other_checks")
+                if i == 2 and fault == "claim":
+                    source = source.replace("chkTop tab", "chkTop unrelated")
+                proof.write_text(source)
                 if i == 2 and fault == "imports":
                     proof.write_text("import Different\n" + proof.read_text())
 
@@ -95,8 +103,11 @@ class MutationBatchTests(unittest.TestCase):
                 line = len(path.read_text().splitlines())
                 origin = paths[0] if fault == "site" else path
                 output = "" if fault == "parser" and i else parsed(path.stem)
+                if fault == "coded" and i:
+                    output += f"{path}:9:7: error(lean.unknownIdentifier): Unknown identifier fromFirstMember\n"
+                column = 7 if fault == "column" and i else 2
                 if not (fault == "accepted" and i):
-                    output += (f"{origin}:{line}:2: error: (kernel) application type mismatch\n"
+                    output += (f"{origin}:{line}:{column}: error: (kernel) application type mismatch\n"
                                "  id (Eq.refl true)\nargument has type\n  true = true\n"
                                "but function has type\n  decide (AeneasJsCoreCheck.chkTop tab args = true) = true\n")
                 rows.append(f"VETCH_BEGIN_{i}\n{output}VETCH_END_{i}\n")
@@ -123,10 +134,13 @@ class MutationBatchTests(unittest.TestCase):
 
     def test_every_edit_still_requires_its_own_refusal(self):
         faults = {"accepted": "not a semantic rejection", "stale": "wrong edited bytes",
-                  "site": "unexpected proof failure site", "include": "missing reflected byte binding",
-                  "parser": "missing parser proof", "imports": "unexpected mutation certificate imports",
+                  "site": "unexpected proof failure site", "column": "unexpected proof failure column",
+                  "coded": "unexpected certificate errors", "other-export": "expected a kernel refutation",
+                  "parser": "missing parser proof",
                   "signal": "mutation batch failed", "stderr": "mutation batch failed",
                   "extra": "unexpected mutation batch output"}
+        for fault in ("claim", "include", "imports"):
+            faults[fault] = "mutation changed the verified certificate"
         for fault in ("missing", "duplicate", "reordered"):
             faults[fault] = "missing or reordered kernel diagnostics"
         for fault, reason in faults.items():

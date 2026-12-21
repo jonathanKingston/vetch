@@ -368,26 +368,40 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     const HIT: BlockId = BlockId(5);
     const PAYLOAD: OptionPayload = OptionPayload::UInt(UInt::Usize);
     let mut b = Builder::default();
-    let (slice, probe, op) = match (plan.capture, predicate) {
-        (Capture::None, Predicate::Literal(op, value)) => (
-            b.arg(Type::ByteSlice),
-            b.literal(UInt::U8, value.into()),
-            op,
-        ),
-        (Capture::Byte, Predicate::Capture(op)) => {
+    const ABOVE: BlockId = BlockId(6);
+    let input = if plan.text.is_some() {
+        Type::Str
+    } else {
+        Type::ByteSlice
+    };
+    let (data, probe, op, upper) = match (plan.capture, predicate) {
+        (
+            Capture::None,
+            Predicate::Literal(op @ (Comparison::Equal | Comparison::NotEqual), value),
+        ) => (b.arg(input), b.literal(UInt::U8, value.into()), op, None),
+        (Capture::Byte, Predicate::Capture(op @ (Comparison::Equal | Comparison::NotEqual))) => {
             if plan.consumer.needle_first() {
                 let needle = b.arg(BYTE);
-                (b.arg(Type::ByteSlice), needle, op)
+                (b.arg(input), needle, op, None)
             } else {
-                (b.arg(Type::ByteSlice), b.arg(BYTE), op)
+                (b.arg(input), b.arg(BYTE), op, None)
             }
         }
+        (Capture::None, Predicate::Outside(low, high)) => (
+            b.arg(input),
+            b.literal(UInt::U8, low.into()),
+            Comparison::Less,
+            Some(high),
+        ),
         _ => return Err(super::BAD.into()),
     };
-    if !matches!(op, Comparison::Equal | Comparison::NotEqual) {
-        return Err(super::BAD.into());
-    }
     let parameters = b.parameters.iter().map(|(_, t)| *t).collect();
+    // Keep the optional index in UTF-8 bytes, even inside a Unicode scalar.
+    let slice = if plan.text.is_some() {
+        b.emit(Operation::StrAsBytes(data))
+    } else {
+        data
+    };
     let reverse = plan.consumer.reverse();
     let mut cursor = Cursor::start(&mut b, slice, probe);
     if reverse {
@@ -424,14 +438,20 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     }
     let byte = cursor.read(&mut b);
     let condition = b.compare(BYTE, op, byte, cursor.probe);
-    let apply = b.finish(Terminator::Branch {
+    let hit = |cursor: &Cursor, condition, no| Terminator::Branch {
         condition,
         yes: Edge {
             target: HIT,
             arguments: vec![cursor.index],
         },
-        no: cursor.edge(NEXT, &[]),
-    });
+        no,
+    };
+    let miss = if upper.is_some() {
+        cursor.edge(ABOVE, &[byte])
+    } else {
+        cursor.edge(NEXT, &[])
+    };
+    let apply = b.finish(hit(&cursor, condition, miss));
     let cursor = Cursor::params(&mut b);
     let next = if reverse {
         b.finish(Terminator::Jump(cursor.edge(TEST, &[])))
@@ -444,9 +464,18 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     let index = b.arg(SIZE);
     let some = b.emit(Operation::OptionSome(index));
     let found = b.finish(Terminator::Return(some));
+    let mut blocks = vec![start, test, apply, next, exhausted, found];
+    if let Some(high) = upper {
+        // Both comparisons use the same byte and unchanged original index.
+        let cursor = Cursor::params(&mut b);
+        let byte = b.arg(BYTE);
+        let limit = b.literal(UInt::U8, high.into());
+        let above = b.compare(BYTE, Comparison::Greater, byte, limit);
+        blocks.push(b.finish(hit(&cursor, above, cursor.edge(NEXT, &[]))));
+    }
     Ok(Function {
         parameters,
         result: Type::Option(PAYLOAD),
-        blocks: vec![start, test, apply, next, exhausted, found],
+        blocks,
     })
 }
