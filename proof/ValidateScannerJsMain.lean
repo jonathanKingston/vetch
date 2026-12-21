@@ -14,14 +14,16 @@ The first module is the entry module; the others are the modules it imports,
 keyed by the exact import specifier. INCLUDE_PATH is the path the certificate
 uses to read the file again during elaboration. -/
 
-def certificateBody (entry : String) : String :=
+-- Quote each parsed module once. The kernel still proves that the exact input
+-- characters parse to that program before the executor uses the quoted AST.
+def certificateBody (entry quoted : String) : String :=
   let e := reprStr entry
   "/-- The program the shared JsCore parser reads from those bytes. -/\n" ++
-  "def program : Program := (parseProgramChars modules).getD []\n\n" ++
+  s!"def program : Program := [{quoted}]\n\n" ++
   "theorem parses : parseProgramChars modules = some program :=\n" ++
-  "  eq_some_getD (by decide +kernel)\n\n" ++
+  "  by check_js_parse\n\n" ++
   "/-- The `scan` export computes the scanner tree. -/\n" ++
-  s!"theorem scan_computes : Computes program {e} := by decide +kernel\n\n" ++
+  s!"theorem scan_computes : Computes program {e} := by decide_closed_kernel\n\n" ++
   "/-- For every byte chunk and `u32` state, the shipped module computes the\n" ++
   "    heading-marker state machine, or throws on heading-count overflow. -/\n" ++
   "theorem scan_implements_spec (bytes : List Nat) (phase headings : Nat)\n" ++
@@ -66,7 +68,7 @@ def certificateBody (entry : String) : String :=
 
 def theorems : List String :=
   ["scan_implements_spec", "scan_implements_model", "scan_rejects", "scan_bounded",
-    "stream_implements_spec", "stream_counts_markers"]
+    "stream_implements_spec", "stream_counts_markers", "parses"]
 
 partial def triples : List String → Option (List (String × String × String))
   | [] => some []
@@ -86,6 +88,7 @@ def main (args : List String) : IO UInt32 := do
     return 1
   let mut sources := ""
   let mut keyed : List String := []
+  let mut quoted : List String := []
   let mut i := 0
   for (spec, text, incl) in texts do
     sources := sources ++
@@ -95,20 +98,21 @@ def main (args : List String) : IO UInt32 := do
       "-- Independently read the browser artifact during elaboration.\n" ++
       s!"theorem bytes_match{i} : javascript{i} = include_str {reprStr incl} := by rfl\n\n"
     keyed := keyed ++ [s!"({reprStr spec}, characters{i})"]
+    quoted := quoted ++ [s!"({reprStr spec}, jsCoreModule! javascript{i})"]
     i := i + 1
   let certificate :=
-    "import JsCoreParse\nimport ScannerCheck\n\n" ++
+    "import JsCore.Reflect\nimport JsCoreDecide\nimport ScannerCheck\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
     "set_option maxRecDepth 100000\n" ++
-    -- A refuted `decide +kernel` makes the elaborator re-reduce the claim to word its error,
-    -- which can exhaust memory; a heartbeat cap makes it fall back to the kernel error.
+    -- A failed Computes proof must report the original kernel diagnostic.
+    -- Re-evaluating it just to print the failure can exhaust runner memory.
     "set_option maxHeartbeats 50000\n\n" ++
     s!"namespace {ns}\n" ++
     "open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar ScannerCheck\n\n" ++
     "-- Exact module bytes read by the driver; everything below is kernel-checked.\n" ++
     sources ++
     "def modules : List (String × List Char) := [" ++ ", ".intercalate keyed ++ "]\n\n" ++
-    certificateBody entry ++
+    certificateBody entry (", ".intercalate quoted) ++
     s!"end {ns}\n\n" ++
     String.join (theorems.map fun t => s!"#print axioms {ns}.{t}\n")
   IO.FS.writeFile output certificate

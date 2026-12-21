@@ -437,9 +437,13 @@ def reference_source(document, plan, source=None):
         locals_ = f["body"]["Structured"]["locals"]["locals"]
         arg = None if kind == "never" else ident(locals_[1]["name"])
         expr = arg
+        binding = None
         if name in tasks:
             task = tasks[name]
             keys = {"name", "input", "kind", "ops"}
+            if kind in ("ready", "controlled") and "await_binding" in task:
+                keys.add("await_binding")
+                binding = ident(task["await_binding"])
             if kind == "ready":
                 keys.add("await_after")
             if kind == "sequence":
@@ -477,15 +481,20 @@ def reference_source(document, plan, source=None):
             require(ops == plan["synchronous_ops"][name], "synchronous operations differ from plan")
             ops = plan["synchronous_ops"][name]
             prefix = "pub"
-        for i, op in enumerate(ops):
-            if i == split:
-                expr = f"::core::future::ready({expr}).await"
+        suffixes = []
+        for op in ops:
             require(set(op) == {"op", "operand"} and op["op"] in WRAPPING
                     and type(op["operand"]) is int and 0 <= op["operand"] < 2**32,
                     "invalid planned operation")
-            expr += f".{op['op']}({op['operand']}u32)"
-        if split == len(ops):
-            expr = f"::core::future::ready({expr}).await"
+            suffixes.append(f".{op['op']}({op['operand']}u32)")
+        if split is not None:
+            expr = f"::core::future::ready({expr}{''.join(suffixes[:split])}).await"
+            suffixes = suffixes[split:]
+        if binding is not None:
+            # Optimized MIR retains this local. Recreate it from the checked
+            # plan so the normal comparison covers its definition and uses.
+            expr = f"let {binding} = {expr}; {binding}"
+        expr += "".join(suffixes)
         ty = "Receiver" if kind == "controlled" else "u32"
         reference = f"{prefix} fn {name}({arg}:{ty})->u32 {{ {expr} }}"
         functions.append(reference)

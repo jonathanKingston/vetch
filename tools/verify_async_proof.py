@@ -68,6 +68,9 @@ def exports(plan):
         operations(ops)
     for task in plan["tasks"]:
         keys = {"name", "input", "kind", "ops"}
+        if task["kind"] in ("ready", "controlled") and "await_binding" in task:
+            keys.add("await_binding")
+            ident(task["await_binding"])
         if task["kind"] == "sequence":
             keys.add("combine")
             inputs = task["input"]
