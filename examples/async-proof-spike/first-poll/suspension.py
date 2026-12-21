@@ -68,9 +68,11 @@ def generate(raw, derived, dest):
     text += "\nnamespace FirstPoll\nopen Control Aeneas Aeneas.Std Verification\n"
     for label, view, source in (("original", "false", raw), ("derived", "true", derived)):
         text += f"""
-def {label}Program : List Action := {program(source)}
+noncomputable def {label}Body (line : String → Action) : List Action := {program(source)}
 
-def {label} (stop : Stop) : CheckedPath stop where
+noncomputable def {label}Program : List Action := {label}Body Control.line
+
+noncomputable def {label} (stop : Stop) : CheckedPath stop where
   ops := body {view} stop
   source := {label}Program
   faithful := by
@@ -79,6 +81,11 @@ def {label} (stop : Stop) : CheckedPath stop where
     cases start <;> cases resume <;> rfl
 """
     text += """
+theorem reject_edits (fault : Fault) (resume : Bool) :
+    replay (originalBody (edited fault)) true resume = none ∧
+    replay (derivedBody (edited fault)) true resume = none := by
+  cases fault <;> exact ⟨rfl, rfl⟩
+
 theorem reduce_poll (x : U32) (start resume : Bool) :
     let stop := choose start resume
     let result := some (Stage.done stop.tag x (expected x start resume))

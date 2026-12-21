@@ -125,5 +125,25 @@ theorem unpublished (a b : Bool) (c : Cursor) (ops : List Action) (text : String
     drop text ops a b s = none ∧ line "return" a b s = none :=
   ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+-- Test the same source trees as the positive replay. Each edit either
+-- inserts an operation just after the store or omits one state transition.
+inductive Fault where
+  | tagRead | cleanup | earlyReturn | observer | noMark | noPublication
+
+noncomputable def edited (fault : Fault) (text : String) : Action := fun a b s => do
+  let t ← line text a b s
+  if !s.privateSlot && t.privateSlot then
+    match fault with
+    | .tagRead => line "_2 = @discriminant((*_1))" a b t
+    | .cleanup => drop "early cleanup" [line "return"] a b t
+    | .earlyReturn => line "return" a b t
+    | .observer => line "observe_frame()" a b t
+    | _ => some t
+  else
+    match fault with
+    | .noMark => if s.privateSlot && s.child != t.child then some s else some t
+    | .noPublication => if s.privateSlot && !t.privateSlot then some s else some t
+    | _ => some t
+
 end Control
 end FirstPoll

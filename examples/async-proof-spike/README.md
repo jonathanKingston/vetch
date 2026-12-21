@@ -369,6 +369,12 @@ drop or return. The tag reads at frame matches and final cleanup agree
 on both listings. They are `[0]`, `[0, 3]` and `[0, 3, 1]` respectively for
 the three stops above.
 
+In the same Lean invocation, six edits exercise each control tree. Replay
+must reject a premature tag load, cleanup, return or unknown observer.
+It must also reject deletion of the flag update or tag publication. These
+twelve checks concern the replay model. The separate altered Aeneas model
+below checks the actual result of leaving the flag unset.
+
 The [Lean model](first-poll/pending/Suspend.lean) requires every executed
 instruction to match those paths, including the generated destructor.
 Its three arms return unit. This child owns a bool and a word.

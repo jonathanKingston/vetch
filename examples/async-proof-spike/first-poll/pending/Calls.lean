@@ -44,6 +44,7 @@ theorem polls (x : U32) (start resume : Bool) :
     | false => exact ⟨wait, pending, closed⟩
     | true => exact ⟨wait, complete, done, rfl, shared_result x⟩
 
+#print axioms reject_edits
 #print axioms controls
 #print axioms polls
 end FirstPoll
