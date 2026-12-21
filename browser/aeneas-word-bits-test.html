@@ -9,7 +9,10 @@ import * as wordOutputs from '../tools/aeneas_word_outputs_cases.mjs';
 import * as copyProjections from '../tools/aeneas_copy_projections_cases.mjs';
 import * as instances from '../tools/aeneas_instances_cases.mjs';
 import * as genericModule from '../tools/aeneas_generic_module_cases.mjs';
+import * as standaloneModel from '../tools/aeneas_standalone_model_cases.mjs';
 import * as selectedLoops from '../tools/aeneas_selected_loops_cases.mjs';
+import * as outerBreak from '../tools/aeneas_outer_break_cases.mjs';
+import * as loopModule from '../tools/aeneas_loop_module_cases.mjs';
 import * as enumHelpers from '../tools/aeneas_enum_helpers_cases.mjs';
 import * as paired from '../tools/aeneas_payload_pairs_cases.mjs';
 import * as tagged from '../tools/aeneas_tagged_reads_cases.mjs';
@@ -25,6 +28,12 @@ import * as payloadRecords from '../tools/aeneas_payload_records_cases.mjs';
 import * as nestedOutputs from '../tools/aeneas_nested_outputs_cases.mjs';
 import * as nestedReads from '../tools/aeneas_nested_reads_cases.mjs';
 import * as payloadModule from '../tools/aeneas_payload_module_cases.mjs';
+import * as collectionViews from '../tools/aeneas_collection_view_cases.mjs';
+import * as collectionModel from '../tools/aeneas_collection_model_cases.mjs';
+import * as storageText from '../tools/aeneas_collection_codec_cases.mjs';
+import * as collectionWrites from '../tools/aeneas_collection_write_cases.mjs';
+import * as collectionActions from '../tools/aeneas_collection_cases.mjs';
+import * as recordModule from '../tools/aeneas_record_module_cases.mjs';
 import * as scalarDispatch from '../tools/aeneas_scalar_dispatch_cases.mjs';
 import * as booleanMap from '../tools/aeneas_boolean_map_cases.mjs';
 import * as indexedEdits from '../tools/aeneas_indexed_edits_cases.mjs';
@@ -113,7 +122,19 @@ await replay('aeneas-paired-reads', paired, paired.expected);
 await replay('aeneas-copy-projections', copyProjections, {valid: 29, malformed: 36, signedZero: 2});
 await replay('aeneas-instances', instances, instances.expected);
 await replay('aeneas-generic-module', genericModule, genericModule.expected);
+await replay('aeneas-standalone-json', standaloneModel, standaloneModel.expected);
+await replay('aeneas-collection-actions', collectionActions, collectionActions.expected);
+await replay('aeneas-collection-actions/writes', collectionWrites, collectionWrites.expected);
+await replay('aeneas-collection-actions/views', collectionViews, collectionViews.expected);
+await replay('aeneas-collection-actions/model', collectionModel, collectionModel.expected);
+await replay('aeneas-codec-actions', collectionActions, collectionActions.expected);
+await replay('aeneas-codec-actions/writes', collectionWrites, collectionWrites.expected);
+await replay('aeneas-codec-actions/views', collectionViews, collectionViews.expected);
+await replay('aeneas-codec-actions/model', collectionModel, collectionModel.expected);
+await replay('aeneas-storage-text', storageText, storageText.expected);
 await replay('aeneas-selected-loops', selectedLoops, selectedLoops.expected);
+await replay('aeneas-outer-break', outerBreak, outerBreak.expected);
+await replay('aeneas-loop-module', loopModule, loopModule.expected);
 await replay('aeneas-enum-helpers', enumHelpers, {valid: 56, panics: 3, invalid: 63});
 await replay('aeneas-option-field-sums', optionSums, optionSums.expected);
 await replay('aeneas-word-methods', words.wordMethods, {valid: 2589, panics: 0, invalid: 473, signedZero: 198, negativeResults: 18});
@@ -126,6 +147,7 @@ await replay('aeneas-payload-records', payloadRecords, payloadRecords.expected);
 await replay('aeneas-nested-outputs', nestedOutputs, nestedOutputs.expected);
 await replay('aeneas-nested-reads', nestedReads, nestedReads.expected);
 await replay('aeneas-payload-module', payloadModule, payloadModule.expected);
+await replay('aeneas-record-module', recordModule, recordModule.expected);
 await replay('aeneas-scalar-dispatch', scalarDispatch, scalarDispatch.expected);
 await replay('aeneas-boolean-map', booleanMap, booleanMap.expected);
 await replay('aeneas-indexed-edits', indexedEdits, indexedEdits.expected);
@@ -135,5 +157,15 @@ await replay('aeneas-live-selection-second', liveSelection, liveSelection.expect
 await replay('aeneas-payload-observers', payloadObservers, payloadObservers.expected);
 await replay('aeneas-signed-copy-records', signedCopyRecords, signedCopyRecords.expected);
 for (const cases of [...companions,...receivers]) await replay(cases.directory, cases, cases.expected);
+import {replay as replayFactories} from '../tools/aeneas_named_factory_cases.mjs';
+for (const id of ['forwarded','repeated']) {
+  for (const profile of ['ordinary','compact']) {
+    const base = new URL('../target/browser-fixtures/aeneas-named-factories/'+id+'/'+profile+'/', import.meta.url);
+    const host = await import(new URL('host-callbacks-platform.mjs',base));
+    for (const name of ['reference','packaged','aeneas']) {
+      replayFactories(await import(new URL(name+'.mjs',base)),host,id==='repeated');
+    }
+  }
+}
 document.querySelector('#result').textContent = 'WORD BITS PASS AND LIVE COMPANIONS PASS AND MIXED READS PASS AND OPTION INPUTS PASS AND ENUM RESULTS PASS AND SCALAR RESULTS PASS AND PRODUCT SECTIONS PASS AND ENUM CONSTRUCTORS PASS AND TAGGED READS PASS AND OPTION SUMS PASS AND WORD METHODS PASS AND PAYLOAD MAPS PASS AND PAYLOAD PAIRS PASS AND COPY PROJECTIONS PASS AND ENUM HELPERS PASS AND MIXED RESULT READS PASS AND MIXED TEXT READS PASS AND BORROWED WRITES PASS AND PAYLOAD RECORDS PASS AND PAYLOAD OBSERVERS PASS AND SIGNED COPY RECORDS PASS AND SIGNED CLASSIFICATION PASS AND SIGNED OPERATIONS PASS AND WORD CASTS AND GUARDED REMAINDER PASS';
 </script>
