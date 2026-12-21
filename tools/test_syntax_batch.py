@@ -442,10 +442,16 @@ class AsyncMutationTests(unittest.TestCase):
                 async_edits.refute({}, folder / "edited.mjs", change)
 
         exercise()
-        for args in ({"theorem": "other_checks"},
-                     {"theorem": "add_computes", "prop": "Option.map Tree.canon (symExport program)"}):
-            with self.subTest(args=args), self.assertRaisesRegex(AssertionError, "only the export translation check"):
-                exercise(**args)
+        # The shared kernel checker rejects an unrelated theorem or export.
+        # A genuine computation failure for this export passes that first
+        # filter but still cannot satisfy the async translation check.
+        with self.assertRaisesRegex(AssertionError, "expected a kernel refutation"):
+            exercise(theorem="other_checks")
+        for name, reason in (("other", "symbolic execution of a different export"),
+                             ("add", "only the export translation check")):
+            prop = f'Option.map Tree.canon (symExport 1000 program "edited.mjs" "{name}" [])'
+            with self.subTest(name=name), self.assertRaisesRegex(AssertionError, reason):
+                exercise(theorem="add_computes", prop=prop)
         for args in ({"artifact": "Artifactother"}, {"include": "original.mjs"}, {"code": 0}, {"code": 2}, {"parsed": "sorryAx"}):
             with self.subTest(args=args), self.assertRaises(AssertionError):
                 exercise(**args)

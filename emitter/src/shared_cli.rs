@@ -116,12 +116,20 @@ struct Selection {
     compiler: bool,
 }
 
+// The functional collection path receives only Charon bytes. Only packaged
+// LLBC input may also carry feature evidence checked by Cargo.
+#[derive(Clone, Copy)]
+enum RootEvidence<'a> {
+    Raw(&'a [u8]),
+    Packaged(&'a Input),
+}
+
 fn manifest(
     source: &llbc::Source,
     bindings: &mut Bindings,
     public: &mut Selection,
     route: Route,
-    evidence: Option<&Input>,
+    evidence: Option<RootEvidence<'_>>,
 ) -> Result<String> {
     let mut selected = bindings
         .export_only
@@ -235,9 +243,11 @@ fn manifest(
         return Err("missing public selection".into());
     }
     if !nested.is_empty() {
-        evidence
-            .ok_or("missing nested root evidence")?
-            .verify(&source.translated.crate_name, &nested)?;
+        let owner = &source.translated.crate_name;
+        match evidence.ok_or("missing nested root evidence")? {
+            RootEvidence::Raw(bytes) => public_roots::verify(bytes, owner, &nested)?,
+            RootEvidence::Packaged(unit) => unit.verify(owner, &nested)?,
+        }
     }
     if let Some(root) = &bindings.scalar_core_root {
         profiles::scalar_root(source, root, &roots)?;
@@ -314,7 +324,7 @@ fn compile(
     // their original crate-level selection rules.
     let evidence =
         (packaged && !hosted && !bindings.checked_add_only && bindings.scalar_core_root.is_none())
-            .then_some(unit);
+            .then_some(RootEvidence::Packaged(unit));
     if route == Route::Named {
         let policy = authority
             .take()

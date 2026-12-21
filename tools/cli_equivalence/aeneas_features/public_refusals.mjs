@@ -22,8 +22,9 @@ assert.equal(names.length, 45);
 // command silently omitted a requested export in 'partial'.
 assert.deepEqual(Object.keys(reviewed.currentBytes).sort(), ['switch-host', 'switch-wasm32']);
 assert.deepEqual(names, [...prior.refusals.filter(id => !id.startsWith('switch-')), 'partial'].sort());
+// The shared decoder includes Assert and reports dedicated dyn Trait and enum diagnostics.
 assert.equal(digest(Object.entries(reviewed.refused).sort()),
-  '997c723de2091558ec81d89dfefee9d0b53f043639a0ebc61bc16ee22e3edcda');
+  'edf06db2e6f2ec9f5a28ce523aafb3285b37c9b369d9563d5c404e958aa4cc6e');
 const inventory = digest(names.map(id => {
   const row = prior.cases[id];
   return [id, row.bindings, row.reference.refused ?? row.reference.artifacts, row.reference.argv.slice(3)];
@@ -40,7 +41,6 @@ const expected = {
   narrow_enum: 'only local fieldless #[repr(u32)] enums are supported',
   unsupported_match: 'expected a scalar public signature',
   try_from_error: 'TryFrom requires u32, an explicit numeric enum and unit error',
-  result_unwrap: 'scalar Core refuses generic calls',
 };
 for (let i = 4; i <= 7; ++i) expected['todo_json_fixture-' + i] = 'add-only requires a complete unhosted module';
 assert.deepEqual(Object.keys(expected).sort(), names);
