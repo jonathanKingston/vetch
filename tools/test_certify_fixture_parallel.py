@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+from textwrap import indent
 import re
 import subprocess
 import sys
@@ -678,6 +679,45 @@ class ExportBatchTests(unittest.TestCase):
             launch.assert_not_called()
 
 
+def mask_module(*, split):
+    """Keep the public route, debug arms and block calls of the two shared profiles."""
+    code = []
+
+    def function(name, body):
+        code.append(f"function ${name}($n) {{\n{indent(body, '  ')}\n}}\n")
+
+    def branch(test, yes, no):
+        def emit(side, body):
+            if not split:
+                return indent(body, "  ")
+            helper = f"{test}_{side}_block"
+            function(helper, body)
+            return f"  return ${helper}($n);"
+
+        return f"if (${test}) {{\n{emit('yes', yes)}\n}} else {{\n{emit('no', no)}\n}}"
+
+    halfway = ("const $zero = 0n;\nconst $is_zero = $n === $zero;\n"
+               + branch("is_zero", "const $reply = 0n;\nreturn $reply;",
+                        "const $result = $nth_bit_kernel($n - 1n);\nreturn $result;"))
+    mask = ("const $max = 64n;\nconst $is_max = $n === $max;\n"
+            + branch("is_max", "const $ones = 18446744073709551615n;\nconst $copy = $ones;\nreturn $copy;",
+                     "return (1n << $n) - 1n;"))
+    bit = "const $one = 1n;\nconst $result = $helper_checkedShlU64($one, $n);\nreturn $result;"
+    for name, op, body in (("lower_n_halfway", "<=", halfway), ("lower_n_mask", "<=", mask),
+                           ("nth_bit", "<", bit)):
+        enabled, guard = f"{name}_enabled", f"{name}_valid"
+        checked = (f"const ${name}_limit = 64n;\nconst ${guard} = $n {op} ${name}_limit;\n"
+                   f'const $message = "{name}() overflow in shl.";\n'
+                   + branch(guard, body, 'throw new Error("Rust panic");'))
+        unchecked = ("const $other = 18446744073709551615n;\nconst $first = 1n;\n"
+                     "const $last = 64n;\nreturn 0n;")
+        function(f"{name}_kernel", f"const $debug = true;\nconst ${enabled} = $debug;\n"
+                 + branch(enabled, checked, unchecked))
+        function(f"{name}_entry", f"return ${name}_kernel($n);")
+        code.append(f"export {{ ${name}_entry as {name} }};\n")
+    return "".join(code)
+
+
 class RegistryFixtureTests(unittest.TestCase):
     ptrhash = ('const $x_result = $a_left * $b_right;\n'
                'const $p = $f_checkedMulU64($left, $right);\n'
@@ -686,13 +726,7 @@ class RegistryFixtureTests(unittest.TestCase):
                'const $c = 5871781006564002453n;\n'
                'const $w = $c * $v % 18446744073709551616n;\n')
 
-    module = ('const $f = "lower_n_halfway() overflow in shl.";\n'
-              'if ($a) { const $z = 0n; } else { const $y = 0n; }\n'
-              'const $g = "lower_n_mask() overflow in shl.";\n'
-              'if ($c) { const $max = 64n; if ($d) { const $ones = 18446744073709551615n; } }\n'
-              'const $limit = 64n; const $v = $n < $limit;\n'
-              'const $h = "nth_bit() overflow in shl.";\n'
-              'if ($v) { const $one = 1n; } else { const $other = 1n; }\n')
+    module = mask_module(split=False)
 
     def setUp(self):
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -738,6 +772,59 @@ class RegistryFixtureTests(unittest.TestCase):
 
     def test_all_claims_use_replayed_module(self):
         self.check_replay("MinimalLexical", ["lower_n_halfway", "lower_n_mask", "nth_bit"])
+
+    def test_ordinary_claims_use_replayed_module(self):
+        self.module = mask_module(split=True)
+        self.check_replay("MinimalLexical", ["lower_n_halfway", "lower_n_mask", "nth_bit"])
+
+    def test_both_mask_profiles_edit_the_same_checked_operations(self):
+        changes = {
+            "lower_n_halfway": [
+                ("zero case moved", "$zero = 0n", "$zero = 1n"),
+                ("callee rejects bits 62 and 63", "$nth_bit_limit = 64n", "$nth_bit_limit = 62n"),
+            ],
+            "lower_n_mask": [
+                ("mask limit moved", "$max = 64n", "$max = 63n"),
+                ("all bits changed", "$ones = 18446744073709551615n", "$ones = 18446744073709551614n"),
+            ],
+            "nth_bit": [
+                ("last bit rejected", "$nth_bit_limit = 64n", "$nth_bit_limit = 63n"),
+                ("bit moved", "$one = 1n", "$one = 2n"),
+            ],
+        }
+        for split in (False, True):
+            text = mask_module(split=split)
+            for name, pairs in changes.items():
+                with self.subTest(split=split, name=name):
+                    edits = list(harness.registry_edits(name, text))
+                    self.assertEqual(edits, [(label, text.replace(old, new)) for label, old, new in pairs])
+                    for stale in [text * 2, *(result for _, result in edits)]:
+                        with self.assertRaisesRegex(AssertionError, "exactly one"):
+                            list(harness.registry_edits(name, stale))
+
+    def test_mask_edits_refuse_ambiguous_or_disconnected_targets(self):
+        for split in (False, True):
+            text = mask_module(split=split)
+            for name, before, after in [
+                ("lower_n_halfway", "= $nth_bit_kernel(", "= $other_kernel("),
+                ("lower_n_mask", "const $debug = true;", "const $debug = false;"),
+                ("lower_n_mask", "return $copy;", "const $more = 18446744073709551615n; return $copy;"),
+                ("lower_n_mask", "return $copy;", "return 0n;"),
+                ("nth_bit", "if ($nth_bit_valid)", "if ($other)"),
+                ("nth_bit", "$helper_checkedShlU64($one,", "$helper_checkedShlU64($other,"),
+            ]:
+                changed = text.replace(before, after)
+                with self.subTest(split=split, before=before), self.assertRaisesRegex(AssertionError, "exactly one"):
+                    list(harness.registry_edits(name, changed))
+
+        # A block must have one definition and one incoming edge.
+        text = mask_module(split=True)
+        for before, after in [
+            ("function $is_max_yes_block(", "function $moved("),
+            ("return $is_max_no_block(", "return $is_max_yes_block("),
+        ]:
+            with self.subTest(before=before), self.assertRaisesRegex(AssertionError, "exactly one"):
+                list(harness.registry_edits("lower_n_mask", text.replace(before, after)))
 
     def test_one_selector_preserves_all_exports_in_replayed_module(self):
         self.check_replay("MinimalLexical.nth_bit", ["nth_bit"])

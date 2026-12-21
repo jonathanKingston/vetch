@@ -1485,6 +1485,78 @@ PTRHASH_EDITS = {
 }
 
 
+def mask_edits(fn, text):
+    """Follow the enabled debug assertion, ignoring its unchecked twin.
+
+    Compact shared output inlines an arm. Ordinary shared output tail-calls
+    a block, sometimes another conditional. Restrict each lookup to the
+    chosen function or arm and keep offsets into the original module.
+    """
+    ident = r"\$\w+"
+
+    def one(pattern, scope=(0, len(text))):
+        matches = list(re.compile(pattern, re.M | re.S).finditer(text, *scope))
+        if len(matches) != 1:
+            raise AssertionError(f"{fn}: expected exactly one target for {pattern}")
+        return matches[0]
+
+    def body(name):
+        return one(rf"^function {re.escape(name)}\([^()\n]*\) \{{\n((?:[ \t][^\n]*\n)*)^\}}$").span(1)
+
+    def kernel(name):
+        entry = one(rf"^export \{{ ({ident}) as {re.escape(name)} \}};$")[1]
+        return one(rf"return ({ident}_kernel)\(", body(entry))[1]
+
+    def arm(scope, condition, side="yes"):
+        # Oxc indents nested braces. A sibling arm cannot supply a missing literal.
+        branch = one(rf"^(?P<i>[ \t]+)if \({re.escape(condition)}\) \{{\n"
+                     r"(?P<yes>.*?)^(?P=i)\} else \{\n(?P<no>.*?)^(?P=i)\}$", scope)
+        span = branch.span(side)
+        tail = re.compile(rf"\s*return ({ident}_block)\([^()]*\);\s*").fullmatch(text, *span)
+        if tail is None:
+            return span
+        one(rf"return {re.escape(tail[1])}\(")
+        return body(tail[1])
+
+    def compare(literal, op, scope, suffix=""):
+        return one(rf"const ({ident}) = (?P<value>{literal});\s*"
+                   rf"const (?P<test>{ident}) = {ident} {op} \1;{suffix}", scope)
+
+    def checked(name):
+        root = body(kernel(name))
+        flag = one(rf"const ({ident}) = true;\s*const ({ident}) = \1;", root)
+        active = arm(root, flag[2])
+        message = re.escape(f'"{name}() overflow in shl."')
+        limit = compare("64n", "<" if name == "nth_bit" else "<=", active,
+                        rf"\s*const {ident} = {message};")
+        return limit, arm(active, limit["test"])
+
+    def edit(label, match, value):
+        start, end = match.span("value")
+        return label, text[:start] + value + text[end:]
+
+    limit, active = checked(fn)
+    if fn == "lower_n_halfway":
+        zero = compare("0n", "===", active)
+        # Its second edit targets the actual callee of the nonzero case.
+        one(rf"= {re.escape(kernel('nth_bit'))}\(", arm(active, zero["test"], "no"))
+        bit_limit, _ = checked("nth_bit")
+        yield edit("zero case moved", zero, "1n")
+        yield edit("callee rejects bits 62 and 63", bit_limit, "62n")
+    elif fn == "lower_n_mask":
+        full = compare("64n", "===", active)
+        branch = arm(active, full["test"])
+        ones = one(rf"const ({ident}) = (?P<value>18446744073709551615n);", branch)
+        one(rf"const ({ident}) = {re.escape(ones[1])};\s*return \1;", branch)
+        yield edit("mask limit moved", full, "63n")
+        yield edit("all bits changed", ones, "18446744073709551614n")
+    elif fn == "nth_bit":
+        bit = one(rf"const ({ident}) = (?P<value>1n);\s*const (?P<result>{ident}) = "
+                  rf"{ident}_checkedShlU64\(\1, {ident}\);\s*return (?P=result);", active)
+        yield edit("last bit rejected", limit, "63n")
+        yield edit("bit moved", bit, "2n")
+
+
 def registry_edits(fn, text):
     """Target the selected registry function in the complete module."""
     if fn in PTRHASH_EDITS:
@@ -1495,26 +1567,7 @@ def registry_edits(fn, text):
             yield label, edited
         return
 
-    def arm(name, before):
-        # The lowered debug_assert! introduces an identical unchecked computation
-        # in the else arm. Only the checked branch follows this assertion text.
-        message = re.escape(f'"{name}() overflow in shl."')
-        return rf"({message};\s*if \(\$\w+\) \{{[^}}]*?const \$\w+ = ){before};"
-
-    bit_limit = r"(const (\$\w+) = )64n;(?=\s*const \$\w+ = \$\w+ < \2;)"
-    patterns = {
-        "lower_n_halfway": [("zero case moved", arm("lower_n_halfway", "0n"), "1n"),
-                            ("callee rejects bits 62 and 63", bit_limit, "62n")],
-        "lower_n_mask": [("mask limit moved", arm("lower_n_mask", "64n"), "63n"),
-                         ("all bits changed", arm("lower_n_mask", "18446744073709551615n"), "18446744073709551614n")],
-        "nth_bit": [("last bit rejected", bit_limit, "63n"),
-                    ("bit moved", arm("nth_bit", "1n"), "2n")],
-    }
-    for label, pattern, replacement in patterns[fn]:
-        edited, count = re.subn(pattern, rf"\g<1>{replacement};", text)
-        if count != 1 or edited == text:
-            raise AssertionError(f"{fn}: expected exactly one target for {label}")
-        yield label, edited
+    yield from mask_edits(fn, text)
 
 
 def malformed_default(name, fn, text):
