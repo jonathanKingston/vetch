@@ -228,7 +228,10 @@ fn task(
             }
         }
         [Stmt::Local(local), Stmt::Expr(tail, None)] if f.sig.asyncness.is_some() => {
-            if let Some(child) = child {
+            // A sibling task may use a custom child while this function
+            // binds the result of a standard ready future.
+            let init = local.init.as_ref().map(|init| init.expr.as_ref());
+            if let (Some(child), Some(Expr::Struct(_))) = (child, init) {
                 let binding = child.binding(local, &arg)?;
                 plan.read(tail, &arg, Some(&binding))?;
                 child.kind
