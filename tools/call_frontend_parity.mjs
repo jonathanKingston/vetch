@@ -4,6 +4,11 @@ import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const [module,rows]=process.argv.slice(2);
 const m=await import(pathToFileURL(module));
+// Cold calls expose intermediate block frames that warm-up can hide.
+// This depth is a regression probe, not a host-independent stack bound.
+assert.equal(m.triangular(3072), 4720128);
+assert.equal(m.even(3073), false);
+assert.equal(m.odd(3073), true);
 for(const row of readFileSync(rows,'utf8').trim().split('\n')) {
   const [name,expected,...args]=row.split(' ');
   if(expected==='panic') assert.throws(()=>m[name](...args.map(Number)),e=>e.constructor===Error&&e.message==='Rust panic',row);

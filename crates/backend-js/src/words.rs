@@ -38,18 +38,21 @@ pub(super) fn bitwise(
     ))
 }
 
-/// A byte sum is exact as a Number. Keep the addition and its range test
-/// separate so JsCore can check the unbounded sum followed by the byte bound.
-pub(super) fn byte_sum(
-    m: &mut ModuleBuilder,
-    a: &Symbol,
-    b: &Symbol,
-    body: &mut Vec<Stmt>,
-) -> Result<Expr, BuildError> {
+/// Use a distinct byte helper so word and byte addition can coexist.
+/// The explicit += binds the exact sum in JsCore before the bound check.
+pub(super) fn byte_sum(m: &mut ModuleBuilder, decls: &mut Vec<Stmt>) -> Result<Symbol, BuildError> {
+    let name = m.symbol("checkedAddU8")?;
+    let a = m.symbol("left")?;
+    let b = m.symbol("right")?;
     let sum = m.symbol("sum")?;
-    body.push(Stmt::mutable(&sum, Expr::local(a)));
-    body.push(Stmt::add_assign(&sum, Expr::local(b)));
-    Ok(Expr::local(&sum))
+    let mut body = vec![
+        Stmt::mutable(&sum, Expr::local(&a)),
+        Stmt::add_assign(&sum, Expr::local(&b)),
+    ];
+    check_byte(&sum, &mut body)?;
+    body.push(Stmt::return_(Expr::local(&sum)));
+    decls.push(Stmt::function(&name, vec![a, b], body));
+    Ok(name)
 }
 
 pub(super) fn check_byte(value: &Symbol, body: &mut Vec<Stmt>) -> Result<(), BuildError> {
@@ -117,8 +120,8 @@ fn arithmetic(
 ) -> Result<Expr, BuildError> {
     match op {
         Arithmetic::Mul => {
-            // Every in-range product is exact in binary64. Larger products
-            // round to at least 2^32 and must trap before any truncation.
+            // Byte products are at most 65,025. Every in-range u32 product
+            // is also exact. Larger u32 products round to at least 2^32.
             let product = m.symbol("product")?;
             body.push(Stmt::constant(
                 &product,

@@ -188,43 +188,12 @@ fn checked_word_helper(
     decls: &mut Vec<Stmt>,
     subtract: bool,
 ) -> Result<Symbol, BuildError> {
-    let f = m.symbol(if subtract {
-        "checkedSubU32"
+    let op = if subtract {
+        Arithmetic::Sub
     } else {
-        "checkedAddU32"
-    })?;
-    let a = m.symbol("left")?;
-    let b = m.symbol("right")?;
-    let result = m.symbol("sum")?;
-    decls.push(Stmt::function(
-        &f,
-        vec![a.clone(), b.clone()],
-        vec![
-            Stmt::constant(
-                &result,
-                Expr::binary(
-                    if subtract { Binary::Sub } else { Binary::Add },
-                    Expr::local(&a),
-                    Expr::local(&b),
-                ),
-            ),
-            Stmt::if_else(
-                Expr::binary(
-                    if subtract {
-                        Binary::Less
-                    } else {
-                        Binary::Greater
-                    },
-                    Expr::local(&result),
-                    Expr::number(if subtract { 0 } else { u64::from(u32::MAX) })?,
-                ),
-                vec![Stmt::rust_panic()],
-                vec![],
-            ),
-            Stmt::return_(Expr::local(&result)),
-        ],
-    ));
-    Ok(f)
+        Arithmetic::Add
+    };
+    unsigned::Checked::kind(UInt::U32, op).declare(m, decls)
 }
 
 fn vector_append_helper(
@@ -490,8 +459,16 @@ fn scalar_into(
     if !accepted(ir.result) || ir.parameters.iter().any(|t| !accepted(*t)) {
         return Err(LoweringError::UnsupportedSignature);
     }
-    let mut add = false;
-    let mut sub = false;
+    // A 32-bit usize uses the word helpers. Keep the same key when
+    // collecting and calling helpers, including in mixed-width functions.
+    let word_kind = |ty, op| {
+        let ty = match (ty, function.profile()) {
+            (UInt::Usize, core_ir::PointerWidth::Bits32) => UInt::U32,
+            _ => ty,
+        };
+        unsigned::Checked::kind(ty, op)
+    };
+    let mut arithmetic = std::collections::BTreeSet::new();
     let mut vector_append = false;
     let mut vector_append_capacity = false;
 
@@ -610,29 +587,17 @@ fn scalar_into(
                 }
                 Operation::Binary {
                     ty: UInt::Usize,
-                    op,
                     overflow: Overflow::Checked,
                     ..
-                } if complete_unit => {
-                    // On 32-bit targets all checked usize operations use the
-                    // same helpers and bounds as u32.
-                    if function.profile() == core_ir::PointerWidth::Bits32 {
-                        add |= op == Arithmetic::Add;
-                        sub |= op == Arithmetic::Sub;
-                    }
+                } if complete_unit && function.profile() == core_ir::PointerWidth::Bits64 => {}
+                Operation::Binary {
+                    ty: ty @ (UInt::U32 | UInt::U8 | UInt::Usize),
+                    op: op @ (Arithmetic::Add | Arithmetic::Sub),
+                    overflow: Overflow::Checked,
+                    ..
+                } if complete_unit || ty == UInt::U32 => {
+                    arithmetic.insert(word_kind(ty, op));
                 }
-                Operation::Binary {
-                    ty: UInt::U32,
-                    op: Arithmetic::Add,
-                    overflow: Overflow::Checked,
-                    ..
-                } => add = true,
-                Operation::Binary {
-                    ty: UInt::U32,
-                    op: Arithmetic::Sub,
-                    overflow: Overflow::Checked,
-                    ..
-                } => sub = true,
                 // Keep the standalone private-kernel interface on its original subset.
                 Operation::Shift64 { .. }
                 | Operation::Binary {
@@ -642,7 +607,7 @@ fn scalar_into(
                     ..
                 }
                 | Operation::Binary {
-                    ty: UInt::U32,
+                    ty: UInt::U32 | UInt::U8 | UInt::Usize,
                     op: Arithmetic::Mul | Arithmetic::Div | Arithmetic::Rem,
                     overflow: Overflow::Checked,
                     ..
@@ -659,12 +624,6 @@ fn scalar_into(
                 | Operation::Numeric(_)
                 | Operation::Word32 { .. }
                     if complete_unit => {}
-                Operation::Binary {
-                    ty: UInt::U8,
-                    op,
-                    overflow: Overflow::Checked,
-                    ..
-                } if complete_unit => sub |= op == Arithmetic::Sub,
                 _ => return Err(LoweringError::UnsupportedOperation(i.result)),
             }
         }
@@ -692,11 +651,12 @@ fn scalar_into(
     let mut arithmetic_helpers = words::ArithmeticHelpers::default();
     let mut usize64_helpers = unsigned::Usize64Helpers::default();
     let mut helpers = BTreeMap::new();
-    for (needed, subtract) in [(add, false), (sub, true)] {
-        if needed {
-            let f = checked_word_helper(m, decls, subtract)?;
-            helpers.insert(subtract, f);
-        }
+    for kind in arithmetic {
+        let helper = match kind {
+            unsigned::Checked::AddU8 => words::byte_sum(m, decls)?,
+            _ => kind.declare(m, decls)?,
+        };
+        helpers.insert(kind, helper);
     }
     let replace_helper = if replace {
         Some(text::replace_helper(m, decls)?)
@@ -1536,13 +1496,6 @@ fn scalar_into(
                     Expr::local(&vars[&right]),
                 ),
                 Operation::Binary {
-                    ty: UInt::U8,
-                    op: Arithmetic::Add,
-                    left,
-                    right,
-                    overflow: Overflow::Checked,
-                } => words::byte_sum(m, &vars[&left], &vars[&right], &mut body)?,
-                Operation::Binary {
                     ty: UInt::U64,
                     op: op @ (Arithmetic::Add | Arithmetic::Sub),
                     left,
@@ -1596,25 +1549,26 @@ fn scalar_into(
                     ..
                 } => arithmetic_helpers.call(m, decls, op, &vars[&left], &vars[&right])?,
                 Operation::Binary {
+                    ty,
                     op: op @ (Arithmetic::Add | Arithmetic::Sub),
                     left,
                     right,
                     ..
                 } => Expr::call(
-                    Expr::local(&helpers[&matches!(op, Arithmetic::Sub)]),
+                    Expr::local(&helpers[&word_kind(ty, op)]),
                     vec![Expr::local(&vars[&left]), Expr::local(&vars[&right])],
                 ),
                 _ => unreachable!("admitted scalar operation"),
             };
             let v = result_name(m)?;
             body.push(Stmt::constant(&v, expr));
-            // Byte subtraction and division have the same traps as u32.
-            // Only sums and products can exceed the byte range.
+            // A byte product fits u32. Check its narrower bound immediately
+            // after the shared checked word helper and before any use.
             if matches!(
                 i.operation,
                 Operation::Binary {
                     ty: UInt::U8,
-                    op: Arithmetic::Add | Arithmetic::Mul,
+                    op: Arithmetic::Mul,
                     ..
                 }
             ) {
@@ -2392,6 +2346,9 @@ fn unit_section(
         byte_reads,
     };
     let entries = if has_calls {
+        // A call to a forward block would otherwise retain an extra JS
+        // frame at each recursive step. Keep the original checked call.
+        let recursive = forward::recursive_paths(unit);
         let entries = unit
             .functions()
             .iter()
@@ -2407,7 +2364,7 @@ fn unit_section(
                 function,
                 &mut decls,
                 Some(FunctionLinks {
-                    inline_forward,
+                    inline_forward: inline_forward || recursive[index],
                     entries: &entries,
                     entry: &entries[index],
                 }),

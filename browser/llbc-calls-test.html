@@ -13,6 +13,9 @@ function throws(action, kind, message) {
   throw Error('missing exception');
 }
 try {
+  // Check deep recursion before the small calls warm these functions.
+  assert(tri.run(3072) === 4720128, 'deep recursive frames');
+  assert(!parity.even(3073) && parity.odd(3073), 'deep mutual calls');
   let checks = 0;
   for (const a of [0,1,7,0x80000000,0xffffffff]) {
     for (const b of [0,1,9,0x80000000,0xffffffff]) {

@@ -553,6 +553,20 @@ fn call_unit(functions: Vec<Function>, exports: &[(&str, usize)]) -> Compilation
     .unwrap()
 }
 #[test]
+fn recursive_paths_use_forward_continuations_without_extra_js_frames() {
+    for (functions, exports) in [
+        (call_fixtures::triangular(), vec![("tri", 0)]),
+        (call_fixtures::parity(), vec![("even", 0), ("odd", 1)]),
+    ] {
+        let unit = call_unit(functions, &exports);
+        let generated = backend_js::lower_unit(&unit).unwrap();
+        let inlined = backend_js::lower_closed_calls(&unit).unwrap();
+        assert_eq!(generated.source(), inlined.source());
+        assert!(!generated.source().contains("_block("));
+    }
+}
+
+#[test]
 fn closed_calls_match_native_rust_and_preserve_error_order_and_frames() {
     let fixtures = [
         (call_fixtures::chain(), vec![("run", 0)]),
