@@ -270,7 +270,12 @@ cache is safe to reuse or that an export is certified.
   The [async proof example](examples/async-proof-spike/README.md) includes
   sequential awaits. The full gate tests both shared profiles and Chromium,
   then checks the compact-control module in Lean with mutation controls.
-  Its proof starts at the lowered synchronous model.
+  Its proof starts at the lowered synchronous model. With `--chrome`, the
+  verifier also checks the demo page and its controls in a temporary
+  directory. Add `--demo SITE` to keep a standalone copy. Keep compiler
+  artifacts and timing reports outside the site.
+  The [two-poll experiment](examples/async-proof-spike/README.md#one-suspension-and-resumption)
+  needs an isolated Charon 0.1.343 bundle and runs separately from CI.
 - The pinned `rustfmt` and Clippy check the counter crate, emitter, both browser
   crates, the isolated Oxc/Core IR/JS backend crates, and the standalone host and
   scanner. Clippy treats warnings as errors

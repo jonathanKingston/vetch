@@ -130,6 +130,17 @@ node --input-type=module -e '
 ```
 
 The timer wakes an owned receiver, Rust adds one and the result is `42`.
+To [try the same receiver in a browser](examples/async-proof-spike/README.md#try-the-browser-example),
+build the demo and serve its seven files locally.
+
+```sh
+python3 tools/verify_async.py ../aeneas-bundle --demo out/async-site &&
+  python3 -m http.server 8000 --bind 127.0.0.1 --directory out/async-site
+```
+
+Open `http://127.0.0.1:8000/` and start the 30-second timer. Cancel it to
+observe one receiver drop, one frame drop and zero wakes.
+
 See [async tasks](examples/async-proof-spike/README.md) for pending polls,
 cancellation, fetch, extraction diagnostics and the exact scope of the proofs.
 

@@ -26,6 +26,10 @@ filters exports after extraction.
 | [`f64`](tools/signed_float.rs) and `bool` | Numbers and booleans. Floating-point arithmetic, selected casts, comparisons and short-circuit logic. |
 | [`usize`](tools/iterators.rs) | Local arithmetic follows the extracted target. A 32-bit intermediate can overflow on wasm32 where the 64-bit host succeeds. Selected counts such as `text.chars().count()` can return `usize`. Use `u32` for public indices and cast locally. |
 
+- Signed right shifts extend the sign bit. In [bit operations](tools/bit_ops.rs),
+  a negative shift count or one at least 32 panics on a 32-bit operand.
+  The [signed kernel checks](tools/certify_signed.py) also cover
+  `i32::wrapping_add`, `wrapping_sub` and `wrapping_mul` on all inputs.
 - [Scalar constants](tools/const_items.rs) include `MIN`, `MAX` and `BITS`
   on `u8`, `u32` and `u64`. The [`u32` methods](tools/ord_methods.rs)
   include `min`, `max` and `clamp`. Inverted clamp bounds panic.
@@ -103,11 +107,13 @@ The separate [experimental async frontend](examples/async-proof-spike/README.md)
 supports seven forms. A task can omit `await`, await a ready value, suspend
 once, suspend once and request a wake, stay pending until cancellation,
 await a fresh one-shot receiver, or retain a result across a second
-receiver await. The task owns its receivers and their waker registrations. The frontend generates synchronous
-Rust before Charon runs. Optional Lean checks cover this model, the
+receiver await. The task owns its receivers and their waker registrations.
+The frontend generates synchronous Rust before Charon runs. Optional
+Lean checks cover this model, the
 emitted JavaScript and the modeled event protocol. The frontend and browser
 scheduler remain outside that proof. The ordinary crate path still rejects
-native coroutine LLBC.
+native coroutine LLBC. The separate [two-poll experiment](examples/async-proof-spike/README.md#one-suspension-and-resumption)
+checks a specific pending child under explicit frame and pointer assumptions.
 
 ## Common limits and verification
 

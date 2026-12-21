@@ -38,12 +38,16 @@ retries through it.
 
 The [async examples](examples/async-proof-spike/README.md) cover ready futures,
 pending and resumed polls, two consecutive awaits, waker replacement,
-cancellation, promises, timers and fetch. Run the native Rust and JavaScript comparisons from the repository
-root with the pinned bundle.
+cancellation, promises, timers and fetch. Compare native Rust with both
+shared profiles from the repository root using the pinned bundle.
 
 ```sh
-python3 tools/verify_async.py "$AENEAS_DIR" --output target/async-demo
+python3 tools/verify_async.py "$AENEAS_DIR" --both-profiles --output target/async-demo
 ```
+
+For a [local browser demo](examples/async-proof-spike/README.md#try-the-browser-example),
+add `--demo target/async-site` and serve that directory. Cancel a timer to
+see which waits and frames are dropped.
 
 This opt-in frontend handles a closed subset. It lowers tasks to synchronous
 Rust before Charon. Lean checks the lowered model against emitted JavaScript

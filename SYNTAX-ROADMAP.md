@@ -66,6 +66,8 @@ questions.
    indefinitely suspended and [externally signalled](examples/async-proof-spike/controlled.rs)
    tasks exercise real pending polls and explicit drop. The browser tests
    cover rejected promises, timer removal and in-flight HTTP cancellation.
+   The [browser demo](examples/async-proof-spike/README.md#try-the-browser-example)
+   shows wake and drop counts for both completed and cancelled tasks.
 3. [Two consecutive awaits](examples/async-proof-spike/sequence.rs) keep a
    `u32` value across the second suspension. Verify receiver identity,
    replacement registrations and release of an unpolled receiver on cancel.
@@ -82,7 +84,11 @@ questions.
    for `noawait` and `ready`. With `--shared`, it checks the exact emitted
    step, wake and value exports for every `u32`. This depends on the selected
    paths, disjoint captures and tags, the Pin interpretation and successful
-   drop. Proving the selection, arbitrary frames and cancellation remains open.
+   drop. The [two-poll check](examples/async-proof-spike/README.md#one-suspension-and-resumption)
+   covers the pending child, its saved flag, a second poll and cancellation
+   at either stop. It requires the isolated 0.1.343 extractor and a reviewed
+   rewrite of an inactive slot. Proving the selection itself, raw pointer
+   operations, arbitrary destructors and wake callbacks remains open.
 
 ## Evidence behind the priorities
 
@@ -111,14 +117,16 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
-The local ledger registers **244 of 365** public fixture functions (66.8%).
-It includes 126 shared LLBC entries and 128 shared Aeneas scalar-unit
+The local ledger registers **251 of 365** public fixture functions (68.8%).
+It includes 133 shared LLBC entries and 128 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
-these certificates. Of 121 unregistered functions, 83 fall into five
-groups. Start with the signed and floating-point fixture (27), wrapping
-and checked methods (18), collections (17), closures (12) and iterators
-(9). Prioritize silent precision loss and missed panics within each group.
+these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
+registrations, including sign-extending shifts and invalid shift counts.
+Of the 114 unregistered functions, 80 fall into five groups. Start with
+the signed and floating-point fixture (27), collections (17), wrapping
+and checked methods (15), closures (12) and iterators (9). Prioritize
+silent precision loss and missed panics within each group.
 
 Run `python3 tools/proof_coverage.py --json` for current registrations and
 `python3 tools/composition_coverage.py` for supplemental runtime cases.
