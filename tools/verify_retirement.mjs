@@ -76,7 +76,9 @@ async function verify(fixtures, inputs, bin, tsc) {
   const report = {inventory:sha(new URL('./retirement.json',import.meta.url)),modules:{},controls:{}};
   const types = [];
   let count = 0, admitted = 0, complete = 0;
-  copyFileSync(join(fixtures,'scalar.mjs'),file('scalar.mjs'));
+  for (const runtime of ['scalar.mjs','scalar-add.mjs']) {
+    copyFileSync(join(fixtures,runtime),file(runtime));
+  }
   // Both host modules resolve the very same production adapter from their
   // original relative import. The browser replay uses its own clean site.
   mkdirSync(join(inputs,'browser'));
@@ -141,11 +143,23 @@ async function verify(fixtures, inputs, bin, tsc) {
     requireProcessSuccess(run(legacy,[source,js,bindings(name)]),name+' baseline');
     const names = exportsOf(decl);
     assert(names.length && new Set(names).size===names.length,name+' missing or duplicate exports');
+    // A declaration alone can mask a missing runtime import in the reference.
+    const reference = await import(pathToFileURL(js));
+    assert.deepEqual(Object.keys(reference).sort(),names.slice().sort(),name+' reference exports');
     const cases = expected(plan,names);
     const row = {source:sha(source),bindings:sha(bindings(name)),legacy:sha(js),roots:{}};
     if (name==='host') row.policy = sha(hostPolicy);
     row.whole = await check(name,source,names,'whole',cases.get('$module'));
     if (row.whole.js) complete++;
+    if (name==='scanner') {
+      const sharedScanner = await import(pathToFileURL(file('scanner.whole.mjs')));
+      for (const text of ['', '# title\n## next\n', '# Hi\n', 'A\n#\n']) {
+        const bytes = new TextEncoder().encode(text);
+        for (const phase of [0,1,2]) for (const count of [0,3]) {
+          assert.deepEqual(sharedScanner.scan(bytes,phase,count),reference.scan(bytes,phase,count));
+        }
+      }
+    }
     for (const key of names) {
       const result = await check(name,source,[key],'root-'+key,cases.get(key));
       row.roots[key] = result;
