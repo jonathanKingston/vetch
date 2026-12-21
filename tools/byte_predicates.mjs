@@ -137,14 +137,20 @@ for (const name of groups.bytes.filter(n => n.startsWith("bytes_collect_"))) {
   assert.deepEqual([...bytes], [1, 42, 3]);
   assert.notEqual(module[name](new Uint8Array()), module[name](new Uint8Array()));
   assert.throws(() => module[name](shrinking()), /^Error: Rust panic$/);
+  // Only wasm32 rejects exact-size collect above isize::MAX bytes.
+  // Stop at the first read to exercise either side without a huge array.
+  const limit = name.startsWith("bytes_collect_u8_") ? 2 ** 31 : 2 ** 29;
+  const firstRead = new Error("first byte");
+  const run = length => () => module[name](Object.create(Uint8Array.prototype, {
+    length: { value: length }, 0: { get() { throw firstRead; } },
+  }));
+  assert.throws(run(limit - 1), error => error === firstRead);
   if (pointerBytes === "4") {
-    // Exact-size collect rejects impossible allocations before reading.
-    const limit = name.startsWith("bytes_collect_u8_") ? 2 ** 31 : 2 ** 29;
-    const tooLong = Object.create(Uint8Array.prototype, {
-      length: { value: limit }, 0: { get() { assert.fail("read before reserve"); } },
-    });
-    assert.throws(() => module[name](tooLong), /^Error: Rust panic$/);
+    assert.throws(run(limit), /^Error: Rust panic$/);
+  } else {
+    assert.throws(run(limit), error => error === firstRead);
   }
+  assert.throws(run(2 ** 32), TypeError);
 }
 reads([255, 1, 2], [0, 1], bytes => assert.throws(() => module.bytes_sum_u8_deref(bytes), /^Error: Rust panic$/));
 reads([], [], bytes => assert.equal(memchr(9, bytes), null));
