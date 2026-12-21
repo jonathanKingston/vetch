@@ -13,6 +13,8 @@ import proof_coverage
 CERTIFY = '''FIXTURES = [
     ("Loops", "tools/loop_fixture.rs", "crate", "Ns", ["rotate"]),
 ]
+DEFAULT_EMITTER = set()
+PER_EXPORT_AENEAS = set()
 '''
 
 
@@ -59,6 +61,62 @@ class ProofCoverageTests(unittest.TestCase):
         self.assertEqual(self.run_tool("--base", self.base), (0, ""))
         ledger = json.loads((self.root / "tools/proof_coverage.json").read_text())
         self.assertEqual(ledger, {"certified_percent": 50.0, "unproved": {"tools/feature.rs": ["old"]}})
+
+    def test_json_splits_registrations_and_counts_overlap_once_in_the_ledger(self):
+        self.write("tools/loop_fixture.rs", "pub fn rotate() {}\npub fn flip() {}\npub fn jump() {}\n")
+        self.write("tools/certify_aeneas_units.py", '''
+FIXTURES = [
+    ("Loops", "tools/loop_fixture.rs", "crate", "Ns", ["rotate", "jump"], ["--flag"]),
+    ("DefaultLoops", "tools/loop_fixture.rs", "crate", "Ns", ["rotate", "flip"]),
+]
+DEFAULT_EMITTER = {"DefaultLoops"}
+PER_EXPORT_AENEAS = {"DefaultLoops"}
+raise AssertionError("the inventory must never execute the certificate driver")
+''')
+        self.assertEqual(self.run_tool("--write"), (0, ""))
+        ledger = self.root / proof_coverage.LEDGER
+        before = ledger.read_bytes()
+        self.assertEqual(json.loads(before), {"certified_percent": 75.0, "unproved": {"tools/feature.rs": ["old"]}})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(proof_coverage.main(["--base", self.base, "--json"]), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["certified"], 3)
+        self.assertEqual(report["certified_percent"], 75.0)
+        self.assertEqual(report["registrations"], {
+            "feature_functions": 4, "default": 2, "compact": 2, "overlap": 1, "unique": 3, "unregistered": 1,
+            "by_source": {
+                "tools/feature.rs": {"feature_functions": 1, "default": 0, "compact": 0,
+                                     "overlap": 0, "unique": 0, "unregistered": 1},
+                "tools/loop_fixture.rs": {"feature_functions": 3, "default": 2, "compact": 2,
+                                          "overlap": 1, "unique": 3, "unregistered": 0},
+            },
+        })
+        self.assertEqual(ledger.read_bytes(), before)
+
+    def test_invalid_profile_assignments_fail_before_rewriting_the_ledger(self):
+        ledger = self.root / proof_coverage.LEDGER
+        before = ledger.read_bytes()
+        for text, reason in [
+            (CERTIFY.replace("DEFAULT_EMITTER = set()", ""), "missing fixture settings"),
+            (CERTIFY + "DEFAULT_EMITTER = set()\n", "duplicate fixture setting"),
+            (CERTIFY.replace('"Loops"', '""'), "fixture names"),
+            (CERTIFY.replace("DEFAULT_EMITTER = set()", 'DEFAULT_EMITTER = {"Absent"}'), "unknown fixtures"),
+            (CERTIFY.replace("PER_EXPORT_AENEAS = set()", 'PER_EXPORT_AENEAS = {"Loops"}'),
+             "PER_EXPORT_AENEAS requires DEFAULT_EMITTER"),
+            (CERTIFY.replace('["rotate"]', '["rotate", "rotate"]'), "duplicate registration"),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(SystemExit, reason):
+                self.write("tools/certify_aeneas_units.py", text)
+                self.run_tool("--write", env={"PROOF_EXEMPT": "1"})
+            self.assertEqual(ledger.read_bytes(), before)
+
+    def test_duplicate_export_across_fixtures_of_one_profile_fails(self):
+        second = '    ("Other", "tools/loop_fixture.rs", "crate", "Ns", ["rotate"]),\n'
+        for defaults in ["set()", '{"Loops", "Other"}']:
+            text = CERTIFY.replace("\n]", "\n" + second + "]").replace("set()", defaults, 1)
+            self.write("tools/certify_aeneas_units.py", text)
+            with self.subTest(defaults=defaults), self.assertRaisesRegex(SystemExit, "duplicate registration"):
+                self.run_tool("--base", self.base)
 
     def test_new_uncertified_function_fails(self):
         self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")

@@ -2,7 +2,7 @@
 // This is a diagnostic runner. The caller still validates extracted-source and
 // host authorization provenance and runs the authoritative compiler gates.
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import childProcess from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -128,7 +128,59 @@ export function replayTimeout(kind) {
   return 600_000;
 }
 
-export function replayClosedCertificate(leanPath, certificatePath, documentPath) {
+// Each leaf is one -j1 Lean process. Shared imports and both -j2 whole
+// checks remain serial, even when there is room for two independent leaves.
+export function replayLeafWorkers(requested = process.env.VETCH_LEAN_BUILD_WORKERS ?? '2',
+    available = process.availableMemory?.() ?? 0) {
+  assert(requested === '1' || requested === '2', 'VETCH_LEAN_BUILD_WORKERS must be 1 or 2');
+  return requested === '2' && available >= 4 * 1024 ** 3 ? 2 : 1;
+}
+
+function runLeaf(command, argv, options) {
+  return new Promise(resolve => {
+    const child = childProcess.execFile(command, argv, options, (error, stdout, stderr) => {
+      // execFile reports ordinary exit1 as an error. Preserve its diagnostic
+      // for scoped source refusals. A timeout, signal or spawn error is fatal.
+      const killed = child.killed || error?.killed;
+      const exited = !killed && (!error || (Number.isInteger(error.code) && error.code >= 0 && !error.signal));
+      resolve({stdout, stderr, status: exited ? (error?.code ?? 0) : null, signal: error?.signal ?? null,
+        error: exited ? undefined : error ?? new Error('Replay child terminated before completion')});
+    });
+  });
+}
+
+async function replayLeaves(leaves, workers, check) {
+  if (workers === 1) {
+    for (const step of leaves) await check(step);
+    return;
+  }
+  const controller = new AbortController();
+  const interrupt = () => controller.abort();
+  let cursor = 0;
+  async function consume() {
+    try {
+      // Start rows in plan order so the report does not depend on completion order.
+      while (cursor < leaves.length && !controller.signal.aborted)
+        await check(leaves[cursor++], controller.signal);
+    } catch (error) {
+      cursor = leaves.length;
+      throw error;
+    }
+  }
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    const results = await Promise.allSettled(Array.from({length: workers}, consume));
+    controller.signal.throwIfAborted();
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+  } finally {
+    process.off('SIGINT', interrupt);
+    process.off('SIGTERM', interrupt);
+  }
+}
+
+export async function replayClosedCertificate(leanPath, certificatePath, documentPath) {
+  const limit = replayLeafWorkers();
   const lean = realpathSync(leanPath);
   const certificateBytes = read(certificatePath);
   const certificate = certificateBytes.toString('utf8');
@@ -149,7 +201,7 @@ export function replayClosedCertificate(leanPath, certificatePath, documentPath)
   write(join(out, reference), document);
   save();
   const positiveResults = new Map();
-  function runStage(step, dir, kind) {
+  async function runStage(step, dir, kind, signal) {
     const name = step.name;
     const file = join(dir, name + '.lean');
     const object = join(dir, name + '.olean');
@@ -173,8 +225,9 @@ export function replayClosedCertificate(leanPath, certificatePath, documentPath)
     const argv = whole ? ['-c', 'ulimit -S -s 65520 && exec "$@"', 'aeneas-whole', lean, ...args] : args;
     const timeout = replayTimeout(kind);
     const started = performance.now();
-    const result = spawnSync(command, argv, {cwd: dir, env, encoding: 'utf8', timeout,
-      maxBuffer: 16 * 1024 * 1024});
+    const options = {cwd: dir, env, encoding: 'utf8', timeout, maxBuffer: 16 * 1024 * 1024};
+    const result = signal ? await runLeaf(command, argv, {...options, signal})
+      : childProcess.spawnSync(command, argv, options);
     Object.assign(row, {command, argv, timeoutMs: timeout, status: result.status, signal: result.signal,
       processError: result.error?.message, elapsedSeconds: (performance.now() - started) / 1000});
     write(join(dir, name + '.stdout'), result.stdout ?? '');
@@ -205,13 +258,21 @@ export function replayClosedCertificate(leanPath, certificatePath, documentPath)
     save();
   }
 
-  for (const step of plan) runStage(step, out, step.name === 'ReplayWhole' ? 'whole' : 'ordinary');
   const whole = plan.at(-1);
+  const leaves = [];
+  for (const step of plan.slice(0, -1)) {
+    if (/^Replay(?:Source|Bytes)\d+$/.test(step.name)) leaves.push(step);
+    else await runStage(step, out, 'ordinary');
+  }
+  // Prefix proofs may take minutes. Recheck available memory before starting a second child.
+  const workers = Math.min(limit, replayLeafWorkers());
+  await replayLeaves(leaves, workers, (step, signal) => runStage(step, out, 'ordinary', signal));
+  await runStage(whole, out, 'whole');
   if (report.stages.ReplayWhole.passed) {
     const negative = join(out, 'forged');
     mkdirSync(negative);
     write(join(negative, reference), forgery.bytes);
-    runStage(whole, negative, 'forged');
+    await runStage(whole, negative, 'forged');
   }
   report.byteComplete = report.stages.ReplayWhole.passed === true && report.stages.forgedWhole?.passed === true;
   const sourceStages = plan.filter(step => /^ReplaySource\d+$/.test(step.name));
@@ -231,6 +292,6 @@ export function replayClosedCertificate(leanPath, certificatePath, documentPath)
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   assert.equal(args.length, 3, 'usage: aeneas_staged_replay.mjs LEAN CERTIFICATE REFERENCE_JSON');
-  const {out, report} = replayClosedCertificate(...args);
+  const {out, report} = await replayClosedCertificate(...args);
   assert(report.complete, 'Incomplete closed certificate. See ' + join(out, 'report.json'));
 }

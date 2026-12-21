@@ -1,14 +1,31 @@
-"""Certify Aeneas fixtures emitted by the shared LLBC and compact-control drivers.
+"""Certify exact shared Core/Oxc output from the Aeneas and LLBC frontends.
 
-usage: certify_aeneas_units.py ROOT BUNDLE OUT EMITTER DEFAULT_EMITTER_PATH [--only NAME[,NAME...]]
+usage: certify_aeneas_units.py ROOT BUNDLE OUT AENEAS_EMITTER LLBC_EMITTER [--preflight [--lake-driver MODULE]] [--only SELECTOR[,SELECTOR...]]
 
-Run with the build's oleans and the Aeneas library on LEAN_PATH. Charon
-and Aeneas translate the selected Rust fixtures. Every listed export must
-be certified against its Aeneas tree, and the Lean kernel must refute
-the corresponding semantic edits. Syntax controls run separately.
+For each fixture below, compiles the Rust source with Charon and Aeneas,
+exports each listed function with AeneasExport.fromEnvironment, emits it with
+AENEAS_EMITTER (the compact-control scalar-unit-emit) and runs
+proof/ValidateAeneasJsMain.lean. Every listed export must be certified and its
+certificate must pass Lean's kernel. Then each applicable edit in MUTATIONS is
+applied to each module, and the kernel must refute the edited certificate.
 
-The shared LLBC driver emits one module per export. Fixtures listed in
-PER_EXPORT_AENEAS also run Aeneas separately for each exported function.
+Each fixture in DEFAULT_EMITTER is emitted by LLBC_EMITTER (the compact-control
+build of llbc-emit-js), one standalone module per export. Charon starts from
+that function, so the module holds it and what it calls. Every listed
+export must be certified against its Aeneas tree in the same way, and the edits
+in DEFAULT_MUTATIONS must be refuted.
+Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
+
+--only accepts fixture names and individual NAME.export selectors, for example
+--only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
+Run with the build's oleans and the Aeneas library on LEAN_PATH.
+The kernel gate compiles its untrusted generator once per invocation. Each
+source artifact, generated certificate and mutant keeps its own kernel check.
+
+--preflight uses the same extraction, emission and edit inventory but only
+interprets the diagnostic checks. It cannot write a certification receipt.
+The fixture runner can pass --lake-driver MODULE after --preflight while
+holding the checker lock over its rehashed Lake build.
 """
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -16,12 +33,16 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
 from time import monotonic
 
+import certificate_preflight
+from aeneas_export_batch import run_export_batch
 from test_validation import require_rejection
+from validation_timing import TIMINGS
 
 # name, Rust source, crate, Aeneas namespace, exports that must certify[, extra exporter flags]
 FIXTURES = [
@@ -138,6 +159,9 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
 PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls"}
+
+GROUPS = FIXTURES
+DEFAULT_GROUPS = DEFAULT_EMITTER
 
 # Both closed claims use the same kernel proof, with no elaborator retry.
 # Only a mismatch at the expected decidable proposition is a refusal.
@@ -848,6 +872,17 @@ def run(cmd, env=None, check=True):
     return result
 
 
+def stage_driver(root, stage):
+    """Share only this run's generator code across the fixture workers."""
+    module = stage / "ValidateAeneasJsMain.olean"
+    result = run(["lean", "-DwarningAsError=true", f"--root={root / 'proof'}", "-o", module,
+                  root / "proof/ValidateAeneasJsMain.lean"])
+    if result.stdout or result.stderr:
+        raise AssertionError(f"unexpected certificate generator output: {result.stdout}{result.stderr}")
+    if not module.is_file():
+        raise AssertionError(f"missing compiled certificate generator: {module}")
+
+
 def invoke_driver(root, env, out, fn, js, extra=()):
     """Run the certificate generator on a fresh path and retain both streams."""
     certificate = js.with_name(f"G{fn}.lean")
@@ -856,7 +891,7 @@ def invoke_driver(root, env, out, fn, js, extra=()):
     modules = [js.name, js, js.name]
     for spec, file in extra:
         modules += [spec, file, file.name]
-    result = run(["lean", "-DwarningAsError=true", "--run", root / "proof/ValidateAeneasJsMain.lean",
+    result = run(["lean", "-DwarningAsError=true", "--run", root / "proof/RunValidateAeneasJs.lean",
                   "--direct-kernel", f"G{fn}",
                   certificate, f"{fn}Artifact", out / f"{fn}Artifact.lean", out / f"{fn}.json",
                   out / f"{fn}.manifest.json", js.name, *modules], env, check=False)
@@ -873,12 +908,13 @@ def driver(root, env, out, fn, js, extra=()):
     return certificate
 
 
-def reject_duplicate_formal(root, env, out, fn, js, text):
+def reject_duplicate_formal(root, env, out, fn, js, text, *, probe=None):
     """Keep the original malformed helper as a parser control, outside the kernel inventory."""
     bad, count = re.subn(r"(function \$\w+_checkedAddU32\()(\$\w+), \$\w+\)", r"\1\2, \2)", text)
     if count != 1 or bad == text:
         raise AssertionError(f"{fn}: expected one checked-add helper declaration")
-    reject_malformed(root, env, out, fn, js, bad, "duplicate formal")
+    reject = probe.malformed if probe else reject_malformed
+    reject(root, env, out, fn, js, bad, "duplicate formal")
 
 
 def reject_malformed(root, env, out, fn, js, bad, label, extra=()):
@@ -893,12 +929,20 @@ def reject_malformed(root, env, out, fn, js, bad, label, extra=()):
     print(f"  {fn}: {label} rejected by parser", flush=True)
 
 
-def kernel(env, out, certificate):
-    return run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
-                certificate], env, check=False)
+def kernel(env, out, certificate, *, module=None):
+    if module is not None and os.path.lexists(module):
+        raise AssertionError(f"certificate module already exists: {module}")
+    output = ["-o", module] if module is not None else []
+    result = run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
+                  *output, certificate], env, check=False)
+    if (result.returncode == 0 and module is not None
+            and (module.is_symlink() or not module.is_file() or not module.stat().st_size)):
+        raise AssertionError(f"missing fresh certificate module: {module}")
+    return result
 
 
-def require_kernel_refusal(checked, certificate, label, *, guard=None, require_guard=False, move=None, field=None):
+def require_kernel_refusal(checked, certificate, label, *, guard=None, require_guard=False, move=None, field=None,
+                           translation=None):
     diagnostic = require_rejection(checked, label)
     # Require the exact symbolic execution, translation or byte guard proof.
     # A parser, import or exact-byte error is not a refuted translation.
@@ -915,6 +959,8 @@ def require_kernel_refusal(checked, certificate, label, *, guard=None, require_g
         tactic = lines[number - 1].strip()
         theorem = lines[number - 3]
         message = diagnostic[failure.end():end]
+        if translation and (len(failures) != 1 or not theorem.startswith(f"theorem e0_{translation}_checks :")):
+            raise AssertionError(f"{label}: expected only the named correspondence check to fail\n{diagnostic}")
         if field is not None:
             prop = f"e0_{field}_valid = true"
             expected = ("(kernel) application type mismatch id (Eq.refl true) "
@@ -947,22 +993,39 @@ def require_kernel_refusal(checked, certificate, label, *, guard=None, require_g
         raise AssertionError(f"{label}: guard disagreement was not proved")
 
 
-def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports, flags=(), start_from=None):
+def export_trees(root, env, requests):
+    """Every selected fixture export must succeed."""
+    entries = run_export_batch(run, env, requests)
+    for request, entry in zip(requests, entries, strict=True):
+        if entry["exit_code"]:
+            raise AssertionError(f"{request[1]} export failed: {entry!r}")
+
+
+def prepare(root, bundle, rust_env, driver_dir, out, name, source, crate, namespace,
+            exports, flags=(), start_from=None, preflight=False):
     """Compile `source` with Charon and Aeneas and export each listed function's tree.
     With `start_from`, Charon translates only that function and what it calls.
     Returns the LLBC and the Lean environment that sees the artifacts."""
     out.mkdir(parents=True, exist_ok=True)
-    env = dict(os.environ, LEAN_PATH=f"{out}:{os.environ.get('LEAN_PATH', '')}")
     llbc = out / f"{name}.llbc"
     start = [f"--start-from=crate::{start_from}"] if start_from else []
     run([bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default", "--no-dedup-serialized-ast", *start,
          f"--dest-file={llbc}", "--", f"--crate-name={crate}", "--crate-type=lib", "--edition=2024",
          "-C", "overflow-checks=on", root / source], rust_env)
+    return prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, exports, flags, preflight=preflight)
+
+
+def prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, exports, flags=(), *, preflight=False):
+    """Translate one extracted module. Nested functions keep their Lean module path."""
+    out, name = llbc.parent, llbc.stem
+    env = dict(os.environ, LEAN_PATH=f"{driver_dir}:{out}:{os.environ.get('LEAN_PATH', '')}")
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
     generated.write_text(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
-    target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
+    needs_target = source in TARGET64_SOURCES
+    target_flags, bindings = target64(out, name, llbc) if needs_target else ([], {})
+    requests, artifacts = [], []
     for fn in exports:
         move = (source, fn) in TEXT_MOVES
         bound = source in BYTE_SOURCES or move or (source, fn) in RECORDS
@@ -970,10 +1033,13 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
         # The text-map mode reads the target header before its flags.
         modes = ([*target_flags, *flags] if source in TEXT_MAP_SOURCES
                  else [*flags, *(target_flags if bound else [])])
-        run(["lean", "-DwarningAsError=true", "--run", root / "proof/RunAeneasScalar.lean", name,
-             f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *modes], env)
-        run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
-             "-o", out / f"{fn}Artifact.olean", artifact], env)
+        requests.append([name, f"{namespace}.{fn}", unit, artifact, unit.name, "--closed-calls", *modes])
+        artifacts.append((fn, move, bound, unit, artifact))
+    export_trees(root, env, requests)
+    for fn, move, bound, unit, artifact in artifacts:
+        if not preflight:
+            run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
+                 "-o", out / f"{fn}Artifact.olean", artifact], env)
         manifest = {"roots": [f"{namespace}.{fn}"], "exports": [{"name": fn, "function": 0}],
                     "boundary": "checked_rust_text" if move else "checked_rust_scalars",
                     **(bindings if bound else {})}
@@ -990,9 +1056,13 @@ def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=Fals
     if checked.returncode != 0:
         raise AssertionError(f"{label} certificate failed (exit {checked.returncode})\n"
                              f"{checked.stdout}{checked.stderr}")
-    if (move or field) and (checked.stderr or "sorryAx" in checked.stdout or any(
-            f"'G{fn}.e0_{fn}_{claim}' depends on axioms:" not in checked.stdout
-            for claim in (("agrees", "rejects", "shared") if shared else ("agrees", "rejects")))):
+    claims = ["agrees"]
+    if move or field:
+        claims.append("rejects")
+    if shared:
+        claims.append("shared")
+    if checked.stderr or "sorryAx" in checked.stdout or any(
+            f"'G{fn}.e0_{fn}_{claim}' depends on axioms:" not in checked.stdout for claim in claims):
         raise AssertionError(f"{label}: incomplete source-bound boundary proof")
     if literal and f"'G{fn}.e0_{fn}_short' depends on axioms:" not in checked.stdout:
         raise AssertionError(f"{label}: short-slice proof missing")
@@ -1008,7 +1078,8 @@ def copy_imports(edited, extra):
     return imports
 
 
-def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False):
+def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False,
+            require_translation=False):
     """The kernel must refute the certificate of the edited module."""
     if mutated == text:
         raise AssertionError(f"{fn} mutation {label} left the bytes unchanged")
@@ -1021,6 +1092,7 @@ def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=F
         checked = kernel(env, edited.parent, certificate)
         require_kernel_refusal(checked, certificate, f"{fn} mutation {label}",
                                guard=fn if literal else None, require_guard=label in BYTE_MUTATIONS,
+                               translation=fn if require_translation else None,
                                move=fn if move else None, field=fn if field else None)
     print(f"  {fn}: {label}: refused", flush=True)
 
@@ -1068,12 +1140,20 @@ def malformed_default(name, fn, text):
         return bad, "duplicate helper"
 
 
-def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, fixture):
+def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, driver_dir, fixture, *, probe=None):
     name, source, crate, namespace, exports, *flags = fixture
+    positive = probe.positive if probe else certify
+    mutation = probe.mutation if probe else refuted
+    malformed_check = probe.malformed if probe else reject_malformed
+
+    def prepare_exports(out, names, *, start_from=None):
+        return prepare(root, bundle, rust_env, driver_dir, out, name, source, crate, namespace,
+                       names, *flags, start_from=start_from, preflight=probe is not None)
+
     certified, refused = [], []
     if name not in DEFAULT_EMITTER:
         out = out_root / name
-        _, env = prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports, *flags)
+        _, env = prepare_exports(out, exports)
         for fn in exports:
             table = (source, fn) in PRIVATE_TABLES
             literal = source in BYTE_SOURCES and not table
@@ -1083,12 +1163,12 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
             js = out / f"{fn}.mjs"
             run([emitter, "aeneas", out / f"{fn}.json", out / f"{fn}.manifest.json", js,
                  *(["--text-values"] if move else []), *(["--live-record-updates" if store else "--live-products"] if field else [])])
-            certify(root, env, out, f"{name}.{fn}", fn, js, literal=literal, move=move,
+            positive(root, env, out, f"{name}.{fn}", fn, js, literal=literal, move=move,
                     field=field, shared=(source, fn) in SHARED_RECORDS)
             certified.append(fn)
             text = js.read_text()
             if "checkedAddU32(" in text:
-                reject_duplicate_formal(root, env, out, fn, js, text)
+                reject_duplicate_formal(root, env, out, fn, js, text, probe=probe)
                 if not re.search(MUTATIONS["sum operand changed"][0], text):
                     raise AssertionError(f"{fn}: missing checked-add call mutation")
             mutations = {**MUTATIONS, **BYTE_MUTATIONS} if literal else MUTATIONS
@@ -1099,7 +1179,10 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
             if field:
                 mutations = record_edits(source, fn)
             if (name, fn) == ("EnumMatches", "dispatch"):
-                certify_dispatch_control(root, env, out, js, text)
+                if probe:
+                    probe.equivalent(fn, js, equivalent_dispatch_edit(text))
+                else:
+                    certify_dispatch_control(root, env, out, js, text)
                 mutations = {**mutations, "hex constant changed": DISPATCH_ACTIVE}
             for label, (pattern, replacement) in mutations.items():
                 mutated, count = re.subn(pattern, replacement, text, count=1)
@@ -1110,16 +1193,16 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
                     continue
                 if (name, fn, label) in EQUIVALENT:
                     continue
-                refuted(root, env, out, label, fn, js, text, mutated, literal=literal, move=move, field=field)
+                mutation(root, env, out, label, fn, js, text, mutated, literal=literal, move=move, field=field)
                 refused.append([fn, label])
     else:
         if name not in PER_EXPORT_AENEAS:
-            _, env = prepare(root, bundle, rust_env, out_root / name, name, source, crate, namespace, exports, *flags)
+            _, env = prepare_exports(out_root / name, exports)
         for fn in exports:
             out = out_root / name
             if name in PER_EXPORT_AENEAS:
                 out = out / fn
-                llbc, env = prepare(root, bundle, rust_env, out, name, source, crate, namespace, [fn], start_from=fn)
+                llbc, env = prepare_exports(out, [fn], start_from=fn)
             else:
                 # The export and what it calls, as compile_crate.sh would compile a crate holding only those.
                 llbc = out / f"{fn}.llbc"
@@ -1130,38 +1213,76 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, 
             bindings.write_text(json.dumps({"exports": {fn: fn}, "imports": {}}))
             js = out / f"{fn}.mjs"
             run([default_emitter, llbc, js, bindings])
-            certify(root, env, out, f"{name}.{fn} (shared LLBC)", fn, js)
+            positive(root, env, out, f"{name}.{fn} (shared LLBC)", fn, js)
             certified.append(fn)
             text = js.read_text()
             if malformed := malformed_default(name, fn, text):
-                reject_malformed(root, env, out, fn, js, *malformed)
+                malformed_check(root, env, out, fn, js, *malformed)
             edits = list(default_edits(name, fn, text))
             if not edits:
                 raise AssertionError(f"{name}.{fn}: no active default-emitter mutations")
             for label, mutated in edits:
-                refuted(root, env, out, label, fn, js, text, mutated)
+                mutation(root, env, out, label, fn, js, text, mutated)
                 refused.append([fn, label])
     return {"fixture": name, "exports": certified, "mutations": refused}
 
 
-def main():
-    root, bundle, out_root, emitter, default_emitter = map(Path, sys.argv[1:6])
-    only = None
-    if sys.argv[6:7] == ["--only"] and len(sys.argv) == 8:
-        only = set(sys.argv[7].split(","))
-        unknown = only - {fixture[0] for fixture in FIXTURES}
-        if unknown:
-            raise SystemExit(f"unknown fixtures: {', '.join(sorted(unknown))}")
-    elif len(sys.argv) != 6:
-        raise SystemExit(__doc__)
-    toolchain = re.search(r'channel = "([^"]+)"', (root / "rust-toolchain.toml").read_text()).group(1)
-    rust_env = dict(os.environ, RUSTUP_TOOLCHAIN=toolchain)
-    # Preserve the serial order even when several fixtures complete out of order.
-    selected = [f for default in (False, True) for f in FIXTURES
-                if (f[0] in DEFAULT_EMITTER) == default and (only is None or f[0] in only)]
+def preflight_imports(fixtures):
+    """Select the same optional checker modules for Lake and the generated Lean program."""
+    targets = {(source, fn) for _, source, _, _, exports, *_ in fixtures for fn in exports}
+    modules = []
+    if targets & RECORDS:
+        modules.extend(("JsCoreRecordReturn", "JsCoreFlagged", "JsCoreRecordEntry", "JsCoreRecordChoice"))
+    if targets & TEXT_MOVES:
+        modules.append("JsCoreText")
+    if any(source in TEXT_MAP_SOURCES for source, _ in targets):
+        modules.append("AeneasJsCoreMaps")
+    return tuple(modules)
+
+
+def selected_fixtures(selectors):
+    """Resolve whole fixtures and individual exports in the full gate's order."""
+    only = set(selectors or ())
+    known = {f[0] for f in GROUPS}
+    known.update(f"{f[0]}.{fn}" for f in GROUPS for fn in f[4])
+    if unknown := only - known:
+        raise SystemExit(f"unknown fixtures or exports: {', '.join(s or '<empty>' for s in sorted(unknown))}")
+
+    selected = []
+    for default in (False, True):
+        for fixture in GROUPS:
+            name = fixture[0]
+            if (name in DEFAULT_GROUPS) != default:
+                continue
+            if not only or name in only:
+                selected.append(fixture)
+            elif exports := [fn for fn in fixture[4] if f"{name}.{fn}" in only]:
+                selected.append((*fixture[:4], exports, *fixture[5:]))
     names = [f[0] for f in selected]
     if not names or len(names) != len(set(names)):
         raise AssertionError("fixture names must be nonempty and unique")
+    return selected
+
+
+def main():
+    root, bundle, out_root, emitter, default_emitter = map(Path, sys.argv[1:6])
+    options = sys.argv[6:]
+    lake_driver = None
+    preflight = options[:1] == ["--preflight"]
+    if preflight:
+        options = options[1:]
+        if "VETCH_AENEAS_FIXTURE_MANIFEST" in os.environ:
+            raise SystemExit("preflight cannot produce a certification manifest")
+        if options[:1] == ["--lake-driver"] and len(options) >= 2:
+            lake_driver, options = Path(options[1]), options[2:]
+    only = None
+    if options[:1] == ["--only"] and len(options) == 2:
+        only = options[1].split(",")
+    elif options:
+        raise SystemExit(__doc__)
+    selected = selected_fixtures(only)
+    toolchain = re.search(r'channel = "([^"]+)"', (root / "rust-toolchain.toml").read_text()).group(1)
+    rust_env = dict(os.environ, RUSTUP_TOOLCHAIN=toolchain)
     workers = int(os.environ.get("VETCH_AENEAS_FIXTURE_WORKERS", "1"))
     if workers not in (1, 2):
         raise ValueError("VETCH_AENEAS_FIXTURE_WORKERS must be 1 or 2")
@@ -1169,17 +1290,59 @@ def main():
     if manifest and Path(manifest).exists():
         raise FileExistsError(manifest)
 
-    def check(fixture):
-        return certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, fixture)
-
     started = monotonic()
-    if workers == 1:
-        results = list(map(check, selected))
-    else:
-        # Each fixture writes to its own directory; all cross-fixture inputs
-        # are read-only. Wait for both workers and propagate every failure.
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(check, selected))
+    probes = {f[0]: certificate_preflight.Group(BYTE_MUTATIONS) for f in selected} if preflight else {}
+    if preflight:
+        print("Diagnostic preflight only. Run certificates separately for kernel verification.", flush=True)
+    with tempfile.TemporaryDirectory() as driver_dir:
+        if lake_driver is None:
+            stage_driver(root, Path(driver_dir))
+        else:
+            # A shadowing or missing module must fail before extraction.
+            paths = os.environ.get("LEAN_PATH", "").split(os.pathsep)
+            files = (Path(path) / "ValidateAeneasJsMain.olean" for path in paths if path)
+            found = next((path for path in files if path.is_file()), None)
+            if found is None or found.resolve() != lake_driver.resolve():
+                raise SystemExit(f"expected preflight driver {lake_driver} on LEAN_PATH, found {found}")
+
+        def check(fixture):
+            name = fixture[0]
+            try:
+                label = "preflight extraction" if preflight else "Aeneas fixture"
+                kwargs = {"probe": probes[name]} if preflight else {}
+                with TIMINGS.stage(f"{label} {name}"):
+                    return certify_fixture(root, bundle, out_root, emitter, default_emitter,
+                                           rust_env, driver_dir, fixture, **kwargs)
+            except Exception as exc:
+                # Report the failure immediately, then finish independent groups.
+                print(f"{name} failed: {exc}", file=sys.stderr, flush=True)
+                return exc
+
+        if workers == 1:
+            results = list(map(check, selected))
+        else:
+            # Each fixture owns a directory. Cross-fixture inputs are read-only.
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(check, selected))
+        if preflight and not any(isinstance(result, Exception) for result in results):
+            for group, fixture in zip(probes.values(), selected, strict=True):
+                if [m.export for m in group.models] != list(fixture[4]):
+                    raise AssertionError(f"{fixture[0]}: incomplete preflight export inventory")
+            certificate_preflight.evaluate(root, driver_dir, probes.values(), run,
+                                           imports=preflight_imports(selected))
+            return
+    failed = [(f[0], result) for f, result in zip(selected, results, strict=True) if isinstance(result, Exception)]
+    if failed:
+        suite = "certificate-preflight" if preflight else "certificates"
+        rerun = ["python3", str(root / "tools/validate.py"), suite, "--aeneas-dir", str(bundle)]
+        for name, _ in failed:
+            selectors = [name] if not only or name in only else [s for s in only if s.startswith(name + ".")]
+            for selector in dict.fromkeys(selectors):
+                rerun.extend(["--fixture", selector])
+        print("Rerun: " + shlex.join(rerun), file=sys.stderr, flush=True)
+        if len(failed) == 1:
+            raise failed[0][1]
+        raise ExceptionGroup("Aeneas fixture failures", [exc for _, exc in failed])
     if [(r["fixture"], r["exports"]) for r in results] != [(f[0], list(f[4])) for f in selected]:
         raise AssertionError("fixture export inventory is incomplete or reordered")
     if manifest:

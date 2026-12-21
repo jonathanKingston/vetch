@@ -152,11 +152,15 @@ jobs:
       - name: Test the Aeneas fixture scheduler
         run: python3 -m unittest discover -s tools -p 'test_certify_fixture_parallel.py' -v
 
-      - name: Test the Aeneas fixture scheduler
-        run: python3 -m unittest discover -s tools -p 'test_certify_fixture_parallel.py' -v
+      - name: Test the syntax batch
+        run: python3 -m unittest discover -s tools -p 'test_syntax_batch.py' -v
+
+      - name: Test pinned toolchain and coverage checks
+        run: |
+          python3 -m unittest discover -s tools -p 'test_toolchain_preflight.py' -v
 
       - name: Run tooling unit tests
-        run: node --test tools/*.test.mjs
+        run: node --test tools/*.test.mjs tools/bench/consistency.test.mjs
 
   areas:
     name: Proof area (browser-proofs)

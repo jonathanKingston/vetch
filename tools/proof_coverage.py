@@ -11,9 +11,13 @@ compiler feature:
 - every fixture the generic Lean checker certifies (`FIXTURES` in
   `tools/certify_aeneas_units.py`).
 
-A feature function is *certified* when it is listed as an export in
-`certify_aeneas_units.py`: the build then compiles it, emits it and requires a
-Lean certificate that passes the kernel (and is refuted for every mutation).
+The ledger counts functions registered in `certify_aeneas_units.py`. This
+command only reads source files. The full certificate shard separately
+requires kernel acceptance and the rejection of mutations.
+
+`--json` includes registrations by source for the default and compact-control
+emitters. A function registered for both contributes to each profile and to
+`overlap`. It contributes only once to `unique` and the ledger percentage.
 
 Every other feature function must be named in `tools/proof_coverage.json`
 under `unproved`. That list is a ratchet:
@@ -58,13 +62,51 @@ def read(rev, path):
     return result.stdout if result.returncode == 0 else None
 
 
-def certified_exports(text):
-    """(source, fn) pairs from certify_aeneas_units.py's FIXTURES."""
-    for node in ast.parse(text).body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "FIXTURES" for t in node.targets):
-            fixtures = ast.literal_eval(node.value)
-            return {(source, fn) for _, source, _, _, exports, *_ in fixtures for fn in exports}
-    raise SystemExit("certify_aeneas_units.py has no FIXTURES list")
+def registered_exports():
+    """Read the fixture table and its dispatch policy without running the checker."""
+    keys = {"FIXTURES", "DEFAULT_EMITTER", "PER_EXPORT_AENEAS"}
+    values = {}
+    for node in ast.parse(read(None, "tools/certify_aeneas_units.py")).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if not isinstance(target, ast.Name) or target.id not in keys:
+                continue
+            if target.id in values:
+                raise SystemExit(f"duplicate fixture setting: {target.id}")
+            values[target.id] = ast.literal_eval(node.value)
+    if missing := keys - values.keys():
+        raise SystemExit(f"missing fixture settings: {sorted(missing)}")
+    fixtures, defaults = values["FIXTURES"], values["DEFAULT_EMITTER"]
+    names = {fixture[0] for fixture in fixtures}
+    if len(names) != len(fixtures) or not names or not all(names):
+        raise SystemExit("fixture names must be nonempty and unique")
+    if unknown := defaults - names:
+        raise SystemExit(f"DEFAULT_EMITTER contains unknown fixtures: {sorted(unknown)}")
+    if wrong := values["PER_EXPORT_AENEAS"] - defaults:
+        raise SystemExit(f"PER_EXPORT_AENEAS requires DEFAULT_EMITTER: {sorted(wrong)}")
+
+    default, compact = set(), set()
+    for name, source, _, _, exports, *_ in fixtures:
+        profile = default if name in defaults else compact
+        for fn in exports:
+            if (source, fn) in profile:
+                raise SystemExit(f"{source}: duplicate registration of `{fn}` for the same emitter")
+            profile.add((source, fn))
+    return default, compact
+
+
+def registration_counts(functions, default, compact):
+    def counts(group):
+        in_default, in_compact = group & default, group & compact
+        unique = len(in_default | in_compact)
+        return {"feature_functions": len(group), "default": len(in_default), "compact": len(in_compact),
+                "overlap": len(in_default & in_compact), "unique": unique, "unregistered": len(group) - unique}
+
+    sources = {}
+    for source, fn in sorted(functions):
+        sources.setdefault(source, set()).add((source, fn))
+    return {**counts(functions), "by_source": {src: counts(group) for src, group in sources.items()}}
 
 
 def feature_sources():
@@ -76,8 +118,9 @@ def feature_sources():
     return sources
 
 
-def measure():
-    certified = certified_exports(read(None, "tools/certify_aeneas_units.py"))
+def measure(profiles=None):
+    default, compact = profiles if profiles is not None else registered_exports()
+    certified = default | compact
     sources = feature_sources() | {source for source, _ in certified}
     functions = set()
     for source in sorted(sources):
@@ -122,13 +165,14 @@ def exemption(base):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", help="git revision whose ledger new work is compared against")
-    parser.add_argument("--json", action="store_true", help="print the measurement as JSON")
+    parser.add_argument("--json", action="store_true", help="include registrations by source and emitter")
     parser.add_argument("--write", action="store_true",
                         help="rewrite the ledger's unproved list and percentage from the tree "
                              "(for removing entries; CI still refuses additions)")
     args = parser.parse_args(argv)
 
-    functions, certified, hosts, guarded = measure()
+    profiles = registered_exports()
+    functions, certified, hosts, guarded = measure(profiles)
     proved = functions & certified
     missing_certified = sorted(certified - functions)
     unproved_now = functions - certified
@@ -176,10 +220,11 @@ def main(argv=None):
         "dom_hosts_guarded": len(hosts & guarded),
     }
     if args.json:
+        report["registrations"] = registration_counts(functions, *profiles)
         print(json.dumps(report, indent=2))
     else:
-        print(f"Lean-certified feature functions: {len(proved)}/{len(functions)} ({pct}%)")
-        print(f"js-dom host calls with Lean-proved guards: {len(hosts & guarded)}/{len(hosts)}")
+        print(f"Registered {len(proved)}/{len(functions)} feature functions for Lean checking ({pct}%).")
+        print(f"Lean guard entries match {len(hosts & guarded)}/{len(hosts)} js-dom host names.")
 
     exempt = os.environ.get("PROOF_EXEMPT") == "1" or (args.base and exemption(args.base))
     for message in errors:
