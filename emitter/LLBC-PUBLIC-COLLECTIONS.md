@@ -34,7 +34,6 @@ Todo module and scalar dependency, and the native executable built from
 
 ```sh
 node tools/llbc_public_collections.mjs "$EMITTER" "$TODO_LLBC" "$TODO_JS" "$TODO_NATIVE" "$TSC"
-lean -j1 proof/LlbcPublicCollections.lean
 ```
 
 The script selects each operation separately and both together with
@@ -47,9 +46,8 @@ Each single export must also produce identical JavaScript and declarations
 when compiled without flags. The `fresh_set_all` tests exercise the public
 Core entry on a second layout.
 
-The [Lean model](../proof/LlbcPublicCollections.lean) proves ordered
-results and change flags for stable lists, plus guard order, identity and
-failure facts for an effect model. It does not establish correspondence of
-the source matcher or emitted bytes with that model. The separate
+The former hand-written model of public collections is in Git history.
+It did not establish correspondence with the source matcher or emitted bytes.
+The separate
 [LLBC inventory](../tools/retirement.json) covers standalone dispatch,
 text edits, read-only projections and restore for `src/todo.rs`.
