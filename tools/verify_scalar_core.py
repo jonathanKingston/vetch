@@ -47,7 +47,8 @@ def verify(root, bundle, rust_env, temp):
          "const[n,b,v]=line.split(' ');if(m.adjust(+n,b==='true')!==+v)throw Error(line)}", out, native])
     data = json.loads(llbc.read_text())
     declarations = data["translated"]["fun_decls"]
-    decl = next(d for d in declarations if d and any("adjust" in str(p) for p in d["item_meta"]["name"]))
+    index = next(i for i, slot in enumerate(declarations) if "Ok" in slot
+                 and slot["Ok"]["item_meta"]["name"]["Untagged"]["elem"] == {"Ident": ["adjust", 0]})
     # Unknown syntax/effects must refuse, even when placed after a return.
     for kind, diagnostic in [
         ("UnknownCoreStatement", "LLBC emission failed: adjust: unsupported LLBC shape: unknown variant `UnknownCoreStatement`"),
@@ -55,7 +56,7 @@ def verify(root, bundle, rust_env, temp):
         ({"Loop": {"statements": []}}, "LLBC emission failed: adjust: statement after LLBC return"),
     ]:
         mutated = json.loads(llbc.read_text())
-        target = next(d for d in mutated["translated"]["fun_decls"] if d and d["def_id"] == decl["def_id"])
+        target = mutated["translated"]["fun_decls"][index]["Ok"]
         target["body"]["Structured"]["body"]["statements"].append({"kind": kind})
         bad = temp / "bad-scalar.llbc"
         bad.write_text(json.dumps(mutated))
@@ -63,7 +64,7 @@ def verify(root, bundle, rust_env, temp):
         compiler_refuses(root, [emitter, bad, refused, bindings], refused, diagnostic, f"dead scalar statement {kind!r}")
     # A borrow-checker-only read must still name an initialized, typed local.
     mutated = json.loads(llbc.read_text())
-    target = next(d for d in mutated["translated"]["fun_decls"] if d and d["def_id"] == decl["def_id"])
+    target = mutated["translated"]["fun_decls"][index]["Ok"]
     marker = next(s for s in target["body"]["Structured"]["body"]["statements"]
                   if isinstance(s["kind"], dict) and "Borrowck" in s["kind"])
     marker["kind"]["Borrowck"]["FakeRead"]["kind"] = {"Local": 0}

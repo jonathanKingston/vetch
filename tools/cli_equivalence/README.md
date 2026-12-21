@@ -200,7 +200,14 @@ bash tools/cli_equivalence/run.sh "$AENEAS_DIR" "$TARGET" "$RUN"
 node tools/cli_equivalence/proof.mjs "$RUN/audit" "$AENEAS_SCANNER" "$PROOF"
 ```
 
-The runner builds the reference from a local Git archive and uses
+The runner verifies the original tree before extraction. For compiler builds
+it applies [a standalone Charon 0.1.343 reader patch](charon-343.patch) to
+the archive. The patch updates the input version, declaration slots, linked
+names, outlives tag and readable-order test. It leaves the reference
+lowering and printing code intact. The audit records the patch digest as
+`referenceAdapter`. Partial archives for proof replay stay unchanged.
+
+The runner builds the reference from the adapted archive and uses
 `build.sh --audit` to include independent comparison binaries. It regenerates
 the LLBC inputs, checked runtimes and native controls. The pinned reference
 is run on the same bytes as each candidate. Both commands run with an empty

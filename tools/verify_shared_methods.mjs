@@ -133,7 +133,10 @@ function callProcess(path,js) {return call(emit,['llbc',path,manifest,js]);}
 refuse('local',identity,({decl})=>{decl.item_meta.is_local=true;});
 refuse('method',identity,({decl})=>{llbcPath(decl.item_meta.name)[3].Ident[0]='checked_mul';});
 refuse('disambiguator',identity,({decl})=>{llbcPath(decl.item_meta.name)[0].Ident[1]=1;});
-refuse('duplicate',identity,({input,decl})=>{input.translated.fun_decls.push({Ok: decl});});
+refuse('duplicate',identity,({input,decl})=>{
+  const slots=input.translated.fun_decls;
+  slots.push({Ok:{...decl,def_id:slots.length}});
+});
 refuse('source',identity,({decl})=>{decl.src='Normal';});
 refuse('binder',identity,({decl})=>{llbcPath(decl.item_meta.name)[2].Impl.Ty.kind='TraitImplBlock';});
 refuse('body',identity,({decl})=>{decl.body='Missing';});
@@ -152,8 +155,8 @@ refuse('signed-result',signature,({decl})=>{
 refuse('signed-amount',signature,({decl})=>{
   decl.signature.inputs[1]=decl.signature.inputs[0];
 },'wrapping_shr_i32');
-refuse('signed-index',identity,({item})=>{
-  item.value[2].Impl.Ty.skip_binder.Untagged.Scalar.Integer={Unsigned:'U32'};
+refuse('signed-binder',identity,({decl})=>{
+  llbcPath(decl.item_meta.name)[2].Impl.Ty.skip_binder.Untagged.Scalar.Integer={Unsigned:'U32'};
 },'wrapping_mul_i32');
 console.log('Shared integer methods',roots.length,'exports,',rows.length,'native/Core/production/Oxc rows,',
   guards,'invalid arguments,',probes.length,'Option observations,',refusals,'source refusals');

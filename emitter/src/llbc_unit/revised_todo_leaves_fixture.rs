@@ -589,12 +589,11 @@ fn revised_todo_checked_receiver_leaves() {
         .flatten()
         .find(|d| d.def_id == ids[0])
         .unwrap();
-    let mut document: Json = serde_json::from_slice(&read("LLBC_REVISED_TODO")).unwrap();
-    let method = document["translated"]["fun_decls"]
-        .as_array_mut()
+    let document: l::wire::File = serde_json::from_slice(&read("LLBC_REVISED_TODO")).unwrap();
+    let method = document.translated["fun_decls"]
+        .as_array()
         .unwrap()
-        .iter_mut()
-        .filter_map(|slot| slot.get_mut("Ok"))
+        .iter()
         .find(|d| d["def_id"] == ids[0])
         .unwrap();
     let check = |changed: Json| {

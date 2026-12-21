@@ -1,0 +1,149 @@
+--- a/emitter/src/llbc.rs
++++ b/emitter/src/llbc.rs
+@@ -668,2 +668,42 @@
+     pub callback_state: Option<String>,
+ }
++
++// Independent reader for the audit's Charon 0.1.343 inputs. Only translate
++// the serialization of slots and paths. Leave every declaration ID intact.
++pub fn decode_slots(source: &mut Value) -> Result<(), String> {
++    let invalid = "malformed Charon declaration";
++    if source["charon_version"] != "0.1.343" {
++        return Err("unexpected Charon format".into());
++    }
++    for key in ["fun_decls", "type_decls", "global_decls", "trait_decls", "trait_impls"] {
++        let Some(table) = source["translated"].get_mut(key) else { continue };
++        for slot in table.as_array_mut().ok_or(invalid)? {
++            if slot.as_object().is_none_or(|o| o.len() != 1) {
++                return Err(invalid.into());
++            }
++            let (mut decl, mut path) = if let Some(ok) = slot.get_mut("Ok") {
++                let name = ok.pointer_mut("/item_meta/name").ok_or(invalid)?.take();
++                (ok.take(), name)
++            } else {
++                match slot["Err"]["reason"].as_str() {
++                    Some("NotUsed" | "Removed" | "Excluded") => (),
++                    _ => return Err(invalid.into()),
++                }
++                (Value::Null, slot["Err"]["name"].take())
++            };
++            let mut parts = Vec::new();
++            loop {
++                let node = path.get_mut("Untagged").ok_or(invalid)?;
++                parts.push(node.get_mut("elem").ok_or(invalid)?.take());
++                path = node.get_mut("parent").ok_or(invalid)?.take();
++                if path.is_null() { break; }
++            }
++            if !decl.is_null() {
++                parts.reverse();
++                decl["item_meta"]["name"] = Value::Array(parts);
++            }
++            *slot = decl;
++        }
++    }
++    Ok(())
++}
+--- a/emitter/src/main.rs
++++ b/emitter/src/main.rs
+@@ -24,4 +24,5 @@
+     let mut source: serde_json::Value =
+         serde_json::from_slice(&read(input)?).map_err(|err| format!("LLBC JSON: {err}"))?;
++    llbc::decode_slots(&mut source)?;
+     monomorphise::run(&mut source["translated"])?;
+     let source = serde_json::from_value(source).map_err(|err| format!("LLBC JSON: {err}"))?;
+--- a/emitter/src/emitter.rs
++++ b/emitter/src/emitter.rs
+@@ -486,6 +486,6 @@
+
+ pub fn emit(source: Source, bindings: Bindings) -> Result<(String, String)> {
+-    if source.charon_version != "0.1.336" || source.translated.preset != "Aeneas" {
+-        return Err("expected Charon 0.1.336 with the Aeneas LLBC preset".into());
++    if source.charon_version != "0.1.343" || source.translated.preset != "Aeneas" {
++        return Err("expected Charon 0.1.343 with the Aeneas LLBC preset".into());
+     }
+     let crate_ = source.translated;
+--- a/emitter/src/bin/scalar-core-check.rs
++++ b/emitter/src/bin/scalar-core-check.rs
+@@ -53,6 +53,8 @@
+         return Err("usage: scalar-core-check INPUT.llbc ROOT".into());
+     }
+-    let source: llbc::Source = serde_json::from_slice(&std::fs::read(&args[0])?)?;
+-    if source.charon_version != "0.1.336" || source.translated.preset != "Aeneas" {
++    let mut input = serde_json::from_slice(&std::fs::read(&args[0])?)?;
++    llbc::decode_slots(&mut input)?;
++    let source: llbc::Source = serde_json::from_value(input)?;
++    if source.charon_version != "0.1.343" || source.translated.preset != "Aeneas" {
+         return Err("unexpected Charon format".into());
+     }
+--- a/emitter/src/llbc/generated_destruct.rs
++++ b/emitter/src/llbc/generated_destruct.rs
+@@ -83,5 +83,5 @@
+     expected_trait_generics["types"] = json!([]);
+     expected_trait_generics["regions"] = json!([{"index":0,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true}]);
+-    expected_trait_generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":0}}}},{"Var":{"Bound":[1,0]}}]}]);
++    expected_trait_generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":0}}}},{"Var":{"Bound":[1,0]}}]}]);
+     if trait_method["params"] != expected_trait_generics {
+         return Err(refusal());
+@@ -252,5 +252,5 @@
+     let mut expected_generics = entry["generics"].clone();
+     expected_generics["regions"] = json!([region]);
+-    expected_generics["outlives"] = json!((0..types.len()).map(|i|json!({"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":i}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
++    expected_generics["outlives"] = json!((0..types.len()).map(|i|json!({"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":i}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
+     if serde_json::to_value(&function.generics).ok() != Some(expected_generics)
+         || function.src
+--- a/emitter/src/scalar_core/byte_slices.rs
++++ b/emitter/src/scalar_core/byte_slices.rs
+@@ -149,5 +149,5 @@
+                 json!([{"index":0,"name":null,"variance":if is_len {"Covariant"} else {"Invariant"},"mutability":"Unknown","late_bound":true}]),
+             );
+-            generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":variable()},{"Var":{"Free":0}}]}]);
++            generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":variable()},{"Var":{"Free":0}}]}]);
+             if serde_json::to_value(&d.generics).map_err(|e| e.to_string())? != generics {
+                 return Err("byte slice intrinsic generic signature mismatch".into());
+--- a/emitter/src/scalar_core/owned_text/prefix.rs
++++ b/emitter/src/scalar_core/owned_text/prefix.rs
+@@ -238,5 +238,5 @@
+     copy_params["types"] = json!([{"index":0,"name":"T","variance":"Unknown"}]);
+     copy_params["outlives"] =
+-        json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":generic},free(0)]}]);
++        json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":generic},free(0)]}]);
+     if copy_entry["generics"] != copy_params
+         || copy_entry["methods"] != json!([])
+--- a/emitter/src/scalar_core/vectors/index.rs
++++ b/emitter/src/scalar_core/vectors/index.rs
+@@ -58,5 +58,5 @@
+             .iter()
+             .map(|&n| json!({"regions":[],"outlives":[],
+-        "skip_binder":[{"Lub":free(n)},region]}))
++        "skip_binder":[{"Llo":free(n)},region]}))
+             .collect::<Vec<_>>()
+     )
+--- a/emitter/src/scalar_core/vectors/length.rs
++++ b/emitter/src/scalar_core/vectors/length.rs
+@@ -46,5 +46,5 @@
+         json!([{"index":0,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true}]),
+     );
+-    generics["outlives"] = json!((0..2).map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
++    generics["outlives"] = json!((0..2).map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
+     let expected_impl = json!({"Impl":{"Ty":{"params":parameters(json!([])),"skip_binder":vector(id,bound),"kind":"InherentImplBlock"}}});
+     if !matches!(d.item_meta.name.as_slice(), [a,b,l::PathPart::Other(value),m]
+--- a/emitter/src/scalar_core/vectors/push_intrinsic.rs
++++ b/emitter/src/scalar_core/vectors/push_intrinsic.rs
+@@ -69,5 +69,5 @@
+     let mut expected_generics = parameters;
+     expected_generics["regions"] = json!([{"index":0,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true}]);
+-    expected_generics["outlives"] = json!([0,1].map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})));
++    expected_generics["outlives"] = json!([0,1].map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})));
+     expected_generics["trait_clauses"] =
+         json!([clause(destruct, json!({"Untagged":{"TypeVar":{"Free":1}}}))]);
+--- a/tools/test_readable_order.py
++++ b/tools/test_readable_order.py
+@@ -63,6 +63,6 @@
+ body = next(
+     decl["body"]["Structured"]
+-    for decl in source["translated"]["fun_decls"]
+-    if decl and decl["item_meta"]["is_local"]
++    for slot in source["translated"]["fun_decls"]
++    if (decl := slot.get("Ok")) and decl["item_meta"]["is_local"]
+ )
+ locals_ = body["locals"]["locals"]

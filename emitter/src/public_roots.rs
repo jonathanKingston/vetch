@@ -137,7 +137,7 @@ pub fn verify(input: &[u8], owner: &str, selected: &[(usize, &str, &str)]) -> Ch
         let meta = &decl["item_meta"];
         let key = json!({"Fun":index});
         let item = unique(names.iter().filter(|n| n["key"] == key))?;
-        if item["value"]["Untagged"]["elem"] != json!({"Ident":[name,0]})
+        if item["value"] != json!({"Untagged":{"parent":null,"elem":{"Ident":[name,0]}}})
             || meta["name"]
                 != json!([{"Ident":[owner,0]}, {"Ident":[module,0]}, {"Ident":[name,0]}])
             || decl["def_id"] != index

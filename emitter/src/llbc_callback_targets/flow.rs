@@ -120,7 +120,8 @@ impl Frame<'_> {
             return Err("callback assignment has the wrong local or type".into());
         }
         if let Some(formal) = input
-            && (self.ty(formal)? != ty || assign[1] != copy::checked_use(cx.source, formal, ty)?)
+            && (self.ty(formal)? != ty
+                || assign[1] != copy::checked_use(cx.source, formal, ty, &assign[1], self.bound)?)
         {
             return Err("callback helper must copy its exact input".into());
         }

@@ -96,3 +96,44 @@ fn tables<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Value, D::Error>
     }
     Ok(krate)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn preserve_slots_and_path_disambiguators() {
+        let root = json!({"Untagged":{"parent":null,"elem":{"Ident":["root",0]}}});
+        let leaf = json!({"Untagged":{"parent":root,"elem":{"Ident":["f",2]}}});
+        let mut slots: Vec<_> = ["NotUsed", "Excluded", "Removed"]
+            .map(|reason| json!({"Err":{"name":root,"reason":reason}}))
+            .into();
+        slots.push(json!({"Ok":{"def_id":3,"item_meta":{"name":leaf}}}));
+        let doc: File = serde_json::from_value(json!({"charon_version":"0.1.343",
+            "translated":{"fun_decls":slots}}))
+        .unwrap();
+        assert_eq!(
+            doc.translated["fun_decls"],
+            json!([null,null,null,
+            {"def_id":3,"item_meta":{"name":[{"Ident":["root",0]},{"Ident":["f",2]}]}}])
+        );
+    }
+
+    #[test]
+    fn reject_unwrapped_or_malformed_input() {
+        let name = json!({"Untagged":{"parent":null,"elem":{"Ident":["root",0]}}});
+        for slot in [
+            Value::Null,
+            json!({"def_id":0}),
+            json!({"Ok":null}),
+            json!({"Ok":{},"Err":{"name":name,"reason":"NotUsed"}}),
+            json!({"Err":{"name":name,"reason":"TranslationError"}}),
+            json!({"Err":{"name":null,"reason":"Removed"}}),
+            json!({"Ok":{"item_meta":{"name":[{"Ident":["root",0]}]}}}),
+            json!({"Ok":{"item_meta":{"name":{"Untagged":{"elem":{"Ident":["root",0]}}}}}}),
+        ] {
+            assert!(declaration(slot.clone()).is_err(), "accepted {slot}");
+        }
+    }
+}

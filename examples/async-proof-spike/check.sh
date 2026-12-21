@@ -19,8 +19,8 @@ for example in ordinary noawait suspended explicit; do
       noawait|suspended)
         jq -e '.has_errors == true' "$example.llbc" >/dev/null
         test "$status" != 0
-        grep -q 'Coroutine types are not supported' "$example.charon.log"
-        grep -q 'Found type error in the output of charon' "$example.aeneas.log"
+        grep -Fq 'Coroutines are only supported with `--mir elaborated|optimized`' "$example.charon.log"
+        grep -F "Could not translate type decl '$example::" "$example.aeneas.log" | grep -Fq '::{async} because of previous error'
         printf '%s: native rustc passed; Charon output partial; Aeneas rejected\n' "$example"
         ;;
       *)

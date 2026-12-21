@@ -147,8 +147,9 @@ impl RecordContext<'_> {
             json!({"Impl":{"Ty":{"params":params,"skip_binder":ty,"kind":"InherentImplBlock"}}});
         // Charon no longer serializes item_names. Foreign methods need not
         // have short_names, so check uniqueness against the function slots.
-        let duplicate = source.fun_decls.iter().flatten().any(|other| {
-            !std::ptr::eq(other, d)
+        let duplicate = source.fun_decls.iter().enumerate().any(|(index, slot)| {
+            let Some(other) = slot else { return false };
+            index != id
                 && (other.def_id == id
                     || matches!(other.item_meta.name.as_slice(),
                     [a,b,l::PathPart::Other(owner),n] if a.ident() == krate.ident()
