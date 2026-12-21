@@ -223,9 +223,10 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && needs.quick.outputs.route != 'browser-proofs')) }}
     runs-on: ubuntu-24.04
     # Main run 49659454926 reached the 180-minute limit while tests were
-    # still passing. Leave headroom for the full suite; individual proof and
-    # subprocess budgets remain fixed.
-    timeout-minutes: 240
+    # still passing. The suite now takes about 3h45 and slower runners went
+    # past 240 minutes with every test passing (run 50865596881). Leave
+    # headroom; individual proof and subprocess budgets remain fixed.
+    timeout-minutes: 300
     env:
       CI: "true"
       # This clean job does not reuse Cargo outputs. Avoid debug info and
