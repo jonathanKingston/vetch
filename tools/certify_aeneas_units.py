@@ -19,7 +19,7 @@ REGISTRY_FIXTURES reuse the LLBC and combined module from an offline native
 comparison. These exports are tracked separately from the local source ledger.
 VsimdHex uses a table invariant and an exhaustive byte proof instead of a
 scalar export tree. Both target models and their emitted bytes must agree.
-SignedBitwise, SignedCasts, SignedWrapping, CheckedBits and CollectionText
+PhfDisplace, SignedBitwise, SignedCasts, SignedWrapping, CheckedBits and CollectionText
 each use one LLBC and shared module to prove all-input agreement with
 fresh Aeneas definitions and explicit standard-library models.
 Each altered file must have a wrong result. CheckedBits proves the guarded
@@ -54,6 +54,7 @@ from time import monotonic
 
 import crate_parity
 import certificate_preflight
+import certify_displace
 import certify_oxc_hints
 import certify_signed
 import certify_collection_text
@@ -217,6 +218,7 @@ REGISTRY_FIXTURES = [
     ("MinimalLexical", None, "minimal-lexical", "Masks.mask", list(crate_parity.MASKS)),
     ("PhfPtrhash", None, "ptrhash", "PhfModel.ptrhash", ["fast_reduct32", "hash_pilot"]),
     ("NomPredicates", None, "nom", "NomPredicatesModel.character", list(crate_parity.NOM_PREDICATES)),
+    certify_displace.FIXTURE,
     certify_vsimd.FIXTURE,
     certify_oxc_hints.FIXTURE,
 ]
@@ -1670,6 +1672,8 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
     llbc = (out / f"{package}.llbc").rename(out / f"{name}.llbc")
     if name == certify_oxc_hints.FIXTURE[0]:
         return certify_oxc_hints.check(root, bundle, out, run, kernel, exports, preflight=probe is not None)
+    if fixture == certify_displace.FIXTURE:
+        return certify_displace.check(root, bundle, out, run, kernel, preflight=probe is not None)
     if fixture == certify_vsimd.FIXTURE:
         return certify_vsimd.check(root, bundle, out, run, kernel, preflight=probe is not None)
     options = {"preflight": True} if probe else {}
@@ -1908,8 +1912,8 @@ def main():
             scalar = []
             for fixture, result in zip(selected, results, strict=True):
                 group = probes[fixture[0]]
-                if (fixture == certify_vsimd.FIXTURE or fixture[0] in DIRECT_DRIVERS
-                        or fixture[0] == certify_oxc_hints.FIXTURE[0]):
+                if (fixture in (certify_displace.FIXTURE, certify_vsimd.FIXTURE)
+                        or fixture[0] in DIRECT_DRIVERS or fixture[0] == certify_oxc_hints.FIXTURE[0]):
                     edits = result["mutations"]
                     if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]
                             or {fn for fn, _ in edits} != set(fixture[4])):
