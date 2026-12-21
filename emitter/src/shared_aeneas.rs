@@ -336,7 +336,7 @@ pub fn emit(
         &mut bindings,
         &mut super::Selection::default(),
         Route::Extended,
-        collection.then_some(input),
+        collection.then_some(super::RootEvidence::Raw(input)),
     )?;
     if !bindings.exports.is_empty() || !bindings.imports.is_empty() {
         return Err("unused shared rename or import".into());
