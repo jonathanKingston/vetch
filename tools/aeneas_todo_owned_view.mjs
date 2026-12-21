@@ -60,7 +60,7 @@ const sysroot = run('rust-sysroot', rustc, ['--print', 'sysroot']).trim();
 const rustLibrary = join(sysroot, 'lib/rustlib/src/rust/library/alloc/src/string.rs');
 assert.match(read(rustLibrary),
   /pub const fn as_str\(&self\) -> &str \{[\s\S]{0,250}str::from_utf8_unchecked\(self\.vec\.as_slice\(\)\)/);
-const pin = '7d2dc3990a5947c7769da8ef5e16c028fc49b592';
+const pin = '6aaefc2be07fd1dc53a4074c383c29b33ff369fb';
 const builtin = run('pinned-builtin-map', 'git', ['-C', aeneasSource, 'show', pin + ':src/extract/ExtractBuiltinLean.ml']);
 assert.match(builtin, /mk_type "alloc::string::String" "String"/);
 assert.doesNotMatch(builtin, /String[^"\n]*::as_str|alloc\.string\.String\.as_str/);

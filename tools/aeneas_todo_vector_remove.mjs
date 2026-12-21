@@ -60,7 +60,7 @@ function run(label, command, argv) {
 }
 report.revision = run('revision', 'git', ['-C', root, 'rev-parse', 'HEAD']).trim();
 const charonPin = 'bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9';
-const aeneasPin = '7d2dc3990a5947c7769da8ef5e16c028fc49b592';
+const aeneasPin = '6aaefc2be07fd1dc53a4074c383c29b33ff369fb';
 assert.equal(run('charon-version', charon, ['version']).trim(), '0.1.343 (' + charonPin + ')');
 assert.equal(run('aeneas-version', aeneas, ['-version']).trim(), 'aeneas nightly-2026.12.21-6aaefc2');
 assert.match(run('rust-version', rustc, ['-Vv']), /commit-hash: 739adecd444342128b4ef32cbbd8352856cb1651/);

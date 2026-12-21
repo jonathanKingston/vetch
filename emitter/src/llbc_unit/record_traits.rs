@@ -198,7 +198,7 @@ pub(crate) fn validate_trait_table(source: &l::Source, records: &RecordContext) 
                 .pointer("/impl_trait/generics/types/0/Untagged/FnPtr")
                 .is_some()
             {
-                crate::llbc_callback_targets::copy::pointer_clone(source, entry)?;
+                crate::llbc_generated_clone::pointer(source, entry)?;
                 continue;
             }
             l::generated_destruct::check(source, entry)?;

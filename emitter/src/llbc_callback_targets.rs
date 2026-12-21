@@ -4,7 +4,7 @@
 //! different function items. Never key its target by the helper alone. These
 //! facts do not authorize an indirect call, erase cleanup, or admit any body,
 //! runtime state binding, or emitted bytes.
-pub(crate) mod copy;
+mod copy;
 #[cfg(test)]
 mod direct;
 mod flow;

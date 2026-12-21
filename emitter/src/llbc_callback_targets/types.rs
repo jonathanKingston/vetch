@@ -18,7 +18,7 @@ pub(super) fn body_region(value: &Value, bound: u64) -> bool {
         && value["Body"].as_u64().is_some_and(|i| i < bound)
 }
 
-pub(super) fn params(count: usize) -> Value {
+fn params(count: usize) -> Value {
     let regions: Vec<_> = (0..count).map(|i| json!({
         "index":i,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true
     })).collect();

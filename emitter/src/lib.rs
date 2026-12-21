@@ -22,6 +22,7 @@ pub mod aeneas_title_edit;
 pub mod compilation;
 pub mod llbc;
 pub(crate) mod llbc_callback_targets;
+mod llbc_generated_clone;
 pub mod llbc_host_capabilities;
 pub mod option_bindings;
 pub mod public_roots;
