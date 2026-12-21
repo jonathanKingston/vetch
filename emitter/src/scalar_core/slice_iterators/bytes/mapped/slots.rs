@@ -2,31 +2,7 @@
 //! separately from the concrete calls checked in mapped.rs.
 use super::*;
 
-pub(super) fn params(types: &[(&str, &str)], origin: &str, clauses: &[&Value]) -> Value {
-    let mut p = empty();
-    p["types"] = Value::Array(
-        types
-            .iter()
-            .enumerate()
-            .map(|(i, (name, variance))| type_param(i, name, variance))
-            .collect(),
-    );
-    let clause = |(index, base): (usize, &&Value)| {
-        json!({"clause_id":index,"origin":origin,"trait_":{
-            "regions":[],"outlives":[],"skip_binder":base
-        }})
-    };
-    p["trait_clauses"] = Value::Array(clauses.iter().enumerate().map(clause).collect());
-    p
-}
-pub(super) fn bound_clause(base: &Value) -> Value {
-    witness(json!({"Clause":[{"Bound":[1,0]},{"regions":[]}]}), base)
-}
-pub(super) fn slot_meta(entry: &Value, path: &str, diagnostic: Option<&str>) -> Option<()> {
-    let meta: l::ItemMeta =
-        serde_json::from_value(entry["skip_binder"]["item_meta"].clone()).ok()?;
-    foreign(&meta, path, None, diagnostic).map(|_| ())
-}
+use defaults::{bound_clause, params, slot_meta};
 
 impl Plan<'_> {
     fn mapper(&self, f: &Value, item: &Value, output: &Value) -> Value {
@@ -41,28 +17,8 @@ impl Plan<'_> {
         end: &l::Declaration,
     ) -> Option<()> {
         let t = &self.source.translated;
-        // Iter<'a, T>: Iterator<Item = &'a T>
-        let base = iter(self.iter, &free(0), &variable(0));
-        let element = shared(&free(0), &variable(0));
-        let slice = implementation(t, c.slice_impl, &reference(c.iterator, &[&base, &element]))?;
-        impl_parameters(slice, generics(false, false, false))?;
-        let [a, b, k, block] = slice["item_meta"]["name"].as_array()?.as_slice() else {
-            return None;
-        };
-        if *a != json!({"Ident":["core",0]})
-            || *b != json!({"Ident":["slice",0]})
-            || *k != json!({"Ident":["iter",0]})
-            || block["Impl"]["Trait"]["impl_trait"]["Untagged"]["skip_binder"]
-                != reference(
-                    c.iterator,
-                    &[
-                        &iter(self.iter, &bound(0, 0), &variable_at(0, 0)),
-                        &shared(&bound(0, 0), &variable_at(0, 0)),
-                    ],
-                )
-        {
-            return None;
-        }
+        let (slice, base, element) =
+            defaults::slice_binding(t, self.iter, c.iterator, c.slice_impl)?;
 
         // Map<I, F>: Iterator<Item = B> where I: Iterator, F: FnMut(I::Item) -> B.
         let adapter = adapted(c.adapter, &variable(1), &variable(2));

@@ -421,6 +421,11 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       | .rem => match sb with
         | .lit m => if ta = .u32 ∧ tb = .u32 ∧ 0 < m then some (.scalar (.rem sa sb) .u32) else none
         | _ => none
+      -- Preserve the existing symbolic reading of unsigned `(x % literal) | 0`.
+      | .remI32 => match sb with
+        | .lit m => if ta = .u32 ∧ tb = .u32 ∧ 0 < m then
+            some (.scalar (.bit .or (.rem sa sb) (.lit 0)) .i32) else none
+        | _ => none
       -- Bitwise operators on 32-bit operands give a signed 32-bit result.
       | .band => if ta.word ∧ tb.word then some (.scalar (.bit .and sa sb) .i32) else none
       | .bor => if ta.word ∧ tb.word then some (.scalar (.bit .or sa sb) .i32) else none

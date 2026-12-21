@@ -3,12 +3,14 @@
 //! and the closure before compiling the body to an ordinary typed loop.
 //! The Iter is fresh and private. Shared input aliases cannot escape the
 //! function. The only accepted callbacks are one comparison or standard
-//! ASCII class for any/all, a literal or captured byte equality test for
+//! ASCII class for any/all (optionally after copied), a literal or captured byte equality test for
 //! position/rposition, a checked comparison increment for fold, or
 //! one optionally shifted byte comparison for filter followed by count,
 //! or a byte copy and optional widening for map followed by checked sum.
 mod authority;
 mod body;
+mod copied;
+mod defaults;
 mod environment;
 mod filter;
 mod lower;
@@ -58,15 +60,18 @@ fn adapted(n: usize, base: &Value, closure: &Value) -> Value {
 fn type_param(index: usize, name: &str, variance: &str) -> Value {
     json!({"index":index,"name":name,"variance":variance})
 }
-fn nominal_adapter(t: &l::Translated, n: usize, name: &str, param: &str) -> Option<()> {
+fn nominal_adapter(t: &l::Translated, n: usize, name: &str, names: &[&str]) -> Option<()> {
     let d = t.type_decls.get(n)?.as_ref()?;
     let path = foreign(&d.item_meta, name, None, None)?;
     indexed(t, json!({"Type":n}), &path)?;
     let mut params = empty();
-    params["types"] = json!([
-        type_param(0, "I", "Covariant"),
-        type_param(1, param, "Covariant")
-    ]);
+    params["types"] = Value::Array(
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| type_param(i, name, "Covariant"))
+            .collect(),
+    );
     (d.def_id == n
         && d.kind == "Opaque"
         && d.ptr_metadata == "None"
@@ -201,6 +206,7 @@ struct Plan<'a> {
     consumer: Consumer,
     capture: Capture,
     text: Option<usize>,
+    copied: Option<usize>,
     iter: usize,
     tuple: usize,
     env: usize,
@@ -209,9 +215,13 @@ struct Plan<'a> {
 }
 impl Plan<'_> {
     fn region_count(&self) -> usize {
-        2 + usize::from(self.capture != Capture::None)
+        // Only iterating by reference binds an item lifetime.
+        1 + usize::from(self.copied.is_none()) + usize::from(self.capture != Capture::None)
     }
     fn inputs(&self, r: &Value) -> Vec<Value> {
+        if self.copied.is_some() {
+            return vec![byte()];
+        }
         let item = shared(r, &byte());
         if matches!(self.consumer, Consumer::Fold(_)) {
             vec![self.consumer.result(), item]
@@ -223,13 +233,14 @@ impl Plan<'_> {
         tuple(self.tuple, &self.inputs(r).iter().collect::<Vec<_>>())
     }
     fn method(&self, trait_id: usize, regions: &[Value]) -> Value {
+        let args = if self.copied.is_some() {
+            tuple(self.tuple, &[&byte()])
+        } else {
+            self.bundle(&regions[1])
+        };
         reference(
             trait_id,
-            &[
-                &closure(self.env, regions),
-                &self.bundle(&regions[1]),
-                &self.consumer.result(),
-            ],
+            &[&closure(self.env, regions), &args, &self.consumer.result()],
         )
     }
     fn input_type(&self) -> Value {
@@ -291,16 +302,17 @@ pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
                 .and_then(|n| source.translated.fun_decls.get(n))
                 .and_then(Option::as_ref)
                 .is_some_and(|d| {
-                    if bytes
-                        && [Consumer::FilterCount.path(), mapped::SUM, mapped::COLLECT]
-                            .iter()
-                            .any(|path| {
-                                d.item_meta
-                                    .name
-                                    .iter()
-                                    .map(l::PathPart::ident)
-                                    .eq(path.split("::").map(Some))
-                            })
+                    if copied::terminal(d)
+                        || bytes
+                            && [Consumer::FilterCount.path(), mapped::SUM, mapped::COLLECT]
+                                .iter()
+                                .any(|path| {
+                                    d.item_meta
+                                        .name
+                                        .iter()
+                                        .map(l::PathPart::ident)
+                                        .eq(path.split("::").map(Some))
+                                })
                     {
                         return true;
                     }
@@ -421,27 +433,50 @@ pub(crate) fn lower(
             [_, t] if t["Untagged"]["Scalar"] == "Char" => Capture::Char,
             _ => return Err(BAD.into()),
         };
+        let (prefix, start, adapter) = match prefix {
+            [before @ .., first]
+                if matches!(consumer, Consumer::Any | Consumer::All)
+                    && copied::terminal(method) =>
+            {
+                (before, *first, Some(*start))
+            }
+            _ => (prefix, *start, None),
+        };
         let text = match prefix {
             [] => None,
             [as_bytes] => Some(body::as_bytes(source, as_bytes)?),
             _ => return Err(BAD.into()),
         };
-        let proof = &args["trait_refs"][0]["skip_binder"]["Untagged"];
+        let (copied, callback, index) = if adapter.is_some() {
+            (
+                Some(id(&args["types"][0]["Untagged"]["Adt"]["id"]).ok_or(METHOD)?),
+                ty,
+                1,
+            )
+        } else {
+            (None, consumer.callback(args).ok_or(BAD)?, 0)
+        };
+        let proof = &args["trait_refs"][index]["skip_binder"]["Untagged"];
         let plan = Plan {
             source,
             consumer,
             capture,
             text,
+            copied,
             iter,
             tuple: id(&proof["trait_decl_ref"]["generics"]["types"][1]["Untagged"]["Adt"]["id"])
                 .ok_or(BAD)?,
-            env: id(&consumer.callback(args).ok_or(BAD)?["Untagged"]["Adt"]["id"]).ok_or(BAD)?,
+            env: id(&callback["Untagged"]["Adt"]["id"]).ok_or(BAD)?,
             callable: id(&proof["trait_decl_ref"]["id"]).ok_or(BAD)?,
             implementation: id(&proof["kind"]["TraitImpl"]["id"]).ok_or(BAD)?,
         };
         plan.check_signature(d)?;
         nominals::unit(source, &tuple(plan.tuple, &[]))?;
-        plan.dispatch(call).ok_or(METHOD)?;
+        if let Some(site) = adapter {
+            plan.copied_dispatch(site, call).ok_or(METHOD)?;
+        } else {
+            plan.dispatch(call).ok_or(METHOD)?;
+        }
         let body = plan.closure_body(&path).ok_or(CLOSURE)?;
         let function = match consumer {
             Consumer::Fold(width) if text.is_none() && capture == Capture::Byte => {
@@ -456,11 +491,11 @@ pub(crate) fn lower(
                 return Err(BAD.into());
             }
             Consumer::Position { .. } => {
-                plan.short_root(d, None, start, call)?;
+                plan.short_root(d, None, start, None, call)?;
                 lower::position(&plan, plan.short_predicate(body)?)?
             }
             Consumer::Any | Consumer::All => {
-                plan.short_root(d, prefix.first().copied(), start, call)?;
+                plan.short_root(d, prefix.first().copied(), start, adapter, call)?;
                 let predicate = plan.short_predicate(body)?;
                 if text.is_some() || capture == Capture::Char {
                     boundary = Boundary::CheckedRustText;

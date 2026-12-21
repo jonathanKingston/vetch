@@ -394,13 +394,21 @@ frame exactly once. A poll is event 0 and cancellation is event 2.
 
 Both polls are inlined into the optimized driver. Charon leaves the
 standalone poll methods opaque. Raw Aeneas must still reject the child
-store into the inactive variant. The [reviewed derivative](first-poll/suspension.py)
-models the initialized field as `PendingOnce`, constructs `Suspend0` before
-borrowing its child, moves the unique loan into Pin, uses its pointer
-directly for the flag write and rebuilds `Returned` with the captured word.
-It keeps both flag tests, both frame matches and both writes of tag 3.
-The 16-byte frame holds the capture at byte 0, the child value at 4, its
+store into the inactive variant. The [selector](first-poll/pending/slots.py)
+finds both polls by following the switches in `subject::drive`. Before editing
+either poll, it matches the stored place to the mutable borrow, checks local
+uses and follows all three drops into their generated bodies. It checks the
+16-byte frame layout, with the capture at byte 0, the child value at 4, its
 flag at 8 and the tag at 12.
+
+The derivative models the initialized field as `PendingOnce`, constructs
+`Suspend0` before borrowing its child, moves the loan into Pin, writes the
+flag through its pointer and rebuilds `Returned` with the captured word.
+It keeps both flag tests, both frame matches and both writes of tag 3.
+The [controls](first-poll/pending/controls.py) renumber statement IDs in
+memory and require the same edits. They also change a projection, a loan,
+a use, a pointer, a tag and cleanup independently. The selector must reject
+each change before editing either poll. Both full-file hashes remain required.
 
 The [Lean model](first-poll/pending/Suspend.lean) checks the selected
 instructions in each original and rewritten path, including the generated
@@ -412,10 +420,12 @@ public calls on the freshly parsed module, including no wake, cancellation,
 closed states and the completed value.
 
 The same extraction, projection, pointer and nonthrowing-drop assumptions
-apply. The model assumes that no code observes the early tag change or
-uses the transferred reference again. It covers these successful paths,
-without proving the original Rust memory operations, general suspension,
-custom destructors, scheduling or wake callbacks.
+apply. The selector checks explicit uses in LLBC. It cannot exclude hidden
+aliases or prove that the earlier tag write is unobservable. Charon leaves
+`MaybeUninit` and `ManuallyDrop` opaque, so their storage interpretation is
+also assumed. The model covers these successful paths, without proving Rust
+memory operations, unwinding, general suspension, custom destructors,
+scheduling or wake callbacks.
 
 ## Earlier experiments
 

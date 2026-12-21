@@ -144,7 +144,7 @@ impl<'a> Plan<'a> {
             ([field], Some(t))
                 if field["name"] == "_0"
                     && field["is_positional"] == true
-                    && field["ty"] == shared(&free(2), &t) => {}
+                    && field["ty"] == shared(&free(n - 1), &t) => {}
             _ => return None,
         }
         let info = &ty.src["Closure"]["info"];
