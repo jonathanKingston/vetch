@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 AXIOMS = "depends on axioms: [propext, Classical.choice, Quot.sound]"
 
@@ -14,6 +15,30 @@ def check_reports(result, expected, label):
 def template(source, name, namespace):
     text = (source.parent / "direct_checks" / f"{name}.lean.in").read_text()
     return text.replace("@namespace@", namespace)
+
+
+def edit_export(fn, text, targets):
+    """Edit only the callee of one exported wrapper in a combined module."""
+    def unique(pattern):
+        matches = list(re.finditer(pattern, text, re.M))
+        if len(matches) != 1:
+            raise AssertionError(f"{fn}: expected one match for {pattern}")
+        return matches[0]
+
+    entry = unique(r"^export \{ (\$\w+) as " + re.escape(fn) + r" \};$")[1]
+
+    def function(name):
+        return unique(r"^function " + re.escape(name) + r"\([^)]*\) \{\n((?:\t.*\n)+)\}$")
+
+    calls = re.findall(r"\breturn (\$\w+)\(", function(entry)[1])
+    if len(calls) != 1:
+        raise AssertionError(f"{fn}: expected one wrapper call")
+    block = function(calls[0])
+    for case, label, pattern, replacement in targets:
+        body, count = re.subn(pattern, replacement, block[1])
+        if count != 1 or body == block[1]:
+            raise AssertionError(f"{fn}: expected one edit for {label}")
+        yield case, label, text[:block.start(1)] + body + text[block.end(1):]
 
 
 def check(root, bundle, out, emitter, rust_env, fixture, run, kernel, *, preflight,

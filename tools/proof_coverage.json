@@ -1,5 +1,5 @@
 {
-  "certified_percent": 70.3,
+  "certified_percent": 72.5,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -25,7 +25,6 @@
       "flag",
       "generic",
       "mapped",
-      "once",
       "running",
       "tally",
       "tally_fields",
@@ -96,9 +95,7 @@
     ],
     "tools/signed_float.rs": [
       "add_f64",
-      "add_i32",
       "at_least_f64",
-      "at_most_i32",
       "different_f64",
       "div_f64",
       "div_i32",
@@ -107,20 +104,15 @@
       "f64_to_u32",
       "i32_to_f64",
       "less_f64",
-      "less_i32",
       "make_point",
       "midpoint",
       "mul_f64",
       "mul_i32",
       "neg_f64",
-      "neg_i32",
-      "offset",
       "rem_f64",
       "rem_i32",
       "scale",
-      "sign",
       "sub_f64",
-      "sub_i32",
       "u32_to_f64"
     ],
     "tools/unwrap.rs": [

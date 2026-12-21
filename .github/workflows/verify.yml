@@ -383,6 +383,13 @@ jobs:
             ${{ runner.temp }}/certificate-timings.jsonl
             target/retirement-*/report.json
             target/retirement-*/observations.json
+            target/retirement-*/functional-cli/**/report.json
+            target/retirement-*/functional-cli/**/checked.json
+            target/retirement-*/functional-cli/**/receipt.json
+            target/browser-fixtures/aeneas-u8/**/report.json
+            target/browser-fixtures/aeneas-collection-actions/**/report.json
+            target/browser-fixtures/aeneas-codec-actions/**/report.json
+            target/browser-fixtures/aeneas-storage-text/**/report.json
             target/retirement-*/cli/audit/report.json
             target/retirement-*/cli/build/package/package.json
             target/retirement-*/cli/equivalence/report.json

@@ -1,0 +1,27 @@
+theorem checked_offset (x : I32) :
+    WordAgreement (SignedModel.offset x) signed Actual.program "offset" [.num x.val] := by
+  refine checkedWord accepts_offset (unaryOk x) ?_
+  rw [offset_source]
+  suffices h : body Actual.program "offset" [.i32] [.num x.val] = answer (x.val - 3 + -7) by
+    rw [h]
+    exact arithmetic _
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  conv => lhs; whnf
+  resolve_frame
+  have a := exact_word (x.val - 3) (by omega)
+  by_cases first : x.val - 3 < -2147483648
+  · have under : x.val - 3 + -7 < -2147483648 := by omega
+    simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, a, first, answer, under]
+  have ah : ¬ x.val - 3 > 2147483647 := by omega
+  have norm := normalize (x.val - 3) (by omega)
+  have b := exact_word (x.val - 3 + -7) (by omega)
+  by_cases second : x.val - 3 + -7 < -2147483648
+  · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value,
+      a, first, ah, norm, b, second, answer]
+  have bh : ¬ x.val - 3 + -7 > 2147483647 := by omega
+  have norm' := normalize (x.val - 3 + -7) (by omega)
+  simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup,
+    Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value,
+    a, first, ah, norm, b, second, bh, norm', answer, finish]
