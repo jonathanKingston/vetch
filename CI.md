@@ -403,6 +403,12 @@ Use the shortest applicable checks while editing. Batch related changes
 before checking certificates, rerun failed selections, then run the full
 gate. A focused pass cannot supply the merge verdict.
 
+Before a repeated `main` or `all` build starts its browser fixtures, the
+build moves previous outputs for the named fixtures into a fresh
+`target/browser-fixtures-previous-*` directory. Scanner and Todo keep
+their own histories. Allow space for earlier evidence. Historical receipts
+retain their original absolute paths.
+
 ```sh
 # Local checks without an Aeneas bundle or browser
 python3 tools/validate.py rust                 # all four compiler crate suites
@@ -610,9 +616,16 @@ exporter or proof verdict from an earlier full run is consumed by this stage.
 `certify_aeneas_units.py` batches requests from a single immutable source
 module. It compiles `ValidateAeneasJsMain.lean` once per invocation for the
 `RunValidateAeneasJs.lean` entry point. Both workers share this read-only
-generator. In certification mode, generated proofs get individual kernel
-checks. Mutants must fail at their expected stage. Parser controls must
-be refused before semantic checking.
+generator. Every positive certificate gets an independent kernel check.
+For `Loops`, `Stores`, `Paths` and `Fields`, at most five edits of one export
+share the same imports. Each starts with a fresh command state and must fail
+at the expected source location. Parser controls must be refused before
+semantic checking. See [translation validation](TRANSLATION-VALIDATION.md).
+
+Closed-call fixtures also load the source model with the staged exporter.
+This saves one model import per exporter invocation. Four measured exports
+used 9.67 CPU seconds, down from 49.17, with the same 42 kernel
+claims and two expected refusals. These figures measure the exporter alone.
 
 The three basic signature requests and 26 sequencing requests run as two bounded
 same-module batches. Each request keeps its original output files and separate

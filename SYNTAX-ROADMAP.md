@@ -168,11 +168,18 @@ wasm32 add 2,224,130 comparisons. These isolated definitions are separate
 from the Cargo-root count.
 
 [ASCII tests](tools/verify_char_ascii.py) compare direct, negated and
-short-circuit uses of `char::is_ascii` on both targets for every scalar
-(6,672,384 results). The [Lean proof](tools/fixtures/AsciiScalar.lean)
-checks the actual emitted helper after decoding and detects a change to the
-threshold. The JS wrapper and the association with the Rust intrinsic still
-rely on execution tests and compiler checks.
+short-circuit uses of `char::is_ascii` and four guarded `u128` mask tests on
+both targets for every scalar (15,568,896 results). The
+[Lean proof](tools/fixtures/AsciiScalar.lean) checks the actual emitted
+helper after decoding and detects a change to the threshold. It also proves
+the four-word mask calculation and bounds for every `u128` and `char`.
+Execution tests cover the JS wrapper and dynamic array read.
+
+The character tests additionally isolate the unchanged ASCII branches of
+`unicode-ident`’s `is_xid_start` and `is_xid_continue`. Both targets match
+the original crate on all 128 ASCII inputs. The isolated programs return
+`false` for every non-ASCII scalar. The full predicates still need verified
+bounds for the table lookup and stay on the refusal list.
 
 The [iterator cases](tools/verify_byte_predicates.py) make 203,904
 comparisons per target and naming profile. They include 72,720 checks
