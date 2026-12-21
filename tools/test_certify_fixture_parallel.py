@@ -46,6 +46,93 @@ def parsed(ns):
     return f"'{ns}.parses' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
 
 
+class MutationBatchTests(unittest.TestCase):
+    def exercise(self, fault=None, sizes=(2,)):
+        edits = [f"edit {i}" for i in range(sum(sizes))]
+        expected = []
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        js = out / "pair.mjs"
+        js.write_text("original")
+        env = {"LEAN_PATH": str(out)}
+        checks = harness.FixtureProofs()
+        for fn in ("first", "second"):
+            checks.positive(ROOT, env, out, f"Test.{fn}", fn, js)
+            offset = 0
+            for size in sizes:
+                expected.append((f"G{fn}", edits[offset:offset + size]))
+                offset += size
+            for edit in edits:
+                checks.mutation(ROOT, env, out, edit, fn, js, "original", edit, require_translation=True)
+        calls = []
+
+        def generate(root, driver, folder, requests):
+            for i, row in enumerate(requests):
+                if i == 2 and fault == "include":
+                    row[-1] = "different.mjs"
+                reflected_certificate(row)
+                proof = Path(row[2])
+                if i == 2 and fault == "imports":
+                    proof.write_text("import Different\n" + proof.read_text())
+
+        def kernel(source, folder, proof, *, module=None):
+            self.assertEqual(source, env)
+            self.assertIsNone(module)
+            calls.append(proof.stem)
+            if folder == out:
+                fn = proof.stem[1:]
+                output = parsed(proof.stem) + f"'{proof.stem}.e0_{fn}_agrees' depends on axioms: [propext]\n"
+                return subprocess.CompletedProcess([], 0, output, "")
+            self.assertEqual(proof.stem, "CheckMutations")
+            paths = list(map(Path, json.loads((folder / "proofs.json").read_text())))
+            namespace, changes = expected.pop(0)
+            self.assertEqual([p.stem for p in paths], [namespace] * len(changes))
+            self.assertEqual([p.with_name(js.name).read_text() for p in paths], changes)
+            if fault == "stale":
+                paths[1].with_name(js.name).write_text("stale")
+            rows = []
+            for i, path in enumerate(paths):
+                line = len(path.read_text().splitlines())
+                origin = paths[0] if fault == "site" else path
+                output = "" if fault == "parser" and i else parsed(path.stem)
+                if not (fault == "accepted" and i):
+                    output += (f"{origin}:{line}:2: error: (kernel) application type mismatch\n"
+                               "  id (Eq.refl true)\nargument has type\n  true = true\n"
+                               "but function has type\n  decide (AeneasJsCoreCheck.chkTop tab args = true) = true\n")
+                rows.append(f"VETCH_BEGIN_{i}\n{output}VETCH_END_{i}\n")
+            output = {"missing": rows[0], "reordered": rows[1] + rows[0],
+                      "duplicate": rows[0] * 2 + rows[1], "extra": "".join(rows) + "error\n"}.get(fault, "".join(rows))
+            return subprocess.CompletedProcess([], -9 if fault == "signal" else 1, output,
+                                               "error" if fault == "stderr" else "")
+
+        with patch.object(harness, "generate_reflected", generate), patch.object(harness, "kernel", kernel), \
+                contextlib.redirect_stdout(io.StringIO()):
+            checks.verify(ROOT, out, out, batch_mutations=True)
+        batch = ["CheckMutations"] * len(sizes)
+        self.assertEqual(calls, ["Gfirst", *batch, "Gsecond", *batch])
+        self.assertFalse(expected)
+
+    def test_only_same_export_edits_share_imports(self):
+        self.exercise()
+
+    def test_split_long_edit_lists_without_changing_order(self):
+        self.exercise(sizes=(5, 2))
+        for paths in ([Path("a")] * 2, [Path(str(i)) for i in range(6)]):
+            with self.assertRaisesRegex(AssertionError, "bounded batch of distinct"):
+                harness.check_mutation_batch({}, paths)
+
+    def test_every_edit_still_requires_its_own_refusal(self):
+        faults = {"accepted": "not a semantic rejection", "stale": "wrong edited bytes",
+                  "site": "unexpected proof failure site", "include": "missing reflected byte binding",
+                  "parser": "missing parser proof", "imports": "unexpected mutation certificate imports",
+                  "signal": "mutation batch failed", "stderr": "mutation batch failed",
+                  "extra": "unexpected mutation batch output"}
+        for fault in ("missing", "duplicate", "reordered"):
+            faults[fault] = "missing or reordered kernel diagnostics"
+        for fault, reason in faults.items():
+            with self.subTest(fault=fault), self.assertRaisesRegex(AssertionError, reason):
+                self.exercise(fault)
+
+
 class ReflectedFixtureTests(unittest.TestCase):
     def exercise(self, fault=None):
         out = Path(self.enterContext(tempfile.TemporaryDirectory()))
