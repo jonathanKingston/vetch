@@ -25,7 +25,8 @@ try {
   equal([canvas.width, canvas.height], [100, 50], "size");
   const context = canvas.getContext("2d");
   const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data];
-  equal(pixel(5, 5), [255, 0, 0, 255], "red square");
+  equal(pixel(20, 10), [255, 0, 0, 255], "red square transformed");
+  equal(pixel(5, 5), [0, 0, 0, 0], "origin left clear");
   equal(pixel(50, 25), [0, 0, 255, 255], "blue disc");
   equal(pixel(30, 25), [0, 0, 0, 0], "empty");
   equal(pixel(80, 25)[1] > 0 && pixel(80, 25)[3] > 0, true, "green line");

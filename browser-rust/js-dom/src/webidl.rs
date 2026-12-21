@@ -158,6 +158,8 @@ unsafe extern "Rust" {
     safe fn dom_context_rect(context: u32, x: f64, y: f64, w: f64, h: f64);
     safe fn dom_context_save(context: u32);
     safe fn dom_context_restore(context: u32);
+    safe fn dom_context_set_transform(context: u32, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Result<(), DomError>;
+    safe fn dom_context_reset_transform(context: u32) -> Result<(), DomError>;
     safe fn dom_context_translate(context: u32, x: f64, y: f64) -> Result<(), DomError>;
     safe fn dom_context_rotate(context: u32, angle: f64) -> Result<(), DomError>;
     safe fn dom_context_scale(context: u32, x: f64, y: f64) -> Result<(), DomError>;
@@ -984,6 +986,14 @@ impl CanvasRenderingContext2d {
 
     pub fn restore(&self) {
         dom_context_restore(self.raw);
+    }
+
+    pub fn set_transform(&self, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64) -> Result<(), DomError> {
+        dom_context_set_transform(self.raw, a, b, c, d, e, f)
+    }
+
+    pub fn reset_transform(&self) -> Result<(), DomError> {
+        dom_context_reset_transform(self.raw)
     }
 
     pub fn translate(&self, x: f64, y: f64) -> Result<(), DomError> {
