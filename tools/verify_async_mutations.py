@@ -143,7 +143,8 @@ def refute(env, js, change):
     label = f"{fn}: {change.label}"
     proof = certificate.read_text()
     lines = proof.splitlines()
-    if not reflected_binding(proof, f"G{fn}", js.name, js.name):
+    if certificate.is_symlink() or not reflected_binding(
+            proof, f"G{fn}", js.name, js.name, artifact=f"Artifact{fn}"):
         raise AssertionError(f"{label}: edited JS bytes not bound to the parsed program")
     checked = kernel(env, js.parent, certificate)
     if not parser_checked(checked, f"G{fn}"):

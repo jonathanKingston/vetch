@@ -182,9 +182,16 @@ def lean_string(value):
 
 
 def reflected_binding(proof, namespace, module, include, *, artifact=None):
+    return generated_binding(proof, namespace, module, include, reflected=True, artifact=artifact)
+
+
+def generated_binding(proof, namespace, module, include, *, reflected, artifact=None):
     """The literal program has to be related to the sole module by a kernel theorem."""
     specifier = lean_string(module)
     path = lean_string(include)
+    program = (f"[({specifier}, jsCoreModule! javascript0)]" if reflected
+               else "(parseProgramChars modules).getD []")
+    parse = "by check_js_parse" if reflected else "eq_some_getD (by decide +kernel)"
     # Require the generated declaration sequence from the start of the file.
     # A line in a block comment or multiline literal can otherwise disguise a
     # proof about a different file, even when Lean checks the latter correctly.
@@ -194,8 +201,8 @@ def reflected_binding(proof, namespace, module, include, *, artifact=None):
         f"theorem bytes_match0 : javascript0 = include_str {path} := by rfl\n\n"
         f"def modules : List (String × List Char) := [({specifier}, characters0)]\n\n"
         "/-- The program the shared JsCore parser reads from those bytes. -/\n"
-        f"def program : Program := [({specifier}, jsCoreModule! javascript0)]\n\n"
-        "theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n"
+        f"def program : Program := {program}\n\n"
+        f"theorem parses : parseProgramChars modules = some program :=\n  {parse}\n"
     )
     prefix, found, rest = proof.partition(anchor)
     imports, _, declarations = prefix.partition("\n\n")
@@ -204,7 +211,7 @@ def reflected_binding(proof, namespace, module, include, *, artifact=None):
     lines = imports.splitlines()
     # Fixture and Cargo drivers supply the source module tied to this export.
     # Standalone browser checkers have their own imports and no such module.
-    if "import JsCore.Reflect" not in lines or (artifact is not None and lines[-3:] != [
+    if ("import JsCore.Reflect" in lines) != reflected or (artifact is not None and lines[-3:] != [
             "import JsCoreParse", "import AeneasJsCoreCheck", f"import {artifact}"]):
         return False
     return bool(re.fullmatch(
@@ -213,7 +220,7 @@ def reflected_binding(proof, namespace, module, include, *, artifact=None):
         r'def javascript0 : String := "(?:[^"\\\n]|\\.)*"\n\n'
         r"def characters0 : List Char := \[(?:'(?:[^'\\\n]|\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.))'(?:,\s+)?)*\]\n\n",
         declarations)
-        and rest.splitlines().count(f"#print axioms {namespace}.parses") == 1)
+        and rest.splitlines().count(f"#print axioms {namespace}.parses") == int(reflected))
 
 
 def parser_checked(result, namespace):
