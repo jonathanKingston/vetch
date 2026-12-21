@@ -1,6 +1,7 @@
 """Select the initialized child and its last-use loan in the two inlined polls."""
 from collections import Counter
 from copy import deepcopy
+import json
 
 from validate_async_llbc import (
     U32, UNIT, checked_method, declaration, declarations, nominal, path, require, values,
@@ -255,3 +256,34 @@ def check_pin(table, child_ty, pin, addr, helper, cast):
         base, kind = ty["Untagged"]["RawPtr"]
         require(kind == "Mut", "wrong raw pointer kind")
         wrapper(base, ("core", "pin", *name))
+
+
+def check_wrappers(raw, witness):
+    """Only the two generic wrapper definitions may differ from the reviewed input."""
+    table = declarations(witness)
+    name = ("core", "mem", "maybe_uninit", "MaybeUninit")
+    union, = [t for t in table["type_decls"] if t and path(t) == name]
+    empty, value = union["kind"]["Union"]
+    wrapper = value["ty"]["Untagged"]["Adt"]
+    manual = declaration(table, "Type", wrapper["id"])
+    inner, = manual["kind"]["Struct"]
+    param = {"Untagged": {"TypeVar": {"Free": 0}}}
+    require(empty["name"] == "uninit" and empty["ty"] == UNIT
+            and path(manual) == ("core", "mem", "manually_drop", "ManuallyDrop")
+            and value["name"] == inner["name"] == "value"
+            and wrapper["generics"]["types"] == [param] and inner["ty"] == param,
+            "unexpected wrapper fields")
+    for item, fields in ((union, [UNIT, value["ty"]]), (manual, [param])):
+        layout, = item["layout"]
+        data = layout["value"]
+        require(item["item_meta"]["opacity"] == "Transparent" and data["repr"]["transparent"] is True
+                and layout["key"] == "x86_64-unknown-linux-gnu", "unexpected wrapper layout")
+        for key, op in (("size", "SizeOf"), ("align", "AlignOf")):
+            bound = data[key]["guarantee"]
+            terms = bound["Untagged"]["Max"] if item is union else [bound]
+            types = [t["Untagged"]["Constant"]["Untagged"]["kind"][op] for t in terms]
+            require(types == fields, "unexpected wrapper size or alignment")
+        # Re-hide only the two declarations in this independent copy.
+        item["item_meta"]["opacity"], item["kind"], item["layout"] = "Foreign", "Opaque", []
+    require(json.dumps(witness, ensure_ascii=False, separators=(",", ":")).encode() == raw,
+            "wrapper extraction changed unrelated LLBC")
