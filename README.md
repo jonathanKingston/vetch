@@ -29,8 +29,8 @@ rebuild with the same pinned bundle to restore the legacy counter.
 
 ## What is checked
 
-[What the proofs prove](PROOFS.md) states the exact claim a Lean certificate
-makes, everything it assumes and what it does not cover.
+[What the proofs prove](docs/proofs.md) explains the certificate claims,
+their assumptions and [how to check which fixtures ran](docs/proofs.md#reading-the-coverage-report).
 
 Lean checks parts of the compiler and selected generated programs, including
 counter and scanner builds. Other paths are covered by comparisons against

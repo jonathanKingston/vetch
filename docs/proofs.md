@@ -1,14 +1,14 @@
 # What the proofs prove
 
 This page says what a Vetch Lean certificate establishes, what it assumes,
-and what it does not cover. [TRANSLATION-VALIDATION.md](TRANSLATION-VALIDATION.md)
+and what it does not cover. [Translation validation](../TRANSLATION-VALIDATION.md)
 has the full technical detail; this is the short version to read first.
 
 ## The claim
 
 A certificate is about one exported function in one emitted JavaScript file.
-It is not a proof that the compiler is correct in general. Each build checks
-its own output again.
+It is not a proof that the compiler is correct in general. A certificate applies
+to the output checked in that run.
 
 In plain English, for a certified export `f` compiled from the Rust function
 `rust_f`:
@@ -85,7 +85,7 @@ the certificate. The certified result is still only as good as the following.
 
 | Assumption | What it means | How it is tested |
 | --- | --- | --- |
-| Rust, Charon and Aeneas | The Aeneas Lean model means what the Rust source means. The Rust nightly, Charon and Aeneas are pinned (`rust-toolchain.toml`, [CI](CI.md)). | Native comparison tests (`tools/*_native.rs`, `tools/compare.mjs`) run the same fixtures as native Rust and as emitted JavaScript. |
+| Rust, Charon and Aeneas | The Aeneas Lean model means what the Rust source means. The Rust nightly, Charon and Aeneas are pinned (`rust-toolchain.toml`, [CI](../CI.md)). | Native comparison tests (`tools/*_native.rs`, `tools/compare.mjs`) run the same fixtures as native Rust and as emitted JavaScript. |
 | JsCore semantics | `proof/JsCore.lean` gives the accepted JavaScript subset the meaning a real engine gives it. Numbers are integers, exact up to 2^53. It is stuck where it does not model JavaScript. | Every build runs `tools/js_core_fuzz.mjs`, which compares it with Node on 3,000 random programs and 200 calls of each shipped counter and scanner, and checks 88 programs it must reject. `tools/js_core_mutants.mjs` plants 23 semantic bugs and requires each to be caught; it is run by hand, not in CI. |
 | JsCore parser | `proof/JsCoreParse.lean` reads the bytes as the program a real engine would load. A parser bug would make the theorem about a different program. | Fail-closed by design (explicit semicolons, canonical numerals, escape-free strings, load-time errors). Covered by the same fuzzing. |
 | Page environment | `undefined`, `Number`, `Uint8Array`, `Array.isArray`, `Object.hasOwn` and the error constructors are the unmodified built-ins. Nothing else changes the module's state between calls. | Not tested. Hostile or patched pages are out of scope. |
@@ -120,24 +120,41 @@ These are separate proofs with their own trusted base:
   JavaScript. `tools/browser_runtime_diff.mjs` compares the real generated
   runtime with the model on a stub DOM.
 
+## Reading the coverage report
+
+From the repository root, run `python3 tools/proof_coverage.py --json`.
+The field labelled `certified` counts registrations. At commit `01248866`,
+**199 of 335 feature functions** (59.4%) were registered for checking.
+The [coverage script](../tools/proof_coverage.py)
+reads the `FIXTURES` list in the [certificate driver](../tools/certify_aeneas_units.py).
+It counts each source file and function name once. At that commit, the default
+emitter had 81 registrations and compact-control had 128, with 10 functions in both.
+The [ledger](../tools/proof_coverage.json) listed the other 136 under `unproved`.
+
+The report runs no Lean checks and reads no certificate results. To see
+what passed for a particular revision:
+
+1. Find the [verification workflow](../.github/workflows/verify.yml) run for
+   the exact commit. Check that **Pinned Linux certificates** ran and passed.
+   A docs-only change can pass the merge gate with this job skipped.
+2. Open the `certificate-shard-log` artifact. Find the fixture and export in
+   `aeneas-fixture-manifest.json` and its matching `certified` line in
+   `certificate-shard.log`. The driver prints that line after Lean accepts
+   the generated certificate. Failed runs can also upload partial logs.
+3. For a deployment, compare the shipped modules byte for byte with the
+   checked files. The manifest lists exports and mutation checks. It cannot
+   establish that a deployed file matches the checked output.
+
+The percentage measures fixture registration. It says nothing about how
+much of your crate is proved or whether either emitter is correct in general.
+
 ## What is not covered
 
-- **Uncertified functions.** `python3 tools/proof_coverage.py` reports
-  199 of 335 fixture functions certified (59.4%). The other 136 are listed in
-  `tools/proof_coverage.json`. They include all `f64` and most `i32`
-  arithmetic, `usize` arithmetic, ranges and most iterator chains, payload
-  enum parameters in some shapes, most closures, and `String`/`Vec` functions
-  outside the few certified ones. This percentage counts test fixtures. It
-  does not measure how much of a real crate, or of the compiler, is proved.
 - **Your crate, by default.** `tools/compile_crate.sh` does not certify
   anything unless you pass `--certify`. With `--certify`, a certified export
   is served from a module written by the compact-control emitter, not the
   default emitter. The facade `OUTPUT.mjs` that re-exports it, the
   TypeScript declarations and every `UNVERIFIED` export are not covered.
-- **Which emitter.** Of the certified fixture exports, 81 are checked in the
-  default emitter's output (the one `compile_crate.sh` uses) and 128 in the
-  compact-control emitter's output. The emitters themselves are never proved
-  correct; only their outputs are checked.
 - **`u32::MAX`.** `u32::MAX - x` is refused by the default emitter on `main`
   (open PR 388 adds it, with no certificate).
 - **Demo apps.** Of the shipped demos, only the counter builds and the
