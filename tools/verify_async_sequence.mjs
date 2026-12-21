@@ -56,6 +56,27 @@ assert.deepEqual(manual.poll(silent), { ready: true, value: 42 });
 assert.throws(() => manual.poll(silent), /terminal/);
 released(manual, 2, 2);
 
+// Cancel before delivery or while an accepted wake is queued. Neither
+// the old registration nor a later signal can resume the disposed frame.
+for (const index of [0, 1]) {
+  for (const deliver of [false, true]) {
+    const task = createSequence(kernel, "sequence");
+    if (index) {
+      task.poll({ wakeByRef() {} });
+      assert(task.signal(0, 7));
+    }
+    task.poll(silent);
+    const queue = [];
+    task.poll({ wakeByRef() { queue.push(() => task.poll(silent)); } });
+    if (deliver) assert(task.signal(index, 9));
+    assert(task.cancel());
+    assert.equal(task.signal(index, 11), false);
+    assert.equal(queue.length, Number(deliver));
+    for (const resume of queue) assert.throws(resume, /terminal/);
+    released(task, 3, index + 1);
+  }
+}
+
 // Corrupting the transfer between receivers must not run the continuation.
 for (const override of [
   { sequence_register: (p, e) => p !== 4 && kernel.sequence_register(p, e) },
