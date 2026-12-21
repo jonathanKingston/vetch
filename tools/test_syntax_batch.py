@@ -311,8 +311,12 @@ class RegistryExtractionTests(unittest.TestCase):
                 crate = package.replace("-", "_")
                 roots = [arg.split("=", 1)[1] for arg in map(str, command) if arg.startswith("--start-from=")]
                 if package == "oxc_data_structures":
-                    self.assertEqual(roots, [])
-                    roots = ["oxc_data_structures::str::const_str_eq"]
+                    hints = ["oxc_data_structures::branch_hints::likely",
+                             "oxc_data_structures::branch_hints::unlikely"]
+                    if roots:
+                        self.assertEqual(roots, hints)
+                    else:
+                        roots = ["oxc_data_structures::str::const_str_eq", *hints]
                 elif package == "percent-encoding":
                     self.assertEqual(roots, ["percent_encoding::percent_encode_byte"])
                 elif package == "vsimd":
@@ -327,15 +331,17 @@ class RegistryExtractionTests(unittest.TestCase):
                                      else ("mask", crate_parity.MASKS))
                     self.assertEqual(roots, [f"{crate}::{module}::{n}" for n in names])
                 arity = {"oxc_data_structures": 2, "phf_shared": 4, "bytecount": 2}.get(package, 1)
+                unary = ("::naive_num_chars", "::likely", "::unlikely")
                 functions = [{"item_meta": {"is_local": True, "has_errors": False,
                               "name": [{"Ident": [part, 0]} for part in path.split("::")]},
-                              "signature": {"inputs": ["a"] * (1 if path.endswith("::naive_num_chars") else arity)}}
+                              "signature": {"inputs": ["a"] * (1 if path.endswith(unary) else arity)}}
                              for path in roots]
                 source = {"crate_name": crate, "fun_decls": functions}
                 data = {"translated": source, "has_errors": False}
                 if corrupt:
                     corrupt(data, source, functions)
-                (self.temp / f"{package}.llbc").write_text(json.dumps(data))
+                output, = (str(arg).split("=", 1)[1] for arg in command if str(arg).startswith("--dest-file="))
+                Path(output).write_text(json.dumps(data))
             elif command[0] == self.emitter:
                 self.emitted.append(command[1].stem)
             return subprocess.CompletedProcess(command, 0, b"")
@@ -359,15 +365,24 @@ class RegistryExtractionTests(unittest.TestCase):
         folds.assert_called_once()
         self.assertEqual(folds.call_args.args[3], self.temp / "bytecount.llbc")
         self.assertEqual(folds.call_args.args[5], self.emitter)
-        guard.assert_called_once()
-        self.assertEqual(guard.call_args.kwargs["emitter"], self.emitter)
-        self.assertEqual(guard.call_args.args[3], self.temp / "phf_shared.llbc")
+        self.assertEqual([call.args[3] for call in guard.call_args_list],
+                         [self.temp / "oxc_data_structures.llbc", self.temp / "phf_shared.llbc"])
+        for call in guard.call_args_list:
+            self.assertEqual(call.kwargs["emitter"], self.emitter)
 
     def test_full_oxc_and_selected_registry_roots(self):
         self.replay()
-        self.assertEqual(self.emitted, ["nom", "oxc_data_structures", "minimal-lexical",
+        self.assertEqual(self.emitted, ["nom", "oxc_data_structures", "oxc-hints", "minimal-lexical",
                                         "phf_shared", "bytecount", "vsimd", "percent-encoding"])
-        self.assertEqual(sum(map(len, probe_crates.SAMPLES.values())), 24)
+        self.assertEqual(sum(map(len, probe_crates.SAMPLES.values())), 26)
+
+    def test_misidentified_oxc_hint_is_not_flattened(self):
+        def corrupt(_doc, source, functions):
+            if source["crate_name"] == "oxc_data_structures":
+                functions[-1]["item_meta"]["name"][1]["Ident"][0] = "str"
+        with self.assertRaisesRegex(ValueError, "Expected one error-free local definition"):
+            self.replay(corrupt)
+        self.assertNotIn("oxc_data_structures", self.emitted)
 
     def test_mixed_bytecount_arities_are_checked(self):
         def corrupt(_doc, source, functions):

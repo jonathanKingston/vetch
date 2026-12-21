@@ -23,7 +23,7 @@ from toolchain_preflight import ROOT, extraction_env
 # Charon needs definition paths, even for functions re-exported at the root.
 SAMPLES = {
     "nom": tuple(f"character::{name}" for name in NOM_PREDICATES),
-    "oxc_data_structures": ("str::const_str_eq",),
+    "oxc_data_structures": ("str::const_str_eq", "branch_hints::likely", "branch_hints::unlikely"),
     "bytecount": ("count", "naive::naive_count", "naive::naive_count_32", "naive::naive_num_chars"),
     "percent-encoding": ("percent_encode_byte", "percent_decode_str"),
     "phf_shared": ("displace", "ptrhash::fast_reduct32", "ptrhash::hash_pilot"),
@@ -33,7 +33,7 @@ SAMPLES = {
     "unicode-ident": ("is_xid_start", "is_xid_continue"),
     "oxc_span": ("edit_distance::min_edit_distance",),
 }
-FEATURES = {"phf_shared": ["ptrhash"], "oxc_data_structures": ["str"]}
+FEATURES = {"phf_shared": ["ptrhash"], "oxc_data_structures": ["branch_hints", "str"]}
 
 # The shared compiler reports the failed check without prefixing a root.
 # Review any new diagnostic before counting it as a syntax refusal. A parser,
