@@ -510,6 +510,124 @@ example : run (2^64) (· != 7) [7, 7, 8, 9] 0 =
 
 end BytePosition
 
+/-! ## Last matching byte
+
+This model of a fresh slice iterator decrements its exclusive end before
+each read. It uses the same stable input and pure test as BytePosition.
+It does not cover source extraction, code generation or host accesses. -/
+namespace ByteRPosition
+
+open ByteCount (Byte)
+
+/-- A positive cursor must fit the target usize and point just past an
+available byte. Reject invalid cursors explicitly. Zero never decrements. -/
+def run (size : Nat) (test : Byte → Bool) (xs : List Byte) :
+    Nat → List (Byte × Nat) × Except Nat (Option Nat)
+  | 0 => ([], .ok none)
+  | i + 1 =>
+    if h : i + 1 < size ∧ i < xs.length then
+      let x := xs[i]'h.2
+      if test x then ([(x, i)], .ok (some i))
+      else
+        let rest := run size test xs i
+        ((x, i) :: rest.1, rest.2)
+    else ([], .error (i + 1))
+
+variable {size k i : Nat} {test : Byte → Bool} {xs : List Byte}
+
+theorem empty (size : Nat) (test : Byte → Bool) :
+    run size test [] 0 = ([], .ok none) := by rfl
+
+/-- After shrinking to the first k bytes, the next hit's offset j in
+the reversed prefix denotes the original slice index k - 1 - j. -/
+theorem scan_prefix (hk : k ≤ xs.length) (hd : k < size) :
+    run size test xs k =
+      ((xs.take k).zipIdx.reverse.take ((xs.take k).reverse.findIdx test + 1),
+        .ok (((xs.take k).reverse.findIdx? test).map (fun j => k - 1 - j))) := by
+  induction k with
+  | zero => simp [run]
+  | succ k ih =>
+    have hi : k < xs.length := by omega
+    specialize ih (by omega) (by omega)
+    rw [run, dite_eq_left ⟨hd, hi⟩, List.take_succ_eq_append_getElem hi,
+      List.zipIdx_append, List.reverse_append, List.reverse_append]
+    have len : (xs.take k).length = k := by simp [Nat.min_eq_left (Nat.le_of_lt hi)]
+    cases hit : test xs[k] with
+    | true =>
+      simp [hit, len, List.findIdx_cons, List.findIdx?_cons]
+    | false =>
+      cases found : (xs.take k).reverse.findIdx? test <;>
+        simp [hit, len, List.findIdx_cons, List.findIdx?_cons, ih, found]
+      omega
+
+theorem from_end (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    run size test xs xs.length =
+      (xs.zipIdx.reverse.take (xs.reverse.findIdx test + 1),
+        .ok ((xs.reverse.findIdx? test).map (fun j => xs.length - 1 - j))) := by
+  simpa using scan_prefix (test := test) (xs := xs) (Nat.le_refl _) (Nat.lt_of_lt_of_le hs hw)
+
+theorem widen (hs : xs.length < 2^32) :
+    run (2^32) test xs xs.length = run (2^64) test xs xs.length := by
+  rw [from_end hs (by decide), from_end hs (by decide)]
+
+/-- A result is exactly the greatest in-bounds index that passes. -/
+theorem last_match (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    (run size test xs xs.length).2 = .ok (some i) ↔
+      ∃ hi : i < xs.length, test xs[i] = true ∧
+        ∀ j, i < j → ∀ hj : j < xs.length, test xs[j] = false := by
+  rw [from_end hs hw]
+  simp only [Except.ok.injEq, Option.map_eq_some_iff, List.findIdx?_eq_some_iff_getElem,
+    List.getElem_reverse, Bool.not_eq_true]
+  constructor
+  · rintro ⟨j, ⟨hj, hit, later⟩, rfl⟩
+    rw [List.length_reverse] at hj
+    refine ⟨by omega, hit, fun m hm hl => ?_⟩
+    have eq := later (xs.length - 1 - m) (by omega)
+    simpa only [show xs.length - 1 - (xs.length - 1 - m) = m by omega] using eq
+  · rintro ⟨hi, hit, later⟩
+    have eq : xs.length - 1 - (xs.length - 1 - i) = i := by omega
+    refine ⟨xs.length - 1 - i, ⟨by rw [List.length_reverse]; omega, ?_, ?_⟩, eq⟩
+    · simpa only [eq] using hit
+    · intro m hm
+      apply later
+      omega
+
+theorem early_exit (hs : xs.length < 2^32) (hw : 2^32 ≤ size)
+    (hit : (run size test xs xs.length).2 = .ok (some i)) :
+    (run size test xs xs.length).1 = xs.zipIdx.reverse.take (xs.length - i) := by
+  rw [from_end hs hw] at hit ⊢
+  obtain ⟨j, found, rfl⟩ := Option.map_eq_some_iff.mp (Except.ok.inj hit)
+  obtain ⟨hj, idx⟩ := List.findIdx?_eq_some_iff_findIdx_eq.mp found
+  rw [List.length_reverse] at hj
+  simp only [idx, show xs.length - (xs.length - 1 - j) = j + 1 by omega]
+
+theorem no_match (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    run size test xs xs.length = (xs.zipIdx.reverse, .ok none) ↔ ∀ x ∈ xs, test x = false := by
+  rw [from_end hs hw]
+  constructor
+  · intro miss
+    have none := Except.ok.inj (congrArg Prod.snd miss)
+    simpa [List.findIdx?_eq_none_iff] using none
+  · intro miss
+    have rev : ∀ x ∈ xs.reverse, test x = false := by simpa using miss
+    rw [List.findIdx_eq_length_of_false rev, List.findIdx?_eq_none_iff.mpr rev,
+      List.take_of_length_le (by simp)]
+    rfl
+
+example : run 8 (· == 7) [7, 6, 7, 5] 4 = ([(5, 3), (7, 2)], .ok (some 2)) := by simp [run]
+example : run 8 (· == 7) [7, 6, 7, 5] 2 = ([(6, 1), (7, 0)], .ok (some 0)) := by simp [run]
+example : run 4 (· != 7) [5, 7, 7] 3 = ([(7, 2), (7, 1), (5, 0)], .ok (some 0)) := by simp [run]
+
+#print axioms empty
+#print axioms scan_prefix
+#print axioms from_end
+#print axioms widen
+#print axioms last_match
+#print axioms early_exit
+#print axioms no_match
+
+end ByteRPosition
+
 #print axioms next_back_agrees
 #print axioms next_back_inclusive_agrees
 #print axioms next_back_in_bounds

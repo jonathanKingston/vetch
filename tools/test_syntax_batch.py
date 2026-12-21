@@ -129,7 +129,8 @@ class SyntaxBatchTests(unittest.TestCase):
             return {(p["name"], p["version"], p["source"], p["checksum"]) for p in packages if "source" in p}
 
         oracle = dependencies("tools/crate-parity/Cargo.lock")
-        self.assertTrue({"nom", "oxc_data_structures", "minimal-lexical", "phf_shared", "bytecount", "vsimd"}
+        self.assertTrue({"nom", "oxc_data_structures", "minimal-lexical", "phf_shared",
+                         "bytecount", "vsimd", "percent-encoding"}
                         <= {p[0] for p in oracle})
         self.assertTrue(oracle <= dependencies("emitter/Cargo.lock"))
 
@@ -460,6 +461,8 @@ class RegistryExtractionTests(unittest.TestCase):
                 if package == "oxc_data_structures":
                     self.assertEqual(roots, [])
                     roots = ["oxc_data_structures::str::const_str_eq"]
+                elif package == "percent-encoding":
+                    self.assertEqual(roots, ["percent_encoding::percent_encode_byte"])
                 elif package == "vsimd":
                     self.assertEqual(roots, ["vsimd::hex::unhex"])
                 elif package == "bytecount":
@@ -489,11 +492,15 @@ class RegistryExtractionTests(unittest.TestCase):
               patch.object(crate_parity, "_check_mutations") as guard,
               patch.object(crate_parity, "verify_char_predicates") as chars,
               patch.object(crate_parity, "verify_byte_tables") as tables,
+              patch.object(crate_parity, "verify_text_tables") as windows,
               patch.object(crate_parity, "verify_byte_folds") as folds):
             crate_parity.verify(self.temp, self.temp, {}, self.temp, emitter=self.emitter)
         chars.assert_called_once()
         self.assertEqual(chars.call_args.args[4], self.emitter)
         self.assertIs(chars.call_args.args[5], crate_parity.extraction_arities)
+        windows.assert_called_once()
+        self.assertEqual(windows.call_args.args[4], self.emitter)
+        self.assertIs(windows.call_args.args[5], crate_parity.extraction_arities)
         tables.assert_called_once()
         self.assertEqual(tables.call_args.args[4], self.emitter)
         self.assertIs(tables.call_args.args[5], crate_parity.extraction_arities)
@@ -507,7 +514,7 @@ class RegistryExtractionTests(unittest.TestCase):
     def test_full_oxc_and_selected_registry_roots(self):
         self.replay()
         self.assertEqual(self.emitted, ["nom", "oxc_data_structures", "minimal-lexical",
-                                        "phf_shared", "bytecount", "vsimd"])
+                                        "phf_shared", "bytecount", "vsimd", "percent-encoding"])
         self.assertEqual(sum(map(len, probe_crates.SAMPLES.values())), 24)
 
     def test_mixed_bytecount_arities_are_checked(self):

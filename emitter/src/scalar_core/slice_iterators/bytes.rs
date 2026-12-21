@@ -4,13 +4,15 @@
 //! The Iter is fresh and private. Shared input aliases cannot escape the
 //! function. The only accepted callbacks are one comparison or standard
 //! ASCII class for any/all, a literal or captured byte equality test for
-//! position, a checked comparison increment for fold, or
-//! one optionally shifted byte comparison for filter followed by count.
+//! position/rposition, a checked comparison increment for fold, or
+//! one optionally shifted byte comparison for filter followed by count,
+//! or a byte copy and optional widening for map followed by checked sum.
 mod authority;
 mod body;
 mod environment;
 mod filter;
 mod lower;
+mod mapped;
 
 use super::*;
 use crate::scalar_core::{dispatch_prefix::nominals, readonly_host_leaf};
@@ -49,6 +51,36 @@ fn variable_at(depth: usize, n: usize) -> Value {
 fn closure(id: usize, regions: &[Value]) -> Value {
     json!({"Untagged":{"Adt":{"id":id,"generics":lifetimes(regions),"builtin":null}}})
 }
+fn adapted(n: usize, base: &Value, closure: &Value) -> Value {
+    json!({"Untagged":{"Adt":{"id":n,"generics":arguments(&[base,closure],&[]),"builtin":null}}})
+}
+
+fn type_param(index: usize, name: &str, variance: &str) -> Value {
+    json!({"index":index,"name":name,"variance":variance})
+}
+fn nominal_adapter(t: &l::Translated, n: usize, name: &str, param: &str) -> Option<()> {
+    let d = t.type_decls.get(n)?.as_ref()?;
+    let path = foreign(&d.item_meta, name, None, None)?;
+    indexed(t, json!({"Type":n}), &path)?;
+    let mut params = empty();
+    params["types"] = json!([
+        type_param(0, "I", "Covariant"),
+        type_param(1, param, "Covariant")
+    ]);
+    (d.def_id == n
+        && d.kind == "Opaque"
+        && d.ptr_metadata == "None"
+        && d.src == "Normal"
+        && t.type_decls
+            .iter()
+            .flatten()
+            .filter(|row| row.def_id == n)
+            .count()
+            == 1
+        && json!(d.generics) == params)
+        .then_some(())
+}
+
 fn names(d: &l::Declaration) -> Option<Vec<Value>> {
     d.item_meta
         .name
@@ -93,17 +125,24 @@ enum Predicate {
 enum Consumer {
     Fold(UInt),
     FilterCount,
+    MapSum(UInt),
     Any,
     All,
-    Position { option: usize, needle_first: bool },
+    Position {
+        option: usize,
+        needle_first: bool,
+        reverse: bool,
+    },
 }
 impl Consumer {
     fn name(self) -> &'static str {
         match self {
             Self::Fold(_) => "fold",
             Self::FilterCount => "filter",
+            Self::MapSum(_) => "map",
             Self::Any => "any",
             Self::All => "all",
+            Self::Position { reverse: true, .. } => "rposition",
             Self::Position { .. } => "position",
         }
     }
@@ -111,8 +150,10 @@ impl Consumer {
         match self {
             Self::Fold(_) => "core::slice::iter::impl::fold",
             Self::FilterCount => "core::iter::traits::iterator::Iterator::filter",
+            Self::MapSum(_) => mapped::MAP,
             Self::Any => "core::slice::iter::impl::any",
             Self::All => "core::slice::iter::impl::all",
+            Self::Position { reverse: true, .. } => "core::slice::iter::impl::rposition",
             Self::Position { .. } => "core::slice::iter::impl::position",
         }
     }
@@ -125,7 +166,18 @@ impl Consumer {
             }
         )
     }
-    // Iterator::position returns an index, while its callback still returns bool.
+    fn reverse(self) -> bool {
+        matches!(self, Self::Position { reverse: true, .. })
+    }
+    fn callback(self, args: &Value) -> Option<&Value> {
+        let types = args["types"].as_array()?;
+        if self.reverse() {
+            types.get(1)
+        } else {
+            types.last()
+        }
+    }
+    // Both searches return an index while their callbacks return bool.
     fn short_output(self) -> Value {
         match self {
             Self::Position { option, .. } => nominal(option, &usize_type()),
@@ -134,8 +186,9 @@ impl Consumer {
     }
     fn result(self) -> Value {
         match self {
-            Self::Fold(UInt::U32) => word(),
-            Self::Fold(_) => usize_type(),
+            Self::MapSum(UInt::U8) => byte(),
+            Self::Fold(UInt::U32) | Self::MapSum(UInt::U32) => word(),
+            Self::Fold(_) | Self::MapSum(_) => usize_type(),
             _ => boolean(),
         }
     }
@@ -196,10 +249,10 @@ impl Plan<'_> {
     }
     fn check_signature(&self, d: &l::Declaration) -> Result<()> {
         let inputs = self.parameters(&free(0));
-        let result = if matches!(self.consumer, Consumer::Fold(_) | Consumer::FilterCount) {
-            usize_type()
-        } else {
-            self.consumer.short_output()
+        let result = match self.consumer {
+            Consumer::Fold(_) | Consumer::FilterCount => usize_type(),
+            Consumer::MapSum(_) => self.consumer.result(),
+            _ => self.consumer.short_output(),
         };
         if d.signature != signature(&inputs.iter().collect::<Vec<_>>(), &result) {
             return Err(BAD.into());
@@ -235,11 +288,15 @@ pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
                 .and_then(Option::as_ref)
                 .is_some_and(|d| {
                     if bytes
-                        && d.item_meta
-                            .name
+                        && [Consumer::FilterCount.path(), mapped::SUM]
                             .iter()
-                            .map(l::PathPart::ident)
-                            .eq(Consumer::FilterCount.path().split("::").map(Some))
+                            .any(|path| {
+                                d.item_meta
+                                    .name
+                                    .iter()
+                                    .map(l::PathPart::ident)
+                                    .eq(path.split("::").map(Some))
+                            })
                     {
                         return true;
                     }
@@ -249,7 +306,7 @@ pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
                     krate.ident() == Some("core")
                         && slice.ident() == Some("slice")
                         && iter.ident() == Some("iter")
-                        && if method.ident() == Some("position") {
+                        && if matches!(method.ident(), Some("position" | "rposition")) {
                             bytes || needle_first
                         } else {
                             !needle_first && matches!(method.ident(), Some("fold" | "any" | "all"))
@@ -309,6 +366,18 @@ pub(crate) fn lower(
             .filter_map(|s| s["kind"].get("Call"))
             .map(|site| &site["call"]["func"]["Regular"])
             .collect::<Vec<_>>();
+        if let [start, map, sum] = sites.as_slice()
+            && let Some(n) = id(&map["kind"]["Fun"])
+            && nominals::function(source, n)?
+                .item_meta
+                .name
+                .last()
+                .and_then(l::PathPart::ident)
+                == Some("map")
+        {
+            functions.push(mapped::lower(source, d, &path, iter, [start, map, sum])?);
+            continue;
+        }
         if let [start, filter, count] = sites.as_slice()
             && d.signature["output"] == usize_type()
         {
@@ -332,9 +401,10 @@ pub(crate) fn lower(
             Some("fold") if *ty == usize_type() => Consumer::Fold(UInt::Usize),
             Some("any") => Consumer::Any,
             Some("all") => Consumer::All,
-            Some("position") if prefix.is_empty() => Consumer::Position {
+            Some(name @ ("position" | "rposition")) if prefix.is_empty() => Consumer::Position {
                 option: authority::position_option(source).ok_or(METHOD)?,
                 needle_first: d.signature["inputs"][0] == byte(),
+                reverse: name == "rposition",
             },
             _ => return Err(METHOD.into()),
         };
@@ -361,12 +431,7 @@ pub(crate) fn lower(
             iter,
             tuple: id(&proof["trait_decl_ref"]["generics"]["types"][1]["Untagged"]["Adt"]["id"])
                 .ok_or(BAD)?,
-            env:
-                id(
-                    &args["types"].as_array().and_then(|a| a.last()).ok_or(BAD)?["Untagged"]["Adt"]
-                        ["id"],
-                )
-                .ok_or(BAD)?,
+            env: id(&consumer.callback(args).ok_or(BAD)?["Untagged"]["Adt"]["id"]).ok_or(BAD)?,
             callable: id(&proof["trait_decl_ref"]["id"]).ok_or(BAD)?,
             implementation: id(&proof["kind"]["TraitImpl"]["id"]).ok_or(BAD)?,
         };
@@ -380,7 +445,9 @@ pub(crate) fn lower(
                 let op = plan.fold_predicate(body)?;
                 lower::function(width, initial, op)
             }
-            Consumer::Fold(_) | Consumer::FilterCount => return Err(BAD.into()),
+            Consumer::Fold(_) | Consumer::FilterCount | Consumer::MapSum(_) => {
+                return Err(BAD.into());
+            }
             Consumer::Position { .. } => {
                 plan.short_root(d, None, start, call)?;
                 lower::position(&plan, plan.short_predicate(body)?)?

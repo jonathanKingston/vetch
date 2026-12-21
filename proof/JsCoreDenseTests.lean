@@ -54,6 +54,13 @@ def byteRead (index : List Char) : Option Value := do
 example : byteRead (chars! "0x1") = some (.num 9) := by decide +kernel
 example : byteRead (chars! "2") = some .undef := by decide +kernel
 
+-- The concrete interpreter also handles integer own-slot reads and length.
+example : (parse (chars! "const a = [3, 7]; const i = 1; return a[i] + a.length;")).bind result =
+    some (.num 9) := by decide +kernel
+example : (parse (chars! "const a = [3]; const alias = a; const i = 0; alias[0] = 5; return a[i];")).bind result =
+    some (.num 5) := by decide +kernel
+example : (parse (chars! "return [].length;")).bind result = some (.num 0) := by decide +kernel
+
 -- These programs parse, but neither evaluator may assume successful execution.
 def unsupported (body : List Char) : Bool :=
   match parse body with
@@ -70,7 +77,8 @@ example : [
     chars! "const a = [3]; const b = a; b.length = 0; return a[0];",
     chars! "const a = []; return a[0];",
     chars! "const a = [3]; return a[0 - 1];",
-    chars! "const a = [3]; const i = 0; return a[i];"
+    chars! "const a = [3]; const i = 1; return a[i];",
+    chars! "const a = [3]; const i = 4294967295; return a[i];"
   ].all unsupported = true := by decide +kernel
 
 -- Nonliteral or reserved keys, ambiguous void operands, missing elements,

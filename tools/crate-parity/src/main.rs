@@ -7,7 +7,7 @@ use std::panic;
 fn main() {
     for byte in 0..=u8::MAX {
         println!(
-            "{byte}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{byte}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             character::is_alphabetic(byte),
             character::is_digit(byte),
             character::is_hex_digit(byte),
@@ -16,6 +16,7 @@ fn main() {
             character::is_space(byte),
             character::is_newline(byte),
             vsimd::hex::unhex(byte),
+            percent_encoding::percent_encode_byte(byte),
         );
     }
 
