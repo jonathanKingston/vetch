@@ -90,6 +90,12 @@ noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) 
     evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
   | .mapNew => .ok (.textMap [])
   | .format template args => evalFormat template (args.map (evalExpr params locals))
+  | .parseOr sg text fb => evalParseOr sg (evalExpr params locals text) (evalExpr params locals fb)
+  | .vectorList element values => match evalArguments params locals values with
+      | some vs => .ok (.vector element vs)
+      | none => .fail .undef
+  | .vectorRepeat element value count =>
+    evalVectorRepeat element (evalExpr params locals value) (evalExpr params locals count)
   | .stringEdit op target operand =>
     evalStringEdit op (evalExpr params locals target) (evalExpr params locals operand)
 noncomputable def evalStepCalls (calls : CallResolver) (params locals : List Value) :

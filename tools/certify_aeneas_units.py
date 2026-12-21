@@ -44,6 +44,7 @@ FIXTURES = [
      ["choose", "plus", "nested", "from_right"]),
     ("Fields", "tools/aeneas_field_arithmetic.rs", "fields", "FieldsSource",
      ["difference", "plus", "across", "offset", "sum"]),
+    ("VecSort", "tools/vec_sort.rs", "vec_sort", "VecSortSource", ["sorted", "sorted_signed"]),
     ("Loops", "tools/aeneas_loop_fixture.rs", "loop_proof_source", "LoopProof",
      ["rotate", "flip", "classify", "record", "calls", "captured", "nested", "guarded", "snapshot"]),
     ("Options", "tools/llbc_optional_scalar_fixture.rs", "optional_scalar_fixture", "OptionSource",
@@ -57,6 +58,7 @@ FIXTURES = [
      ["equal_u32", "different_u32", "equal_bool", "different_bool", "both", "either"]),
     ("GuardOrder", "tools/guard_order.rs", "guard_order", "GuardOrderSource",
      ["comparison_order", "false_only"]),
+    ("VecMacro", "tools/vec_macro.rs", "vec_macro", "VecMacroSource", ["list", "repeated", "empty"], ["--vec-macro"]),
     ("CheckedAdd", "tools/checked_add.rs", "checked_add", "CheckedAddSource", ["checked_add"]),
     ("CompareNot", "tools/compare_not.rs", "compare_not", "CompareNotSource",
      ["le_u32", "ge_u32", "not", "outside", "clamp"]),
@@ -138,12 +140,13 @@ FIXTURES = [
      ["definitions", "definition_slot", "replace"], ["--borrowed-text", "--text-maps"]),
     ("FormatMacro", "tools/format_macro.rs", "format_macro", "FormatMacroSource",
      ["format_label"], ["--format-text"]),
+    ("StrParse", "tools/str_parse.rs", "str_parse", "StrParseSource", ["parse_u32", "parse_i32"], ["--parse-text"]),
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
-DEFAULT_EMITTER = {"MutString", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
+DEFAULT_EMITTER = {"VecMacro", "VecSort", "MutString", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps", "FormatMacro"}
+                   "TextMaps", "FormatMacro", "StrParse"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -292,8 +295,16 @@ EQUIVALENT = {
 # The default emitter's spellings: checked helpers from scalar.mjs and numbered locals.
 # Helper edits skip the module's own `function $u32_*` definitions and change call sites.
 DEFAULT_MUTATIONS = {
+    "vector order": (r"(v\d+ = \[)(v\d+), (v\d+), (v\d+)\];", r"\1\3, \2, \4];"),
+    # Edit the call's value argument: the checked JavaScript reads only this
+    # exact arrow function, so its body stays as emitted.
+    "repeat value": (r"(Array\(n\)\.fill\(v\)\)\()v\d+, ", r"\g<1>0, "),
+    "empty vector": (r"v0 = \[\];", "v0 = [0];"),
+    "decimal limit excluded": (r"if \(value > limit\)", "if (value >= limit)"),
+    "parse sign dropped": (r"return negative \? 0 - value : value;", "return value;"),
     "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
     "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
+    "sort reversed": (r"\(a, b\) => a - b", "(a, b) => b - a"),
     "string append dropped": (r"(\w+\.value = \w+\.value) \+ \w+;", r"\1;"),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
@@ -711,6 +722,76 @@ def bind_format(text):
     return text.replace(header, header + "public import AeneasFormat\n")
 
 
+# `str::parse` is `FromStr::from_str`; the pinned Aeneas release leaves it,
+# `ParseIntError` and the `u32`/`i32` `FromStr` impls opaque. Give each its
+# meaning: `parse` calls the instance, the impls are the model in
+# proof/AeneasParse.lean, and the error is `Unit` (`unwrap_or` discards it).
+# The bodies then call the model directly, as `bind_format` does.
+PARSE_AXIOMS = {
+    "axiom core.num.error.ParseIntError : Type\n":
+        "abbrev core.num.error.ParseIntError : Type := Unit\n",
+    ("axiom core.str.Str.parse\n"
+     "  {F : Type _} {Clause0_Err : Type _} (traitsFromStrInst :\n"
+     "  core.str.traits.FromStr F Clause0_Err) :\n"
+     "  Str → Result (core.result.Result F Clause0_Err)\n"):
+        ("def core.str.Str.parse\n"
+         "  {F : Type _} {Clause0_Err : Type _} (traitsFromStrInst :\n"
+         "  core.str.traits.FromStr F Clause0_Err) :\n"
+         "  Str → Result (core.result.Result F Clause0_Err) := traitsFromStrInst.from_str\n"),
+    ("axiom U32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+     "  : Str → Result (core.result.Result Std.U32 core.num.error.ParseIntError)\n"):
+        ("def U32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+         "  : Str → Result (core.result.Result Std.U32 core.num.error.ParseIntError) := AeneasParse.fromStrU32\n"),
+    ("axiom I32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+     "  : Str → Result (core.result.Result Std.I32 core.num.error.ParseIntError)\n"):
+        ("def I32.Insts.CoreStrTraitsFromStrParseIntError.from_str\n"
+         "  : Str → Result (core.result.Result Std.I32 core.num.error.ParseIntError) := AeneasParse.fromStrI32\n"),
+}
+PARSE_CALLS = {"core.str.Str.parse U32.Insts.CoreStrTraitsFromStrParseIntError": "AeneasParse.fromStrU32",
+               "core.str.Str.parse I32.Insts.CoreStrTraitsFromStrParseIntError": "AeneasParse.fromStrI32"}
+
+
+def bind_parse(text):
+    """Link a generated `str::parse` of `u32` or `i32`, if there is one, to `AeneasParse`."""
+    if "core.str.Str.parse" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1:
+        raise AssertionError("unexpected generated header")
+    for axiom, definition in PARSE_AXIOMS.items():
+        if text.count(axiom) > 1:
+            raise AssertionError("duplicate opaque parse declaration")
+        text = text.replace(axiom, definition)
+    for call, model in PARSE_CALLS.items():
+        text = text.replace(call, model)
+    if "axiom core.str" in text or "axiom core.num" in text or re.search(r"(?<!def )core\.str\.Str\.parse", text):
+        raise AssertionError("unexpected str::parse use")
+    return text.replace(header, header + "public import AeneasParse\n")
+
+
+SORT_AXIOM = ("axiom alloc.slice.Slice.sort\n"
+              "  {T : Type _} (corecmpOrdInst : core.cmp.Ord T) : Slice T → Result (Slice T)\n")
+SORT_DEFINITION = ("def alloc.slice.Slice.sort\n"
+                   "  {T : Type} (corecmpOrdInst : core.cmp.Ord T) : Slice T → Result (Slice T) :=\n"
+                   "  AeneasSort.sort corecmpOrdInst\n")
+# Rust sort exports and whether their elements are i32. The default emitter
+# sorts the argument array in place; proof/AeneasSortJs.lean ties the two.
+SORTS = {("tools/vec_sort.rs", "sorted"): False, ("tools/vec_sort.rs", "sorted_signed"): True}
+
+
+def bind_sort(text):
+    """Link a generated `<[T]>::sort`, if there is one, to `AeneasSort.sort`."""
+    if "alloc.slice.Slice.sort" not in text:
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1 or text.count(SORT_AXIOM) != 1:
+        raise AssertionError("unexpected generated sort declaration")
+    text = text.replace(SORT_AXIOM, SORT_DEFINITION)
+    if "axiom alloc.slice" in text:
+        raise AssertionError("unexpected slice axiom")
+    return text.replace(header, header + "public import AeneasSort\n")
+
+
 # `String` editing methods a `&mut String` goes through: the pinned Aeneas
 # release leaves them opaque. Give each its model in proof/AeneasMutString.lean
 # and have the bodies call the model directly.
@@ -815,7 +896,8 @@ def kernel(env, out, certificate):
                 certificate], env, check=False)
 
 
-def require_kernel_refusal(checked, certificate, label, *, guard=None, require_guard=False, move=None, field=None):
+def require_kernel_refusal(checked, certificate, label, *, guard=None, require_guard=False, move=None, field=None,
+                           sort=None):
     diagnostic = require_rejection(checked, label)
     # Require the exact symbolic execution, translation or byte guard proof.
     # A parser, import or exact-byte error is not a refuted translation.
@@ -841,6 +923,13 @@ def require_kernel_refusal(checked, certificate, label, *, guard=None, require_g
                     or lines[number - 2] != f"    {prop} := by"
                     or not " ".join(message.split()).startswith(expected)):
                 raise AssertionError(f"{label}: expected a refuted record boundary check\n{diagnostic}")
+            continue
+        if sort is not None:
+            if (tactic != "decide +kernel" or theorem != f"theorem e0_{sort}_sort : (JsCore.SortExport.check"
+                    or not re.fullmatch(rf'    program "{sort}\.mjs" "{sort}"\)\.map \(·\.signed\) = some (true|false) := by',
+                                        lines[number - 2])
+                    or not " ".join(message.split()).startswith("Tactic `decide` proved that the proposition")):
+                raise AssertionError(f"{label}: expected a refuted sort shape claim\n{diagnostic}")
             continue
         if move is not None:
             prop = f'(TextMove.check program "{move}.mjs" "{move}").isSome = true'
@@ -877,13 +966,25 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_mut_string(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))
+    generated.write_text(bind_mut_string(bind_sort(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:
         move = (source, fn) in TEXT_MOVES
         bound = source in BYTE_SOURCES or move or (source, fn) in RECORDS
         unit, artifact = out / f"{fn}.json", out / f"{fn}Artifact.lean"
+        if (source, fn) in SORTS:
+            # A sort has no scalar tree: the certificate names the Rust function and
+            # proves it equal to the sort model, and the JavaScript by shape.
+            signed = SORTS[(source, fn)]
+            unit.write_text(json.dumps({"functions": [{"name": f"{namespace}.{fn}", "parameters": [],
+                                                       "result": "vector", "body": None}]}))
+            artifact.write_text(f"import {name}\n")
+            run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{fn}Artifact.olean", artifact], env)
+            (out / f"{fn}.manifest.json").write_text(json.dumps({
+                "roots": [f"{namespace}.{fn}"], "exports": [{"name": fn, "function": 0}],
+                "boundary": "checked_rust_vector", "sort": {"element": "i32" if signed else "u32"}}))
+            continue
         # The text-map mode reads the target header before its flags.
         modes = ([*target_flags, *flags] if source in TEXT_MAP_SOURCES
                  else [*flags, *(target_flags if bound else [])])
@@ -901,7 +1002,8 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
     return llbc, env
 
 
-def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False):
+def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=False, field=False, shared=False,
+            sort=False):
     certificate = driver(root, env, out, fn, js, extra)
     checked = kernel(env, out, certificate)
     if checked.returncode != 0:
@@ -911,6 +1013,9 @@ def certify(root, env, out, label, fn, js, extra=(), *, literal=False, move=Fals
             f"'G{fn}.e0_{fn}_{claim}' depends on axioms:" not in checked.stdout
             for claim in (("agrees", "rejects", "shared") if shared else ("agrees", "rejects")))):
         raise AssertionError(f"{label}: incomplete source-bound boundary proof")
+    if sort and (checked.stderr or "sorryAx" in checked.stdout
+                 or f"'G{fn}.e0_{fn}_agrees' depends on axioms:" not in checked.stdout):
+        raise AssertionError(f"{label}: incomplete sort proof")
     if literal and f"'G{fn}.e0_{fn}_short' depends on axioms:" not in checked.stdout:
         raise AssertionError(f"{label}: short-slice proof missing")
     print(f"{label}: certified", flush=True)
@@ -925,7 +1030,8 @@ def copy_imports(edited, extra):
     return imports
 
 
-def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False):
+def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=False, move=False, field=False,
+            sort=False):
     """The kernel must refute the certificate of the edited module."""
     if mutated == text:
         raise AssertionError(f"{fn} mutation {label} left the bytes unchanged")
@@ -938,7 +1044,7 @@ def refuted(root, env, out, label, fn, js, text, mutated, extra=(), *, literal=F
         checked = kernel(env, edited.parent, certificate)
         require_kernel_refusal(checked, certificate, f"{fn} mutation {label}",
                                guard=fn if literal else None, require_guard=label in BYTE_MUTATIONS,
-                               move=fn if move else None, field=fn if field else None)
+                               move=fn if move else None, field=fn if field else None, sort=fn if sort else None)
     print(f"  {fn}: {label}: refused", flush=True)
 
 
@@ -1036,7 +1142,7 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
             bindings.write_text(json.dumps({"exports": {fn: fn}, "imports": {}}))
             js = out / f"{fn}.mjs"
             run([default_emitter, llbc, js, bindings])
-            certify(root, env, out, f"{name}.{fn} (default emitter)", fn, js, extra)
+            certify(root, env, out, f"{name}.{fn} (default emitter)", fn, js, extra, sort=(source, fn) in SORTS)
             certified.append(fn)
             text = js.read_text()
             if name == "Iterators":
@@ -1046,8 +1152,11 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
                     raise AssertionError(f"{fn}: expected both unsigned helpers")
                 bad = text.replace(declaration, "function $u32_rem(")
                 reject_malformed(root, env, out, fn, js, bad, "duplicate helper", extra)
-            for label, mutated in default_edits(name, fn, text):
-                refuted(root, env, out, label, fn, js, text, mutated, extra)
+            edits = default_edits(name, fn, text)
+            if (source, fn) in SORTS and "sort reversed" not in dict(edits):
+                raise AssertionError(f"{name}.{fn}: missing mutation target for sort reversed")
+            for label, mutated in edits:
+                refuted(root, env, out, label, fn, js, text, mutated, extra, sort=(source, fn) in SORTS)
                 refused.append([fn, label])
     return {"fixture": name, "exports": certified, "mutations": refused}
 

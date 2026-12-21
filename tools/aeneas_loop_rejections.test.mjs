@@ -468,7 +468,7 @@ test('combined Option captures bind current model and positive source bytes',()=
  assert.match(decimal.models.AeneasScalar.compiledSha256,/^[0-9a-f]{64}$/);
  const format=JSON.parse(readCapture('format-text-loop-replay'));
  const decimalLink=hash(readCapture('decimal-text-loop-replay'));
- assert.equal(decimalLink,'3ac30c4a3c92c02c6423eb07e329022b88079b979bbb5957488bfe88bdcb09eb');
+ assert.equal(decimalLink,'fb8dfeb3ca3a1ca064fb43a4e997987cb75f4f81c62e82466bec027b9bc78d24');
  // Adding Tree.format and the displayed-text ops leaves both adapter refusals
  // byte-identical to the u64-values receipt again (re-captured).
  assert.deepEqual(format,{...decimal,sourceBase:'b35b960abf80ca99be204f0d0cc0a86b34f82118',
@@ -477,28 +477,61 @@ test('combined Option captures bind current model and positive source bytes',()=
  for(const model of Object.keys(format.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
   assert.deepEqual(format.models[model],decimal.models[model],model);
  for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(format.models[model].compiledSha256,/^[0-9a-f]{64}$/);
- const mutString=JSON.parse(readCapture('mut-string-loop-replay'));
+ const parse=JSON.parse(readCapture('parse-text-loop-replay'));
  const formatLink=hash(readCapture('format-text-loop-replay'));
- assert.equal(formatLink,'8eb667f333e7ac6e49ad81a7855e36f01dc4b0606c8265bdffc727cab164ab44');
+ assert.equal(formatLink,'e0ce10c8f15d52df1a961ba06c74da952a4132d9daabad3c36126b6c3097582c');
+ // Adding Tree.parseOr leaves both adapter refusals byte-identical to the
+ // u64-values receipt again (re-captured). AeneasUnsigned's source is
+ // unchanged; its olean changes with AeneasScalar's.
+ assert.deepEqual(parse,{...format,sourceBase:'0cfb19264e0db5c8b08970b3caee516c9515ba79',
+  previousSha256:formatLink,models:parse.models,parseTextRefusalsMatch:'u64-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(parse.models).sort(),Object.keys(format.models).sort());
+ for(const model of Object.keys(parse.models))if(!['AeneasScalar','AeneasEncoding','AeneasUnsigned'].includes(model))
+  assert.deepEqual(parse.models[model],format.models[model],model);
+ assert.equal(parse.models.AeneasUnsigned.sourceSha256,format.models.AeneasUnsigned.sourceSha256);
+ for(const model of ['AeneasScalar','AeneasEncoding','AeneasUnsigned'])assert.match(parse.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ const vec=JSON.parse(readCapture('vec-macro-loop-replay'));
+ const parseLink=hash(readCapture('parse-text-loop-replay'));
+ assert.equal(parseLink,'e406512235152d6cb052903054683912255817d3dc795a15d2430873ae9cc524');
+ // Adding Tree.vectorList/vectorRepeat leaves both adapter refusals
+ // byte-identical to the u64-values receipt again (re-captured).
+ assert.deepEqual(vec,{...parse,sourceBase:'1415fa7f2635fe3954b91bba186d419a67ae5487',
+  previousSha256:parseLink,models:vec.models,vecMacroRefusalsMatch:'u64-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(vec.models).sort(),Object.keys(parse.models).sort());
+ for(const model of Object.keys(vec.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
+  assert.deepEqual(vec.models[model],parse.models[model],model);
+ for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(vec.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ const mutString=JSON.parse(readCapture('mut-string-loop-replay'));
+ const vecLink=hash(readCapture('vec-macro-loop-replay'));
+ assert.equal(vecLink,'56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70');
  // Adding Tree.stringEdit leaves both adapter refusals byte-identical to the
  // text-map-values receipt (re-captured with capture_loop_result_refusals.mjs).
- assert.deepEqual(mutString,{...format,sourceBase:'532cfff3eae546ee086e64b9dca31634fbe55b71',
-  previousSha256:formatLink,models:mutString.models,mutStringRefusalsMatch:'text-map-values-loop-result-adapter-refusals'});
- assert.deepEqual(Object.keys(mutString.models).sort(),Object.keys(format.models).sort());
- for(const model of Object.keys(mutString.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
-  assert.deepEqual(mutString.models[model],format.models[model],model);
- for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(mutString.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ // AeneasUnsigned's source is unchanged; its olean changes with AeneasScalar's.
+ assert.deepEqual(mutString,{...vec,sourceBase:'3420db13eb9321220e35fe62aa734a2021873a9c',
+  previousSha256:vecLink,models:mutString.models,mutStringRefusalsMatch:'text-map-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(mutString.models).sort(),Object.keys(vec.models).sort());
+ for(const model of Object.keys(mutString.models))if(!['AeneasScalar','AeneasEncoding','AeneasUnsigned'].includes(model))
+  assert.deepEqual(mutString.models[model],vec.models[model],model);
+ assert.equal(mutString.models.AeneasUnsigned.sourceSha256,vec.models.AeneasUnsigned.sourceSha256);
+ for(const model of ['AeneasScalar','AeneasEncoding','AeneasUnsigned'])assert.match(mutString.models[model].compiledSha256,/^[0-9a-f]{64}$/);
  for(const [model,row] of Object.entries(replay.models)){
   const active=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
-  // The mut-string link (String edits) and the format-text link (format!)
-  // rewrite AeneasScalar and AeneasEncoding; the decimal-text link
-  // (to_string) only AeneasScalar. Earlier links keep their captured bytes.
+  // The parse-text and format-text links rewrite AeneasScalar and
+  // AeneasEncoding; the decimal-text link (to_string) only AeneasScalar.
+  // Earlier links keep their captured bytes.
   assert.equal(mutString.models[model].sourceSha256,active,model);
-  if(model==='AeneasScalar')assert.equal(format.models[model].sourceSha256,'ff5a197f992b12c024a1dfed961b2b47e6662a1ce18da0b815b1a6ebdb5fe8f0');
-  else if(model==='AeneasEncoding')assert.equal(format.models[model].sourceSha256,'474895150c337b6abce800f438b26536e89ac654a1ae4e4ab2ea9da07baf5dd7');
-  else assert.equal(format.models[model].sourceSha256,active,model);
+  if(model==='AeneasScalar')assert.equal(vec.models[model].sourceSha256,'6895fd7c45d452625c7cb8fb679e75c43b94196d7cc444fb951fd5297cf23b6f');
+  else if(model==='AeneasEncoding')assert.equal(vec.models[model].sourceSha256,'7e22ed68d8791b3e2ac14c68cffe45b1c693fee5c90e5628e94e6701e0d5e838');
+  else assert.equal(vec.models[model].sourceSha256,active,model);
+  if(['AeneasScalar','AeneasEncoding'].includes(model)){
+   assert.notEqual(vec.models[model].sourceSha256,parse.models[model].sourceSha256,model);
+   assert.notEqual(parse.models[model].sourceSha256,format.models[model].sourceSha256,model);
+  }else{
+   assert.equal(parse.models[model].sourceSha256,active,model);
+   assert.equal(format.models[model].sourceSha256,active,model);
+  }
   if(model==='AeneasScalar'){
-   assert.equal(decimal.models[model].sourceSha256,'9e06708404d229b1bf83b55dc85a351b8e518cfe9f051b093cbe4b4aa6667ad6');
+   assert.equal(decimal.models[model].sourceSha256,'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1');
    assert.equal(joined64.models[model].sourceSha256,'1a5452585ae91a1a515a606b316e3b15b723d829faa4c5d938b69b75ba0d3774');
    assert.notEqual(active,decimal.models[model].sourceSha256);
    assert.notEqual(active,joined64.models[model].sourceSha256);

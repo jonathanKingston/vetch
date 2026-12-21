@@ -1,6 +1,6 @@
 {
-  "sourceBase": "532cfff3eae546ee086e64b9dca31634fbe55b71",
-  "previousSha256": "8eb667f333e7ac6e49ad81a7855e36f01dc4b0606c8265bdffc727cab164ab44",
+  "sourceBase": "3420db13eb9321220e35fe62aa734a2021873a9c",
+  "previousSha256": "56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70",
   "multiplySha256": "36c4f7510d65e961e56caa173c66f1896e6fe6b88afefc4d4c7e17b88640a080",
   "byteSha256": "5b89b0a7feac6b4254e9f31540484363967657ea6d90271a12bd72dd5500d936",
   "textSha256": "04238d3bb8d2ccab06dee488cde2d178507e1ed252f932f6a669f38cb0f78b67",
@@ -22,16 +22,16 @@
       "compiledSha256": "a1d5854ae2e1a89f8693f92122d4186d4b10c64fd7f85dd99676331f1248659f"
     },
     "AeneasScalar": {
-      "sourceSha256": "af36305356ce1cb44117b9e4bd798afa1d16469beec1d34770f84d8aad507a41",
-      "compiledSha256": "fc36158344f3a79a2f8b026d9b2766561dbf5353c196a4930a14fe2a63a2b0bd"
+      "sourceSha256": "367d7e2e73b6566e2ae7613f9ddd9aa8cd04546ad29dd5ee39f123c5019e230e",
+      "compiledSha256": "d0e21513ccee4e783ae0f02f1bbf579d2b2636ee7bb1ae34c14ec62cf7d2f597"
     },
     "AeneasEncoding": {
-      "sourceSha256": "7185a3d9d581abc9c9b6242e2017d4ba9e338100cd09aafcb948d6795c4cbd21",
-      "compiledSha256": "ffbc0e6565bc55d654ec0139e7cfb1ff959dfac54e71a869e4804ab3b23e0b8a"
+      "sourceSha256": "7a2e4c5e3caa9ca2ffe9566b62b3397dc018e10da06e3aa4140fbbf160cf99aa",
+      "compiledSha256": "3e367ed769a19b31f855f29a79ce9298959d3f9f2c3801c5de1d1042124153f3"
     },
     "AeneasUnsigned": {
       "sourceSha256": "e4f6972852058f2a5c37a8d9c3241f7c69713e5c3501843c8e60f88f0464a126",
-      "compiledSha256": "b26fa9f8631976c02ce9d90c0e917b4a6a39104477c2351db4f301e92b320cfa"
+      "compiledSha256": "9b161bf951fdc8892472b693719883e30d49a6dff16d47b259f821f92e02512b"
     },
     "AeneasLoopState": {
       "sourceSha256": "3bbe6ae9c7b5804855c2469976426348ddc908b2be96076a3fea03711cd647bd",
@@ -85,5 +85,7 @@
   "u64ValuesSha256": "5c1cb3779cf331c45859938901dc047e166df0960334ac39507d7b43ed8f0125",
   "decimalTextRefusalsMatch": "u64-values-loop-result-adapter-refusals",
   "formatTextRefusalsMatch": "u64-values-loop-result-adapter-refusals",
+  "parseTextRefusalsMatch": "u64-values-loop-result-adapter-refusals",
+  "vecMacroRefusalsMatch": "u64-values-loop-result-adapter-refusals",
   "mutStringRefusalsMatch": "text-map-values-loop-result-adapter-refusals"
 }

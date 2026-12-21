@@ -1,4 +1,5 @@
 import JsCoreScalar
+import JsCoreParseHelper
 
 /-!
 # A symbolic executor for emitted JavaScript
@@ -205,6 +206,9 @@ inductive SVal where
   | ptoken (rec store param : Nat)
   /-- The `Map` that the `WeakMap` at `store` holds for the token argument `param`. -/
   | pmap (store param : Nat)
+  /-- What `$parse_decimal(text, signed)` returned: the integer `text` reads
+  as, or `undefined`. -/
+  | parsed (signed : Bool) (text : SExpr)
   /-- The cell record passed as argument `param` (Rust's `&mut String`). -/
   | pcell (param : Nat)
   deriving DecidableEq, Repr
@@ -580,7 +584,7 @@ def SExpr.below (b : Nat) : SExpr → Bool
   | .lit _ => true
   | .boolean _ => true
   | .less x y | .greater x y | .lessEq x y | .greaterEq x y | .equal x y | .different x y | .plus x y
-  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y | .concat x y =>
+  | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y | .concat x y | .parseOr _ x y =>
     SExpr.below b x && SExpr.below b y
   | .not x | .toU32 x => SExpr.below b x
   | .byteLen _ => true
@@ -591,6 +595,7 @@ def SExpr.below (b : Nat) : SExpr → Bool
 
 def SVal.below (b : Nat) : SVal → Bool
   | .scalar s _ => SExpr.below b s
+  | .parsed _ s => SExpr.below b s
   | _ => true
 
 def MapLog.below (b : Nat) (l : MapLog) : Bool :=
@@ -762,6 +767,16 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
               (.leaf (.ref sh.objs.length,
                 ⟨sh.objs ++ [⟨.record, [("value", .scalar (.local (n + 2)) .u32)]⟩], some log, sh.cell⟩, n + 3)))
             (.leaf (.null, { sh with log := some log }, n + 2))))
+        else none
+      | _, _, _ =>
+      -- The decimal parsing helpers: the first local only makes the tree stuck
+      -- on texts too long for the helper's index arithmetic.
+      match ParseHelper.parseHelper? fn, ParseHelper.parsedOrHelper? fn, args with
+      | true, _, [.scalar t .text, .scalar (.boolean sg) .bool] =>
+        some (.let_ (.parseOr sg t (.lit 0)) (.leaf (.parsed sg t, sh, n + 1)))
+      | _, true, [.parsed sg t, .scalar f ty] =>
+        if ty = (if sg then .i32 else .u32) then
+          some (.let_ (.parseOr sg t f) (.leaf (.scalar (.local n) ty, sh, n + 1)))
         else none
       | _, _, _ => match guardTy? fn, args with
         | some t, [.scalar _ t'] => if t = t' then some (.leaf (.undef, sh, n)) else none
@@ -1027,6 +1042,7 @@ def finishRet : Out → Option Tree
     | some ⟨.record, fs⟩ => match scalarFields fs with
       | some sf => some (.record sf)
       | none => .obj <$> objFields sh 1000 fs
+    | some ⟨.dense, fs⟩ => .dense <$> scalarFields fs
     | _ => none
   | _ => none
 
@@ -1037,6 +1053,27 @@ def finishMap (o : Out) : Option Tree := do
   | .ret _ sh _ => match sh.log with
     | none => some t
     | some l => some (.wrote l.store l.param l.writes t)
+  | _ => none
+
+/-- A body ending `x = ((v, n) => Array(n).fill(v))(a, b); return x;`: the
+statements before, `x`, `a` and `b`. -/
+def fillTail? (body : List Stmt) : Option (List Stmt × Name × Expr × Expr) :=
+  match body.reverse with
+  | .ret (some (.var y)) :: .assign (.var x) .set (.arrayFill a b) :: rpre =>
+    if x = y then some (rpre.reverse, x, a, b) else none
+  | _ => none
+
+/-- How the statements before such a tail end: normally, with no caller `Map`
+written, `x` a non-constant local, `a` a scalar and `b` a `u32`. -/
+def fillLeaf (x : Name) (a b : Expr) : Out → Option Tree
+  | .next st => match st.heap.log, st.heap.cell with
+    | none, none => do
+      let _ ← lookupS st.env x
+      let _ ← storeS st.env x .havoc
+      let .scalar sa _ ← pureE st.env st.heap a | none
+      let .scalar sb .u32 ← pureE st.env st.heap b | none
+      some (.fill sa sb)
+    | _, _ => none
   | _ => none
 
 /-- `finishMap`, and with the string a cell argument now holds, if it was written. -/
@@ -1065,8 +1102,13 @@ def symExport (k : Nat) (p : Program) (path : String) (exported : Name) (tys : L
   let fn ← m.function? localName
   if fn.params.length = tys.length ∧ distinct fn.params = true ∧ cellsAlone tys = true then
     let rest ← checkGuards p path fn.params fn.params tys fn.body
-    let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none, none⟩, 0⟩ rest
-    finishTree t
+    match fillTail? rest with
+    | some (pre, x, a, b) =>
+      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none, none⟩, 0⟩ pre
+      finishWith (fillLeaf x a b) t
+    | none =>
+      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none, none⟩, 0⟩ rest
+      finishTree t
   else none
 
 /-! ## A normal form for trees -/
@@ -1089,6 +1131,7 @@ def _root_.JsCore.Scalar.SExpr.canon : SExpr → SExpr
   | .shl a b => .shl a.canon b.canon
   | .shr a b => .shr a.canon b.canon
   | .concat a b => .concat a.canon b.canon
+  | .parseOr sg a b => .parseOr sg a.canon b.canon
   | .byteAt i a => .byteAt i a.canon
   | e => e
 
@@ -1138,6 +1181,7 @@ def _root_.JsCore.Scalar.SExpr.unbind (n i : Nat) : SExpr → SExpr
   | .shl a b => .shl (a.unbind n i) (b.unbind n i)
   | .shr a b => .shr (a.unbind n i) (b.unbind n i)
   | .concat a b => .concat (a.unbind n i) (b.unbind n i)
+  | .parseOr sg a b => .parseOr sg (a.unbind n i) (b.unbind n i)
   | e => e
 
 /-- A tree with local `n` unbound (`SExpr.unbind`); none for loops and records. -/

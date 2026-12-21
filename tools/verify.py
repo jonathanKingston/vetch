@@ -520,6 +520,25 @@ def verify_collections(bundle, rust_env, temp):
          "tools/collections_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/collections.mjs", native, output])
 
+    output = emit_fixture("vec_macro", bundle, rust_env, temp)
+    native = temp / "vec-macro-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_macro_native.rs", "-o", native], env=rust_env)
+    cases = subprocess.check_output([native], text=True)
+    run(["node", "--input-type=module", "-e", """
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        import { pathToFileURL } from 'node:url';
+        const {list, repeated, empty} = await import(pathToFileURL(process.argv[1]));
+        for (const row of readFileSync(0, 'utf8').trim().split('\\n')) {
+            const [a, n, ...expected] = JSON.parse(row);
+            const make = () => [list(a, n), repeated(a, n), empty()];
+            const first = make();
+            assert.deepEqual(first, expected);
+            for (const values of first) values.push(42);
+            assert.deepEqual(make(), expected);
+        }
+    """, output], input=cases, text=True)
     output = emit_fixture("mut_string", bundle, rust_env, temp)
     native = temp / "mut-string-native"
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
@@ -569,6 +588,42 @@ def verify_integer_to_string(bundle, rust_env, temp):
     """, output], input=cases, text=True, check=True)
 
 
+@timed("stable numeric Vec sort")
+def verify_vec_sort(bundle, rust_env, temp):
+    output = emit_fixture("vec_sort", bundle, rust_env, temp)
+    native = temp / "vec-sort-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, text=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_sort_native.rs", "-o", native], env=rust_env)
+    cases = []
+    for name, lo, hi in [("sorted", 0, 2**32 - 1), ("sorted_signed", -(2**31), 2**31 - 1)]:
+        sample = [lo, 2, 10, hi]
+        cases.extend((name, values) for length in range(5) for values in product(sample, repeat=length))
+        cases.append((name, list(reversed(sample)) * 32))
+    lines = "".join(" ".join(map(str, [name, *values])) + "\n" for name, values in cases)
+    expected = run([native], input=lines, capture_output=True).stdout.splitlines()
+    if len(expected) != len(cases):
+        raise SystemExit("incomplete native Vec sort output")
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const js = await import(pathToFileURL(process.argv[1]));
+        for (const [name, values, expected] of JSON.parse(readFileSync(0, "utf8"))) {
+            assert.deepEqual(js[name](values), expected);
+            assert.deepEqual(values, expected);
+        }
+    """, output], input=json.dumps([[*case, json.loads(row)] for case, row in zip(cases, expected)]))
+    print(f"Rust and JavaScript agree on {len(cases)} Vec sort cases.")
+    for name, ty, method, refusal in [
+        ("sort_bool", "bool", "sort()", "mutable Vec dereference requires Vec<u32> or Vec<i32>"),
+        ("sort_custom", "u32", "sort_by(u32::cmp)", "custom slice sort comparators and keys are unsupported"),
+    ]:
+        source = temp / f"{name}.rs"
+        source.write_text(f"pub fn probe(mut xs: Vec<{ty}>) {{ xs.{method}; }}")
+        verify_rejection(name, refusal, bundle, rust_env, temp, source=source)
+
+
 @timed("closures and Option combinators")
 def verify_closures(bundle, rust_env, temp):
     output = emit_fixture("closures", bundle, rust_env, temp)
@@ -597,6 +652,44 @@ def verify_payload_enum(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/payload_enum_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/payload_enum.mjs", native, output])
+
+
+@timed("str::parse")
+def verify_str_parse(bundle, rust_env, temp):
+    output = emit_fixture("str_parse", bundle, rust_env, temp)
+    native = temp / "str-parse-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, text=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/str_parse_native.rs", "-o", native], env=rust_env)
+    texts = ["", "+", "-", "+-1", "-+2", "++3", "--4", " 1", "1 ", "1\n", "1\r\n",
+             "1_0", "0x10", "2.0", "3e5", "１２", "١", "1🍃", "9" * 400, "0" * 400 + "1"]
+    for number in (0, 1, 17, 2**31 - 1, 2**31, 2**31 + 1, 2**32 - 1, 2**32, 2**53 + 1):
+        texts.extend(prefix + str(number) for prefix in ("", "+", "-", "00", "+00", "-00"))
+    expected = run([native, *texts], stdout=subprocess.PIPE).stdout
+    actual = run(["node", "--input-type=module", "-e", """
+        import { pathToFileURL } from "node:url";
+        import { readFileSync } from "node:fs";
+        import assert from "node:assert/strict";
+        const {parse_u32, parse_i32} = await import(pathToFileURL(process.argv[1]));
+        for (const text of JSON.parse(readFileSync(0, "utf8"))) {
+          for (const fallback of [0, 17]) {
+            const unsigned = parse_u32(text, fallback);
+            const signed = parse_i32(text, fallback === 0 ? 0 : -fallback);
+            assert(!Object.is(signed, -0));
+            console.log(unsigned, signed);
+          }
+        }
+    """, output], input=json.dumps(texts), stdout=subprocess.PIPE).stdout
+    if actual != expected:
+        raise AssertionError("str::parse disagrees with native Rust")
+    unsupported = temp / "parse_bool.rs"
+    unsupported.write_text('pub fn parse_bool(s: &str) -> bool { s.parse::<bool>().unwrap_or(false) }')
+    verify_rejection("parse_bool", 'parse_bool: foreign Rust call "parse"',
+                     bundle, rust_env, temp, source=unsupported)
+    exposed = temp / "expose_parse_error.rs"
+    exposed.write_text('pub fn expose(s: &str) -> Result<u32, std::num::ParseIntError> { s.parse() }')
+    verify_rejection("expose_parse_error", "expose: owned records must be local",
+                     bundle, rust_env, temp, source=exposed)
 
 
 @timed("Result and ?")
@@ -1146,9 +1239,11 @@ def verify_all(args):
         verify_collections(bundle, native_env, temp)
         verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)
+        verify_vec_sort(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
+        verify_str_parse(bundle, native_env, temp)
         verify_generics(bundle, native_env, temp)
         verify_scanner(bundle, native_env, temp)
         with TIMINGS.stage("compact scanners, exact bytes and browser replays"):
