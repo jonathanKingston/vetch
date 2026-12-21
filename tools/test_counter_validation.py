@@ -19,6 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from certify_crate import parser_checked, reflected_binding
 from test_validation import require_rejection
 
 LLBC = "counter.mjs"
@@ -156,12 +157,26 @@ PARSER_CASES = {
 }
 
 PARSE_REJECTION = "translation validation rejected"
-# A false `Computes` claim is refused either by `decide` itself or, when the
-# kernel does the evaluation, by a type mismatch on `decide (Computes ...)`.
-# Anything else (a missing lemma, a timeout) is a test failure.
-KERNEL_REJECTION = re.compile(
-    r"Tactic `decide` proved that the proposition\s+Computes program"
-    r"|\(kernel\) application type mismatch.*?decide \(Computes program", re.S)
+
+
+def check_refusal(result, proof, namespace, entry, label):
+    """The parser proof must succeed even when the bytes or the executor claim fail."""
+    diagnostic = require_rejection(result, f"{namespace} {label}", mode="kernel-false-claim")
+    if not reflected_binding(proof, namespace, entry, f"../../dist/{entry}") or not parser_checked(result, namespace):
+        raise AssertionError(f"{label}: missing kernel-checked parser equality for {entry}\n{diagnostic}")
+
+    stale = label == "stale-bytes"
+    allowed = {i for i, text in enumerate(proof.splitlines(), 1)
+               if (text.startswith("theorem bytes_match0 ") if stale else " : Computes program " in text)}
+    errors = re.findall(r"^(.+\.lean):(\d+):\d+: error:", diagnostic, re.M)
+    if (not errors or len(errors) != diagnostic.count("error:")
+            or any(Path(file).name != f"{namespace}.lean" or int(line) not in allowed for file, line in errors)):
+        raise AssertionError(f"{label}: certificate failed outside the expected theorem\n{diagnostic}")
+    if stale:
+        return "bytes"
+    if not re.search(r"\(kernel\) application type mismatch.*?decide \(Computes program", diagnostic, re.S):
+        raise AssertionError(f"{label}: expected a refuted executor claim\n{diagnostic}")
+    return "kernel"
 
 
 def run_mutations(build, mutations, check):
@@ -227,17 +242,7 @@ def main():
             print(f"{build} mutation {label}: checking certificate", flush=True)
         result = subprocess.run(["lean", *flags, "-DwarningAsError=true", f"--root={certificate.parent}", certificate],
                                 capture_output=True, text=True, timeout=600)
-        if label == "stale-bytes":
-            diagnostic = require_rejection(result, f"{build} stale certificate", mode="kernel-false-claim")
-            line = next(i for i, text in enumerate(certificate.read_text().splitlines(), 1)
-                        if text.startswith("theorem bytes_match0 "))
-            if not re.search(rf":{line}:\d+: error:", diagnostic):
-                raise AssertionError(f"Stale bytes failed outside bytes_match0\n{diagnostic}")
-            return "bytes"
-        require_rejection(result, f"{build} mutation {label} certificate")
-        if not KERNEL_REJECTION.search(result.stdout + result.stderr):
-            raise AssertionError(f"{label}: certificate failed for a reason other than the executor\n{result.stdout}")
-        return "kernel"
+        return check_refusal(result, certificate.read_text(), config["namespace"], entry, label)
 
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)

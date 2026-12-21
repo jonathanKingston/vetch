@@ -69,7 +69,15 @@ accumulator width through each checked addition.
 The width boundary test adds one byte of value 1 after 16,843,009 bytes of
 value 255. The first part sums to exactly `u32::MAX`. The last addition
 traps for `u32` and wasm32 `usize` and returns 4,294,967,296 on 64-bit `usize`.
-Each target gets a single 56-export extraction. The same independent
+Four `map(...).collect()` expressions return a fresh `Vec<u8>` or `Vec<u32>`
+after copying or widening each byte. The dereference expression also
+appears in `smallvec 1.16.6`’s `test_insert_many` on a `SmallVec<[u8; 8]>`. All
+8,352 native results use `nom::InputIter::iter_elements`, with `u32::from`
+for the wider form. Wasm32 refuses a requested
+allocation above `isize::MAX` bytes before reading the first element.
+These checks exercise ownership of returned arrays and the size guard.
+Physical allocation failure remains outside the model.
+Each target gets a single 60-export extraction. The same independent
 [native oracle](crate-parity/src/bin/byte-predicates.rs) supplies expected
 results for host and wasm32 LLBC. Node executes the JavaScript from both.
 
@@ -80,9 +88,10 @@ results for host and wasm32 LLBC. Node executes the JavaScript from both.
 | `&[u8]` | First matching index with literal and captured byte tests | 6 | 12,528 |
 | `&[u8]` | Last matching index with literal and captured byte tests | 6 | 12,528 |
 | `&[u8]` | Checked sums of copied or widened bytes | 6 | 12,528 |
+| `&[u8]` | Fresh vectors of copied or widened bytes | 4 | 8,352 |
 | `&str` via `as_bytes()` | Byte equality with a literal or captured `u8`, ASCII digit | 6 | 18,432 |
 
-Of these 122,832 comparisons per target, 7,248 call the locked
+Of these 131,184 comparisons per target, 7,248 call the locked
 `nom 7.1.3` implementations of `FindToken`. For index results, 6,264 call
 `memchr` and 6,264 call `memrchr` from `memchr 2.8.4`. Another 12,528 call
 `nom`’s `InputIter::position` on the original or reversed input.
@@ -100,9 +109,10 @@ directly. SIMD and unchecked word loads remain outside this coverage.
 The shared emitter receives composed Rust expressions. These comparisons
 do not add package exports to the fixed survey. The checks also cover
 TypeScript signatures, early exit with observable reads, subarrays, empty
-inputs, malformed JavaScript inputs and 31 corrupted LLBC witnesses.
-The reduced extraction also compiles both needle-first searches and a sum in isolation,
-so the full module’s text inputs cannot mask a routing error.
+inputs, malformed JavaScript inputs and 41 corrupted LLBC witnesses.
+The reduced extraction also compiles both needle-first searches, a sum and
+a collection in isolation, so the full module’s text inputs cannot mask a
+routing error.
 
 Separately, [crate parity](crate_parity.py) compiles the original
 `bytecount 0.6.9` functions `naive_count`, `naive_count_32` and

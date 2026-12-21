@@ -63,6 +63,10 @@ def _compositions():
             projected = value if width == "u8" else f"{value} as {width}"
             yield name, (f"pub fn {name}(store: &[u8]) -> {width} {{\n"
                          f"    store.iter().map(|{pattern}| {projected}).sum()\n}}\n")
+            if width != "usize":
+                name = f"bytes_collect_{width}_{form}"
+                yield name, (f"pub fn {name}(store: &[u8]) -> Vec<{width}> {{\n"
+                             f"    store.iter().map(|{pattern}| {projected}).collect()\n}}\n")
 
     # Reuse all six relations for counts. Exercise the inferred i32 shift
     # width alongside u8, u32 and target-sized unsigned literals.
@@ -159,6 +163,35 @@ def _mutations(document):
     yield (name, "map-diagnostic", dispatch, functions[mapper["kind"]["Fun"]]["item_meta"],
            "diagnostic_item", None)
 
+    name = "bytes_collect_u32_deref"
+    _, mapping, collect = [s["Call"] for s in _statements(functions, name) if "Call" in s]
+    mapper = mapping["call"]["func"]["Regular"]
+    end = collect["call"]["func"]["Regular"]
+    item = end["generics"]["types"][1]["Untagged"]["Adt"]
+    vector = table["type_decls"][item["id"]]
+    proof = end["generics"]["trait_refs"][1]["skip_binder"]["Untagged"]
+    owner = table["trait_decls"][proof["trait_decl_ref"]["id"]]
+    impl = table["trait_impls"][proof["kind"]["TraitImpl"]["id"]]
+    target = impl["methods"][0]["skip_binder"]
+    method = functions[target["id"]]
+    bound = method["generics"]["trait_clauses"][0]["trait_"]["skip_binder"]
+    into = table["trait_decls"][bound["id"]]
+    closure = table["type_decls"][mapper["generics"]["types"][2]["Untagged"]["Adt"]["id"]]
+    callback = functions[closure["src"]["Closure"]["info"]["closure_body"]["id"]]
+    body = [s["kind"] for s in callback["body"]["Structured"]["body"]["statements"]]
+    cast = next(s["Assign"][1]["UnaryOp"][0]["Cast"]["Scalar"]["Integer"]
+                for s in body if "Assign" in s and "UnaryOp" in s["Assign"][1])
+    yield name, "collect-vector", dispatch, vector["item_meta"], "diagnostic_item", None
+    yield name, "collect-item", dispatch, item["generics"]["types"], 0, mapper["generics"]["types"][3]
+    yield name, "collect-slot", dispatch, functions[end["kind"]["Fun"]]["item_meta"], "diagnostic_item", None
+    yield name, "collect-trait", dispatch, owner["item_meta"], "diagnostic_item", None
+    yield name, "collect-impl", dispatch, target, "id", mapper["kind"]["Fun"]
+    yield name, "collect-default", dispatch, method["src"]["TraitImpl"], "reuses_default", True
+    yield name, "collect-instance", dispatch, proof["kind"]["TraitImpl"]["generics"], "types", []
+    yield name, "collect-into", dispatch, into["implied_clauses"][0]["trait_"]["skip_binder"], "id", bound["id"]
+    yield name, "collect-width", "byte map requires a copy", cast, "Unsigned", "U8"
+    yield name, "collect-move", loan, collect["call"]["args"][0]["Move"]["kind"], "Local", 3
+
     _, search, _, _ = load("bytes_position_eq_u8")
     decl = functions[search["kind"]["Fun"]]
     edge = decl["src"]["TraitImpl"]
@@ -252,7 +285,8 @@ def verify(root, bundle, env, temp, extract, reject):
     roots = list(dict.fromkeys(name for name, *_ in _mutations(positive)))
     reduced = extract("mutations", bundle, env, folder, source=source, start_from=roots)
     # Confirm each individual root routes without the full matrix's text inputs.
-    for name in ("bytes_position_first_eq_u8", "bytes_rposition_first_eq_u8", "bytes_sum_usize_copy"):
+    for name in ("bytes_position_first_eq_u8", "bytes_rposition_first_eq_u8",
+                 "bytes_sum_usize_copy", "bytes_collect_u32_deref"):
         selection = folder / f"only-{name}.json"
         selection.write_text(json.dumps({"export_only": [name]}))
         TIMINGS.run([emitter, reduced, selection.with_suffix(".mjs"), selection], cwd=root, check=True)

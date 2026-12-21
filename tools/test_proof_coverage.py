@@ -182,5 +182,52 @@ raise AssertionError("the inventory must never execute the certificate driver")
         self.assertEqual(self.run_tool("--base", self.base)[0], 1)
 
 
+class CertificateReportTests(unittest.TestCase):
+    fixtures = [
+        ("Unit", "local.rs", "", "", ["flip", "add"]),
+        ("Direct", "local.rs", "", "", ["flip"]),
+        ("Package", None, "", "", ["count"]),
+    ]
+    rows = [
+        {"fixture": "Unit", "exports": ["flip", "add"], "mutations": [["add", "changed op"]]},
+        {"fixture": "Direct", "exports": ["flip"], "mutations": [["flip", "removed guard"]]},
+        {"fixture": "Package", "exports": ["count"], "mutations": [["count", "off by one"]]},
+    ]
+
+    def report(self, rows, **kwargs):
+        from certificate_report import summarize
+        functions = {("local.rs", name) for name in ("flip", "add", "unregistered")}
+        return summarize(rows, self.fixtures, {"Direct", "Package"}, functions, **kwargs)
+
+    def test_full_manifest_deduplicates_profiles_and_separates_registry_checks(self):
+        self.assertEqual(self.report(self.rows, require_full=True), {
+            "fixtures": 3, "exports": 4, "mutations": 3, "exports_without_mutations": ["Unit.flip"],
+            "omitted_exports": [], "registry_exports": ["Package.count"],
+            "local": {"feature_functions": 3, "shared_llbc": 1, "shared_aeneas": 2, "overlap": 1,
+                      "unique": 2, "percent": 66.7},
+        })
+
+    def test_single_export_replay_cannot_supply_full_results(self):
+        rows = [dict(self.rows[0], exports=["add"])]
+        report = self.report(rows)
+        self.assertEqual(report["omitted_exports"], ["Unit.flip", "Direct.flip", "Package.count"])
+        self.assertEqual(report["local"]["unique"], 1)
+        with self.assertRaisesRegex(ValueError, "incomplete fixture run"):
+            self.report(rows, require_full=True)
+
+    def test_invalid_results_cannot_inflate_the_summary(self):
+        row = self.rows[0]
+        cases = [
+            [], {}, [{}], [row, row], [dict(row, fixture="Other")],
+            *([dict(row, exports=bad)] for bad in ([], ["flip", "new"], ["add", "flip"], ["add", "add"])),
+            *([dict(row, mutations=bad)] for bad in (
+                None, [["new", "wrong"]], [["add", ""]], ["ab"], [["add"]], row["mutations"] * 2,
+            )),
+        ]
+        for rows in cases:
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.report(rows)
+
+
 if __name__ == "__main__":
     unittest.main()
