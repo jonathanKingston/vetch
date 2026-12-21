@@ -160,8 +160,8 @@ profile. [The two-receiver oracle](sequence_trace.rs) adds a fourth event,
 exercises all 21,845 histories through length seven with four input pairs
 and [compares](sequence_compare.mjs) both argument order and drop counts.
 Together these yield **166,100 histories per profile**. The variants suite
-adds 20,560 native observations, including
-renames and arithmetic around `await`.
+adds 24,672 native observations, including renames, arithmetic around `await`
+and a mixed receiver crate whose ordered subtraction detects swapped operands.
 
 For all seven examples, the strict proof batch checks 23 exports and
 41 semantic edits. It replays frontend lowering, regenerates the Aeneas model
