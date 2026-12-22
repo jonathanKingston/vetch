@@ -33,6 +33,11 @@ heap/reference operations are not admitted. Cyclic intraprocedural edges are sup
 require closed-unit validation; standalone function validation refuses them. Source adapters
 live outside this crate.
 
+`StaticByte` embeds an immutable byte table of at most `u32::MAX` bytes.
+Both pointer profiles take a `u32` index and return a `u8`. A missing byte
+traps with `IndexOutOfBounds`, including all reads from an empty table.
+Only the scalar result is visible to callers.
+
 ## Control flow and validation
 
 A function consists of a signature and indexed blocks. Block zero is entry.
