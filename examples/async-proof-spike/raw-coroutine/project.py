@@ -5,7 +5,7 @@ Only checked natural numbers and fixed tokens may enter the generated Lean.
 """
 from check_async_bridge import roots, scalar
 from check_async_drops import linked_methods
-from validate_async_llbc import CRATE, declaration, declarations, path, require
+from validate_async_llbc import CRATE, HOST, declaration, declarations, path, require
 
 
 def nat(n):
@@ -83,6 +83,7 @@ def rhs(table, name, expr):
 
 
 CALLS = {
+    (HOST, "<impl>", "poll"): ".pollReceiver",
     ("core", "future", "into_future", "<impl>", "into_future"): ".intoFuture",
     ("core", "future", "ready", "ready"): ".ready",
     ("core", "future", "ready", "<impl>", "poll"): ".pollReady",
@@ -97,7 +98,7 @@ CALLS = {
 
 def methods(original, companion, description):
     task, = description["tasks"]
-    require(task["kind"] in ("pending_once", "wake_once", "ready"), "unknown task")
+    require(task["kind"] in ("pending_once", "wake_once", "ready", "controlled", "sequence"), "unknown task")
     name = task["name"]
     source, witness = declarations(original), declarations(companion)
     ctor = roots(source)[name]
@@ -127,6 +128,13 @@ def project(original, companion, description):
         if "SetDiscriminant" in k:
             dest, tag = k["SetDiscriminant"]
             return f"setTag {place(dest)} {nat(tag)}"
+        if "Drop" in k:
+            drop = k["Drop"]
+            target = declaration(table, "Fun", drop["fn_ptr"]["kind"]["Fun"])
+            require(drop["kind"] == "Precise" and target["body"] == "Opaque"
+                    and path(target) == (HOST, "Receiver", "<impl>", "<builtin>"),
+                    "unknown external drop")
+            return "dropAt " + place(drop["place"])
         if "Call" in k:
             call = k["Call"]["call"]
             method = declaration(table, "Fun", call["func"]["Regular"]["kind"]["Fun"])
@@ -156,7 +164,7 @@ def project(original, companion, description):
         require(body["locals"]["arg_count"] == arity, "wrong call arity")
         return block(table, body["body"])
 
-    ctor_body = function(source, ctor, 1)
+    ctor_body = function(source, ctor, 2 if description["tasks"][0]["kind"] == "sequence" else 1)
     poll_body = function(source, resume, 2)
     glue_body = function(witness, glue, 1)
     prefix = "def childPoll : Code :=\n  " + function(source, child[0], 2) + "\n" if child else ""
