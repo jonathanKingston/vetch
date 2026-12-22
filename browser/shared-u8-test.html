@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Checked byte arithmetic</title>
+<p id="result">Checking byte exports…</p>
+<script type="module">
+import {checkBytes} from '../tools/shared_u8_cases.mjs';
+import * as original from '../target/browser-fixtures/aeneas-u8/legacy.mjs';
+import * as llbc from '../target/browser-fixtures/aeneas-u8/llbc.mjs';
+import * as aeneas from '../target/browser-fixtures/aeneas-u8/aeneas.mjs';
+import * as packaged from '../target/browser-fixtures/aeneas-u8/packaged.mjs';
+const rows = checkBytes(original, [llbc, aeneas, packaged]);
+if (rows !== 5916) throw new Error('unexpected byte case count ' + rows);
+document.querySelector('#result').textContent = 'SHARED BYTE ARITHMETIC PASS';
+</script>

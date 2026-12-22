@@ -1,0 +1,10 @@
+{
+  "fixed_arrays": true,
+  "dependency_root": "sha2::sha256::soft::compress",
+  "byte_wrapper": {
+    "entry": "sha256",
+    "external": "sha2::sha256::compress256",
+    "state_words": 8,
+    "block_bytes": 64
+  }
+}

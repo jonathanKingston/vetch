@@ -48,6 +48,14 @@ fn signature(input: Value, output: Value) -> Value {
 }
 
 impl Intrinsics {
+    // The full call instantiation and ownership chain are checked by
+    // the normal text plan. The functional join also needs the operation.
+    pub(crate) fn is_strip_prefix(&self, id: l::Id) -> bool {
+        matches!(self.patterns.get(&id),Some(Ok(target)) if target.method==prefix::Method::Prefix)
+    }
+    pub(crate) fn is_string_add(&self, id: l::Id) -> bool {
+        matches!(self.patterns.get(&id),Some(Ok(target)) if target.method==prefix::Method::Add)
+    }
     pub(crate) fn is_string(&self, ty: &l::Type) -> bool {
         matches!(ty, l::Type::Adt(adt) if Some(adt.id) == self.string
             && adt.builtin.is_none()

@@ -414,6 +414,17 @@ def unary : Nat → Tokens → Option (Expr × Tokens)
   | 0, _ => none
   -- Do not run suffixes on this result: `void 0[i]` is not `(void 0)[i]`.
   | _ + 1, ⟨.ident "void", _⟩ :: ⟨.num 0, _⟩ :: rest => some (.undef, rest)
+  -- `void Array.prototype.sort.call(e, (a, b) => a - b)`: the only sort read.
+  | f + 1, ⟨.ident "void", _⟩ :: ⟨.ident "Array", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "prototype", _⟩ ::
+      ⟨.punct ".", _⟩ :: ⟨.ident "sort", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "call", _⟩ ::
+      ⟨.punct "(", _⟩ :: rest => do
+      let (e, rest) ← expr f rest
+      let ⟨.punct ",", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.ident x, _⟩ :: ⟨.punct ",", _⟩ :: ⟨.ident y, _⟩ ::
+          ⟨.punct ")", _⟩ :: ⟨.punct "=>", _⟩ :: ⟨.ident x', _⟩ :: ⟨.punct "-", _⟩ :: ⟨.ident y', _⟩ ::
+          ⟨.punct ")", _⟩ :: rest := rest | none
+      if x = y ∨ reserved.contains x ∨ reserved.contains y then none else
+      if x' = x ∧ y' = y then some (.sortNumbers false e, rest) else
+      if x' = y ∧ y' = x then some (.sortNumbers true e, rest) else none
   -- `-` before a non-zero number literal is that negative number (no
   -- suffixes either: `-1[0]` is `-(1[0])`). `-0` is a double JsCore does not model.
   | _ + 1, ⟨.punct "-", _⟩ :: ⟨.num n, _⟩ :: rest =>
@@ -802,6 +813,7 @@ def globalE (gs : List Name) : Nat → Expr → Option Expr
     | .mapCall op r args => do return .mapCall op (← globalE gs f r) (← globalEs gs f args)
     | .charCodeAt a i => do return .charCodeAt (← globalE gs f a) (← globalE gs f i)
     | .arrayFill a n => do return .arrayFill (← globalE gs f a) (← globalE gs f n)
+    | .sortNumbers d a => do return .sortNumbers d (← globalE gs f a)
 def globalEs (gs : List Name) : Nat → List Expr → Option (List Expr)
   | 0, _ => none
   | _ + 1, [] => some []
