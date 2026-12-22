@@ -168,6 +168,51 @@ impl OwnedType {
 }
 
 impl Module {
+    fn single_type(adt: &Adt) -> Option<Type> {
+        let [item] = adt.generics.get("types")?.as_slice() else {
+            return None;
+        };
+        let Untagged::Untagged(inner) = decode(item).ok()?;
+        Some(inner)
+    }
+
+    fn boxed_item(&self, ty: &Type) -> Option<Type> {
+        let Type::Adt(adt) = ty else { return None };
+        if adt.builtin.as_deref() != Some("Box") || !self.std_type(adt, "alloc", "boxed", "Box") {
+            return None;
+        }
+        Self::single_type(adt)
+    }
+
+    // Charon retains a conditional unwind drop of the macro's uninitialised
+    // allocation, even after rewriting its construction to Box::new.
+    pub(super) fn vec_scratch(&self, ty: &Type) -> bool {
+        let Some(Type::Adt(inner)) = self.boxed_item(ty) else {
+            return false;
+        };
+        let Some(decl) = self.records.get(&inner.id) else {
+            return false;
+        };
+        !decl.item_meta.is_local
+            && matches!(decl.item_meta.name.as_slice(), [krate, mem, owner, name]
+                if krate.ident() == Some("core") && mem.ident() == Some("mem")
+                    && owner.ident() == Some("maybe_uninit") && name.ident() == Some("MaybeUninit"))
+            && matches!(Self::single_type(&inner), Some(Type::Array(word, ..)) if word.get().unsigned("U32"))
+    }
+
+    pub(super) fn boxed_word_array(&self, ty: &Type) -> bool {
+        matches!(self.boxed_item(ty), Some(Type::Array(word, ..)) if word.get().unsigned("U32"))
+    }
+
+    pub(super) fn boxed_word_slice(&self, ty: &Type) -> bool {
+        matches!(self.boxed_item(ty), Some(Type::Slice(word, _)) if word.get().unsigned("U32"))
+    }
+
+    fn word_vector(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Adt(adt) if self.std_type(adt, "alloc", "vec", "Vec")
+            && Self::single_type(adt).is_some_and(|item| item.unsigned("U32")))
+    }
+
     pub(super) fn std_type(&self, adt: &Adt, krate: &str, owner: &str, name: &str) -> bool {
         self.records.get(&adt.id).is_some_and(|decl| {
             !decl.item_meta.is_local
@@ -417,11 +462,42 @@ impl FunctionEmitter<'_> {
             return Ok(Some(code));
         }
         let module = self.module;
+        // vec![word; n] evaluates word once, even for zero elements. Only
+        // scalar words are safe to repeat without implementing Clone.
+        if meta.diagnostic_item == "vec_from_elem"
+            && !meta.is_local
+            && let [word, count] = operands
+            && word.ty().unsigned("U32")
+            && count.ty().unsigned("Usize")
+            && module.word_vector(dest)
+        {
+            return Ok(Some(format!(
+                "((v, n) => Array(n).fill(v))({}, {})",
+                args[0], args[1]
+            )));
+        }
         let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
             return Ok(None);
         };
         let borrowed_str = |ty: &Type| matches!(ty, Type::Ref(_, base, Mutability::Shared) if base.get().builtin("Str"));
         let code = match (root.ident(), owner.ident(), name, operands) {
+            // vec![a, b] moves a fresh array into a Box, unsizes it,
+            // then consumes the box. The allocation is already a JS array.
+            (Some("alloc"), Some("boxed"), "new", [value @ Operand::Move(_)])
+                if !meta.is_local
+                    && meta.diagnostic_item == "box_new"
+                    && matches!(value.ty(),Type::Array(word,..) if word.get().unsigned("U32"))
+                    && module.boxed_word_array(dest) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("slice"), "into_vec", [value @ Operand::Move(_)])
+                if !meta.is_local
+                    && module.boxed_word_slice(value.ty())
+                    && module.word_vector(dest) =>
+            {
+                args[0].clone()
+            }
             (Some("alloc"), Some("vec"), "new", [])
                 if matches!(module.owned_type(dest), Ok(OwnedType::List(_))) =>
             {
@@ -457,8 +533,17 @@ impl FunctionEmitter<'_> {
                             && module.vector_element(receiver.ty(), name == "index_mut")
                                 .is_some_and(|element| module.collection_item(item.get(), 8).is_ok_and(|ty| ty == element))) =>
             {
-                self.emission.helpers.insert(Helper::Index);
-                format!("$index({}, {})", args[0], args[1])
+                if module.bindings.fixed_arrays
+                    && name == "index_mut"
+                    && matches!(dest, Type::Ref(_, item, Mutability::Mut)
+                        if item.get().unsigned("U8") || item.get().unsigned("U32"))
+                {
+                    self.emission.helpers.insert(Helper::Slot);
+                    format!("$slot({}, {})", args[0], args[1])
+                } else {
+                    self.emission.helpers.insert(Helper::Index);
+                    format!("$index({}, {})", args[0], args[1])
+                }
             }
             (Some("alloc"), Some("vec"), "remove", [receiver, offset])
                 if offset.ty().unsigned("Usize")

@@ -77,46 +77,16 @@ time (
         lean -DwarningAsError=true --root=proof -o "$staged/CoreUnsignedValues.olean" proof/CoreUnsignedValues.lean
     LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
         lean -DwarningAsError=true --root=proof -o "$staged/LlbcUnsigned.olean" proof/LlbcUnsigned.lean
-    lean -DwarningAsError=true --root=proof proof/CorePromotedStr.lean
     lean -DwarningAsError=true --root=proof proof/CoreOwnedText.lean
     lean -DwarningAsError=true --root=proof proof/CoreStrTrim.lean
-    lean -DwarningAsError=true --root=proof proof/CoreVectorEmpty.lean
     lean -DwarningAsError=true --root=proof proof/CoreVectorLength.lean
     lean -DwarningAsError=true --root=proof proof/CoreVectorIndex.lean
-    lean -DwarningAsError=true --root=proof proof/CorePrivateVectorDomain.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcBoundedVecTraversal.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcConditionalVectorTraversal.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyFieldText.lean
     lean -DwarningAsError=true --root=proof proof/CoreVectorAppend.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcProjectedVectorAppend.lean
-    lean -DwarningAsError=true --root=proof proof/CoreFieldlessEnum.lean
-    lean -DwarningAsError=true --root=proof proof/CoreMovedVector.lean
-    lean -DwarningAsError=true --root=proof proof/CoreOwnedReturn.lean
     lean -DwarningAsError=true --root=proof proof/CoreOptionalRecord.lean
     lean -DwarningAsError=true --root=proof proof/CoreOptionalU32.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyOption.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyConditional.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcReadonlyOptionalHost.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcFreshHostRecord.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcHostedEnumSetter.lean
-    lean -DwarningAsError=true --root=proof proof/CoreKnownEmptyOption.lean
-    lean -DwarningAsError=true --root=proof proof/CoreVacantSlots.lean
     lean -DwarningAsError=true --root=proof proof/CoreHostCall.lean
     lean -DwarningAsError=true --root=proof proof/CoreExternalRemove.lean
-    lean -DwarningAsError=true --root=proof proof/CoreExternalRecordCapture.lean
-    lean -DwarningAsError=true --root=proof proof/CoreExternalAppend.lean
-    lean -DwarningAsError=true --root=proof proof/CoreExternalVectorIndex.lean
     lean -DwarningAsError=true --root=proof proof/CoreDispatchPrefix.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireRecord.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireLoan.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireDrop.lean
-    lean -DwarningAsError=true --root=proof proof/CoreWireVector.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOwnerLiveness.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcMixedStorage.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcPublicCollections.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcStandaloneCollections.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/SharedPayloads.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcObservableViews.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcLivePayloads.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveWordVectors.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveRecordVectors.lean
@@ -127,24 +97,14 @@ time (
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ProductOperators.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/FreshTextVector.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/TextVectorTransfer.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcPublicRoots.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcOptionalEffects.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/IndexedByteRead.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ScalarOptionReads.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/OptionalRecordBoundary.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof -o "$staged/LiveWordFields.olean" proof/LiveWordFields.lean
     LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
         lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveRecordUpdates.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveScalarFields.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveFunctionalFields.lean
     lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/IndexedForward.lean
     lean -DwarningAsError=true --root=proof proof/LlbcClosedTextCall.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcLiteralPanic.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcWords.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcMethods.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/PrivateScalarExits.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcSignedFloat.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOwnedStorageReturn.lean
     lean -DwarningAsError=true --root=proof -o "$staged/CoreByteSlices.olean" proof/CoreByteSlices.lean
     LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
         lean -DwarningAsError=true --root=proof -o "$staged/CoreByteBoundsReuse.olean" proof/CoreByteBoundsReuse.lean
@@ -206,22 +166,9 @@ time (
     lean -DwarningAsError=true --root=proof -o "$staged/BrowserBoundary.olean" proof/BrowserBoundary.lean
     lean -DwarningAsError=true --root=proof -o "$staged/CoreHostResult.olean" proof/CoreHostResult.lean
     lean -DwarningAsError=true --root=proof proof/CoreRenderer.lean
-    lean -DwarningAsError=true --root=proof proof/CoreOrderedRemoval.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOwnedRead.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCallbackTargets.lean
-    lean -DwarningAsError=true --root=proof proof/CoreEventRegistration.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcOrderedRegistration.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCheckedSelection.lean
     lean -DwarningAsError=true --root=proof proof/CoreStringPatterns.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcPrivateAccumulator.lean
     lean -DwarningAsError=true --root=proof -o "$staged/LlbcDelegatedSave.olean" proof/LlbcDelegatedSave.lean
     lean -DwarningAsError=true --root=proof proof/CoreInitialObservation.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcTextFold.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCheckedWriter.lean
-    lean -DwarningAsError=true --root=proof proof/CoreDetachedRecord.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcCheckedSelector.lean
-    lean -j1 -DwarningAsError=true --root=proof proof/LlbcStaticTextHost.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcKeyboardReceiver.lean
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean bindings > "$staged/dom-bindings.json"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean js > "$staged/dom-checked.mjs"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean entry > "$staged/todo-entry.mjs"
@@ -1107,7 +1054,10 @@ time (
         check lean -j1 -DwarningAsError=true --root="$2/tools/fixtures" "$2/tools/fixtures/JsCoreScopeProbe.lean"
         # The symbolic executor for emitted exports and its soundness proof.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreMono.olean" "$2/proof/JsCoreMono.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/TextParse.olean" "$2/proof/TextParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalar.olean" "$2/proof/JsCoreScalar.lean"
+        # `$parse_decimal` and `$parsed_or`, proved once against JsCore.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreParseHelper.olean" "$2/proof/JsCoreParseHelper.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSym.olean" "$2/proof/JsCoreSym.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymMaps.olean" "$2/proof/JsCoreSymMaps.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymSound.olean" "$2/proof/JsCoreSymSound.lean"
@@ -1124,8 +1074,12 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasNominal.olean" "$2/proof/AeneasNominal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSourceTarget.olean" "$2/proof/AeneasSourceTarget.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasBorrowedText.olean" "$2/proof/AeneasBorrowedText.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/CoreStringPatterns.olean" "$2/proof/CoreStringPatterns.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextPrimitives.olean" "$2/proof/AeneasTextPrimitives.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextMap.olean" "$2/proof/AeneasTextMap.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFormat.olean" "$2/proof/AeneasFormat.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasParse.olean" "$2/proof/AeneasParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalar.olean" "$2/proof/AeneasScalar.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreScalar.olean" "$2/proof/AeneasJsCoreScalar.lean"
         # Proved once: the Lean reading of any Aeneas scalar tree evaluates like the tree.
@@ -1190,6 +1144,10 @@ time (
                 "$(command -v lean)" "$2/target/emitter"
             check node "$2/tools/verify_aeneas_revised_source.mjs" "$1" "$3" \
                 "$(command -v lean)" "$2/target/emitter"
+            if [[ -n ${AENEAS_REVISED_FULL_OUTPUT:-} ]]; then
+                check node "$2/tools/verify_aeneas_revised_source.mjs" --full-input "$1" "$3" \
+                    "$(command -v lean)" "$2/target/emitter"
+            fi
             check node "$2/tools/aeneas_return_checks.mjs" "$1" "$2"
             check node "$2/tools/aeneas_single_checks.mjs" "$1" "$2"
             check node "$2/tools/aeneas_loop_export.mjs" "$1" "$2"
@@ -1349,6 +1307,9 @@ time (
                 "$2/target/browser-fixtures/aeneas-owned-projection"
             check node "$2/tools/aeneas_vector_module.mjs" "$1" "$3" "$2/target/emitter/debug" \
                 "$2/target/browser-fixtures/aeneas-vector-module"
+            check node "$2/tools/aeneas_record_module.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-record-module" "$1/dist/scalar.mjs"
+            check node "$2/tools/aeneas_u8.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-u8" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-bits"
             check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-negation" --negate
             check node "$2/tools/aeneas_copy_choices.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-copy-choices" "$1/dist/scalar.mjs"
@@ -1376,6 +1337,8 @@ time (
             check node "$2/tools/aeneas_instances.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-instances" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_generic_module.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-generic-module" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_selected_loops.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-selected-loops" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_outer_break.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-outer-break" "$1/dist/scalar.mjs" "$2/target/browser-fixtures/aeneas-selected-loops/Full.llbc"
+            check node "$2/tools/verify_aeneas_loop_module.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-loop-module" "$1/dist/scalar.mjs" "$2/target/browser-fixtures/aeneas-selected-loops/Full.llbc"
             check node "$2/tools/aeneas_enum_helpers.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-enum-helpers" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_option_field_sums.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-option-field-sums" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_word_methods.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-methods"
@@ -1410,6 +1373,14 @@ time (
                 "$2/target/browser-fixtures/aeneas-text-moves" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_literal_replacement.mjs" "$1" "$3" "$2/target/emitter/debug" \
                 "$2/target/browser-fixtures/aeneas-text-replacement" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_named_factories.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/compact-scanner/debug/scalar-unit-emit" "$2/target/browser-fixtures/aeneas-named-factories" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_standalone_json.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures/aeneas-standalone-json" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_collection_actions.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures" "$1/dist/scalar.mjs"
+            check node "$2/tools/verify_aeneas_collection_text.mjs" "$1" "$3" "$2/target/emitter/debug" \
+                "$2/target/browser-fixtures" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_text_projections.mjs" "$1" "$3" "$2/target/emitter/debug" \
                 "$2/target/browser-fixtures/aeneas-text-projections" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_text_values.mjs" "$1" "$3" "$(command -v lean)" "$2/target/emitter/debug"
@@ -1433,6 +1404,9 @@ time (
 if [[ ${VETCH_BUILD_SHARD:-all} == certs ]]; then
     echo "Certificate shard finished; the main shard builds fixtures and installs outputs."
     exit 0
+fi
+if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
+    bash "$app/tools/cli_equivalence/aeneas_features/retain_stage.sh" "$staged" "$LLBC_RETIREMENT_INPUTS/functional-stage"
 fi
 todo_shared_browser_output=${LLBC_TODO_SHARED_BROWSER_OUTPUT:-}
 if [[ -z $todo_shared_browser_output ]]; then

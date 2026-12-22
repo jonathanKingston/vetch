@@ -89,3 +89,16 @@ exit 1
   assert.match(ordinary.stderr, /full diagnostic/);
   assert.equal(readFileSync(log, 'utf8'), evidence);
 });
+
+test('command overrides are scoped to a single invocation and retain the fixture Lean path', t => {
+  const out = mkdtempSync(join(tmpdir(), 'aeneas-invoke-'));
+  t.after(() => rmSync(out, {recursive: true, force: true}));
+  mkdirSync(join(out, 'backends/lean/.lake/packages'), {recursive: true});
+  const fixture = functionalFixture({root: out, stage: out, bundle: out, out, integrated: true});
+  const args = ['-p', 'JSON.stringify([process.env.LEAN_PATH, process.env.VETCH_FIXTURE_OVERRIDE])'];
+  const invoke = (label, extra) => JSON.parse(fixture.run(label, process.execPath, args, undefined, out, 10000, extra));
+  assert.equal(fixture.leanPath.split(':')[0], out);
+  assert.deepEqual(invoke('with-extra', {VETCH_FIXTURE_OVERRIDE: 'child'}), [fixture.leanPath, 'child']);
+  assert.deepEqual(invoke('ordinary'), [fixture.leanPath, process.env.VETCH_FIXTURE_OVERRIDE ?? null]);
+  assert.deepEqual(fixture.receipt.commands.map(c => c.status), [0, 0]);
+});

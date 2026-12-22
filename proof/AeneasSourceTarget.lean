@@ -82,9 +82,15 @@ private def loadWidth (slice32 : Bool) (moduleName headerPath llbcPath leanPath 
 def load (moduleName headerPath llbcPath leanPath : String) : IO Header :=
   loadWidth false moduleName headerPath llbcPath leanPath
 
--- Only the separate bounded byte-slice exporter consumes this header.
+-- The slice and fixed-width profiles share only the 32-bit header check.
 -- The operational source binding records both widths exactly as observed.
 def loadSlice32 (moduleName headerPath llbcPath leanPath : String) : IO Header :=
   loadWidth true moduleName headerPath llbcPath leanPath
+
+def loadDecisions32 (moduleName headerPath llbcPath leanPath : String) : IO Header := do
+  let h ← loadWidth true moduleName headerPath llbcPath leanPath
+  unless h.targetKey.startsWith "wasm32-" do
+    throw (IO.userError "fixed decisions require a wasm32 target")
+  return h
 
 end AeneasSourceTarget

@@ -1,0 +1,6 @@
+{
+  "monomorphic": {
+    "entry": "rustcrypto_sha256::sha256",
+    "include": ["sha2", "digest", "block_buffer", "generic_array", "typenum"]
+  }
+}
