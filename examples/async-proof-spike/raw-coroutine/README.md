@@ -126,3 +126,22 @@ and shared export and protocol proofs, run
 python3 -B tools/verify_async.py "$AENEAS_DIR" --check-upstream "$CHARON_343_DIR" \
   --proof-case controlled --proof-case sequence
 ```
+
+For a single run that also connects the original terminal poll to the
+emitted receiver exports, use
+
+```sh
+python3 -B examples/async-proof-spike/raw-coroutine/check.py \
+  "$AENEAS_DIR" --upstream "$CHARON_343_DIR" --receiver-exports
+```
+
+This includes the native probe and parent checks. Lean also validates the
+pinned Aeneas protocol and the exact emitted JavaScript module's public
+bindings, registration, step and wake exports. For every delivered u32
+or ordered pair, the terminal reply's symbolic expression must explain
+the pinned value function and the public value export in JsCore.
+
+The external poll and destructor obligations still apply. In particular,
+arbitrary shared protocol histories are checked independently of the
+parent's conditional poll transitions. The proof does not relate native
+callback timing to the JS driver or verify the host implementation.

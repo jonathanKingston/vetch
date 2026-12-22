@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll, Wake, Waker},
 };
-use vetch_async_host::{Sender, channel};
+use vetch_async_host::{Lifecycle, Sender, channel};
 
 #[derive(Debug, Eq, PartialEq)]
 enum State {
@@ -23,6 +23,7 @@ enum State {
     Delivered,
     UnpolledDrop,
     Released,
+    Unexpected(Lifecycle),
 }
 use State::*;
 
@@ -56,7 +57,7 @@ fn states() -> Vec<State> {
                     (1, 0, 0, false, true) => Delivered,
                     (0, 0, 1, false, false) => UnpolledDrop,
                     (1, 1, 1, false, false) => Released,
-                    _ => panic!("unexpected callback state {l:?}"),
+                    _ => Unexpected(l),
                 }
             })
             .collect()
@@ -69,9 +70,15 @@ impl Wake for Probe {
         panic!("unexpected consuming wake");
     }
     fn wake_by_ref(self: &Arc<Self>) {
-        EVENTS.with_borrow_mut(|events| events.push((Notify(self.0), states())));
-        // The sender detached its waker before delivery. No second delivery is possible.
-        SENDERS.with_borrow(|senders| assert!(senders.iter().all(|s| !s.fire(99))));
+        let observed = states();
+        let detached = observed
+            .iter()
+            .all(|s| !matches!(s, Waiting | Unexpected(_)));
+        EVENTS.with_borrow_mut(|events| events.push((Notify(self.0), observed)));
+        // Avoid recursive delivery if a faulty sender still has a waker.
+        if detached {
+            SENDERS.with_borrow(|senders| assert!(senders.iter().all(|s| !s.fire(99))));
+        }
     }
 }
 impl Drop for Probe {

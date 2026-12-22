@@ -104,3 +104,48 @@ theorem verified : {claim} Input.program := by
 #print axioms verified
 end AsyncProtocol.ReceiverPaths
 """
+
+
+def export_proof(case, module, description):
+    """Bind the projected terminal poll to the independently checked value exports."""
+    from verify_async_proof import proofs
+
+    source, claims = proofs(module, description)
+    pair = case == "sequence"
+    checker = "Raw.Pair" if pair else "Raw"
+    body = "import ReceiverExports\nimport Evidence\n" + source + f"""
+namespace AsyncProtocol
+open Aeneas Aeneas.Std
+set_option Aeneas.customDoElab false
+set_option maxRecDepth 100000
+set_option maxHeartbeats 20000000
+
+theorem bindings : Raw.receiverKernel program path "{case}" {2 if pair else 1} = true := by
+  decide_closed_kernel
+theorem arithmetic : {checker}.checked program path "{case}" := by decide_closed_kernel
+"""
+    if pair:
+        body += """
+theorem source_target (x y : U32) :
+    let answer : Raw.Word := .add .input (.lit y.val)
+    Raw.Completes Input.program (Raw.secondWait Input.program .input) 1 4 (.lit y.val) answer ∧
+    ∃ r, CrateModel.sequence x y = .ok r ∧ r.val = answer.denote x.val ∧
+      ∃ fuel h, JsCore.callExport fuel program path "sequence" [.num x.val, .num y.val] =
+        .ok (.num r.val, h) := by
+  refine ⟨(ReceiverPaths.verified.2 .input).2.2 (.lit y.val), _, rfl, rfl, ?_⟩
+  exact Raw.Pair.value_sound arithmetic x y
+"""
+    else:
+        body += """
+theorem source_target (x : U32) :
+    Raw.Completes Input.program (Raw.firstWait Input.program [0]) 0 3 .input Raw.plusOne ∧
+    ∃ r, CrateModel.controlled x = .ok r ∧ r.val = Raw.plusOne.denote x.val ∧
+      ∃ fuel h, JsCore.callExport fuel program path "controlled" [.num x.val] =
+        .ok (.num r.val, h) := by
+  refine ⟨ReceiverPaths.verified.2 .input, _, rfl, rfl, ?_⟩
+  exact Raw.value_sound arithmetic x
+"""
+    for claim in ("exact_bytes", "bindings", "source_target"):
+        body += f"#print axioms {claim}\n"
+        claims.append(claim)
+    return body + "end AsyncProtocol\n", claims
