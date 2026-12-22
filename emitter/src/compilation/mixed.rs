@@ -3,8 +3,7 @@
 //! No failed matcher is retried under another boundary.
 pub(super) mod fields;
 use super::{
-    BoundarySpec, Manifest, checked_llbc, checked_manifest, compile, compile_string_arguments,
-    payloads, record_options, word_vectors,
+    BoundarySpec, Manifest, checked_manifest, compile, payloads, record_options, word_vectors,
 };
 use crate::{
     declarations, llbc as l,
@@ -269,7 +268,15 @@ pub fn private_storage_mixture(source: &l::Source, selection: &[u8]) -> Result<b
 }
 
 pub fn emit_mixed(input: &[u8], selection: &[u8]) -> Result<Option<(String, String)>> {
+    super::LlbcInput::new(input).emit_mixed(selection)
+}
+
+pub(in crate::compilation) fn compile_input(
+    decoded: &super::LlbcInput<'_>,
+    selection: &[u8],
+) -> Result<Option<(String, String)>> {
     let manifest = checked_manifest(selection)?;
+    let input = decoded.bytes;
     if manifest.roots.len() < 2 || matches!(manifest.boundary, BoundarySpec::Text) {
         return Ok(None);
     }
@@ -278,12 +285,12 @@ pub fn emit_mixed(input: &[u8], selection: &[u8]) -> Result<Option<(String, Stri
     if !manifest.payload_views.is_empty() {
         return Err("partitioned LLBC units cannot carry scalar payload views".into());
     }
-    let (source, width) = checked_llbc(input, &manifest)?;
+    let (source, width) = decoded.checked(&manifest)?;
     let Plan {
         groups,
         options,
         returns_record,
-    } = partition(&source, &manifest)?;
+    } = partition(source, &manifest)?;
     // Record constructors and projections share a nominal record table
     // with the live receivers and codecs in an external unit. Keep the
     // complete selection under that validator, including text decoders.
@@ -351,18 +358,18 @@ pub fn emit_mixed(input: &[u8], selection: &[u8]) -> Result<Option<(String, Stri
                 module.with_text_maps(&entries)
             }
             Family::Fields => {
-                let unit = fields::selected(&source, width, &checked_manifest(&selected)?)?
+                let unit = fields::selected(source, width, &checked_manifest(&selected)?)?
                     .ok_or(INVALID)?;
                 types.push_str(&declarations::mixed_section(&unit, &indices)?);
                 module.with_unit(&unit)
             }
             Family::Vectors => {
-                let roots = word_vectors::compile(input, &selected)?.ok_or(INVALID)?;
+                let roots = decoded.word_vectors(&selected)?.ok_or(INVALID)?;
                 types.push_str(&roots.declarations()?);
                 module.with_vectors(&roots.0)
             }
             Family::TextResults => {
-                let roots = super::compile_string_results(input, &selected)?.ok_or(INVALID)?;
+                let roots = decoded.string_results(&selected)?.ok_or(INVALID)?;
                 types.push_str(&roots.declarations());
                 module.with_text_results(&roots.0)
             }
@@ -376,12 +383,12 @@ pub fn emit_mixed(input: &[u8], selection: &[u8]) -> Result<Option<(String, Stri
             | Family::Chars
             | Family::CharPredicates
             | Family::StringBuilders => {
-                let unit = compile_string_arguments(input, &selected)?.ok_or(INVALID)?;
+                let unit = decoded.string_arguments(&selected)?.ok_or(INVALID)?;
                 types.push_str(&declarations::emit(&unit)?);
                 module.with_unit(&unit)
             }
             Family::Results => {
-                if !payloads::uses_value_layout(&source, &selected)? {
+                if !payloads::uses_value_layout(source, &selected)? {
                     return Err(INVALID.into());
                 }
                 let roots = payloads::result_inputs::compile(input, &selected)?.ok_or(INVALID)?;
@@ -390,7 +397,7 @@ pub fn emit_mixed(input: &[u8], selection: &[u8]) -> Result<Option<(String, Stri
             }
             Family::RecordOptions => {
                 let unit = compile("llbc", input, &selected)?;
-                record_options::check(&source, &selected)?;
+                record_options::check(source, &selected)?;
                 let checked = core_ir::record_options::Checked::new(&unit)?;
                 types.push_str(&declarations::record_options(&checked)?);
                 module.with_record_options(&checked)
@@ -399,7 +406,7 @@ pub fn emit_mixed(input: &[u8], selection: &[u8]) -> Result<Option<(String, Stri
                 let live = if family == Family::Products {
                     payloads::compile_live_products(input, &selected)?
                 } else {
-                    if !payloads::uses_value_layout(&source, &selected)? {
+                    if !payloads::uses_value_layout(source, &selected)? {
                         return Err(INVALID.into());
                     }
                     let live = payloads::compile_live(input, &selected)?;
@@ -435,7 +442,7 @@ pub fn emit_mixed(input: &[u8], selection: &[u8]) -> Result<Option<(String, Stri
                 )
             }
             Family::Scalars => {
-                if payloads::uses_value_layout(&source, &selected)? {
+                if payloads::uses_value_layout(source, &selected)? {
                     return Err("mixed scalar section requires a separate payload boundary".into());
                 }
                 let unit = compile("llbc", input, &selected)?;
