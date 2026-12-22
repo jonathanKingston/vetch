@@ -21,8 +21,8 @@ Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
 CollectionPop proves the extracted Vec::pop loop against its shared module,
 including both checked arithmetic operations and their overflow paths.
-SignedArithmetic, SignedOrder and ClosureOnce check their guarded entries
-and prove signed results or overflow directly in the JsCore interpreter.
+SignedArithmetic, SignedOrder, SignedDivision and ClosureOnce check their guarded
+entries and prove exact results, overflow or division by zero directly in JsCore.
 CheckedOptions also proves the private Option cell and public scalar result.
 
 --only accepts fixture names and individual NAME.export selectors, for example
@@ -181,6 +181,7 @@ FIXTURES = [
      ["equal_i32", "i32_to_u32", "u32_to_i32"]),
     ("SignedArithmetic", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["add_i32", "sub_i32", "neg_i32", "offset"]),
+    ("SignedDivision", "tools/signed_float.rs", "signed_float", "SignedModel", ["div_i32"]),
     ("SignedOrder", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["less_i32", "at_most_i32", "sign"]),
     ("ClosureOnce", "tools/closures.rs", "closures", "SignedModel", ["once"]),
@@ -211,7 +212,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
                    "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop",
-                   "SignedArithmetic", "SignedOrder", "ClosureOnce", "CheckedOptions"}
+                   "SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).

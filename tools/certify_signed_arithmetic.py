@@ -5,7 +5,7 @@ import re
 
 import certify_direct
 
-GROUPS = {"SignedArithmetic", "SignedOrder", "ClosureOnce", "CheckedOptions"}
+GROUPS = {"SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions"}
 UNARY = {"neg_i32", "offset", "sign"}
 UNSIGNED = {"checked_add_u32", "checked_sub_u32"}
 OPTIONS = UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
@@ -50,7 +50,16 @@ LOWER = ("lower", "lower overflow admitted", r" < -0x80000000", " < -2147483649"
 # either guard. At MIN + 3 the subtraction succeeds and the addition fails.
 OFFSET = r"( = \$\w+ %s \$\w+;\n\tif \(\$\w+ < )-0x80000000"
 CAPTURES = r" = (\$\w+_kernel)\((\$\w+), (\$\w+)\);"
+QUOTIENT = r"\((\$\w+) - \1 % (\$\w+)\) / \2 \| 0;"
 CONTROLS = {
+    "div_i32": [
+        Control("floor", "negative dividend rounded down", QUOTIENT, r"\1 >> 1;", (-7, 2)),
+        Control("sign", "negative divisor replaced by remainder", QUOTIENT, r"\1 % \2 | 0;", (7, -3)),
+        Control("zero", "zero divisor returns a word", r"if \((\$\w+) === 0 \|\| ",
+                r"if (\1 === 0) { return 0; } else {}\n\tif (", (7, 0)),
+        Control("minimum", "MIN divided by minus one admitted",
+                r" \|\| \$\w+ === -0x80000000 && \$\w+ === -1\)", ")", (MIN, -1), True),
+    ],
     "add_i32": [Control("wrong", "addition made subtraction", r" \+ ", " - ", (-3, 2)),
                 Control(*UPPER, (MAX, 1), True)],
     "sub_i32": [Control("wrong", "subtraction made addition", " - ", " + ", (5, 3)),
@@ -93,12 +102,16 @@ def sample(fn, case, control):
     if control.overflow:
         if fn == "offset":
             proof = "(by rw [offset_source]; rfl)"
+        elif fn == "div_i32":
+            proof = "(by simp [SignedModel.div_i32, HDiv.hDiv, IScalar.div, I32.min_eq])"
         elif fn == "sub_i32":
             proof = "rfl"
         else:
             proof = ("(by change IScalar.tryMk .I32 2147483648 = .fail .integerOverflow; "
                      "simp [IScalar.tryMk, IScalar.tryMkOpt])")
         expected = f"overflow {rust} {proof}"
+    elif fn == "div_i32" and control.name == "zero":
+        expected = f"zeroDivisor {rust} rfl"
     elif fn in {"less_i32", "at_most_i32", "checked_sub_i32"}:
         expected = f"boolean {rust}"
     else:
@@ -126,6 +139,8 @@ open Aeneas Aeneas.Std JsCore"""]
                   read("Checked"), read("CheckedBits")]
         if set(exports) - ORDER:
             pieces.append(read("Arithmetic"))
+        if "div_i32" in exports:
+            pieces.append(read("Division"))
         if OPTIONS.intersection(exports):
             pieces.append(read("CheckedOptions"))
     pieces.append(read("Samples"))
@@ -161,6 +176,11 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
     for fn, case, control in tests:
         bind("Wrong_" + case, f"{case}.mjs")
         reduce = f"  unfold {case}\n  rw [offset_source]\n" if fn == "offset" and not control.overflow else ""
+        if fn == "div_i32" and not control.overflow and control.name != "zero":
+            # IScalar.min is irreducible. Expose its proved i32 value before
+            # kernel reduction of the success witness and both JS programs.
+            reduce = (f"  unfold {case}\n  simp only [SignedModel.div_i32, HDiv.hDiv, IScalar.div,\n"
+                      "    IScalar.min_IScalarTy_I32_eq, I32.min_eq]\n")
         if fn in OPTIONS:
             # Unfold the extracted lift/bind with Aeneas's bind_ok theorem
             # before evaluating the concrete public-result comparison.

@@ -518,7 +518,8 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
         let ⟨.str key, _⟩ :: rest := rest | none
         let rest ← punct ")" rest
         return (.hasOwn e key, rest)
-    -- `Math.floor(a / b)` only: `/` is parsed nowhere else.
+    -- General expressions only admit `/` inside `Math.floor(a / b)`.
+    -- quotientDecl separately accepts one complete local declaration.
     | ⟨.ident "Math", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "floor", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
         let (a, rest) ← unary f rest
         let rest ← punct "/" rest
@@ -616,6 +617,37 @@ def bindings (f : Nat) (constant : Bool) : Nat → Tokens → Option (List (Name
       | some ts => do let (rest, ts) ← bindings f constant g ts; return ((n, init) :: rest, ts)
       | none => do let ts ← punct ";" ts; return ([(n, init)], ts)
 
+/-- The shared i32 quotient always divides an exact multiple of y. See the
+    signed division certificate for the identity, bounds and evaluation proof.
+    Read only simple names. Neither re-reading nor sign tests can run JS code.
+    Outside the two i32 ranges the denominator is zero, so floorDiv is stuck.
+    The final ToInt32 erases a possible minus zero. -/
+def signedQuotient (a b : Name) : Expr :=
+  let x := Expr.var a
+  let y := Expr.var b
+  let zero := Expr.lit (.num 0)
+  let i32 (u : Expr) := Expr.and (.isInteger u) (.and
+    (.bin .ge u (.lit (.num (-2147483648)))) (.bin .le u (.lit (.num 2147483647))))
+  let negative (u : Expr) := Expr.bin .lt u zero
+  let magnitude (u : Expr) := Expr.cond (negative u) (.bin .sub zero u) u
+  let denom := Expr.cond (.and (i32 x) (i32 y)) (magnitude y) zero
+  let q := Expr.floorDiv (magnitude x) denom
+  let same := Expr.bin .strictEq (negative x) (negative y)
+  .bin .bor (.cond same q (.bin .sub zero q)) zero
+
+/-- Only a whole local `const z = (x - x % y) / y | 0;`. Checking the
+    delimiter, repeated identifiers and binding restrictions here avoids
+    accepting arbitrary division, effectful operands or different precedence. -/
+def quotientDecl : Tokens → Option (Stmt × Tokens)
+  | ⟨.ident z, _⟩ :: ⟨.punct "=", _⟩ :: ⟨.punct "(", _⟩ ::
+    ⟨.ident x, _⟩ :: ⟨.punct "-", _⟩ :: ⟨.ident x', _⟩ :: ⟨.punct "%", _⟩ ::
+    ⟨.ident y, _⟩ :: ⟨.punct ")", _⟩ :: ⟨.punct "/", _⟩ :: ⟨.ident y', _⟩ ::
+    ⟨.punct "|", _⟩ :: ⟨.num 0, _⟩ :: ⟨.punct ";", _⟩ :: rest =>
+      if x == x' && y == y' && ![z, x, y].any reserved.contains then
+        some (.decl true [(z, some (signedQuotient x y))], rest)
+      else none
+  | _ => none
+
 def endsClause (ts : Tokens) : Bool := isPunct "}" ts || isWord "case" ts || isWord "default" ts
 
 mutual
@@ -635,9 +667,12 @@ def stmt : Nat → Bool → Tokens → Option (Stmt × Tokens)
           return (.decl false bs, rest)
         else none
     | ⟨.ident "const", _⟩ :: rest =>
-        if declaration then do
-          let (bs, rest) ← bindings f true (rest.length + 1) rest
-          return (.decl true bs, rest)
+        if declaration then
+          match quotientDecl rest with
+          | some result => some result
+          | none => do
+            let (bs, rest) ← bindings f true (rest.length + 1) rest
+            return (.decl true bs, rest)
         else none
     | ⟨.ident "if", _⟩ :: rest => do
         let rest ← punct "(" rest

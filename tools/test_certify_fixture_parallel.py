@@ -1039,11 +1039,35 @@ class SignedArithmeticTests(unittest.TestCase):
         self.assertIn('$a + 0', changed["wrong_checked_add_u32"])
         self.assertIn("$a > 0xfffffffe", changed["upper_checked_add_u32"])
 
+    def test_signed_division_controls_distinguish_truncation_and_both_panics(self):
+        direct = harness.certify_signed_arithmetic
+        body = ("function $divide($x, $y) {\n"
+                "\tif ($y === 0 || $x === -0x80000000 && $y === -1) {\n"
+                '\t\tthrow new Error("Rust panic");\n\t} else {}\n'
+                "\tconst $q = ($x - $x % $y) / $y | 0;\n\treturn $q;\n}\n"
+                "function $entry($x, $y) {\n\treturn $divide($x, $y);\n}\n"
+                "export { $entry as div_i32 };\n")
+        changed = {case: text for case, _, text in direct.edits("div_i32", body)}
+        self.assertIn("$x >> 1;", changed["floor_div_i32"])
+        self.assertIn("$x % $y | 0;", changed["sign_div_i32"])
+        self.assertIn("if ($y === 0) { return 0; }", changed["zero_div_i32"])
+        self.assertIn("if ($y === 0) {", changed["minimum_div_i32"])
+        self.assertNotIn("-0x80000000", changed["minimum_div_i32"])
+        for bad in [body.replace("$x %", "$y %"), body.replace("/ $y", "/ $x"),
+                    body.replace("=== 0", "=== 1"), body.replace("=== -1", "=== -3")]:
+            with self.assertRaisesRegex(AssertionError, "expected one edit"):
+                list(direct.edits("div_i32", bad))
+        proof, _ = direct.certificate(ROOT / "tools/signed_words", ["div_i32"], False)
+        self.assertIn("zeroDivisor (SignedModel.div_i32", proof)
+        self.assertIn("overflow (SignedModel.div_i32", proof)
+        self.assertIn("rust = .fail .divisionByZero", proof)
+        self.assertIn("rust = .fail .integerOverflow", proof)
+
     def test_preflight_and_strict_proof_cover_the_same_witnesses(self):
         direct = harness.certify_signed_arithmetic
         folder = ROOT / "tools/signed_words"
         for name, count in [("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
-                            ("CheckedOptions", 8)]:
+                            ("SignedDivision", 4), ("CheckedOptions", 8)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)

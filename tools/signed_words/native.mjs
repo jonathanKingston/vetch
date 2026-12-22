@@ -9,6 +9,8 @@ assert.deepEqual(Object.keys(js), [...exports].sort());
 const signed = [-2147483648, -2147483647, -65536, -1, 0, 1, 65535, 2147483647];
 // Include each side of offset's two underflow cutoffs and every sign arm.
 const signedArithmetic = [...signed, -2147483646, -2147483645, -2147483639, -2147483638, -3, 2, 3, 5];
+// Odd, mixed-sign quotients distinguish truncation from flooring.
+const signedDivision = [...signed, -7, -3, -2, 2, 3, 7];
 const unsigned = [0, 1, 2147483647, 2147483648, 4294967294, 4294967295];
 const counts = Array.from({length: 34}, (_, i) => i);
 const cases = [];
@@ -16,8 +18,9 @@ for (const fn of exports) {
   const checkedUnsigned = fn === "checked_add_u32" || fn === "checked_sub_u32";
   const fromU32 = checkedUnsigned || fn === "u32_to_i32" || fn === "shr_by_i32";
   const unary = ["u32_to_i32", "i32_to_u32", "not_i32", "neg_i32", "offset", "sign"].includes(fn);
-  const words = ["checked_add_i32", "checked_sub_i32", "add_i32", "sub_i32", "neg_i32", "offset",
-    "less_i32", "at_most_i32", "sign", "once"].includes(fn) ? signedArithmetic : signed;
+  const words = fn === "div_i32" ? signedDivision
+    : ["checked_add_i32", "checked_sub_i32", "add_i32", "sub_i32", "neg_i32", "offset",
+      "less_i32", "at_most_i32", "sign", "once"].includes(fn) ? signedArithmetic : signed;
   const unsignedCount = fn === "shl_i32" || fn === "shr_i32";
   const rhs = checkedUnsigned ? unsigned : unsignedCount ? [...counts, 4294967295]
     : fn === "shr_by_i32" ? [-2147483648, -1, ...counts, 2147483647] : words;

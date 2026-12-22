@@ -1,10 +1,10 @@
 /- A case rejects a mutant only with a concrete wrong result of the right type. A
    missing function, parser failure, stuck result or unexpected throw fails
-   the test. A panic witness requires an exact Aeneas integer-overflow proof. -/
+   the test. Panic witnesses require the exact Aeneas failure. -/
 inductive Observed where
   | word (n : Int)
   | boolean (b : Bool)
-  | overflow
+  | thrown
   deriving DecidableEq
 
 def word {α : Type} (f : α → Int) (r : Result α) : Option Observed :=
@@ -18,7 +18,10 @@ def boolean (r : Result Bool) : Option Observed :=
   | _ => none
 
 def overflow {α : Type} (r : Result α) (_ : r = .fail .integerOverflow) : Option Observed :=
-  some .overflow
+  some .thrown
+
+def zeroDivisor {α : Type} (r : Result α) (_ : r = .fail .divisionByZero) : Option Observed :=
+  some .thrown
 
 structure Sample where
   exported : String
@@ -37,7 +40,7 @@ def Sample.observe (s : Sample) (p : Program) : Option Observed :=
   match callExport 100 p "fixture" s.exported s.args with
   | .ok (.num v, h) => if s.validHeap h then some (.word v) else none
   | .ok (.bool b, h) => if s.validHeap h then some (.boolean b) else none
-  | .error .thrown => some .overflow
+  | .error .thrown => some .thrown
   | _ => none
 
 def Sample.accepts (s : Sample) (p : Program) : Bool :=
@@ -46,6 +49,6 @@ def Sample.accepts (s : Sample) (p : Program) : Bool :=
 def Sample.refutes (s : Sample) (p changed : Program) : Bool :=
   s.accepts p && match s.expected, s.observe changed with
   | some (.word a), some (.word b) => a != b
-  | some .overflow, some (.word _) => true
+  | some .thrown, some (.word _) => true
   | some (.boolean a), some (.boolean b) => a != b
   | _, _ => false

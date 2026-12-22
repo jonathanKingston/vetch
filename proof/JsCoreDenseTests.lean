@@ -171,6 +171,43 @@ example : (parse (chars! "return -6 % -3 | 0;")).bind result = some (.num 0) := 
 example : (parse (chars! "return 7 % 3 | 0;")).bind limbTree =
     some (.ret (.bit .or (.rem (.lit 7) (.lit 3)) (.lit 0))) := by decide +kernel
 
+-- Only the exact, complete shared signed-quotient initializer is recognized.
+def quotientProgram := parseProgramChars [("entry",
+  chars! "export function test(x, y) { const q = (x - x % y) / y | 0; return q; }")]
+
+def quotientResult (x y : Input) : Option (Sum Fault Value) := do
+  let p ← quotientProgram
+  match callExport 100 p "entry" "test" [x, y] with
+  | .ok (v, _) => some (.inr v)
+  | .error e => some (.inl e)
+
+example : quotientResult (.num (-7)) (.num 3) = some (.inr (.num (-2))) := by decide +kernel
+example : quotientResult (.num 7) (.num (-3)) = some (.inr (.num (-2))) := by decide +kernel
+example : quotientResult (.num (-7)) (.num (-3)) = some (.inr (.num 2)) := by decide +kernel
+example : quotientResult (.num 1) (.num (-3)) = some (.inr (.num 0)) := by decide +kernel
+-- The checked Rust overflow guard precedes this initializer. Its own | 0 wraps.
+example : quotientResult (.num (-2147483648)) (.num (-1)) =
+    some (.inr (.num (-2147483648))) := by decide +kernel
+
+example : [
+    (Input.num 7, Input.num 0), (.num (-2147483649), .num 1), (.num 1, .num 2147483648),
+    (.str "7", .num 3), (.num 7, .bool true), (.big 7, .big 3)
+  ].all (fun (x, y) => decide (quotientResult x y = some (.inl .stuck))) = true := by decide +kernel
+
+example : [
+    chars! "const q = (x - z % y) / y | 0;",
+    chars! "const q = (x - x % y) / z | 0;",
+    chars! "const q = (x - x % y) / y;",
+    chars! "const q = (x - x % y) / y | 1;",
+    chars! "const q = (x - x % y) / y | 0 + 1;",
+    chars! "const q = 1 + (x - x % y) / y | 0;",
+    chars! "const q = (f() - f() % y) / y | 0;",
+    chars! "const q = (x - x % obj.y) / obj.y | 0;",
+    chars! "const q = (x - x % Math) / Math | 0;",
+    chars! "const q = x / y | 0;",
+    chars! "const x = 1.5; const y = 2; const q = (x - x % y) / y | 0;"
+  ].all (fun body => (parse body).isNone) = true := by decide +kernel
+
 -- Number >> sign-extends the low 32 bits. A negative odd operand
 -- distinguishes flooring from truncation toward zero.
 example : (parse (chars! "return -3 >> 1;")).bind result = some (.num (-2)) := by decide +kernel
