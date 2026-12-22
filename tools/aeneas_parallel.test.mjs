@@ -178,6 +178,20 @@ if (!isMainThread) {
     }
   });
 
+  test('a worker error may precede the last queued checkpoint', async t => {
+    const {Worker} = await import('node:worker_threads');
+    const emit = Worker.prototype.emit;
+    t.mock.method(Worker.prototype, 'emit', function(event, ...args) {
+      if (event === 'message' && args[0].type === 'checkpoint' && args[0].data === 'refusal')
+        emit.call(this, 'error', new Error('worker interrupted'));
+      return emit.call(this, event, ...args);
+    });
+    const {options, finished, events} = fixture(t, ['first']);
+    await assert.rejects(runIndependentGroups(options), /worker interrupted/);
+    assert.deepEqual(finished, []);
+    assert.deepEqual(events, [['first', 'source'], ['first', 'refusal']]);
+  });
+
   test('a checkpoint failure stops dispatch and drains the active peer', async t => {
     const {options, started, finished} = fixture(t, ['hold', 'write-error', 'never']);
     await assert.rejects(runIndependentGroups(options), /checkpoint failed/);

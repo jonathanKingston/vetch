@@ -74,8 +74,9 @@ function runWorker(entry, argv, key, checkpoint, stop) {
       stop(error);
     }
     worker.once('error', fail);
-    worker.on('message', message => {
-      if (failed) return;
+    // A worker error can arrive ahead of already posted checkpoints.
+    // Drain them until exit unless the message handler itself fails.
+    worker.on('message', function receive(message) {
       try {
         assert(!complete, key + ': unexpected message after completion');
         if (message.type === 'checkpoint') checkpoint(key, message.data);
@@ -85,6 +86,7 @@ function runWorker(entry, argv, key, checkpoint, stop) {
           result = message.data;
         }
       } catch (error) {
+        worker.off('message', receive);
         fail(error);
       }
     });
