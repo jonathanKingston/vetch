@@ -208,6 +208,33 @@ example : [
     chars! "const x = 1.5; const y = 2; const q = (x - x % y) / y | 0;"
   ].all (fun body => (parse body).isNone) = true := by decide +kernel
 
+-- An inner binding is in the temporal dead zone from the start of its
+-- block, including when an early return skips its declaration.
+example : [
+    chars! "export function t(x,y) { { const q = (x - x % y) / y | 0; return q; const x = 9; } }",
+    chars! "export function t(x,y) { switch (x) { case 7: const q = (x - x % y) / y | 0; return q; case 3: const y = 0; return 3; } }",
+    chars! "export function t(x) { const y = x; { return y; let y = 0; } }"
+  ].all (fun source => (parseProgramChars [("entry", source)]).isNone) = true := by decide +kernel
+
+-- Sibling blocks have separate scopes, so this remains legal.
+example : ((parse (chars! "{ const x = 1; } { const x = 2; return x; }")).bind result) =
+    some (.num 2) := by decide +kernel
+
+-- Lexical scope ends even when a labelled break skips the end of the block.
+example : ((parse (chars! "$b: { const x = 1; break $b; } const x = 2; return x;")).bind result) =
+    some (.num 2) := by decide +kernel
+
+-- A comment ends at CR, LS or PS too. The lexer must leave those unsupported
+-- characters visible instead of hiding an expression that Node will run.
+example : [
+    chars! "const q = (x - x % y) / y | // end\r1 +\n 0;",
+    chars! "const q = (x - x % y) / y | // end\u20281 +\n 0;",
+    chars! "const q = (x - x % y) / y | // end\u20291 +\n 0;"
+  ].all (fun body => (parse body).isNone) = true := by decide +kernel
+
+example : ((parse (chars! "const q = 1 // ok\n + 2; return q;")).bind result) =
+    some (.num 3) := by decide +kernel
+
 -- Number >> sign-extends the low 32 bits. A negative odd operand
 -- distinguishes flooring from truncation toward zero.
 example : (parse (chars! "return -3 >> 1;")).bind result = some (.num (-2)) := by decide +kernel

@@ -20,7 +20,9 @@ differ from the parse:
   permitted identifier. Object keys cannot be `__proto__` or repeat.
 * Arrays are dense literals. Only a literal numeric subscript can be an
   assignment target. `void` is restricted to the effect-free `void 0`.
-* Loose equality (`==`, `!=`) and every other operator fail to parse.
+* Division occurs inside `Math.floor` and in the complete signed quotient
+  declaration checked by `quotientDecl`. Both forms use integer operands.
+* Loose equality (`==`, `!=`) and every other unsupported operator fail to parse.
 * Whitespace is space, tab and line feed; comments are `//` to end of line.
 
 The parser also enforces JavaScript's early errors through
@@ -69,8 +71,11 @@ def takeWhile' (p : Char → Bool) : List Char → List Char × List Char
 
 def skipLine : List Char → List Char
   | [] => []
-  | '\n' :: rest => '\n' :: rest
-  | _ :: rest => skipLine rest
+  -- Leave every JS line terminator for the lexer. It accepts LF only and
+  -- must reject the others so no executable expression disappears into a comment.
+  | c :: rest =>
+    if c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029' then c :: rest
+    else skipLine rest
 
 def hexDigitsValue : List Char → Option Nat
   | [] => some 0

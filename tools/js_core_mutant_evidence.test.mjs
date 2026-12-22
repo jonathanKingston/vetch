@@ -6,8 +6,8 @@ const answer = n => ({ value: { t: 'num', v: n } });
 const completed = (status, stdout = '') => ({ status, stdout, stderr: '', signal: null });
 const comparison = (edit = () => {}, status = 1) => {
   const report = {
-    seed: 11, rejected: 91,
-    tally: { dense: { 'agree-value': 85 }, shipped: { 'agree-value': 336, 'agree-throw': 67 },
+    seed: 11, rejected: 100,
+    tally: { dense: { 'agree-value': 96 }, shipped: { 'agree-value': 336, 'agree-throw': 67 },
       generated: { 'agree-value': 2979, stuck: 20, mismatch: 1 } },
     first: { batch: 'generated', index: 12, spec: answer(3), node: answer(4) },
   };
@@ -33,7 +33,7 @@ test('historical and truncated corpora cannot supply current mutation evidence',
     r.tally.shipped = { 'agree-throw': 400 };
   });
   assert.throws(() => read(historical), /syntax refusal set incomplete/);
-  for (const n of [18, 74, 79, 80, 84, 86]) {
+  for (const n of [18, 74, 79, 80, 84, 85, 86, 95, 97]) {
     const old = comparison(r => { r.tally.dense = { 'agree-value': n }; });
     assert.throws(() => read(old), /dense: incomplete comparison/);
   }

@@ -115,8 +115,9 @@ inductive Expr where
   | hasOwn (arg : Expr) (key : Name)
   /-- `test ? yes : no`: only a Boolean test is modeled. -/
   | cond (test yes no : Expr)
-  /-- `Math.floor(left / right)`, the only use of `/` modeled: for a
-  non-negative integer `left` and positive integer `right` it is integer division. -/
+  /-- Integer division of a nonnegative left operand by a positive right operand.
+      Models `Math.floor(left / right)` and the magnitude step in the parsed
+      signed quotient declaration. -/
   | floorDiv (left right : Expr)
   /-- A module-level `const`, read from the module's instance. -/
   | global (name : Name)
@@ -852,6 +853,9 @@ def declaredIn : List Stmt → List Name
   | _ :: rest => declaredIn rest
 
 structure Context where
+  /-- Locals that can already be present at entry to a nested block.
+      A declaration in that block hides such a local even before its initializer. -/
+  locals : List Name := []
   labels : List Name := []
   inLoop : Bool := false
   inBreakable : Bool := false
@@ -883,15 +887,23 @@ def stmtOk : Nat → Context → Stmt → Bool
         !cx.labels.contains l && !cx.blockLabels.contains l &&
         stmtOk f { cx with blockLabels := l :: cx.blockLabels } body
 
-/-- A statement list forming one scope: its declarations are distinct. -/
+/-- A scope cannot redeclare any existing outer local. A name from a closed
+    block can be reused later. Unbound local reads already get stuck. -/
 def listOk : Nat → Context → List Stmt → Bool
   | 0, _, _ => false
-  | f + 1, cx, body => distinct (declaredIn body) && stmtsOk f cx body
+  | f + 1, cx, body =>
+      let names := declaredIn body
+      distinct names && names.all (fun n => !cx.locals.contains n) &&
+        stmtsOk f cx body
 
 def stmtsOk : Nat → Context → List Stmt → Bool
   | 0, _, _ => false
   | _ + 1, _, [] => true
-  | f + 1, cx, s :: rest => stmtOk f cx s && stmtsOk f cx rest
+  | f + 1, cx, s :: rest =>
+      let next := match s with
+        | .decl _ bindings => { cx with locals := bindings.map (·.1) ++ cx.locals }
+        | _ => cx
+      stmtOk f cx s && stmtsOk f next rest
 end
 
 /- No statement declares any of `names`, at any depth. The parser reads
@@ -917,9 +929,7 @@ def stmtsAvoid (names : List Name) : Nat → List Stmt → Bool
 end
 
 def Function.wellFormed (fn : Function) : Bool :=
-  distinct fn.params &&
-  fn.params.all (fun n => !(declaredIn fn.body).contains n) &&
-  listOk 100000 {} fn.body
+  distinct fn.params && listOk 100000 { locals := fn.params } fn.body
 
 def Module.localNames (m : Module) : List Name :=
   m.functions.map (·.name) ++ m.imports.flatMap (·.names.map (·.2))
