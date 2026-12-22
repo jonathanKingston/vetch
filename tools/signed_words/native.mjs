@@ -21,12 +21,13 @@ for (const fn of exports) {
   const checkedUnsigned = wide || fn === "checked_add_u32" || fn === "checked_sub_u32";
   const unsignedCases = fn === "masked" ? [...unsigned, 14, 15, 16, 17, 31, 32, 0x8000000f]
     : wide ? wideUnsigned : unsigned;
-  const fromU32 = checkedUnsigned || fn === "masked" || fn === "u32_to_i32" || fn === "shr_by_i32";
-  const unary = ["shifted", "masked", "u32_to_i32", "i32_to_u32", "not_i32", "neg_i32", "offset", "sign"].includes(fn);
+  const fromU32 = checkedUnsigned || ["masked", "u32_to_i32", "shr_by_i32", "wrapping_neg_u32"].includes(fn);
+  const unary = ["shifted", "masked", "u32_to_i32", "i32_to_u32", "not_i32", "neg_i32", "offset", "sign",
+    "checked_neg_i32", "wrapping_neg_i32", "wrapping_neg_u32"].includes(fn);
   const wrappingShift = fn === "wrapping_shl_i32" || fn === "wrapping_shr_i32";
   // MIN + 6 panics after adding OFFSET. MIN + 7 is the first valid input.
   const words = fn === "shifted" ? [...signed, -2147483642, -2147483641, 6, 7, 8]
-    : fn === "div_i32" ? signedDivision : wrappingShift ? [...signed, -3]
+    : fn === "div_i32" ? signedDivision : wrappingShift || fn === "wrapping_neg_i32" ? [...signed, -3]
     : ["checked_add_i32", "checked_sub_i32", "add_i32", "sub_i32", "neg_i32", "offset",
       "less_i32", "at_most_i32", "sign", "once"].includes(fn) ? signedArithmetic : signed;
   const unsignedCount = wrappingShift || fn === "shl_i32" || fn === "shr_i32";
@@ -38,6 +39,7 @@ for (const fn of exports) {
     else for (const b of rhs) cases.push([fn, a, b]);
   }
   if (wrappingShift) assert.equal(js[fn](-3, -0), -3);
+  if (fn === "wrapping_neg_u32") assert.equal(js[fn](-0), 0);
   // The JS u32 ABI also admits -0. A successful remainder preserves the
   // dividend's sign. The zero fallback and checked products return +0.
   if (fn === "masked") assert.equal(js.masked(-0), 0);

@@ -25,15 +25,24 @@ CHECKER_ROOTS = (
 )
 
 
+def checker_roots(selectors, preflight):
+    fixtures = units.selected_fixtures(selectors)
+    core = (*PREFLIGHT_ROOTS, *units.preflight_imports(fixtures)) if preflight else CHECKER_ROOTS
+    methods = {fn for name, _, _, _, names, *_ in fixtures if name == "WordNegation" for fn in names}
+    if "checked_neg_i32" in methods:
+        core = (*core, "AeneasCheckedNeg")
+    if methods - {"checked_neg_i32"}:
+        core = (*core, "AeneasWrappingNeg")
+    return core
+
+
 def check(root, bundle, selected, jobs, *, preflight=False):
     selectors = list(dict.fromkeys(selected or FIXTURES))
     env = dict(extraction_env(bundle, aeneas=True), LEAN_NUM_THREADS=str(jobs),
                VETCH_AENEAS_FIXTURE_WORKERS=str(jobs),
                MATHLIB_NO_CACHE_ON_UPDATE="1")
     env.pop("LEAN_PATH", None)
-    roots = CHECKER_ROOTS
-    if preflight:
-        roots = (*PREFLIGHT_ROOTS, *units.preflight_imports(units.selected_fixtures(selectors)))
+    roots = checker_roots(selectors, preflight)
     with build_checker(root, bundle, env, roots) as project:
         certify(root, bundle, selectors, env, project, preflight=preflight)
 

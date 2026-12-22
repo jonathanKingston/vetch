@@ -1159,6 +1159,19 @@ class SignedArithmeticTests(unittest.TestCase):
                         check.assert_called_once_with(ROOT, ROOT, ROOT / name, "shared", {}, selected,
                                                       harness.run, harness.kernel, preflight=probe is not None)
 
+    def test_negation_models_are_selected_for_both_checker_modes(self):
+        from verify_certificates import checker_roots
+        checked, wrapped = "AeneasCheckedNeg", "AeneasWrappingNeg"
+        for preflight in (True, False):
+            for selector, expected in [
+                ("WordNegation", {checked, wrapped}),
+                ("WordNegation.checked_neg_i32", {checked}),
+                ("WordNegation.wrapping_neg_i32", {wrapped}),
+                ("WordNegation.wrapping_neg_u32", {wrapped}),
+                ("SignedArithmetic.neg_i32", set()),
+            ]:
+                self.assertEqual(set(checker_roots([selector], preflight)) & {checked, wrapped}, expected)
+
     def test_only_the_pinned_sign_pattern_is_normalized(self):
         direct = harness.certify_signed_arithmetic
         body = direct.SIGN_MATCH
@@ -1222,6 +1235,14 @@ class SignedArithmeticTests(unittest.TestCase):
             changed = edits(fn, body)
             self.assertIn("$v = $x >>> $s;", changed[f"wrong_{fn}"])
             self.assertIn("$n = 15;", changed[f"mask_{fn}"])
+        checked = edits("checked_neg_i32", "\tconst $x = $v > 0x7fffffff ? null : $v;\n")
+        self.assertIn("$v > 0x80000000", checked["upper_checked_neg_i32"])
+        self.assertIn("$v > 0x7ffffffe", checked["reject_checked_neg_i32"])
+        neg = "\tconst $z = 0;\n\tconst $v = $z - $x >>> 0;\n"
+        changed = edits("wrapping_neg_u32", neg)
+        self.assertIn("$z = 1;", changed["start_wrapping_neg_u32"])
+        changed = edits("wrapping_neg_i32", neg + "\tconst $r = $v | 0;\n")
+        self.assertIn("$r = $v | 1;", changed["bit_wrapping_neg_i32"])
 
     def test_unsigned_product_controls_cover_maximum_and_rounded_overflow(self):
         controls = harness.certify_signed_arithmetic.CONTROLS["checked_mul_u32"]
@@ -1259,7 +1280,7 @@ class SignedArithmeticTests(unittest.TestCase):
         folder = ROOT / "tools/signed_words"
         for name, count in [("ConstArithmetic", 4), ("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
                             ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5),
-                            ("WrappingShifts", 4)]:
+                            ("WrappingShifts", 4), ("WordNegation", 6)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)
@@ -1273,6 +1294,14 @@ class SignedArithmeticTests(unittest.TestCase):
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}]', proof)
                     self.assertIn(f"WordAgreement (SignedModel.{fn} x)", proof)
                     self.assertNotIn("OptionAgreement", proof)
+                if name == "WordNegation":
+                    ty = "u32" if fn.endswith("_u32") else "i32"
+                    self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}]', proof)
+                    if fn == "checked_neg_i32":
+                        self.assertIn("AeneasCheckedNeg.checked_value x", proof)
+                        self.assertIn("OptionAgreement (SignedModel.checked_neg_i32 x)", proof)
+                    else:
+                        self.assertIn(f"WordAgreement (SignedModel.{fn} x)", proof)
                 if name == "WrappingShifts":
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.i32, .u32]', proof)
                     self.assertIn(f"WordAgreement (SignedModel.{fn} x y)", proof)
