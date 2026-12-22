@@ -9,8 +9,8 @@ import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {pathToFileURL} from 'node:url';
 import {requireKernelFalseClaim,requireAeneasExporterRejection} from './lean_rejection.mjs';
 import {withoutSourceProofs} from './aeneas_certificate.mjs';
-import {forgeLoopCertificate,withoutLoopSourceProofs,repairLeafWitnesses} from './loop_certificate.mjs';
-import {forgeProductDecoder,withoutSelectedDecoderClaims} from './product_certificate.mjs';
+import {forgeLoopCertificate,repairLeafWitnesses} from './loop_certificate.mjs';
+import {runLoopControls} from './aeneas_loop_controls.mjs';
 import {checkProductAliases} from './product_alias_checks.mjs';
 import {checkAeneasLoops,loopNames,loopArguments,loopRequests,checkSyntheticPredicates,normalizeLoopRow} from './aeneas_loop_checks.mjs';
 const [stage,root]=process.argv.slice(2);
@@ -30,37 +30,9 @@ process.stdout.write(check());
 const originalJSON=readFileSync(doc,'utf8'),originalCert=readFileSync(certificate,'utf8');
 assert.equal(JSON.parse(originalJSON).functions.length,24);
 process.stdout.write(run('node',[join(root,'tools/exporter_reuse.mjs'),root,out,'LoopProofSource','LoopProof','record','complex','--closed-calls','--refusal=record_loop']));
-function rejected(){requireKernelFalseClaim(spawnSync('lean',[...proofArgs,certificate],{cwd:root,env,encoding:'utf8'}),'Forged automatic loop source/byte certificate');}
-try{
- writeFileSync(doc,originalJSON+' ');rejected();writeFileSync(doc,originalJSON);
- for(const [from,to,jsonFrom,jsonTo] of [
-  ['(.cont [(.local 3),(.local 2),(.local 1)])','(.cont [(.local 3),(.local 1),(.local 2)])','["continue",[["local",3],["local",2],["local",1]]]','["continue",[["local",3],["local",1],["local",2]]]'],
-  ['(.add (.param 1) (.literal ⟨1, by decide⟩))','(.ret (.param 1))','["add",["param",1],["literal",1]]','["ret",["param",1]]'],
- ]){
-  const mutation=forgeLoopCertificate(originalCert,originalJSON,from,to,jsonFrom,jsonTo);
-  writeFileSync(doc,mutation.json);
-  let forged=mutation.certificate;
-  if(to==='(.ret (.param 1))'){
-   // Changing node kind also changes its local encoder law. Re-prove this small
-   // forged leaf by definitional equality; parent witnesses remain compositional.
-   forged=repairLeafWitnesses(forged,mutation.program,to,'encode_add_bytes',1);
-  }
-  // First prove the forged IR still matches its exact bytes. A stale witness
-  // must not count as rejection of the actual-source equivalence obligation.
-  const byteOnly=withoutLoopSourceProofs(forged);
-  writeFileSync(certificate,byteOnly);
-  requireClosedCompletion(spawnSync('lean',[...proofArgs,certificate],{cwd:root,env,encoding:'utf8'}),byteOnly,'Byte-coherent loop control',JSON.parse(mutation.json).functions.length,'callee-only');
-  writeFileSync(certificate,forged);rejected();
- }
-}finally{writeFileSync(doc,originalJSON);writeFileSync(certificate,originalCert)}
-// Change only the selected result decoder. The positive control removes its
-// two codec laws and dependent source claim, retaining all unrelated claims.
-const decoderMutation=forgeProductDecoder(originalCert,originalJSON,'LoopProof.record_loop');
-try{
- writeFileSync(certificate,withoutSelectedDecoderClaims(decoderMutation));
- requireClosedCompletion(spawnSync('lean',[...proofArgs,certificate],{cwd:root,env,encoding:'utf8'}),withoutSelectedDecoderClaims(decoderMutation),'Selected wrong-decoder byte control',JSON.parse(originalJSON).functions.length,{kind:'source-excluded',index:decoderMutation.program});
- writeFileSync(certificate,decoderMutation.certificate);rejected();
-}finally{writeFileSync(certificate,originalCert)}
+await runLoopControls(root,out,env.LEAN_PATH,...proofArgs);
+assert.equal(readFileSync(doc,'utf8'),originalJSON);
+assert.equal(readFileSync(certificate,'utf8'),originalCert);
 // Products are internal aggregates; keep the existing public Rust ABI policy.
 const refusedJSON=join(out,'public-product.json'),refusedCert=join(out,'PublicProduct.lean');
 assert.equal(existsSync(refusedJSON),false,'Public product JSON must not preexist');
