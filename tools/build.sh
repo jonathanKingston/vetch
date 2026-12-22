@@ -15,7 +15,7 @@ node --test "$app/tools/aeneas_staged_replay.test.mjs" "$app/tools/aeneas_store_
 node --test "$app/tools/scanner_unit_freshness.test.mjs" "$app/tools/aeneas_byte_matches.test.mjs" "$app/tools/llbc_u8_switch_tools.test.mjs" "$app/tools/aeneas_unsigned_controls.test.mjs" "$app/tools/aeneas_vector_checks.test.mjs" "$app/tools/aeneas_enum_checks.test.mjs" "$app/tools/aeneas_return_checks.test.mjs" "$app/tools/aeneas_completion.test.mjs" "$app/tools/lean_rejection.test.mjs" "$app/tools/record_rejection_checks.test.mjs" "$app/tools/aeneas_certificate.test.mjs" "$app/tools/loop_rejection_checks.test.mjs" "$app/tools/closed_call_certificate.test.mjs" "$app/tools/aeneas_loop_rejections.test.mjs" "$app/tools/loop_certificate.test.mjs" "$app/tools/product_certificate.test.mjs" "$app/tools/product_alias_checks.test.mjs" "$app/tools/exporter_reuse.test.mjs" "$app/tools/llbc_unsigned_tools.test.mjs" "$app/tools/llbc_unsigned_outputs.test.mjs"
 node "$app/tools/scanner_slice_refusals.mjs" --self-test
 node --test "$app/tools/aeneas_parallel.test.mjs" "$app/tools/aeneas_record_suites.test.mjs" \
-    "$app/tools/aeneas_todo_witness.test.mjs"
+    "$app/tools/aeneas_todo_witness.test.mjs" "$app/tools/aeneas_loop_controls.test.mjs"
 node --test "$app/tools/todo_shared_browser_fixture.test.mjs"
 node --test "$app/tools/js_core_mutant_evidence.test.mjs"
 node --test "$app/tools/aeneas_scanner_certificate.test.mjs" "$app/tools/aeneas_scanner_controls.test.mjs"
