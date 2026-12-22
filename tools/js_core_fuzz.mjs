@@ -498,6 +498,15 @@ const REJECTED = [
   ['hex BigInt', wrap('  return 0x1n;')],
   ['BigInt with a leading zero', wrap('  return 01n;')],
   ['BigInt fraction', wrap('  return 1.5n;')],
+  ['nested parameter shadowing', wrap('  { return a; let a = 0; }')],
+  ['nested local shadowing', wrap('  const x = 3; { return x; const x = 2; }')],
+  ['shadowing across switch cases', wrap('  switch (a[0]) { case 5: return a; case 7: let a = 0; }')],
+  ['line comment ending with CR', wrap('  return 1 // end\r + 3\n;')],
+  ['line comment ending with LS', wrap('  return 1 // end\u2028 + 3\n;')],
+  ['line comment ending with PS', wrap('  return 1 // end\u2029 + 3\n;')],
+  ['different dividend', wrap('  const q = (a - b % y) / y | 0; return q;')],
+  ['different divisor', wrap('  const q = (a - a % b) / y | 0; return q;')],
+  ['unexpected quotient precedence', wrap('  const q = (a - a % y) / y | 0 + 1; return q;')],
   ['shadowed BigInt', wrap('  const BigInt = a; return BigInt(1);')],
   ['BigInt with two arguments', wrap('  return BigInt(1, 2);')],
   ['bare BigInt', wrap('  return BigInt;')],
@@ -756,6 +765,12 @@ const dense = [
   'const s = "a" + "😀" + "b"; return [s.length, "".length, "x".length, s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2), s.charCodeAt(3), "+12".charCodeAt(a[0] - 4) - 48];',
   // Booleans in string concatenation (format! of a bool), and a format! chain.
   'return ["" + true, "" + false, "x" + (a[0] < a[1]), (a[0] > a[1]) + "y", "" + "s" + " {" + -3 + "} × " + 7 + ": " + true + "!"];',
+  // This declaration truncates toward zero and applies ToInt32. The Rust
+  // overflow guard is a separate part of the public division proof.
+  ...[[7, 2], [-7, 2], [7, -2], [-7, -2], [0, -1], [1, -2147483648],
+      [-2147483648, -1], [-2147483648, 1], [2147483647, -3], [-2147483648, 3]]
+    .map(([x, y]) => `const x = ${x}; const y = ${y}; const q = (x - x % y) / y | 0; return q;`),
+  '{ const x = 1; } { const x = 2; return x; }',
   ...bitwiseGrid(),
 ].map(body => ({
   modules: [['main.mjs', 'function put(b) { b[0] = 3; return void 0; }\n' + wrap(body)]],

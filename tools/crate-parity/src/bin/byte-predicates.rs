@@ -58,6 +58,15 @@ fn position(input: &[u8], needle: u8, test: &str, reverse: bool) -> Option<usize
         memchr::memchr
     };
     match test {
+        "pair" | "first_pair" => {
+            // Vary both needles over the full byte range, including equal pairs.
+            let other = needle.wrapping_mul(3);
+            if reverse {
+                memchr::memrchr2(needle, other, input)
+            } else {
+                memchr::memchr2(needle, other, input)
+            }
+        }
         "eq_star" => find(b'*', input),
         "eq_u8" | "first_eq_u8" => find(needle, input),
         "ne_zero" => predicate_position(input, reverse, |b| b != 0),

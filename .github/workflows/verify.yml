@@ -607,6 +607,7 @@ jobs:
             target/retirement-*/aeneas-bounded-bytes/checked.json
             target/retirement-*/aeneas-bounded-bytes/report.json
             target/retirement-*/aeneas-bounded-bytes/*/report.json
+            target/browser-fixtures/aeneas-records/suite-report.json
             target/browser-fixtures/aeneas-records/presence/report.json
             target/browser-fixtures/aeneas-records/static-text/report.json
             target/browser-fixtures/aeneas-records/fresh-records/report.json

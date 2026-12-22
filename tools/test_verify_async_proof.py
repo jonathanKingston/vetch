@@ -84,7 +84,8 @@ class AsyncProofTests(unittest.TestCase):
             self.assertIn("x.val + (4294967296 - y.val)", body)
             for stage in ("fresh_receivers", "first_handoff", "second_completion"):
                 self.assertIn("Sequence." + stage, claims)
-            self.assertEqual(claims[-6:], ["task0_traces", "task0_value", "task1_traces", "task1_value",
+            self.assertEqual(claims[-7:], ["task0_traces", "task0_value", "task0_ready",
+                                           "task1_traces", "task1_value",
                                            "task1_cancel", "task1_ready"])
             self.assertIn("Sequence.terminal_cancel task1_traces", body)
             self.assertIn("Sequence.ready_returns task1_traces task1_value", body)
@@ -151,9 +152,32 @@ class AsyncProofTests(unittest.TestCase):
             self.assertEqual(claims, ["closed_stays_closed", "signal_preserves_completions",
                                       "repoll_replaces", "signal_delivers_latest", "Receiver.ignored_signal",
                                       "Receiver.closed_stays_closed", "Receiver.cancel_releases",
-                                      "Receiver.accepted_value", "task0_traces", "task0_value",
-                                      "task1_traces", "task1_value", "task2_traces", "task3_receiver",
+                                      "Receiver.accepted_value", "task0_traces", "task0_value", "task0_ready",
+                                      "task1_traces", "task1_value", "task1_ready", "task2_traces", "task3_receiver",
                                       "task3_traces", "task3_value", "task3_ready", "sync0_value"])
+
+    def test_unary_trace_binds_each_value_and_requires_completion_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            module = Path(temp) / "tasks.mjs"
+            module.write_text("export function kernel() {return 0;}\n")
+            plan = ready()
+            plan["tasks"] += [
+                {"name": kind, "input": "x", "kind": kind, "ops": []}
+                for kind in ("noawait", "pending_once", "wake_once")
+            ]
+            self.assertEqual(len(proof.exports(plan)), 12)
+            body, claims = proof.proofs(module, plan)
+            log = "".join(f"'AsyncProtocol.{claim}' does not depend on any axioms\n" for claim in claims)
+            self.assertTrue(proof.checked_claims(subprocess.CompletedProcess([], 0, log, ""), claims))
+            for i, task in enumerate(plan["tasks"]):
+                name, kind = task["name"], proof.KINDS[task["kind"]]
+                self.assertIn(f"theorem task{i}_ready : Unary.Returns .{kind}", body)
+                self.assertIn(f'target .{kind} program path "{name}") CrateModel.«{name}»', body)
+                self.assertIn(f"task{i}_source (target_correct task{i}_table) task{i}_value", body)
+                missing = f"'AsyncProtocol.task{i}_ready' does not depend on any axioms\n"
+                self.assertIn(missing, log)
+                short = log.replace(missing, "")
+                self.assertFalse(proof.checked_claims(subprocess.CompletedProcess([], 0, short, ""), claims))
 
     def test_controlled_payload_binds_renamed_continuations(self):
         with tempfile.TemporaryDirectory() as temp:

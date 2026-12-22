@@ -287,24 +287,31 @@ def program := (JsCore.Parse.parseProgramChars [(path, characters)]).getD []
             claims.extend([f"task{i}_{claim}" for claim in ("receiver", "traces", "value", "ready")])
             body += receiver_proofs(i, name, task["ops"])
             continue
+        rust = f"(source CrateModel.«{name}_step» CrateModel.«{name}_wake» (fun _ _ => .ok false))"
+        js = f'(target .{kind} program path "{name}")'
         body += f"""
 theorem task{i}_table : table .{kind} program path "{name}" = true := by
   decide_closed_kernel
 
-theorem task{i}_traces : SameTraces .{kind}
-    (source CrateModel.«{name}_step» CrateModel.«{name}_wake» (fun _ _ => .ok false))
-    (target .{kind} program path "{name}") := by
-  apply traces
-  · apply source_correct
-    intro p e
-    cases p <;> cases e <;> exact ⟨rfl, rfl, rfl⟩
-  · exact target_correct task{i}_table
+private theorem task{i}_source : Correct .{kind} {rust} := by
+  apply source_correct
+  intro p e
+  cases p <;> cases e <;> exact ⟨rfl, rfl, rfl⟩
+
+theorem task{i}_traces : SameTraces .{kind} {rust} {js} :=
+  traces task{i}_source (target_correct task{i}_table)
 #print axioms task{i}_traces
 """
         claims.append(f"task{i}_traces")
         if task["kind"] != "never":
-            claims.append(f"task{i}_value")
-            body += value_proof(claims[-1], name, task["ops"])
+            claims.extend([f"task{i}_value", f"task{i}_ready"])
+            body += value_proof(f"task{i}_value", name, task["ops"])
+            body += f"""
+theorem task{i}_ready : Unary.Returns .{kind}
+    {rust} {js} CrateModel.«{name}» (fun x => {value_expression(task["ops"])}) :=
+  Unary.ready_returns (by decide +kernel) task{i}_source (target_correct task{i}_table) task{i}_value
+#print axioms task{i}_ready
+"""
     for i, name in enumerate(plan["synchronous"]):
         claims.append(f"sync{i}_value")
         body += value_proof(claims[-1], name, plan["synchronous_ops"][name])

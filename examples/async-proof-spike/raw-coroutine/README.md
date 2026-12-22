@@ -78,3 +78,70 @@ its phase and then invokes the callback. Correspondence covers the wake
 request under normal callbacks that neither reenter nor inspect intermediate
 state. Callback timing, panic, scheduling, user destructors and browser
 integration remain outside this result.
+
+## Owned receivers
+
+For [controlled](../controlled.rs) and [sequence](../sequence.rs), run the
+separate parent ownership check from the repository root.
+
+```sh
+python3 -B examples/async-proof-spike/raw-coroutine/check.py \
+  "$AENEAS_DIR" --upstream "$CHARON_343_DIR" --receiver-paths
+```
+
+This path uses core Lean and the normal shared compilation checks. It runs a
+native probe of the [host](../async_host.rs) first. The generated parent
+poll and frame destructor call opaque receiver methods in the task LLBC.
+[ReceiverPaths.lean](ReceiverPaths.lean) supplies their possible normal
+poll replies as explicit obligations keyed by receiver identity. A missing,
+extra or misdirected reply fails the check. Each precise destructor call
+consumes a live owner. Moving a pinned child or releasing a frame that
+still owns a receiver also fails.
+
+| Point | Tag | Controlled cleanup | Sequence cleanup |
+| --- | --- | --- | --- |
+| Before first poll | 0 | Original receiver | Both captures in order |
+| First wait | 3 | Saved receiver | First, then the untouched second according to the drop flag |
+| Second wait | 4 | Unreachable | Second only |
+| After completion | 1 | No further receiver | No further receiver |
+
+A repeated Pending reply leaves the entire parent state unchanged.
+Delivering the first value in a pair drops that receiver before the next
+poll in the same call. The second wait retains the first value. Completing
+the task drops the last receiver and returns the expected ordered wrapping
+expression for arbitrary symbolic responses. Seven mutations check captures,
+drop order, the unpolled flag, missing drops, tag publication and operand order.
+
+The external obligations are that a fresh receiver waits, registration
+replaces the previous waker, a valid signal detaches the latest registration
+and publishes one value before waking, and a later poll consumes that value.
+An early or duplicate signal has no effect. Receiver destruction must clear
+both the registration and the payload. These operations must return normally.
+[The native probe](receiver_callbacks.rs) observes lifecycle state inside
+wake and waker destruction. The parent proof does not verify the host code,
+aliasing, panic paths, or JavaScript. For independent native comparisons
+and shared export and protocol proofs, run
+
+```sh
+python3 -B tools/verify_async.py "$AENEAS_DIR" --check-upstream "$CHARON_343_DIR" \
+  --proof-case controlled --proof-case sequence
+```
+
+For a single run that also connects the original terminal poll to the
+emitted receiver exports, use
+
+```sh
+python3 -B examples/async-proof-spike/raw-coroutine/check.py \
+  "$AENEAS_DIR" --upstream "$CHARON_343_DIR" --receiver-exports
+```
+
+This includes the native probe and parent checks. Lean also validates the
+pinned Aeneas protocol and the exact emitted JavaScript module's public
+bindings, registration, step and wake exports. For every delivered u32
+or ordered pair, the terminal reply's symbolic expression must explain
+the pinned value function and the public value export in JsCore.
+
+The external poll and destructor obligations still apply. In particular,
+arbitrary shared protocol histories are checked independently of the
+parent's conditional poll transitions. The proof does not relate native
+callback timing to the JS driver or verify the host implementation.
