@@ -129,7 +129,7 @@ class SyntaxBatchTests(unittest.TestCase):
 
         oracle = dependencies("tools/crate-parity/Cargo.lock")
         self.assertTrue({"nom", "oxc_data_structures", "minimal-lexical", "phf_shared",
-                         "bytecount", "vsimd", "percent-encoding"}
+                         "bytecount", "vsimd", "percent-encoding", "unicode-ident"}
                         <= {p[0] for p in oracle})
         self.assertTrue(oracle <= dependencies("emitter/Cargo.lock"))
 

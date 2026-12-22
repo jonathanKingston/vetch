@@ -5,6 +5,16 @@ use oxc_data_structures::{branch_hints, str::const_str_eq};
 use std::panic;
 
 fn main() {
+    // One digit per scalar keeps the exhaustive oracle in one compact row.
+    let xid: String = ('\0'..=char::MAX)
+        .map(|ch| {
+            let start = u8::from(unicode_ident::is_xid_start(ch));
+            let cont = u8::from(unicode_ident::is_xid_continue(ch));
+            char::from(b'0' + start + 2 * cont)
+        })
+        .collect();
+    println!("{xid}");
+
     for byte in 0..=u8::MAX {
         println!(
             "{byte}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",

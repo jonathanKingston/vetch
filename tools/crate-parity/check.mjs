@@ -65,6 +65,22 @@ assert.deepEqual(Object.keys(phf), ["displace"]);
 assert.equal(phf.displace.length, 4);
 
 const observations = readFileSync(0, "utf8").trimEnd().split("\n");
+const xid = await import(pathToFileURL(join(dir, "unicode-ident.mjs")));
+assert.deepEqual(Object.keys(xid), ["is_xid_continue", "is_xid_start"]);
+const xidRow = observations.shift();
+assert.equal(xidRow.length, 0x110000 - 0x800);
+assert.match(xidRow, /^[0-3]+$/);
+let ordinal = 0;
+for (let point = 0; point <= 0x10ffff; ++point) {
+  if (point >= 0xd800 && point <= 0xdfff) continue;
+  const scalar = String.fromCodePoint(point);
+  const bits = Number(xidRow[ordinal++]);
+  assert.equal(xid.is_xid_start(scalar), Boolean(bits & 1), point.toString(16));
+  assert.equal(xid.is_xid_continue(scalar), Boolean(bits & 2), point.toString(16));
+}
+assert.equal(ordinal, xidRow.length);
+console.log(`Matched native Rust on ${2 * ordinal} unicode-ident results from Cargo.`);
+
 const rows = observations.slice(0, 256);
 const words = ["", "a", "ab", "ac", "a\0b", "a\0c", "é", "e\u0301", "漢", "漢字", "😀", "😁", "a😀b", "a😀c"];
 const pairs = observations.slice(256, 256 + words.length ** 2);

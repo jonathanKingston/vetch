@@ -191,6 +191,7 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
         ("minimal-lexical", "minimal_lexical::mask", dict.fromkeys(MASKS, 1)),
         ("phf_shared", "phf_shared", {"displace": 4}),
         ("bytecount", "bytecount::naive", {"naive_count": 2, "naive_count_32": 2, "naive_num_chars": 1}),
+        ("unicode-ident", "unicode_ident", {"is_xid_start": 1, "is_xid_continue": 1}),
         ("vsimd", "vsimd::hex", {"unhex": 1}),
         ("percent-encoding", "percent_encoding", {"percent_encode_byte": 1}),
     ):
