@@ -5,9 +5,9 @@ import re
 
 import certify_direct
 
-GROUPS = {"SignedArithmetic", "SignedOrder", "ClosureOnce", "CheckedOptions"}
+GROUPS = {"SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions", "CheckedUnsigned"}
 UNARY = {"neg_i32", "offset", "sign"}
-UNSIGNED = {"checked_add_u32", "checked_sub_u32"}
+UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
 OPTIONS = UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
 ORDER = {"less_i32", "at_most_i32", "sign"}
 
@@ -50,7 +50,16 @@ LOWER = ("lower", "lower overflow admitted", r" < -0x80000000", " < -2147483649"
 # either guard. At MIN + 3 the subtraction succeeds and the addition fails.
 OFFSET = r"( = \$\w+ %s \$\w+;\n\tif \(\$\w+ < )-0x80000000"
 CAPTURES = r" = (\$\w+_kernel)\((\$\w+), (\$\w+)\);"
+QUOTIENT = r"\((\$\w+) - \1 % (\$\w+)\) / \2 \| 0;"
 CONTROLS = {
+    "div_i32": [
+        Control("floor", "negative dividend rounded down", QUOTIENT, r"\1 >> 1;", (-7, 2)),
+        Control("sign", "negative divisor replaced by remainder", QUOTIENT, r"\1 % \2 | 0;", (7, -3)),
+        Control("zero", "zero divisor returns a word", r"if \((\$\w+) === 0 \|\| ",
+                r"if (\1 === 0) { return 0; } else {}\n\tif (", (7, 0)),
+        Control("minimum", "MIN divided by minus one admitted",
+                r" \|\| \$\w+ === -0x80000000 && \$\w+ === -1\)", ")", (MIN, -1), True),
+    ],
     "add_i32": [Control("wrong", "addition made subtraction", r" \+ ", " - ", (-3, 2)),
                 Control(*UPPER, (MAX, 1), True)],
     "sub_i32": [Control("wrong", "subtraction made addition", " - ", " + ", (5, 3)),
@@ -75,6 +84,16 @@ CONTROLS = {
                         Control("upper", "maximum rejected", " > 0xffffffff", " > 0xfffffffe", (2**32 - 1, 0))],
     "checked_sub_u32": [Control("wrong", "subtraction made addition", " - ", " + ", (0, 1)),
                         Control("lower", "one rejected", r" < 0 \?", " < 2 ?", (1, 0))],
+    "checked_rem_u32": [
+        Control("swap", "remainder operands swapped", r"(\$\w+) % (\$\w+)", r"\2 % \1", (17, 5)),
+        Control("zero", "zero divisor produces one", r" === 0 \? null :", ' === 0 ? { ["value"]: 1 } :', (7, 0)),
+    ],
+    "checked_mul_u32": [
+        Control("wrong", "multiplication made addition", r" \* ", " + ", (3, 7)),
+        Control("upper", "maximum product rejected", " > 0xffffffff", " > 0xfffffffe", (65535, 65537)),
+        Control("large", "rounded overflow produces one", r" > 0xffffffff \? null :",
+                ' > 0xffffffff ? { ["value"]: 1 } :', (2**32 - 1, 2**32 - 1)),
+    ],
     "once": [Control("swapped", "captures swapped", CAPTURES, r" = \1(\3, \2);", (5, 2)),
              Control("repeated", "second capture lost", CAPTURES, r" = \1(\2, \2);", (MAX, -1), True)],
 }
@@ -93,12 +112,16 @@ def sample(fn, case, control):
     if control.overflow:
         if fn == "offset":
             proof = "(by rw [offset_source]; rfl)"
+        elif fn == "div_i32":
+            proof = "(by simp [SignedModel.div_i32, HDiv.hDiv, IScalar.div, I32.min_eq])"
         elif fn == "sub_i32":
             proof = "rfl"
         else:
             proof = ("(by change IScalar.tryMk .I32 2147483648 = .fail .integerOverflow; "
                      "simp [IScalar.tryMk, IScalar.tryMkOpt])")
         expected = f"overflow {rust} {proof}"
+    elif fn == "div_i32" and control.name == "zero":
+        expected = f"zeroDivisor {rust} rfl"
     elif fn in {"less_i32", "at_most_i32", "checked_sub_i32"}:
         expected = f"boolean {rust}"
     else:
@@ -126,6 +149,8 @@ open Aeneas Aeneas.Std JsCore"""]
                   read("Checked"), read("CheckedBits")]
         if set(exports) - ORDER:
             pieces.append(read("Arithmetic"))
+        if "div_i32" in exports:
+            pieces.append(read("Division"))
         if OPTIONS.intersection(exports):
             pieces.append(read("CheckedOptions"))
     pieces.append(read("Samples"))
@@ -161,6 +186,11 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
     for fn, case, control in tests:
         bind("Wrong_" + case, f"{case}.mjs")
         reduce = f"  unfold {case}\n  rw [offset_source]\n" if fn == "offset" and not control.overflow else ""
+        if fn == "div_i32" and not control.overflow and control.name != "zero":
+            # IScalar.min is irreducible. Expose its proved i32 value before
+            # kernel reduction of the success witness and both JS programs.
+            reduce = (f"  unfold {case}\n  simp only [SignedModel.div_i32, HDiv.hDiv, IScalar.div,\n"
+                      "    IScalar.min_IScalarTy_I32_eq, I32.min_eq]\n")
         if fn in OPTIONS:
             # Unfold the extracted lift/bind with Aeneas's bind_ok theorem
             # before evaluating the concrete public-result comparison.

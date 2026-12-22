@@ -292,6 +292,7 @@ pub(super) fn short_circuit(plan: &Plan<'_>, predicate: Predicate) -> Result<Fun
     let arg = match plan.capture {
         Capture::None => None,
         Capture::Byte => Some(b.arg(BYTE)),
+        Capture::BytePair => return Err(super::BAD.into()),
         Capture::Word => Some(b.arg(Type::UInt(UInt::U32))),
         Capture::Char => Some(b.arg(Type::Str)),
     };
@@ -368,12 +369,13 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     const HIT: BlockId = BlockId(5);
     const PAYLOAD: OptionPayload = OptionPayload::UInt(UInt::Usize);
     let mut b = Builder::default();
-    const ABOVE: BlockId = BlockId(6);
+    const SECOND: BlockId = BlockId(6);
     let input = if plan.text.is_some() {
         Type::Str
     } else {
         Type::ByteSlice
     };
+    let mut second = None;
     let (data, probe, op, upper) = match (plan.capture, predicate) {
         (
             Capture::None,
@@ -386,6 +388,17 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
             } else {
                 (b.arg(input), b.arg(BYTE), op, None)
             }
+        }
+        (Capture::BytePair, Predicate::EitherByte) => {
+            let (data, first, other) = if plan.consumer.needle_first() {
+                let first = b.arg(BYTE);
+                let other = b.arg(BYTE);
+                (b.arg(input), first, other)
+            } else {
+                (b.arg(input), b.arg(BYTE), b.arg(BYTE))
+            };
+            second = Some(other);
+            (data, first, Comparison::Equal, None)
         }
         (Capture::None, Predicate::Outside(low, high)) => (
             b.arg(input),
@@ -407,9 +420,11 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     if reverse {
         cursor.index = cursor.length;
     }
-    let start = b.finish(Terminator::Jump(cursor.edge(TEST, &[])));
+    let start = b.finish(Terminator::Jump(cursor.edge(TEST, second.as_slice())));
+    let extra = |b: &mut Builder| second.map(|_| b.arg(BYTE));
 
     let cursor = Cursor::params(&mut b);
+    let other = extra(&mut b);
     let condition = if reverse {
         let zero = b.literal(UInt::Usize, 0);
         b.compare(SIZE, Comparison::Less, zero, cursor.index)
@@ -418,7 +433,7 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     };
     let test = b.finish(Terminator::Branch {
         condition,
-        yes: cursor.edge(APPLY, &[]),
+        yes: cursor.edge(APPLY, other.as_slice()),
         no: Edge {
             target: DONE,
             arguments: vec![],
@@ -426,6 +441,7 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     });
 
     let mut cursor = Cursor::params(&mut b);
+    let other = extra(&mut b);
     if reverse {
         let one = b.literal(UInt::Usize, 1);
         cursor.index = b.emit(Operation::Binary {
@@ -446,17 +462,20 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
         },
         no,
     };
-    let miss = if upper.is_some() {
-        cursor.edge(ABOVE, &[byte])
+    let miss = if let Some(other) = other {
+        cursor.edge(SECOND, &[other, byte])
+    } else if upper.is_some() {
+        cursor.edge(SECOND, &[byte])
     } else {
         cursor.edge(NEXT, &[])
     };
     let apply = b.finish(hit(&cursor, condition, miss));
     let cursor = Cursor::params(&mut b);
+    let other = extra(&mut b);
     let next = if reverse {
-        b.finish(Terminator::Jump(cursor.edge(TEST, &[])))
+        b.finish(Terminator::Jump(cursor.edge(TEST, other.as_slice())))
     } else {
-        cursor.next(&mut b, &[])
+        cursor.next(&mut b, other.as_slice())
     };
 
     let none = b.emit(Operation::OptionNone(PAYLOAD));
@@ -465,13 +484,17 @@ pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function
     let some = b.emit(Operation::OptionSome(index));
     let found = b.finish(Terminator::Return(some));
     let mut blocks = vec![start, test, apply, next, exhausted, found];
-    if let Some(high) = upper {
+    if upper.is_some() || second.is_some() {
         // Both comparisons use the same byte and unchanged original index.
         let cursor = Cursor::params(&mut b);
+        let other = extra(&mut b);
         let byte = b.arg(BYTE);
-        let limit = b.literal(UInt::U8, high.into());
-        let above = b.compare(BYTE, Comparison::Greater, byte, limit);
-        blocks.push(b.finish(hit(&cursor, above, cursor.edge(NEXT, &[]))));
+        let (op, limit) = match upper {
+            Some(high) => (Comparison::Greater, b.literal(UInt::U8, high.into())),
+            None => (Comparison::Equal, other.ok_or(super::BAD)?),
+        };
+        let matched = b.compare(BYTE, op, byte, limit);
+        blocks.push(b.finish(hit(&cursor, matched, cursor.edge(NEXT, other.as_slice()))));
     }
     Ok(Function {
         parameters,
