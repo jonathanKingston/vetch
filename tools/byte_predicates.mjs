@@ -16,21 +16,23 @@ const groups = {
   bytes: native.filter(n => n.startsWith("bytes_")),
   text: native.filter(n => n.startsWith("text_")),
 };
-assert.equal(groups.bytes.length, 58);
+assert.equal(groups.bytes.length, 62);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_collect_")).length, 4);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_sum_")).length, 6);
-assert.equal(groups.bytes.filter(n => n.startsWith("bytes_position_")).length, 8);
-assert.equal(groups.bytes.filter(n => n.startsWith("bytes_rposition_")).length, 8);
+assert.equal(groups.bytes.filter(n => n.startsWith("bytes_position_")).length, 10);
+assert.equal(groups.bytes.filter(n => n.startsWith("bytes_rposition_")).length, 10);
 assert.equal(groups.bytes.filter(n => n.startsWith("bytes_count_")).length, 6);
-assert.equal(groups.text.length, 14);
-assert.equal(groups.text.filter(n => n.startsWith("text_position_")).length, 4);
-assert.equal(groups.text.filter(n => n.startsWith("text_rposition_")).length, 4);
+assert.equal(groups.text.length, 18);
+assert.equal(groups.text.filter(n => n.startsWith("text_position_")).length, 6);
+assert.equal(groups.text.filter(n => n.startsWith("text_rposition_")).length, 6);
 const signatures = readFileSync(emitted.replace(/\.mjs$/, ".d.mts"), "utf8").trimEnd().split("\n");
 const expected = names.map(name => {
   const first = name.startsWith("bytes_") ? "Uint8Array" : "string";
   const type = name.split("_").at(-1);
   const args = type === "char" ? ", p1: string" : ["u8", "u32"].includes(type) ? ", p1: number" : "";
-  const params = /^bytes_r?position_first_/.test(name) ? "p0: number, p1: Uint8Array" : `p0: ${first}${args}`;
+  const params = name.endsWith("_first_pair") ? `p0: number, p1: number, p2: ${first}`
+    : type === "pair" ? `p0: ${first}, p1: number, p2: number`
+    : /^bytes_r?position_first_/.test(name) ? "p0: number, p1: Uint8Array" : `p0: ${first}${args}`;
   const result = /^(bytes|text)_r?position_/.test(name) ? `null | { value: ${usize} }`
     : name.startsWith("bytes_sum_usize_") ? usize
     : name.startsWith("bytes_sum_") ? "number"
@@ -68,6 +70,7 @@ for (const line of lines) {
   storage.set(data, 1);
   const input = kind === "bytes" ? storage.subarray(1, data.length + 1) : data.toString("utf8");
   const needle = Number(byte);
+  const other = (3 * needle) & 255;
   const args = { u8: needle, u32: 0xff000000 + needle, char: String.fromCodePoint(0x1f900 + needle) };
   assert.equal(groups[kind].length, fields.length);
   for (const [i, name] of groups[kind].entries()) {
@@ -82,7 +85,9 @@ for (const line of lines) {
         continue;
       }
     }
-    const result = /^bytes_r?position_first_/.test(name) ? module[name](needle, input)
+    const result = name.endsWith("_first_pair") ? module[name](needle, other, input)
+      : type === "pair" ? module[name](input, needle, other)
+      : /^bytes_r?position_first_/.test(name) ? module[name](needle, input)
       : Object.hasOwn(args, type) ? module[name](input, args[type]) : module[name](input);
     const expected = JSON.parse(fields[i]);
     if (/^(bytes|text)_r?position_/.test(name)) {
@@ -104,8 +109,8 @@ for (const line of lines) {
   }
   if (kind === "bytes") assert.deepEqual(input, new Uint8Array(data));
 }
-assert.equal(positions, 57984);
-assert.equal(checked, 164112);
+assert.equal(positions, 78624);
+assert.equal(checked, 184752);
 assert.equal(copies, 72720);
 assert.equal(collections, 8352);
 assert.equal(sums, 12528);
@@ -127,6 +132,7 @@ const {
   bytes_any_eq_u8: contains_byte, bytes_all_lt_u8: all_below, bytes_any_ne_zero: any_nonzero,
   bytes_position_eq_u8: find, bytes_position_first_eq_u8: memchr, bytes_position_ne_u8: differs,
   bytes_rposition_eq_u8: rfind, bytes_rposition_first_eq_u8: memrchr, bytes_rposition_ne_u8: lastDifferent,
+  bytes_position_first_pair: memchr2, bytes_rposition_first_pair: memrchr2,
   bytes_any_eq_char: find_token, bytes_any_upper: any_upper, bytes_all_lower: all_lower,
   text_all_eq_uscore: underscores, text_any_find_u8: contains_text_byte,
 } = module;
@@ -189,6 +195,9 @@ for (const name of groups.bytes.filter(n => n.startsWith("bytes_collect_"))) {
 reads([255, 1, 2], [0, 1], bytes => assert.throws(() => module.bytes_sum_u8_deref(bytes), /^Error: Rust panic$/));
 // `str::as_bytes` permits a hit inside a code point, even when the
 // returned offset cannot be used to split the input as a Rust string.
+assert.deepEqual(module.text_position_first_pair(0x80, 0xa6, "🦀a🦀"), { value: 2 });
+assert.deepEqual(module.text_rposition_pair("🦀a🦀", 0x80, 0xa6), { value: 8 });
+assert.deepEqual(module.text_position_pair("e\u0301漢", 0xe6, 0xe6), { value: 3 });
 assert.deepEqual(module.text_position_eq_u8("🦀a🦀", 0xa6), { value: 2 });
 assert.deepEqual(module.text_rposition_eq_u8("🦀a🦀", 0xa6), { value: 7 });
 assert.deepEqual(module.text_position_eq_u8("e\u0301漢", 0xe6), { value: 3 });
@@ -203,6 +212,11 @@ reads([0, 47, 48, 57], [3, 2, 1], bytes =>
   assert.deepEqual(module.bytes_rposition_outside_digits(bytes), { value: 1 }));
 reads([128, 191, 160], [0, 1, 2], bytes =>
   assert.equal(module.bytes_position_outside_continuation(bytes), null));
+reads([1, 8, 7, 2], [0, 1], bytes => assert.deepEqual(memchr2(7, 8, bytes), { value: 1 }));
+reads([1, 8, 7, 2], [3, 2], bytes => assert.deepEqual(memrchr2(7, 8, bytes), { value: 2 }));
+reads([1, 7, 7, 2], [0, 1], bytes => assert.deepEqual(memchr2(7, 7, bytes), { value: 1 }));
+reads([1, 7, 7, 2], [3, 2], bytes => assert.deepEqual(memrchr2(7, 7, bytes), { value: 2 }));
+reads([0, 1], [0, 1], bytes => assert.equal(memchr2(7, 8, bytes), null));
 reads([], [], bytes => assert.equal(memchr(9, bytes), null));
 reads([9, 2, 9], [0], bytes => assert.deepEqual(find(bytes, 9), { value: 0 }));
 reads([2, 9, 9], [0, 1], bytes => assert.deepEqual(memchr(9, bytes), { value: 1 }));
@@ -224,6 +238,10 @@ function shrinking(reverse = false) {
     [reverse ? 0 : 1]: { get() { assert.fail("read past shrunken view"); } },
   });
 }
+assert.deepEqual(memchr2(8, 7, shrinking()), { value: 0 });
+assert.deepEqual(memrchr2(8, 7, shrinking(true)), { value: 1 });
+assert.throws(() => memchr2(8, 9, shrinking()), /^Error: Rust panic$/);
+assert.throws(() => memrchr2(8, 9, shrinking(true)), /^Error: Rust panic$/);
 assert.deepEqual(find(shrinking(), 7), { value: 0 });
 assert.throws(() => memchr(9, shrinking()), /^Error: Rust panic$/);
 assert.deepEqual(memrchr(7, shrinking(true)), { value: 1 });
@@ -245,6 +263,7 @@ for (const bad of [undefined, [], {}, null, new Int8Array(), new Uint16Array()])
   assert.throws(() => module.bytes_copied_any_eq_star(bad), TypeError);
   assert.throws(() => any_nonzero(bad), TypeError);
   assert.throws(() => find(bad, 7), TypeError);
+  assert.throws(() => memchr2(7, 8, bad), TypeError);
   assert.throws(() => memchr(7, bad), TypeError);
   assert.throws(() => memrchr(7, bad), TypeError);
   assert.throws(() => module.bytes_sum_usize_deref(bad), TypeError);
@@ -255,6 +274,8 @@ for (const bad of [-1, 256, 1.5, 0n, NaN, "1"]) {
   assert.throws(() => contains_byte(new Uint8Array(), bad), RangeError);
   assert.throws(() => module.text_position_eq_u8("", bad), RangeError);
   assert.throws(() => find(new Uint8Array(), bad), RangeError);
+  assert.throws(() => memchr2(bad, 8, new Uint8Array()), RangeError);
+  assert.throws(() => memrchr2(7, bad, Uint8Array.of(7)), RangeError);
   assert.throws(() => memchr(bad, new Uint8Array()), RangeError);
   assert.throws(() => memrchr(bad, new Uint8Array()), RangeError);
 }
@@ -264,6 +285,7 @@ for (const bad of ["", "ab", "e\u0301", "\ud800", null, 65]) {
 for (const bad of ["\ud800", "\udfff", null, 0]) {
   assert.throws(() => underscores(bad), TypeError);
   assert.throws(() => module.text_position_outside_digits(bad), TypeError);
+  assert.throws(() => module.text_position_first_pair(7, 8, bad), TypeError);
   assert.throws(() => module.text_rposition_eq_u8(bad, 42), TypeError);
   assert.throws(() => contains_text_byte(bad, 0), TypeError);
 }

@@ -5,6 +5,7 @@ use crate::scalar_core::byte_slices;
 
 mod ascii;
 mod outside;
+mod pair;
 const TEST: &str = "byte iterator requires an immutable comparison predicate";
 
 pub(in crate::scalar_core::slice_iterators::bytes) fn as_bytes(
@@ -34,6 +35,45 @@ fn reborrow(dest: Value, from: Value, ty: &Value) -> Value {
     )
 }
 
+// Keep each arm's operations, dropping only source annotations.
+fn arm(block: &Value) -> Option<Vec<Value>> {
+    if block
+        .as_object()?
+        .keys()
+        .any(|k| !matches!(k.as_str(), "id" | "span" | "statements"))
+    {
+        return None;
+    }
+    block["statements"]
+        .as_array()?
+        .iter()
+        .map(|step| {
+            if step
+                .as_object()?
+                .keys()
+                .any(|k| !matches!(k.as_str(), "id" | "span" | "comments_before" | "kind"))
+            {
+                return None;
+            }
+            step.get("kind").cloned()
+        })
+        .collect()
+}
+
+fn normalize_switch(actual: &mut [Value], index: usize) -> Result<()> {
+    let arms = actual
+        .get_mut(index)
+        .and_then(|s| s.pointer_mut("/Switch/branches"))
+        .and_then(Value::as_array_mut)
+        .ok_or(TEST)?;
+    let [pass, fail] = arms.as_mut_slice() else {
+        return Err(TEST.into());
+    };
+    *pass = Value::Array(arm(pass).ok_or(TEST)?);
+    *fail = Value::Array(arm(fail).ok_or(TEST)?);
+    Ok(())
+}
+
 impl Plan<'_> {
     pub(in crate::scalar_core::slice_iterators::bytes) fn short_root(
         &self,
@@ -49,7 +89,7 @@ impl Plan<'_> {
         let mut types = vec![self.consumer.short_output()];
         types.extend(self.parameters(&region()));
         let (data, capture) = if self.consumer.needle_first() {
-            (2, 1)
+            (1 + self.capture.count(), 1)
         } else {
             (1, 2)
         };
@@ -72,7 +112,10 @@ impl Plan<'_> {
         let owner = closure(self.env, &vec![region(); self.region_count()]);
         types.push(owner.clone());
         if let Some(capture) = self.capture.ty() {
-            types.push(shared(&region(), &capture));
+            types.extend(std::iter::repeat_n(
+                shared(&region(), &capture),
+                self.capture.count(),
+            ));
         }
         let l = |i| place(i, &types[i]);
         let actual = self.steps(d, &types, receiver - 1).ok_or(BAD)?;
@@ -113,23 +156,22 @@ impl Plan<'_> {
             live(state),
         ]);
         let mut fields = Vec::new();
-        if self.capture != Capture::None {
+        for i in 0..self.capture.count() {
+            let slot = state + 1 + i;
             steps.extend([
-                live(state + 1),
+                live(slot),
                 set(
-                    l(state + 1),
-                    json!({"Ref":{"place":l(capture),"kind":"Shared","ptr_metadata":unit}}),
+                    l(slot),
+                    json!({"Ref":{"place":l(capture+i),"kind":"Shared","ptr_metadata":unit}}),
                 ),
             ]);
-            fields.push(moved(l(state + 1)));
+            fields.push(moved(l(slot)));
         }
         steps.push(set(
             l(state),
             json!({"Aggregate":[{"Adt":[owner["Untagged"]["Adt"],null,null]},fields]}),
         ));
-        if !fields.is_empty() {
-            steps.push(dead(state + 1));
-        }
+        steps.extend((1..=fields.len()).rev().map(|i| dead(state + i)));
         steps.extend([
             call(l(0), &apply_call, &[moved(l(receiver)), moved(l(state))]),
             dead(state),
@@ -169,15 +211,16 @@ impl Plan<'_> {
         {
             return self.outside(d, types);
         }
+        let extra = match self.capture {
+            Capture::None => 0,
+            Capture::Byte => 1,
+            Capture::BytePair => return self.either_byte(d, types, &env),
+            Capture::Word | Capture::Char => 2,
+        };
         if statements.iter().any(|s| s["kind"].get("Call").is_some()) {
             return self.ascii(d, types);
         }
         types.push(byte());
-        let extra = match self.capture {
-            Capture::None => 0,
-            Capture::Byte => 1,
-            Capture::Word | Capture::Char => 2,
-        };
         // |&b| b ... introduces one copy of the destructured byte.
         // |b| *b ... reads the same argument directly.
         let rows = d.body["Structured"]["locals"]["locals"]

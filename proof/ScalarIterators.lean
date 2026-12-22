@@ -753,6 +753,47 @@ theorem backward (lo hi : Byte) (hs : s.utf8ByteSize < 2^32) (hw : 2^32 ≤ size
           (fun j => s.utf8ByteSize - 1 - j))) := by
   rw [outside_eq, ByteRPosition.from_end (by rwa [byte_length]) hw, byte_length]
 
+/-- The first equality jumps directly to the hit block. The second
+comparison receives the byte from that same read, at the same index. -/
+def pair (x y b : Byte) : Bool :=
+  if b.toNat = x.toNat then true else decide (b.toNat = y.toNat)
+
+def eitherByte (x y b : Byte) : Bool := b == x || b == y
+
+theorem pair_eq (x y : Byte) : pair x y = eitherByte x y := by
+  funext b
+  by_cases first : b = x
+  · simp [pair, eitherByte, first]
+  · apply Bool.eq_iff_iff.mpr
+    simp [pair, eitherByte, BitVec.toNat_inj, first]
+
+theorem pair_duplicate (x : Byte) : pair x x = (· == x) := by
+  rw [pair_eq]
+  funext b
+  simp [eitherByte]
+
+variable {xs : List Byte}
+
+theorem pair_forward (x y : Byte) (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    BytePosition.run size (pair x y) xs 0 =
+      ((xs.take (xs.findIdx (eitherByte x y) + 1)).zipIdx 0,
+        .ok (xs.findIdx? (eitherByte x y))) := by
+  rw [pair_eq, BytePosition.from_zero hs hw]
+
+theorem pair_backward (x y : Byte) (hs : xs.length < 2^32) (hw : 2^32 ≤ size) :
+    ByteRPosition.run size (pair x y) xs xs.length =
+      (xs.zipIdx.reverse.take (xs.reverse.findIdx (eitherByte x y) + 1),
+        .ok ((xs.reverse.findIdx? (eitherByte x y)).map
+          (fun j => xs.length - 1 - j))) := by
+  rw [pair_eq, ByteRPosition.from_end hs hw]
+
+example : (bytes "🦀a🦀").findIdx? (pair 0x80 0xa6) = some 2 := by decide +kernel
+
+#print axioms pair_eq
+#print axioms pair_duplicate
+#print axioms pair_forward
+#print axioms pair_backward
+
 example : (bytes "🦀a🦀").findIdx? (· == 0xa6) = some 2 := by decide +kernel
 
 #print axioms outside_eq

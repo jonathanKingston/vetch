@@ -47,11 +47,11 @@ export function checkComparison(run, cases, shipped) {
   assert.equal(seed, 11);
   // Keep independent expectations for js_core_fuzz.mjs. A report for the
   // historical 63-refusal, 18-dense corpus cannot attest today's coverage.
-  assert.equal(rejected, 91, 'syntax refusal set incomplete');
+  assert.equal(rejected, 100, 'syntax refusal set incomplete');
   assert.ok(Number.isSafeInteger(cases) && cases > 0, 'expected a positive generated case count');
   assert.ok([0, 200, 400].includes(shipped), 'expected 200 cases per optional module');
   // The three throwing map calls run even when neither module is supplied.
-  const sizes = { dense: 88, shipped: shipped + 3, generated: cases };
+  const sizes = { dense: 99, shipped: shipped + 3, generated: cases };
   assert.deepEqual(Object.keys(tally).sort(), Object.keys(sizes).filter(name => sizes[name]).sort());
   let mismatches = 0;
   for (const [name, size] of Object.entries(sizes)) {

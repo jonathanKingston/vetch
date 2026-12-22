@@ -2,45 +2,12 @@
 //! require the second copy to read the same immutable callback argument.
 use super::*;
 
-// Keep each arm's operations, dropping only source annotations.
-fn arm(block: &Value) -> Option<Vec<Value>> {
-    if block
-        .as_object()?
-        .keys()
-        .any(|k| !matches!(k.as_str(), "id" | "span" | "statements"))
-    {
-        return None;
-    }
-    block["statements"]
-        .as_array()?
-        .iter()
-        .map(|step| {
-            if step
-                .as_object()?
-                .keys()
-                .any(|k| !matches!(k.as_str(), "id" | "span" | "comments_before" | "kind"))
-            {
-                return None;
-            }
-            step.get("kind").cloned()
-        })
-        .collect()
-}
-
 impl Plan<'_> {
     pub(super) fn outside(&self, d: &l::Declaration, mut types: Vec<Value>) -> Result<Predicate> {
         types.extend([boolean(), boolean(), byte(), byte()]);
         let mut actual = self.steps(d, &types, 2).ok_or(TEST)?;
-        let arms = actual
-            .get_mut(8)
-            .and_then(|s| s.pointer_mut("/Switch/branches"))
-            .and_then(Value::as_array_mut)
-            .ok_or(TEST)?;
-        let [pass, fail] = arms.as_mut_slice() else {
-            return Err(TEST.into());
-        };
-        *pass = Value::Array(arm(pass).ok_or(TEST)?);
-        *fail = Value::Array(arm(fail).ok_or(TEST)?);
+        normalize_switch(&mut actual, 8)?;
+        let pass = &actual[8]["Switch"]["branches"][0];
         let high = byte_literal(&pass[3]["Assign"][1]["BinaryOp"][2])?;
         let low = byte_literal(&actual[7]["Assign"][1]["BinaryOp"][2])?;
         let l = |i| place(i, &types[i]);
