@@ -31,8 +31,9 @@ python3 -B examples/async-proof-spike/raw-coroutine/check_pinned_mir.py "$AENEAS
 ```
 
 It defaults to Ready, PendingOnce and WakeOnce. Repeat `--source PATH` to
-select files with one accepted unary task each. This replay supports
-these three child forms and wrapping additions with literal u32 operands.
+select files with one accepted task each. These three child forms support
+wrapping additions with literal u32 operands. Receiver tasks have separate
+[ownership checks](#receiver-ownership-using-only-the-pinned-tools).
 Names and operands can vary. The driver emits the shared kernel normally.
 It then reads the typed rustc constructor, resume body, destructor and
 local child poll directly from the original source snapshot.
@@ -57,6 +58,40 @@ model execution and standard future operations. It excludes unwind,
 pointer provenance, physical layout and user destructors. It grants no
 new compiler admission and does not translate the original coroutine in
 Aeneas. Run the [native and shared JS checks](../README.md) separately.
+
+### Receiver ownership using only the pinned tools
+
+Run both receiver tasks together to share the probe and Lean dependencies.
+
+```sh
+python3 -B examples/async-proof-spike/raw-coroutine/check_pinned_mir.py "$AENEAS_DIR" \
+  --source examples/async-proof-spike/controlled.rs \
+  --source examples/async-proof-spike/sequence.rs
+```
+
+The probe links the existing [host](../async_host.rs) as an external Rust
+crate. Only its receiver type may appear in the observed normal drop
+instructions. One capture permits a continuation of wrapping additions.
+Two captures require wrapping addition of the two delivered words in order.
+
+[The checker](mir_receivers.py) compares the accepted task with execution
+of its pinned scalar LLBC. It checks the ordered symbolic expression and
+all four event codes in each supported phase for step, wake and registration.
+The [parent obligations](ReceiverPaths.lean) supply each external poll
+reply by receiver identity. Lean executes the projected MIR under that
+contract. It checks cleanup before polling, cancellation at each wait,
+preservation of all parent state on repeated Pending, release after
+completion, and the symbolic result for all delivered words.
+
+For the pair, the two suspended variants must share the actual drop flag.
+The first wait holds both receivers. The second keeps the first result
+and only the second receiver. Two controls omit the single saved receiver's
+drop or clear the pair's untouched-owner flag. Both must still reach the
+first wait, then fail to release all owners.
+
+The [same host obligations](#owned-receivers) apply. The probe assumes a
+fresh receiver waits and the caller supplies normal replies. It does not
+verify the receiver implementation, callback order, scheduling or JavaScript.
 
 ## Independent rustc observation with Charon 0.1.343
 
