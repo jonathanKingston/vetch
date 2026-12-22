@@ -3,6 +3,8 @@
 This serializer emits register operations, never precomputed effects or branch outcomes.
 Only checked natural numbers and fixed tokens may enter the generated Lean.
 """
+from dataclasses import dataclass
+
 from check_async_bridge import roots, scalar
 from check_async_drops import linked_methods
 from validate_async_llbc import CRATE, HOST, declaration, declarations, path, require
@@ -108,7 +110,16 @@ def methods(original, companion, description):
     return source, witness, name, ctor, resume, glue
 
 
-def project(original, companion, description):
+@dataclass(frozen=True)
+class Branch:
+    expr: str
+    labels: tuple
+    fallback: int | None
+    arms: tuple
+
+
+def projected_bodies(original, companion, description):
+    """One representation for the Lean serializer and the optional MIR comparison."""
     source, witness, name, ctor, resume, glue = methods(original, companion, description)
     child = []
 
@@ -152,20 +163,36 @@ def project(original, companion, description):
         expr = operand(scrut["Value"]) if "Value" in scrut else rhs(table, name, scrut)
         targets = [(scalar(literal), index) for literal, index in data["branches"]]
         require(len(dict(targets)) == len(targets), "duplicate cases")
-        pairs = items(f"({nat(int(label))}, {nat(index)})" for label, index in targets)
-        arms = items(block(table, b) for b in switch["branches"])
-        return f"branch ({expr}) {pairs} {optional(data['fallback'])} {arms}"
+        labels = tuple((int(label), index) for label, index in targets)
+        return Branch(expr, labels, data["fallback"], tuple(block(table, b) for b in switch["branches"]))
 
     def block(table, b):
-        return "block [" + ",\n    ".join(statement(table, s["kind"]) for s in b["statements"]) + "]"
+        return tuple(statement(table, s["kind"]) for s in b["statements"])
 
     def function(table, item, arity):
         body = item["body"]["Structured"]
         require(body["locals"]["arg_count"] == arity, "wrong call arity")
         return block(table, body["body"])
 
-    ctor_body = function(source, ctor, 2 if description["tasks"][0]["kind"] == "sequence" else 1)
-    poll_body = function(source, resume, 2)
-    glue_body = function(witness, glue, 1)
-    prefix = "def childPoll : Code :=\n  " + function(source, child[0], 2) + "\n" if child else ""
-    return prefix + f"def program : Program :=\n  ⟨{ctor_body},\n    {poll_body},\n    {glue_body}⟩\n"
+    arity = 2 if description["tasks"][0]["kind"] == "sequence" else 1
+    bodies = {"ctor": function(source, ctor, arity), "resume": function(source, resume, 2),
+              "drop": function(witness, glue, 1)}
+    if child:
+        bodies["child"] = function(source, child[0], 2)
+    return bodies
+
+
+def project(original, companion, description):
+    def statement(s):
+        if isinstance(s, str):
+            return s
+        pairs = items(f"({nat(label)}, {nat(index)})" for label, index in s.labels)
+        return f"branch ({s.expr}) {pairs} {optional(s.fallback)} {items(map(block, s.arms))}"
+
+    def block(b):
+        return "block [" + ",\n    ".join(map(statement, b)) + "]"
+
+    bodies = projected_bodies(original, companion, description)
+    prefix = "def childPoll : Code :=\n  " + block(bodies["child"]) + "\n" if "child" in bodies else ""
+    main = ",\n    ".join(block(bodies[k]) for k in ("ctor", "resume", "drop"))
+    return prefix + f"def program : Program :=\n  ⟨{main}⟩\n"

@@ -1,6 +1,6 @@
 //! Selected Cargo extractions only. No detached LLBC, Cargo feature list,
 //! package manifest or mutable metadata file is a feature witness.
-use super::{Features, Input, REFUSED, requirements, unique};
+use super::{Features, Input, REFUSED, reexport_roots, requirements, unique};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -39,6 +39,7 @@ fn extract(
     dest: &Path,
     guards: &Features,
     locked_probe: bool,
+    discover: bool,
 ) -> Result<(Vec<u8>, Value), String> {
     let mut cmd = Command::new(charon);
     cmd.env("RUSTUP_TOOLCHAIN", RUST)
@@ -53,7 +54,15 @@ fn extract(
         .arg(dest)
         .stderr(Stdio::inherit());
     for root in roots {
-        cmd.arg(format!("--start-from={root}"));
+        // An unqualified name may be a re-export, which Charon cannot
+        // always address directly. Every requested name is mandatory at
+        // the subsequent definition and visibility check.
+        let flag = if discover && root.matches("::").count() == 1 {
+            "--start-from-if-exists"
+        } else {
+            "--start-from"
+        };
+        cmd.arg(format!("{flag}={root}"));
     }
     // Require the effective condition in rustc itself. This never enables
     // a feature. If a guard is false the whole crate becomes empty.
@@ -95,6 +104,19 @@ fn extract(
     }
     let bytes = fs::read(dest).map_err(|e| e.to_string())?;
     Ok((bytes, artifact.clone()))
+}
+
+fn document(bytes: &[u8], unit: &Value) -> Result<Value, String> {
+    let doc: Value = serde_json::from_slice(bytes).map_err(|e| format!("LLBC JSON: {e}"))?;
+    let krate = &doc["translated"];
+    if doc["charon_version"] != "0.1.336"
+        || krate["preset"] != "Aeneas"
+        || krate["runtime_checks"]["overflow_checks"] != true
+        || krate["crate_name"] != unit["target"]["name"]
+    {
+        return Err("incorrect Cargo extraction identity".into());
+    }
+    Ok(doc)
 }
 
 pub fn from_cargo(
@@ -140,24 +162,42 @@ pub fn from_cargo(
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(&folder).map_err(|e| e.to_string())?;
     let job = Job(folder);
-    let (bytes, unit) = extract(
+    let (mut bytes, unit) = extract(
         charon,
         package,
         roots,
         &job.0.join("selected.llbc"),
         &Features::new(),
         locked_probe,
+        true,
     )?;
-    let doc: Value = serde_json::from_slice(&bytes).map_err(|e| format!("LLBC JSON: {e}"))?;
-    let krate = &doc["translated"];
-    if doc["charon_version"] != "0.1.336"
-        || krate["preset"] != "Aeneas"
-        || krate["runtime_checks"]["overflow_checks"] != true
-        || krate["crate_name"] != unit["target"]["name"]
-    {
-        return Err("incorrect Cargo extraction identity".into());
-    }
-    let (names, checked) = requirements(&doc, roots)?;
+    let doc = document(&bytes, &unit)?;
+    let resolved;
+    let mut paths = roots.to_vec();
+    let (names, checked) = match requirements(&doc, roots) {
+        Ok(selection) => selection,
+        Err(reason) => {
+            resolved = reexport_roots::resolve(&doc, roots).ok_or(reason)?;
+            paths = resolved.iter().map(String::as_str).collect();
+            let (again, receipt) = extract(
+                charon,
+                package,
+                &paths,
+                &job.0.join("definitions.llbc"),
+                &Features::new(),
+                locked_probe,
+                false,
+            )?;
+            let final_doc = document(&again, &receipt)?;
+            if receipt != unit
+                || final_doc["translated"]["files"][0] != doc["translated"]["files"][0]
+            {
+                return Err("public re-export extraction changed".into());
+            }
+            bytes = again;
+            requirements(&final_doc, &paths)?
+        }
+    };
     if !checked.is_empty() {
         let features = unit["features"].as_array().ok_or(REFUSED)?;
         if !checked.iter().all(|f| features.iter().any(|v| v == f)) {
@@ -166,10 +206,11 @@ pub fn from_cargo(
         let (again, receipt) = extract(
             charon,
             package,
-            roots,
+            &paths,
             &job.0.join("guarded.llbc"),
             &checked,
             locked_probe,
+            paths == roots,
         )?;
         if receipt != unit || again != bytes {
             return Err("guarded Cargo extraction changed".into());

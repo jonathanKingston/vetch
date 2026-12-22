@@ -73,6 +73,7 @@ pub(super) fn increment(
         decls,
         None,
         ScalarTables {
+            static_bytes: &Default::default(),
             decimal_parser: None,
             records: &[],
             enums: &[],

@@ -1,6 +1,6 @@
 //! Unary text arguments use the same immutable content operations as the
 //! private text paths. Admit only the exact move or loan consumed by a root.
-use super::{BoundarySpec, Program, checked_llbc, checked_manifest, close_at_boundary};
+use super::{BoundarySpec, Program, checked_manifest, close_at_boundary};
 use crate::{
     llbc as l,
     scalar_core::{
@@ -52,15 +52,22 @@ pub(super) fn text_vector_root(
 
 /// None selects the ordinary route. A failed text check never falls back.
 pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<CompilationUnit>> {
+    super::LlbcInput::new(input).string_arguments(spec)
+}
+
+pub(in crate::compilation) fn compile_input(
+    decoded: &super::LlbcInput<'_>,
+    spec: &[u8],
+) -> Result<Option<CompilationUnit>> {
     let manifest = checked_manifest(spec)?;
     if !matches!(manifest.boundary, BoundarySpec::Scalars) {
         return Ok(None);
     }
-    let (mut source, profile) = checked_llbc(input, &manifest)?;
-    if let Some((program, boundary)) = super::byte_consumers(&source, &manifest.roots)? {
+    let (source, profile) = decoded.checked(&manifest)?;
+    if let Some((program, boundary)) = super::byte_consumers(source, &manifest.roots)? {
         return close_at_boundary(program, profile, manifest, vec![], None, boundary).map(Some);
     }
-    if let Some(program) = char_predicates::lower(&mut source, &manifest.roots, profile)? {
+    if let Some(program) = char_predicates::lower(source, &manifest.roots, profile)? {
         return close_at_boundary(
             program,
             profile,
@@ -71,10 +78,12 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         )
         .map(Some);
     }
-    if let Some(unit) = super::mixed::fields::selected(&source, profile, &manifest)? {
+    if let Some(unit) = super::mixed::fields::selected(source, profile, &manifest)? {
         return Ok(Some(unit));
     }
-    if let Some(program) = super::text_values::with_closures(&source, input, &manifest.roots)? {
+    if let Some(program) =
+        super::text_values::with_closures(source, decoded.bytes, &manifest.roots)?
+    {
         return close_at_boundary(
             program,
             profile,
@@ -85,9 +94,9 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         )
         .map(Some);
     }
-    let mut text = Intrinsics::identify(&source)?;
+    let mut text = Intrinsics::identify(source)?;
     let t = &source.translated;
-    let vectors = crate::scalar_core::vectors::Intrinsics::type_metadata(&source)?;
+    let vectors = crate::scalar_core::vectors::Intrinsics::type_metadata(source)?;
     let candidate = |d: &l::Declaration| {
         let Ok(sig) = serde_json::from_value::<l::Signature>(d.signature.clone()) else {
             return false;
@@ -95,7 +104,7 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         sig.inputs
             .iter()
             .any(|v| promoted_str::shared_ref(v.get()) || text.is_string(v.get()))
-            || format::candidate(&source, d)
+            || format::candidate(source, d)
             || text_vector_root(&sig, &vectors, &text)
     };
     let selected = |d: &l::Declaration| {
@@ -118,7 +127,7 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
     if t.fun_decls.iter().flatten().any(|d| d.item_meta.is_extern) {
         return Err(BAD.into());
     }
-    if let Some((program, boundary)) = super::lower_text_calls(&source, profile, &manifest.roots)? {
+    if let Some((program, boundary)) = super::lower_text_calls(source, profile, &manifest.roots)? {
         return close_at_boundary(program, profile, manifest, vec![], None, boundary).map(Some);
     }
     let mut functions = Vec::new();
@@ -129,8 +138,8 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         bindings: Vec::new(),
     };
     for name in &manifest.roots {
-        let d = selected_root(&source, name)?;
-        functions.push(lower(&source, d, &mut text, Some(&mut leaves))?);
+        let d = selected_root(source, name)?;
+        functions.push(lower(source, d, &mut text, Some(&mut leaves))?);
     }
     functions.extend(leaves.bindings.into_iter().map(|(_, body)| body));
     close_at_boundary(

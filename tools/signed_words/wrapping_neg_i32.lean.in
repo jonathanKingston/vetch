@@ -1,0 +1,15 @@
+theorem checked_wrapping_neg_i32 (x : I32) :
+    WordAgreement (SignedModel.wrapping_neg_i32 x) signed Actual.program "wrapping_neg_i32" [.num x.val] := by
+  refine checkedWord accepts_wrapping_neg_i32 (unaryOk x) ?_
+  change Matches (AeneasWrappingNeg.signedWord x) signed _
+  rw [AeneasWrappingNeg.signed_bits]
+  refine .inl ⟨_, rfl, ?_⟩
+  change body Actual.program "wrapping_neg_i32" [.i32] [.num x.val] =
+    .ok (.num (-x.bv).toInt, [])
+  have bound : x.bv.toNat < 4294967296 := x.bv.isLt
+  have zero : toUint32 0 = 0 := rfl
+  have source := bits x
+  have ex := exact_word (-(x.bv.toNat : Int)) (by omega)
+  have wrapped := negWordBits x.bv
+  wrapping_neg
+  simpa using negAsSigned (-x.bv)

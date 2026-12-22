@@ -11,10 +11,14 @@ assert.deepEqual(Object.keys(lines), [...names].sort());
 assert.deepEqual(Object.keys(chars), ["is_line_terminator"]);
 const predicates = [...names.map(name => lines[name]), chars.is_line_terminator];
 const xid = [];
-for (const stem of ["xid_ascii", "xid_ascii-wasm"]) {
+for (const [stem, mask] of [["xid_ascii", 16], ["xid_ascii-wasm", 16],
+                            ["unicode_ident", 64], ["unicode_ident-wasm", 64]]) {
   const module = await import(pathToFileURL(join(dir, stem + ".mjs")));
-  assert.deepEqual(Object.keys(module), ["is_xid_continue", "is_xid_start"]);
-  xid.push([module.is_xid_start, module.is_xid_continue]);
+  const names = ["is_xid_continue", "is_xid_start"];
+  assert.deepEqual(Object.keys(module), names);
+  const declarations = readFileSync(join(dir, stem + ".d.mts"), "utf8").trimEnd().split("\n").sort();
+  assert.deepEqual(declarations, names.map(name => `export function ${name}(p0: string): boolean;`));
+  xid.push({ stem, mask, start: module.is_xid_start, more: module.is_xid_continue });
 }
 const results = readFileSync(0);
 const readers = [];
@@ -36,9 +40,12 @@ for (let point = 0; point <= 0x10ffff; point++) {
   for (const read of readers) {
     if (read(input + "X") !== first) assert.fail(`syn next_chr disagrees at U+${point.toString(16)}`);
   }
-  for (const [start, more] of xid) {
-    if (start(input) !== Boolean(expected & 16) || more(input) !== Boolean(expected & 32)) {
-      assert.fail(`isolated unicode-ident ASCII branch disagrees at U+${point.toString(16)}`);
+  for (const { stem, mask, start, more } of xid) {
+    if (start(input) !== Boolean(expected & mask)) {
+      assert.fail(`${stem} is_xid_start disagrees at U+${point.toString(16)}`);
+    }
+    if (more(input) !== Boolean(expected & (mask << 1))) {
+      assert.fail(`${stem} is_xid_continue disagrees at U+${point.toString(16)}`);
     }
   }
   for (let i = 0; i < predicates.length; i++) {
@@ -49,7 +56,7 @@ for (let point = 0; point <= 0x10ffff; point++) {
   }
 }
 const hostile = { toString() { throw new Error("unexpected coercion"); } };
-for (const predicate of [...predicates, ...xid.flat()]) {
+for (const predicate of [...predicates, ...xid.flatMap(({ start, more }) => [start, more])]) {
   assert.equal(predicate.length, 1);
   for (const bad of [null, 10, "", "ab", "🦀a", "e\u0301", "\ud800", "\udfff", new String("a"), hostile]) {
     assert.throws(() => predicate(bad), TypeError);
@@ -58,3 +65,4 @@ for (const predicate of [...predicates, ...xid.flat()]) {
 console.log(`Oxc character predicates agree with Rust on all ${row} Unicode scalar values.`);
 console.log(`syn next_chr agrees with Rust on ${(row + 1) * readers.length} host and wasm32 cases.`);
 console.log("Both isolated unicode-ident ASCII branches agree with Rust on all 128 ASCII inputs per target.");
+console.log(`Full unicode-ident XID predicates agree with Rust on all ${row} scalars for host and wasm32.`);

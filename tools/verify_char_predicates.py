@@ -1,4 +1,4 @@
-"""Compare scalar traversals and the locked Oxc and syn sources against Rust."""
+"""Compare scalar traversals and locked Oxc, syn and unicode-ident sources against Rust."""
 
 from functools import partial
 import hashlib
@@ -12,6 +12,7 @@ import tomllib
 
 from shared_range_rejections import _changes, _check_mutations, _statements
 from validation_timing import TIMINGS
+from verify_trie_calls import mutations as trie_mutations, verify_changed_trie
 
 
 def _module(cache, package, path):
@@ -41,8 +42,8 @@ def _syn_next_chr(cache, packages):
     return copies.pop() + b"\n"
 
 
-def _xid_ascii(cache, packages, folder, run):
-    """Preserve both ASCII branches verbatim. Use the original crate as oracle."""
+def _xid_sources(cache, packages, folder, run):
+    """Compile the unmodified crate and retain both isolated ASCII controls."""
     package, = (p for p in packages if p["name"] == "unicode-ident")
     source = _module(cache, package, "lib.rs")
     tables = _module(cache, package, "tables.rs")
@@ -62,12 +63,12 @@ def _xid_ascii(cache, packages, folder, run):
         )
         constants.append(constant)
         arms.append(arm + b"\n    false\n}")
-    # Explicitly replace the unsupported non-ASCII table read, never claim
-    # that these exported helpers implement the complete XID predicates.
+    # The controls return false outside ASCII. The full roots are extracted
+    # directly from lib.rs, including their original table reads.
     isolated = folder / "xid_ascii.rs"
     isolated.write_bytes(b"\n".join([b"#![forbid(unsafe_code)]", b"mod tables {", *constants,
                                      b"}", b"use tables::*;", *arms, b""]))
-    return isolated
+    return isolated, folder / "lib.rs"
 
 
 def _mutations(document):
@@ -91,7 +92,7 @@ def verify_char_predicates(root, bundle, env, temp, emitter, extraction_arities)
     packages = tomllib.loads((root / "emitter/Cargo.lock").read_text())["package"]
     run = partial(TIMINGS.run, cwd=folder, env=env, check=True, timeout=60)
 
-    def emit(module, source, names, *, target=None):
+    def emit(module, source, names, *, target=None, edition=2024):
         stem = f"{module}-wasm" if target else module
         llbc = folder / f"{stem}.llbc"
         roots = [f"{module}::{n}" for n in names]
@@ -99,9 +100,13 @@ def verify_char_predicates(root, bundle, env, temp, emitter, extraction_arities)
         run([bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default",
              "--no-dedup-serialized-ast", *(f"--start-from={r}" for r in roots),
              f"--dest-file={llbc}", "--", f"--crate-name={module}", "--crate-type=lib",
-             "--edition=2024", "-C", "overflow-checks=on", *flags, source])
+             f"--edition={edition}", "-C", "overflow-checks=on", *flags, source])
         if extraction_arities(llbc, module, roots) != dict.fromkeys(names, 1):
             raise ValueError(f"Unexpected character signatures for {stem}")
+        layout, = json.loads(llbc.read_bytes())["translated"]["target_information"]
+        if (layout["value"]["target_pointer_size"] != (4 if target else 8)
+                or (target and layout["key"] != target)):
+            raise ValueError(f"Unexpected target for {llbc.name}")
         bindings = folder / f"{stem}.json"
         bindings.write_text(json.dumps({"export_only": names}))
         run([emitter, llbc, folder / f"{stem}.mjs", bindings])
@@ -130,10 +135,23 @@ def verify_char_predicates(root, bundle, env, temp, emitter, extraction_arities)
     emit("syn_char", public, ("next_chr",))
     emit("syn_char", public, ("next_chr",), target="wasm32-unknown-unknown")
 
-    isolated = _xid_ascii(cache, packages, folder, run)
+    isolated, original = _xid_sources(cache, packages, folder, run)
     xid = ("is_xid_start", "is_xid_continue")
     emit("xid_ascii", isolated, xid)
     emit("xid_ascii", isolated, xid, target="wasm32-unknown-unknown")
+    host, _ = emit("unicode_ident", original, xid, edition=2021)
+    emit("unicode_ident", original, xid, target="wasm32-unknown-unknown", edition=2021)
+
+    # Select each root alone so a refusal cannot be supplied by its sibling.
+    for name in xid:
+        selected = folder / f"only-{name}.json"
+        selected.write_text(json.dumps({"export_only": [name]}))
+        run([emitter, host, selected.with_suffix(".mjs"), selected])
+        with TIMINGS.stage(f"unicode-ident {name} refusals"):
+            _check_mutations(root, env, folder, host, selected, partial(trie_mutations, root_name=name),
+                             emitter=emitter, kind=f"unicode-ident {name}",
+                             diagnostic="expected a closed character predicate")
+    verify_changed_trie(run, emitter, folder, host)
 
     harness = root / "tools/crate-parity"
     oracle = folder / "char_oracle.rs"
