@@ -101,7 +101,11 @@ active signal and suppresses queued and late callbacks.
 
 `fetchLength` accepts a URL or a `Request`. It combines the request’s own signal
 with the task signal using `AbortSignal.any`. Either signal can stop a network
-request. For `data:` and `blob:` URLs the adapter counts bytes as they arrive and
+request. When an already aborted request transfers an upload stream, the
+adapter cancels the stream once and rejects with the caller’s reason. It does
+not wait for stream cleanup to finish.
+
+For `data:` and `blob:` URLs the adapter counts bytes as they arrive and
 cancels the local body stream. This avoids an uncaught error in Node 24 when
 cancellation races with delivery of a local response. A user-supplied operation
 that ignores its signal may keep running in the host.
@@ -353,6 +357,15 @@ Pin and context semantics, and callbacks that cannot inspect a partial
 transition. It distinguishes a wake request from invocation of a host
 callback. The projection has no role in production emission. Raw coroutine
 translation in Aeneas remains blocked.
+
+For [one or two owned receivers](raw-coroutine/README.md#owned-receivers),
+`--receiver-paths` checks the original parent coroutine and observes wake
+and cancellation order in native Rust. `--receiver-exports` adds the exact
+shared module and the pinned Aeneas result for every possible delivered
+word or pair of words. Both rely on an explicit contract for the opaque
+receiver. The unary task proofs also connect the original input to the
+first or second poll result, cancellation and wake and drop counts across
+every finite event history under normal callbacks.
 
 ### Conditional first polls
 

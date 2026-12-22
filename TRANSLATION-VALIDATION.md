@@ -1,29 +1,35 @@
 # JavaScript translation validation
 
-The build checks certificates connecting the exact generated JavaScript to the
-Aeneas model of the Rust source from the same build. The Rust emitter is not
-trusted by these checks. They validate each shipped artifact; they are not a
-proof of the emitter in general or of an ECMAScript engine.
+A translation certificate checks a named export in specific generated
+JavaScript against its Aeneas model. The descriptions below give the
+proof obligations and test controls. Consult the logs and artifacts
+from a fresh check for results on a particular revision.
 
-All four certified counter builds and the scanner are checked by one general
-symbolic executor whose soundness is proved once (see [A symbolic executor for
-emitted exports](#a-symbolic-executor-for-emitted-exports) below).
+The ordinary `llbc-emit-js INPUT.llbc OUTPUT.mjs BINDINGS.json` command
+uses shared Core IR and Oxc. The feature-gated
+`llbc-emit-js-legacy-reference` executable supplies differential data
+only. The installed LLBC counter, its two other public filenames, the
+Aeneas counter and the installed scanner use the same
+[symbolic executor](#a-symbolic-executor-for-emitted-exports).
 
 ## Assumptions shared by every certificate
 
-The target semantics is `proof/JsCore.lean`, an abstract semantics for the
-accepted JavaScript subset that is fuzzed against Node (below). It does not
-formalize IEEE-754 or prove that a browser implements ECMAScript. Reading a
-result as a claim about browser execution assumes:
+The JsCore certificates use the abstract JavaScript semantics in
+[JsCore](proof/JsCore.lean), tested against Node. Other proof families
+use their own models, including the [compact scanner](SHARED-SCANNER-PROOF.md).
+A browser interpretation requires the following assumptions.
 
 - Standard JavaScript behaviour for function calls, lexical locals, branches,
   returns, fresh objects, ordinary data properties, and the unmodified built-ins
   the input guards use (`Number.isInteger`, `typeof`, `instanceof Uint8Array`,
   `Array.isArray`, `Object.hasOwn`, the error constructors).
 - Rust, Charon and Aeneas faithfully produce the checked source model. The
-  validators compare against the model generated in the current build, not a
-  handwritten replacement for it.
+  validators use the current build's model, with the stated source
+  bindings and fixture-specific external definitions.
 - Lean's kernel and the standard axioms reported by `#print axioms` are sound.
+- The selected roots, bindings, modeled heap and checked module bytes
+  match the program and inputs actually used. Rewriting the JavaScript
+  requires a fresh check.
 
 The certificates do not cover `host.mjs`, TypeScript declarations, the event
 handler, DOM rendering, npm formatting, resource exhaustion in a real browser,
@@ -32,20 +38,69 @@ click events remains future work.
 
 ## Running and testing
 
-Use the pinned toolchain setup in `README.md`, then run:
+Follow the [pinned setup](CI.md#reproduce-on-linux-x86-64) and run the
+build or the integration command from the repository root.
 
 ```sh
-bash tools/build.sh /path/to/aeneas-bundle
+bash tools/build.sh "$AENEAS_DIR"
+python3 tools/verify.py --aeneas-dir "$AENEAS_DIR" --chrome "$CHROME"
 ```
 
-The build compiles the models and validators, generates and kernel-checks every
-artifact certificate, and runs the mutation tests below.
-`python3 tools/verify.py --aeneas-dir ... --chrome ...` runs this build plus the
-existing scalar, native differential, TypeScript, rejection and browser checks.
+`tools/verify.py` invokes the build itself. The unsharded build generates
+and kernel-checks build-stage artifacts, including the fixture and
+mutation suites. Integration also compares the installed compact scanner,
+checks native and browser behavior, exercises crate certification, and
+runs the [async proof example](examples/async-proof-spike/README.md).
+The async proof starts at the lowered synchronous model. Source rewriting
+and host effects need separate tests. [CI](CI.md#ci-tiers) splits the work
+between two runners and describes the additional `--aeneas-todo` checks.
+
+For library crates, `tools/compile_crate.sh --certify` requests checks
+of the actual shared module and records per-export results in
+`OUTPUT.certified/report.json`. `--certify=require` fails on any unverified
+export. Both modes use the same shared compact-control build as ordinary
+crate compilation. The report includes LLBC and JavaScript digests.
+A verified export does not certify its neighbors or the declarations.
+
+### Focused feedback before checking certificates
+
+Use the same selectors to diagnose an edit and then verify it in Lean.
+
+```sh
+python3 tools/validate.py certificate-preflight --aeneas-dir "$AENEAS_DIR" \
+  --fixture OptionPredicates --fixture ByteIndex.read_byte
+python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" \
+  --fixture OptionPredicates --fixture ByteIndex.read_byte
+```
+
+Both commands extract fresh models, emit the selected JavaScript through
+shared Core and Oxc, and exercise the same mutations. The preflight batches
+the originals and edits in one Lean interpreter. It checks parsing, symbolic
+execution and the applicable translation or boundary checks. A malformed
+module cannot satisfy a semantic mutation check. Use `--jobs 1` to run
+extraction serially. Without `--fixture`, each command selects all groups.
+
+Preflight skips the generated source-equation proofs and translation
+certificates. It cannot establish agreement, validate theorem dependencies
+or produce a proof receipt. Leave `VETCH_AENEAS_FIXTURE_MANIFEST` unset
+for preflight. Run `certificates` for fresh kernel checks before the full
+verification run.
+
+For single-module certificates, Lean has a budget of 200,000 heartbeats
+to parse the emitted file. The limit returns to 50,000 before checking
+symbolic execution and agreement. This lets the ordinary `nom` profile
+use its longer identifiers without relaxing the semantic checks.
+
+The [mutation driver](tools/certify_aeneas_units.py) can share a Lean
+import environment across edits of the same export. It first checks
+the unmodified certificate. Every edit must keep the same obligations
+and bind the parser to its own JavaScript. The driver checks the export
+name and the location and kind of each failure. An unrelated error,
+an extra diagnostic or a missing refusal fails the batch.
 
 ## Complete scalar units from Aeneas
 
-PR 6 adds a frontend-independent compilation unit and complete Oxc module
+Both frontends can supply a typed unit for complete Oxc module
 construction. The Aeneas extractor emits a typed, indexed functional tree with a
 kernel-checked source-equivalence and exact-JSON certificate. The counter unit
 is checked, like the other counter builds, by the symbolic executor below. The
@@ -55,17 +110,20 @@ precise scope.
 
 ## Scanner JavaScript translation validation
 
-The shipped scanner (`dist/scanner.mjs` and the `scalar-add.mjs` it imports) is
-checked by the same symbolic executor as the counters; see [The scanner
-build](#the-scanner-build) below. The executor reads the labelled `while`
-loop, the `switch` with fall-through, `continue` and `break`, the `Uint8Array`
-length and indexing and the returned record straight from the parsed bytes.
+The browser package uses the shared compact-control LLBC scanner. The full
+gate compares `dist/scanner.mjs` and `dist/scanner.d.mts` with independently
+emitted files before the [compact replay](tools/verify_compact_scanner.py).
+This replay checks the LLBC and Aeneas modules, their 22 and 24 respective
+mutations and the browser workloads on the checked bytes.
 
-`proof/JsLoops.lean` and `proof/ScannerJs.lean` (an earlier line-oriented parser
-and interpreter with a reference AST for the scanner) no longer check the
-shipped scanner. They remain for the opt-in shared scanner check
-([SHARED-SCANNER-PROOF.md](SHARED-SCANNER-PROOF.md)), and `ScannerJs.scanBytes`,
-the byte-at-a-time state machine, is still the specification both use.
+The [JsCore certificate](#the-scanner-build) checks the same installed bytes.
+The symbolic executor reads the loop, byte indexing, checked increments
+and returned record from the self-contained module. The historical scanner
+and `scalar-add.mjs` stay in `target/legacy-reference/dist/` for comparison.
+
+`proof/JsLoops.lean` and `proof/ScannerJs.lean` also support the
+[shared scanner checks](SHARED-SCANNER-PROOF.md). The paths use the same
+byte-at-a-time specification, `ScannerJs.scanBytes`.
 
 ### Connection to the Aeneas scanner model
 
@@ -94,62 +152,58 @@ panics exactly when the total exceeds `u32::MAX`. `scanChunks_flatten` shows tha
 scanning chunk by chunk equals scanning the concatenation. This includes a split
 between `#` and the space.
 
-`ScannerCheck.Stream` describes a caller driving the module: it calls `scan`
+`ScannerCheck.Stream` describes a caller that invokes `scan`
 once per chunk and passes the returned `{ phase, headings }` to the next call.
 The scanner certificate states `stream_implements_spec` and
 `stream_counts_markers` for it (below).
 
 ## One JavaScript specification: JsCore
 
-The four counter certificates and the scanner certificate use the same
-JavaScript semantics, checked against Node.
+[JsCore](proof/JsCore.lean) models a JavaScript subset used by the symbolic
+executor. It includes imports and exports, functions, lexical locals,
+assignments, conditionals, labelled loops, switch fall-through, calls,
+returns, throws, ordinary objects, fixed dense arrays and byte views.
+The concrete interpreter reads `length` and existing dense elements at
+integer indices from zero to 2³² − 2. A missing slot gets stuck because
+an inherited property could affect its value. Dynamic writes remain outside
+the model.
+Guards and any included helper modules are part of the parsed program.
+[JsCoreParse](proof/JsCoreParse.lean) checks load-time restrictions
+such as duplicate parameters, invalid imports and bad jump targets. It
+requires explicit statement terminators and rejects line breaks that
+would change a return, throw or jump.
 
-It covers the syntax the emitter, the Lean scalar runtime and the input guards
-print: imports and exports, function declarations, block-scoped `let` and
-`const`, assignment and `+=`/`-=` to locals and object fields, `if`, labelled
-`while`, labelled blocks (`l: { ... break l; }`), `switch` with fall-through, `break`, `continue`, `return`, `throw`,
-calls, object literals, fixed dense literals, `void 0`,
-`Uint8Array` length and indexing, `+`, `-`, `%` (only a non-negative
-dividend and a positive divisor; anything else is stuck, since it may be
-`-0` or `NaN`),
-`&`, `|`, `^` and `>>>` on integers (through ToInt32 / ToUint32, with the
-shift count masked to five bits; `>>`, `<<`, `~` and compound assignments
-are rejected),
-comparisons, strict equality, `!`, `&&`, `||`, `typeof`, `Number.isInteger`,
-`Array.isArray`, `Object.hasOwn` with a literal key, `instanceof Uint8Array`
-and `new Error(...)`. Unlike the existing validators,
-the guards (`$u32`, `$bool`, `$bytes`) and `scalar.mjs` are ordinary code here,
-not a byte-checked preamble and modeled helper contracts.
+Unsupported executions can get **stuck**. No engine equivalence is claimed
+for that outcome. The model handles integer-valued Numbers. Addition
+and subtraction require a result of magnitude at most `2^53`. Products
+of bounded integers model binary64 rounding. Unsigned remainder and
+`Math.floor(a / b)` have restricted operand domains. Number bit operations
+include `<<` and `>>>` with masked counts. BigInt addition, subtraction
+and multiplication are exact. The model also handles nonnegative BigInt
+XOR, remainder with a positive divisor, and shifts by counts below 64.
+The checked Rust helpers enforce the result width.
+JsCore also supports selected string concatenations, UTF-16 observations,
+typed guards and map operations. General IEEE-754 arithmetic and arbitrary
+coercions remain outside this model.
 
-The model is exact where it answers and **stuck** where it does not model
-JavaScript. Numbers are integers and `+`/`-` are exact up to `2^53` in
-magnitude. Operators never coerce. A missing own property is stuck, except that
-reading from `undefined` or `null` and writing to a primitive throw a
-`TypeError`, as strict-mode JavaScript does. Locals cannot shadow each other.
-`undefined`, `Number`, `Uint8Array` and the error constructors are assumed to be
-the unmodified built-ins. `proof/JsCoreParse.lean` is fail-closed: it needs
-explicit semicolons, rejects a line break after `return`, `throw`, `break` and
-`continue`, accepts only canonical integer numerals of at most `2^53` and
-escape-free strings, and enforces JavaScript's load-time errors (duplicate
-declarations and parameters, jump targets, exports and imports).
+The build runs [differential checks](tools/js_core_fuzz.mjs) against Node.
 
-`tools/js_core_fuzz.mjs` checks the specification against Node in the build:
-
-- 51 programs outside the subset must be rejected, including automatic
-  semicolon insertion, loose equality, fractions, legacy octal, duplicate
-  declarations, invalid `break`/`continue` and `__proto__` keys.
-- Seven dense-object cases must agree with Node, including aliasing and updates.
-- 200 calls each of the production counter, shared LLBC counter and scanner on valid and
-  invalid inputs must agree, value for value and throw for throw.
-- 3,000 random, type-directed programs (three functions with loops, labelled
-  jumps, switches, records, byte slices, guards and the real `scalar.mjs`) must
-  agree whenever the specification gives an answer. The generator stays inside
-  the model, so at most 2% may be stuck. Each exported function returns a trace
-  of the statements it ran.
+- Programs outside the parser's subset must be rejected. Examples
+  include automatic semicolon insertion, loose equality, fractions,
+  duplicate declarations, invalid jumps and `__proto__` keys.
+- Fixed controls exercise aliasing, arrays, field writes, strings,
+  bitwise operations, overflow and map state.
+- 200 calls each of the shared LLBC counter, historical counter and
+  reference scanner compare modeled returns and throws with Node.
+- 3,000 seeded, type-directed programs exercise loops, labelled jumps,
+  switches, records, byte views, guards and `scalar.mjs`. The harness
+  compares each modeled answer and limits combined stuck and
+  fuel-exhausted cases to 2% for this batch.
 
 `tools/js_core_mutants.mjs` first checks the unchanged specification, then
-plants 22 semantic bugs one at a time. Run the complete set after changing
-the specification or generator.
+plants 30 semantic bugs one at a time. Two edits replace the signed shift
+with a zero-filling shift and truncated remainder with Euclidean remainder.
+Run the complete set after changing the specification or generator.
 
 ```sh
 node tools/js_core_mutants.mjs --cases 3000 --scalar dist/scalar.mjs \
@@ -168,71 +222,45 @@ run is a separate serial check.
 
 ## A symbolic executor for emitted exports
 
-`proof/JsCoreSym.lean` is the validator built on JsCore. `symExport` takes a
-program parsed by `JsCore.Parse` and an export, runs the export symbolically and
-returns the tree it computes: checked `u32` addition and subtraction,
-comparisons, strict equality, `!`, Boolean branches, `u32` let-bindings, loops
-over a state of `u32` and Boolean values, byte reads and returned records of
-scalars (`proof/JsCoreScalar.lean`). It follows what the emitters print:
+[JsCoreSym](proof/JsCoreSym.lean) symbolically executes a parsed export.
+`symExport` takes the program, export, parameter types and fuel. It
+returns a tree in [JsCoreScalar](proof/JsCoreScalar.lean) when it can
+account for the relevant guards, control flow, calls and data.
 
-- `let` and `const` locals, including locals declared without a value and
-  assigned later, with JavaScript's block scoping;
-- `if` with or without `else`, where a branch may fall through to the
-  statements after it;
-- calls to any function of the program, local or imported (such as
-  `./scalar.mjs`), which are inlined; the checked `u32` helpers and the `u32`
-  and `bool` entry guards are recognised by shape instead, in each of the
-  spellings the emitters print;
-- object literals, field reads and field writes, tracked in a symbolic heap, so
-  a record passed to a function and mutated there is followed exactly.
-- dense literal arrays with existing literal-index slots. Each allocation
-  retains its kind and address, so a write through one alias is visible through
-  another. Holes, length writes, growth and dynamic dense indexing remain
-  outside the supported fragment. Literal computed property names are checked
-  for duplicates and reserved prototype keys.
-- labelled and unlabelled `while` loops. At the loop head every mutable scalar
-  local becomes a fresh loop variable, and the body must end each iteration
-  (by falling through, `continue` or `break`) with the same heap and every
-  other local unchanged, so the loop tree only carries the scalar state.
-  Locals that the body only ever sets to copies of each other (`pinned`, often
-  copies through a join block) are first tried as unchanged locals instead of
-  loop variables; if that run fails, the loop is read again with none pinned.
-  Either way each iteration's end is checked, so the choice needs no proof;
-- labelled blocks: `break l` leaves the block labelled `l` (`endLabel`), any
-  other `break`, `continue` or `return` passes through;
-- `switch` on a `u32` with literal cases, a default and fall-through, and
-  `break`/`continue` out of blocks, switches and loops;
-- `Uint8Array` arguments (with the `$bytes` entry guard): `length`, and reads at
-  a `u32` index, which yield a byte or leave the tree stuck when out of range.
-- `while (true)` loops whose body returns: the return becomes the loop's exit,
-  provided every return in the body gives the same value built only from
-  values that existed before the loop. Only the locals the body assigns become
-  loop variables; the others keep their value.
-- the index guard the compact-control emitter prints before a byte read,
-  `if (!(typeof i === "bigint" || Number.isInteger(i)) || i < 0 || i >= B) throw`
-  on a `u32` index, read as a panic when `i >= B`, and the conversion
-  `if (typeof i === "bigint") { i = Number(i); }` after it, which does nothing
-  to a number. Entry guards may also be written inline before the first call.
-- call arguments that are themselves calls, such as `$d($h(x))`, run in order.
+- Lexical `let` and `const` bindings can be initialized or copied.
+  A mutable local can be declared before assignment. Branches can fall
+  through into subsequent statements.
+- Local and imported calls can be inlined. The executor recognizes checked
+  arithmetic and guards by supported function shapes. Nested call arguments
+  retain evaluation order.
+- A symbolic heap preserves aliases for record writes and dense arrays.
+  The dense fragment tracks existing literal slots. Holes, length writes,
+  growth and dynamic dense indexing are outside that fragment. Literal
+  computed keys are checked for duplicates and reserved prototype names.
+- Labelled and unlabelled loops carry scalar state. The executor can pin
+  locals that must stay unchanged, including copies through join blocks.
+  It checks each iteration's end and can retry without those pins.
+  A `while (true)` loop may return a common exit value built from
+  pre-loop values.
+- The executor follows labelled blocks, `break`, `continue` and switches
+  with literal cases and fall-through.
+- Byte-view guards, lengths and reads support `u32` indices. Recognized
+  bounds checks can produce a panic branch. A successful in-bounds read
+  yields a byte. An unchecked out-of-bounds read has no generic
+  translation guarantee.
 
-Anything else makes it return `none`. Nothing in it is specific to one program.
+[`symExport_sound`](proof/JsCoreSymSound.lean) relates a successful
+symbolic extraction to `callExport` on modeled inputs. When `allOk`
+accepts the allocated arguments, each defined tree outcome is matched
+by an execution returning the corresponding value or heap object, or
+throwing for a panic. When `allOk` fails, the general refusal implication
+also requires `plainTys`. Records, payload objects and map tokens need
+separate reasoning about their boundaries.
 
-`symExport_sound` (`proof/JsCoreSymSound.lean`) is proved once, for every
-program. If `symExport` computes a tree, then for every argument list a caller
-can pass, calling the export under the JsCore semantics either:
-
-- throws, when some argument is missing or not of its parameter type
-  (including out-of-range numbers, strings, `null` and objects), or
-- returns exactly the tree's value (a number, a Boolean, or a fresh record
-  holding the tree's fields), or throws exactly where the tree panics.
-
-A loop tree runs for at most a fuel bound taken from the caller's context; the
-theorem holds for every bound, and a bound that runs out claims nothing.
-
-JsCore's interpreter takes a fuel bound. `proof/JsCoreMono.lean` proves that any
-answer other than running out of fuel is final, so the theorem says *some* fuel
-gives the answer and every larger fuel gives the same one. The proofs use no
-`sorry`, no `native_decide` and no axioms beyond Lean's standard three.
+A fuel bound that runs out gives no result. [JsCoreMono](proof/JsCoreMono.lean)
+shows that increasing fuel preserves a completed interpreter result.
+The theorems state that some finite fuel suffices for covered outcomes.
+They give no resource guarantee for a browser.
 
 `Tree.canon` puts trees in a normal form (comparisons face one way, a checked
 operation returned at once is a leaf) and preserves their meaning, so a
@@ -240,89 +268,82 @@ certificate can compare the computed tree with the one Aeneas exported by
 `decide`. `proof/AeneasJsCoreScalar.lean` reads an `AeneasScalar.Tree` as a
 scalar tree.
 
-`proof/AeneasJsCoreSound.lean` proves, once and for every tree, that this
-reading keeps the tree's meaning (`tree_sound`). For every list of `u32` and
-Boolean arguments, a tree that returns a value gives the same JavaScript value.
-A tree that panics, whether at an explicit panic or a checked `u32` overflow,
-gives a panic. Composed with the executor's soundness theorem this is
-`export_sound`. If the executor computes the reading of a tree from an export,
-calling the export returns what the tree returns and throws where the tree
-panics. `export_agrees_u32` and `export_spec_u32` add a build's `source_eq`
-(the tree computes the Aeneas model of the Rust function). The result is a
-statement about the Rust model that needs no proof specific to the program:
-the export returns the model's result, throws where the model panics, and
-satisfies any property proved of the model.
+[AeneasJsCoreSound](proof/AeneasJsCoreSound.lean) proves the `tree_sound`
+and `export_sound` results for this initial scalar reading. `toTree` checks
+syntax. A missing parameter or a sum of two Booleans may pass that check
+but evaluate to `.fail .undef`. The theorems relate returned values and
+covered failures on `u32` and Boolean arguments of the right types.
+`export_agrees_u32` and `export_spec_u32` connect the reading to the
+build's `source_eq` theorem.
 
-`toTree` checks syntax. It can accept a tree that reads a missing parameter
-or adds two Booleans. Both examples evaluate to `.fail .undef`.
-`tree_sound` relates returned values and failures other than `.undef` for
-`u32` and Boolean arguments and locals. `export_sound` also requires the
-argument types to match the export signature. For the counter, `source_eq`
-and `update_count_total` establish that evaluation succeeds on every valid input.
-
-The reading covers trees built from returns, checked `u32` addition and
-subtraction (alone or bound to a local), branches on Boolean or `u32`
-comparisons, and explicit panics. Trees with records, vectors, enums, options,
-loops or calls are not read yet, so the other Aeneas units are not yet checked
-this way.
+This particular reading covers branches, explicit panics and checked
+`u32` addition and subtraction. The [generic checker](#any-aeneas-unit-the-generic-driver)
+below handles a wider fragment, including selected records, enums, loops
+and calls.
 
 ### The counter builds
 
-`proof/CounterSpec.lean` derives what each build needs from a single fact
-`Computes program path name`: the executor computes the reading of the tree
-Aeneas exported for `CounterModel.update_count`. It uses `export_spec_u32`
-with the build's `source_eq`. It contains no proof about the tree or the
-JavaScript. Its one counter-specific lemma, `update_count_total`, is a fact
-about the Rust function: it never panics. `proof/ValidateCounterJsMain.lean` writes one
-certificate per build, checked entirely by Lean's kernel:
+[CounterSpec](proof/CounterSpec.lean) uses `Computes program path name`
+to connect each export to the tree for `CounterModel.update_count`.
+The model proofs `update_count_total` and `update_mut_eq` establish
+totality and agreement with `CounterModel.update_mut`.
+[ValidateCounterJsMain](proof/ValidateCounterJsMain.lean) generates
+one certificate for each of four modules.
 
 | Build | Certificate | Modules |
 | --- | --- | --- |
-| LLBC emitter | `CounterArtifact.lean` | `counter.mjs` and the `scalar.mjs` it imports |
-| Core/Oxc backend | `CoreCounterArtifact.lean` | `counter-core.mjs` |
+| Browser counter | `CounterArtifact.lean` | `counter.mjs` |
+| Browser counter alias | `CoreCounterArtifact.lean` | `counter-core.mjs` |
 | Aeneas scalar unit | `AeneasCounterArtifact.lean` | `counter-aeneas.mjs` |
 | Shared LLBC unit | `SharedLlbcCounterArtifact.lean` | `counter-shared-llbc.mjs` |
+
+Each certificate reads its own file in `dist/`. The installer publishes the
+shared LLBC pair under all three LLBC names. Both build shards mirror the
+browser paths in a private directory so Lean can check each named file before
+publication. The historical modules stay separate for differential testing.
 
 The [two-root manifest](shared-llbc-counter.json) selects `update_count` and
 `update_mut` independently. The build emits the module twice. The full gate
 compares both JavaScript and declarations with the native differential replay.
 The earlier one-root alias fixture stays separate.
 
-All four counter certificates use [JsCoreDecide](proof/JsCoreDecide.lean)
-for the two closed `Computes` claims. It submits the same proof term as
-`decide +kernel` and reports the original kernel error directly. This keeps
-Lean from evaluating a rejected claim again while formatting the error.
-The parser, byte equalities and proof budgets are unchanged. The LLBC and
-Core mutation suites check one case at a time. A timeout, process failure
-or resource error invalidates the run.
+The counter and scanner certificates use [JsCore.Reflect](proof/JsCore/Reflect.lean)
+to quote each parsed module once. The kernel checks that the characters
+match the file contents and proves `parseProgramChars modules = some program`
+for that exact syntax tree. Each `Computes` claim then uses the quoted tree
+without evaluating the parser again. [JsCoreDecide](proof/JsCoreDecide.lean)
+submits the same proof term as `decide +kernel` and reports the kernel
+error directly, avoiding another evaluation to format a failed check.
 
-Each proves:
+For edits that reach the kernel, the harness requires a successful parser
+proof with the standard axiom list. A stale file must fail at `bytes_match0`.
+A semantic edit must fail at a `Computes` claim. The LLBC, Core, shared LLBC
+and scanner suites run one case at a time. The Aeneas counter suite uses up
+to three workers. A timeout, process failure or resource error invalidates
+the run.
 
-- `bytes_match` and `parses`: the shared parser reads the exact shipped bytes
-  of every module. The parser runs in the kernel on the modules' characters, so
-  compiled code is not trusted.
-- `update_computes` and `update_mut_computes`: the executor computes the
-  Aeneas tree from both exports.
-- `update_implements_model` and `update_mut_implements_model`: for every `u32`
-  and Boolean, calling the export returns the Aeneas model's result.
-- `update_rejects` and `update_mut_rejects`: any other arguments throw.
-- `update_mut_bounded`: composed with the Aeneas bounds proof, a count of at
-  most 10 gives a result of at most 10.
+The generated statements cover both names.
 
-These replace the reference ASTs and artifact-specific interpreters of
-`CounterValidation.lean`, `CoreCounterValidation.lean` and
-`ScalarCounterSyntax.lean`. `scalar.mjs` is now checked code rather than an
-assumed contract, and the guards are run, not byte-matched.
+- `bytes_match0`, `characters_match0` and `parses` connect the checked
+  file to the parsed program.
+- `update_computes` and `update_mut_computes` relate the symbolic
+  execution of both exports to the Aeneas tree.
+- `update_implements_model` and `update_mut_implements_model` give the
+  model result on every `u32` and Boolean pair.
+- `update_rejects` and `update_mut_rejects` require a throw on modeled
+  inputs failing the argument checks.
+- `update_mut_bounded` carries the Aeneas bound to the export. An input
+  count at most 10 gives an output count at most 10.
 
-`tools/test_counter_validation.py` mutates each build (14, 11, 12 and 10 edits plus
-trailing code and a duplicated module per build). The shared LLBC suite also
-changes the file after generation and requires the exact-byte theorem to fail.
-The other mutations exercise arithmetic, comparisons, bounds,
-branches, argument order, record writes and aliases, callees, guards, imports,
-the helpers in `scalar.mjs`, newline-sensitive returns and extra statements.
-Each must be refused, either by the parser or by the kernel refuting the
-certificate's claim about the mutated bytes. Exporting `update` under the name
-`update_mut` is accepted, correctly: both compute the same function.
+`tools/test_counter_validation.py` mutates each build (14, 11, 12 and 10 edits
+in table order, plus trailing code and a duplicated module per build). All
+three LLBC suites also change the file after generation and require the
+exact-byte theorem to fail. The edits exercise arithmetic, comparisons,
+bounds, branches, argument order, record writes and aliases, callees, guards,
+an unresolved import, inline helpers, newline-sensitive returns and extra
+statements. The LLBC tests distinguish parser failures from false symbolic
+execution claims. Exporting `update` under the name `update_mut` is accepted
+because both compute the same function.
 
 ### The wider reading
 
@@ -331,15 +352,10 @@ environment from each Aeneas local to a JsCore expression. A pure `let` (a
 cast, a slice length, a copied value) is substituted where it is used, so the
 reading matches emitted code that inlines such steps. Effectful steps (checked
 `u32` arithmetic, a byte read) become JavaScript locals. The reading also
-covers the following:
+covers `u8` and `usize` values, value-preserving casts to `u32` or `usize`,
+byte literals and reads, slice lengths and the `<=` and `>=` comparisons.
 
-- `u8` and `usize` values;
-- casts that keep the value (to `u32` or `usize`);
-- byte literals;
-- `<=` and `>=`;
-- byte-slice lengths and byte reads of a byte-slice argument.
-
-`readT_sound` is proved once for every tree. `Enc` relates values: a number is
+`readT_sound` is proved once for every tree. Under `Enc`, a number is
 the same JavaScript number, and a byte slice is a reference to a heap cell
 holding the same bytes. `export_sound` and `export_agrees_u32` take `u32`,
 Boolean and byte-slice arguments of at most `u32::MAX` bytes. A Rust panic is a
@@ -357,12 +373,12 @@ reads from an export, instead of computing one from the other. `chkT` walks
 both trees together, keeping an environment from each Aeneas local to a JsCore
 expression or record. It compares expressions up to `SExpr.canon`, which keeps
 their value (`canon_eval`), so `a > b` matches `b < a`. It covers the reading
-above plus the following:
+above and additional cases.
 
 - records, record fields and record results (returned as a fresh object with
-  the record's field names, given by the unit), including records of records;
+  the record's field names, given by the unit), including records of records.
 - Aeneas loops (`continue` and `done`) against JsCore loops (`next` and
-  `exit`), including a loop in a called function, which the emitter inlines;
+  `exit`), including a loop in a called function that the emitter inlines.
 - JavaScript `+` for a checked Rust addition `a + 1`, where the code has just
   compared `a` below another number (as in a loop guard `offset < len`). That
   bounds `a` below `u32::MAX`, so the addition cannot overflow. `chkT` carries
@@ -378,8 +394,7 @@ above plus the following:
 `chkT_sound` is proved once, by fixpoint induction on the Aeneas loop
 (`AeneasLoop.loop_pc`, partial correctness, so no termination measure is
 needed) and with the fact that more fuel never changes a JsCore outcome that
-is not stuck (`JsCoreScalarFuel.evalT_fuel`). `export_agrees` gives, for any
-export the checker accepts: when the Rust function returns `r`, the export
+is not stuck (`JsCoreScalarFuel.evalT_fuel`). `export_agrees` says that when the model returns `r`, the export
 returns the encoding of `r` (`Returns`). When it panics with an error that
 `Claim` covers, the export throws. `Claim` excludes undefined behaviour,
 out-of-bounds reads, and overflow when `lax` is set.
@@ -425,14 +440,21 @@ the ordinary uncompressed build are outside this extra theorem.
 byte certificates, negative controls, native histories and strict
 declaration checks. Chromium checks the same emitted artifacts.
 
+The bounded-byte suite uses the staged generator with `--reflect-program`
+for strict closed-call certificates. It quotes one standalone module and
+requires a kernel proof that the exact file parses to that program. The
+four exports in the guard-order example share this syntax tree. Ordinary
+and direct-kernel proofs remain separate. Each edited module needs its own
+parser proof before a failed translation counts as a successful control.
+
 The synthetic `guard-body-use` case inserts a temporary before a loop test
 and consumes it in the body. Its two added assignments have only a
-`kind` field. The readable emitter still consumes that original input.
+`kind` field. The historical readable emitter still consumes that original input.
 The [Aeneas test](tools/aeneas_guard_body.mjs) supplies two fresh IDs,
 the enclosing loop span and empty comment lists in a separate copy.
 It erases those additions and checks equality with the original document
 before using the copy. The extraction and compact byte certificates bind
-the annotated input. This test compares the readable emitter and compact
+the annotated input. This test compares the reference and compact
 Aeneas output on 4,247 histories. The empty input preserves the initial
 count, an ordinary byte sets it to nine and a heading can increment it to
 ten. The JavaScript mutation changes the nine in that increment. This
@@ -450,42 +472,49 @@ either exit must fail at that export's translation claim.
 
 ### Any Aeneas unit: the generic driver
 
-`proof/ValidateAeneasJsMain.lean` takes a unit compiled from Aeneas trees: its
-source artifact (with `source_eq`), its unit JSON and manifest, and the emitted
-modules. It selects every export whose Rust function takes `u32`, Boolean or
-byte-slice arguments, returns a `u32`, a Boolean or a record, and has a tree
-the checker covers. The certificate states a table `tab`: the record field
-names, the functions a call may inline, and `lax`. For a multi-function unit,
-`fns_ok` proves from each function's `source_eq` that the table's functions
-compute as the artifact's trees. For each export the certificate has these
-theorems, checked by Lean's kernel:
+[ValidateAeneasJsMain](proof/ValidateAeneasJsMain.lean) reads a source
+artifact with `source_eq`, a unit JSON file, a manifest and the emitted
+JavaScript modules. The source tree comes from Aeneas even when the
+emitted JavaScript comes directly from LLBC. A table `tab` records layout
+names, views, inlined callees and the `lax` setting. For a multi-function
+unit, `fns_ok` ties the callees to their source equations.
 
-- `_computes`: the executor reads a tree from the export's exact bytes.
-- `_checks`: `chkT` relates that tree to the artifact's tree.
-- `_agrees`: the export returns what the Rust function returns, and throws
-  where it panics, as `Claim tab.lax` allows.
-- `_rejects`: other arguments throw.
+The generic parameter reader recognizes `u8`, `u32`, `u64`, Boolean,
+`i32`, borrowed text, byte slices and selected records and payload enums.
+The body, result encoding and guards must also be supported. Byte-slice
+arguments have a `u32::MAX` length bound. Borrowed text has a separate
+UTF-16 length hypothesis. A successful ordinary proof supplies these
+claims.
 
-`_agrees` is `export_agrees` applied to the artifact's `source_eq`, so the
-certificate has no proof specific to the program. Exports outside the subset
-are listed in the certificate and are not certified.
+- `_computes` extracts a tree from the checked bytes.
+- `_checks` uses `chkTop` or `chkTopK` to relate it to the source tree.
+- `_agrees` uses `source_eq` to derive a related execution result or a
+  throw on a failure covered by `Claim tab.lax`.
+- `_rejects` covers modeled inputs failing `allOk` on the plain scalar
+  and byte-slice path. The `chkTopK` generator skips this claim for
+  record, payload, signed and borrowed-text parameters.
+
+Moves, field operations and maps can use specialized proof generators.
+Some include additional rejection or aliasing theorems. An unhandled
+export can remain unverified even if its containing module parses.
+The fixture harness requires the expected theorem names for each
+selected export.
 
 The build runs the driver on `counter-aeneas.mjs`, giving
-`GenericAeneasCounter.lean`, and on the shipped `scanner.mjs` (with
-`scalar-add.mjs`) against the unit Aeneas exports for `src/scanner.rs`, giving
-`GenericAeneasScanner.lean` in the staging folder (its artifact is too large to
-commit). The emitted offset step `offset += 1` is plain `+`, accepted because
-the loop guard `offset < chunk.length` bounds it. So the scanner certificate
-has `lax` off and claims that heading-count overflow throws.
+`GenericAeneasCounter.lean`, and on the shared LLBC `scanner.mjs` against
+the unit Aeneas exports for `src/scanner.rs`, giving
+`GenericAeneasScanner.lean` in the staging folder. The scanner uses the
+same checked helper for both increments. The certificate has `lax` off
+and claims that heading-count overflow throws.
 `tools/test_scanner_overflow_claim.py` replaces the checked heading add with
-`headings += 1` and requires the kernel to refute `_checks`; the driver's
+`headings += 1` and requires the kernel to refute `_checks`. The driver's
 `--lax` flag accepts it, with no overflow claim.
 `tools/test_aeneas_generic.py` applies the counter suite's 12 edits, plus
-trailing and duplicated code. Every one is refused, by the parser or by the
+trailing and duplicated code. Each must be refused by the parser or by the
 kernel refuting `_computes` or `_checks`.
 
-The build also certifies the compact-control Aeneas route: it builds the
-opt-in `backend-js/compact-control` emitter, emits the same scanner unit with
+The build also certifies the compact-control Aeneas route. It builds the
+`backend-js/compact-control` emitter, emits the same scanner unit with
 it (the module `tools/verify_compact_scanner.py` pins and runs in Chromium)
 and runs the driver on that module, giving `GenericCompactScanner.lean`. The
 module is a `while (true)` loop that returns its result, with an index guard
@@ -497,19 +526,15 @@ checked add made plain, changed byte literals and phase updates, the index
 guard one short, a wrong loop bound, swapped results or record fields, and a
 dropped entry guard) and requires the kernel to refute each certificate.
 
-`tools/certify_aeneas_units.py` does the same for Aeneas fixture units:
-it compiles `tools/aeneas_loop_fixture.rs` with Charon and Aeneas, emits
-`rotate`, `flip`, `classify`, `record` and `calls` with the compact-control
-emitter, and requires each certificate to pass the kernel. Then it applies
-edits to each module and requires the kernel to refute each certificate. The
-edits are a negation flipped, a loop bound, constant or assigned state
-changed, two state updates swapped, and swapped record fields. These exports
-need four more checker rules, each proved:
+[The fixture harness](tools/certify_aeneas_units.py) applies this process
+to the `Loops` group, including `rotate`, `flip`, `classify`, `record`
+and `calls`. Its edits target branch polarity, loop bounds, constants,
+state updates and record fields. The checker uses four related rules.
 
-- a function whose body is a call checks as `let x = call; return x`;
+- a function whose body is a call checks as `let x = call; return x`.
 - a value chosen by a branch (`let x = if c { a } else { b }; rest`) checks
-  against JavaScript that runs the rest in each arm;
-- `x === false` reads as `!x`; both are stuck unless `x` is a Boolean.
+  against JavaScript that runs the rest in each arm.
+- `x === false` reads as `!x`. Both are stuck unless `x` is a Boolean.
 - a call to a helper whose tree is one return or one checked `+` or `-`,
   which the emitter inlines, checks as that step with the call's arguments
   in place of the helper's parameters (`chkLeafB`). The certificate's
@@ -518,19 +543,18 @@ need four more checker rules, each proved:
 It also compiles `tools/llbc_optional_scalar_fixture.rs` and certifies
 `read`, `wrap` and `either`, which pass Rust `Option<u32>` and `Option<bool>`
 values. The emitters print `None` as `null` and `Some(x)` as a fresh
-`{ ["value"]: x }`, and the export returns that object or `null`. The checks
-for these exports are:
+`{ ["value"]: x }`, and the export returns that object or `null`. Several checks account for this encoding.
 
 - the JsCore parser reads `o["key"]` as `o.key` when `key` is a plain name,
-  as JavaScript does;
+  as JavaScript does.
 - the executor tracks `null`, and decides `x === null` and `x !== null`
   where `x` is known to be `null` or an object on the current path. It then
   runs only the arm that is taken, so a read of `x["value"]` on the dead arm
-  is never looked at;
-- an inlined helper may branch (`if present { Some(v) } else { None }`): the
-  caller's rest is checked in each arm;
+  is never looked at.
+- an inlined helper may branch (`if present { Some(v) } else { None }`).
+  The caller's rest is checked in each arm.
 - the checker knows on each path whether an Aeneas local is `None` or
-  `Some(s)`, and checks `match` on it as the arm that is taken;
+  `Some(s)`, and checks `match` on it as the arm that is taken.
 - an export returns JavaScript `null` for `None` and a fresh object whose
   only field `value` holds `x` for `Some(x)` (`Returns`).
 
@@ -545,8 +569,8 @@ reads that statement as the guard followed by `const x = v`
 `u32` range, so the executor needs nothing else, and `Ty.u8` admits exactly
 the integers 0 to 255. The edit for these modules widens the guard to 256.
 `local` casts with `raw as u8`, which the emitter prints as a helper
-returning `value % 256`. JsCore parses `%` (binding tighter than `+` and `-`;
-`%=` is rejected), the executor reads `x % m` for a positive literal `m` as
+returning `value % 256`. JsCore parses `%` with tighter binding than `+` and `-`.
+The executor reads `x % m` for a positive literal `m` as
 `SExpr.rem`, and the checker reads Aeneas `cast u8` as `% 256`
 (`cast_u8_u32_val`, `cast_u8_u8_val`). The edit for these modules casts with
 `% 255` instead.
@@ -556,16 +580,16 @@ returning `value % 256`. JsCore parses `%` (binding tighter than `+` and `-`;
 discriminant as a `u32`). The emitters print a field-less enum as its
 discriminant, so `Enc` relates `enumeration id x` to the number `x`, the
 checker reads `enum_literal` as that literal, and `Returns` says the call
-returns it. The other functions there take enum parameters or match on enums,
-which `RunAeneasScalar` does not export yet (`accepts_filter`, `borrowed_owned`,
-`code`, `owned_free`, `owned_method`; they stay in `tools/proof_coverage.json`).
+returns it. A separate `EnumMatches` group covers enum matches and
+discriminant reads with `--scalar-enum-match`. `accepts_filter` remains
+outside these registrations.
 
 `tools/aeneas_nested_record_fixture.rs` gives `pair` and `choose`, which
 return a record whose fields are records. The emitter builds nested arrays and
 converts them with one `recordObject` helper per record type. The executor
 follows a call in an object field (`symRhs`), and when a returned object has
 object fields it returns `Tree.obj`, a tree of `RExpr` fields
-(`objFields`); `symExport_sound` says the call returns objects in the final
+(`objFields`). `symExport_sound` says the call returns objects in the final
 heap matching it (`RValAt`). The checker reads nested record literals
 (`readN`, `Ent.nested`) and `nOk` compares them field by field against the
 table's names. `Returns` now says a record result is an object whose record
@@ -582,11 +606,10 @@ records (`complex`, `multi`) are not read yet.
 
 `dispatch` in the same enum fixture matches on a field-less enum. The exporter
 writes `match_enum` into a plain scalar unit only when asked
-(`--scalar-enum-match`; the private TodoMVC route still needs its product
-envelope), and only the compact-control build of the emitter admits it there
+(`--scalar-enum-match`), and only the compact-control build of the emitter admits it there
 (`backend_js::COMPACT_CONTROL`). The emitter prints the match as a chain of
 `===` tests on the discriminant whose last arm has no test. `chkArms` checks
-the arms in order against that chain (`chkArms_sound`): Aeneas takes the first
+the arms in order against that chain (`chkArms_sound`). Aeneas takes the first
 arm whose tag is the discriminant, and an unmatched tag is `undef`, which is not
 claimed, so the untested last arm needs no exhaustiveness argument. The edit
 for this module changes an arm's result.
@@ -603,17 +626,17 @@ payload enums. The edits change the `u32::MAX` discriminant and drop a join
 `break`. Enum parameters at the export boundary (`accepts_filter`) are still
 refused by the emitter.
 
-A refuted check made the elaborator re-run the whole checker to word its error,
-which could exhaust memory before the kernel's refusal was printed.
-Certificates now claim `kernelOnly (chkT ..) = true`: `kernelOnly` is the
-identity, irreducible to the elaborator but unfolded by the kernel, so a false
-claim fails at once with "failed to reduce".
+The standard generator wraps closed translation decisions in `kernelOnly`
+to avoid repeating the rejected computation when formatting an error.
+The fixture suite selects the [direct kernel path](proof/JsCoreDecide.lean)
+described below.
 
-`tools/aeneas_unsigned_fixture.rs` needs nothing new: its `u8` identity,
-constants, widening and narrowing casts, comparisons, a call and a record
-with a `u8` field certify with the `u8` and `%` support above. Its
-`unsupported_*` functions (a `u8` addition, `usize` and `i32`) are refused by
-`RunAeneasScalar`.
+The `Unsigned` group in [aeneas_unsigned_fixture.rs](tools/aeneas_unsigned_fixture.rs)
+covers `u8` identity, constants, widening and narrowing casts, comparisons,
+a call and a record with a byte field. Its negative controls target a
+`u8` shift (historically named `unsupported_add`), `usize` and `i32`
+in this exporter profile. The shared LLBC `U8Ops` group separately
+checks addition, subtraction, multiplication, division and remainder.
 
 Four `&[u8]` exports in `tools/aeneas_literal_bytes.rs` index the slice at
 0, 1, 4294967294 and 4294967295. The driver supplies the original LLBC and
@@ -647,9 +670,10 @@ for these modules returns `0` in its place.
 
 `guarded` panics in the loop body through `assert!`-style checks, which the
 emitter joins in a labelled block (`$join: { ... break $join; }`). JsCore has
-the labelled block as `Stmt.labeled` (JavaScript's rules: `break` may name it,
-`continue` may not, its label must be fresh; the fuzzer compares it with Node
-and rejects the invalid forms). The join's slot copies are pinned, so the
+the labelled block as `Stmt.labeled`. A `break` may name that block,
+a `continue` cannot, and the label must be fresh. The fuzzer compares
+the valid forms with Node and requires the invalid forms to fail.
+The join's slot copies are pinned, so the
 JavaScript loop carries the same state as the Aeneas one. The checker relates
 a failed `assert!` (`assertFail`) to a JavaScript throw, in `chkT`, `chkS` and
 `chkB`, and a bound `panic` to a throw in `chkB`. The edit for these modules
@@ -659,7 +683,7 @@ drops the first `break` out of a join, so the code falls into the next check.
 match on a Rust `Result<u32, u8>` or `Result<bool, bool>` built by a helper.
 The Aeneas model has `Scalar.result`, `Value.resOk`/`resErr`, `resultOk` and
 `resultErr` expressions and a `matchResult` tree whose arms bind the payload
-as the next local; the exporter reads `Ok`, `Err` and two-armed `match`es on
+as the next local. The exporter reads `Ok`, `Err` and two-armed `match`es on
 them, and the source certificate splits each `Result` the source binds
 (`scalar_result_finish`). The ordinary scalar exporter refuses Result
 parameters, record fields and loop states. The emitter prints a private result as `[true, x]` or `[false, e]`,
@@ -681,7 +705,7 @@ equivalence for arbitrary JavaScript getters.
 
 The `Try` fixture (`tools/aeneas_try_fixture.rs`) certifies Rust's `?` on
 `Result<T, E>`. Aeneas writes `r?` as `branch r` matched on `Continue`/`Break`
-and `from_residual` with the identity `From`; the exporter reads that as a
+and `from_residual` with the identity `From`. The exporter reads that as a
 match on `r` whose `Err` arm returns `Err(e)`, and the source certificate
 proves the two agree. Helpers that use `?` call other helpers, so the checker
 inlines calls inside inlined helpers (`chkLeafB` takes the call checker `sub`,
@@ -693,18 +717,17 @@ The `Unwrap` fixture certifies `unwrap`, `expect` and `unwrap_or` on a
 `Result` (`parse_unwrap`, `parse_expect`, `parse_or` in `tools/unwrap.rs`).
 The exporter reads `r.unwrap()` and `r.expect(..)` as a match on `r` whose
 `Ok` arm runs the rest with the payload and whose `Err` arm panics, and
-`r.unwrap_or(d)` as a match returning the payload or `d`; the checker needs no
-change.
+`r.unwrap_or(d)` as a match returning the payload or `d`.
 
 `recover` in `tools/result_try.rs` (fixture `ResultTry`) matches a
 `Result` and then a literal inside the `Ok` arm. The printer writes 1000 as
 `1e3`, so the JsCore parser accepts an unsigned decimal exponent of at most
-two digits, still bounded by `2^53`; signed and fractional exponents stay
+two digits, still bounded by `2^53`. Signed and fractional exponents stay
 rejected (`tools/js_core_fuzz.mjs`). An extra edit bumps the exponent.
 
 `checked_sub` and `chain` return a `Result` across the export boundary. The
 emitter exports such a function through Core's canonical packer, as the LLBC
-payload path does: the caller sees `{ ok: { value: x }, err: null }` or
+payload path does. The caller sees `{ ok: { value: x }, err: null }` or
 `{ ok: null, err: { value: e } }`. The executor reads a `null` field of a
 returned record (`objFields`), the checker accepts that shape for `Ok(s)` and
 `Err(s)` (`okPacked`, `errPacked`), and `Returns` states it for `resOk` and
@@ -712,7 +735,7 @@ returned record (`objFields`), the checker accepts that shape for `Ok(s)` and
 
 `tools/try_from_enum.rs` gives `classify`, which matches the
 `Result<Mode, ()>` from `Mode::try_from` and then the field-less enum inside
-it. Result arms may also carry a field-less enum or unit: the exporter admits
+it. Result arms may also carry a field-less enum or unit. The exporter admits
 those payloads, the emitter lowers them as Core `Enum` and `Unit` result
 payloads (the enum is its discriminant, unit is `void 0`), and the checker
 needs nothing new. A function whose whole body is an `assert!` now exports as
@@ -720,46 +743,48 @@ a branch to `assertFail`.
 
 `remapped` in the same fixture has a `try_from` that calls a second helper
 (`check_rejection`, an `assert!`) before it returns. An inlined callee may
-call another inlined callee (`chkLeafB`'s call checker `sub`, below). Inlined callees may also end in `panic` or a failed `assert!`. The
+call another through `chkLeafB`'s call checker `sub`. Inlined callees
+may also end in `panic` or a failed `assert!`. The
 edit for this module changes the rejected code.
 
 Payload enums (`enum Shape { Circle(u32), Rect { w: u32, h: u32 }, Empty }`)
-are read with `--scalar-enum-match` inside a unit, as a record: field `tag`
+are read with `--scalar-enum-match` inside a unit as a record. Its `tag` field
 holds the variant index and each variant field gets its own slot
-(`Circle_0`, `Rect_0`, `Rect_1`); unused slots hold 0 or `false`. A
+(`Circle_0`, `Rect_0`, `Rect_1`). Unused slots hold 0 or `false`. A
 constructor is a record literal and a `match` is a chain of `tag ===` tests
 whose arms read the variant's slots. The certificate encodes the enum by
 constructor, decodes it exactly (`decodePayloadN_sound`), and splits source
 values by constructor (`scalar_payload_finish`). Payload enum fields may be
-u32, u8 or bool. A payload enum parameter at the export boundary, a record
-holding one at the boundary, a payload enum in a loop, or one inside an
-option, vector or result is refused for now. Parameters may now hold
-records: `penv` is a list of `Ent`, `readNode` reads a field of a record
+`u32`, `u8` or `bool`. The boundary support below is narrower. Neither
+nested payloads inside options, vectors or results nor payload loop state
+is covered by these proofs. In the checker, `penv` is a list of `Ent`.
+`readNode` reads a field of a record
 parameter or local (also a field of a field), and call arguments are read
 with `readR`, so a helper can take a record (`size(&t.shape)` in
 `tagged_size`). The edits for this module read another slot and change a tag.
 
-A root may return a payload enum. It is shown as the default emitter's
+A root may return a payload enum. The public encoding is
 `{ $tag: "Variant", field: value }` (`{ $tag: "Circle", _0: r }`,
 `{ $tag: "Rect", w, h }`, `{ $tag: "Empty" }`). The unit JSON has no Rust
-field names, so the manifest carries `payload_views`: for the returned record,
-its variants in declaration order with their field names. Variant `V`'s field
+field names, so `payload_views` in the manifest lists the variants in
+declaration order with their field names. Variant `V`'s field
 `i` reads the record slot named `V_i`. `certify_aeneas_units.py` makes the
-views from the LLBC's enum declaration; the emitter (`with_payload_views`)
+views from the LLBC's enum declaration. The emitter (`with_payload_views`)
 and the driver read the same views, and the certificate's `tab.views` holds
 them. The emitter prints a chain of `record[0] === k` tests, each returning
 the object for variant `k`, the last with no test. The symbolic executor
 decides `r[0] === k` when the tag is a literal on that path, and the checker
 then takes the matching Aeneas arm (`litC`, in `chkT` and `chkLeafB`).
 `retOk` accepts the object when its `$tag` names the variant the literal tag
-selects and its fields read that variant's slots; `Returns` says so with
-`PayAt`. The names are the claim's spec, as export names are: a wrong view is
-proved, not caught. The edits for `shape` rename the variant or a field, move
+selects and its fields read that variant's slots. `Returns` says so with
+`PayAt`. Like export names, the supplied views form part of the claim. A
+wrong view could therefore specify the wrong result. The edits for
+`shape` rename the variant or a field, move
 a field's slot and change the tag tested.
 
 A root may take a plain record of `u32` and `bool` fields (`tools/record_params.rs`).
-JavaScript passes it as an object of its named fields (`{ w: 3, h: 4 }`, the
-default emitter's record shape). The compact emitter guards each field in
+JavaScript passes it as an object of its named fields, such as `{ w: 3, h: 4 }`.
+The compact emitter guards each field in
 order (`checkU32(argument["w"])`, `checkBool(argument["open"])`) and passes
 `[argument["w"], argument["h"]]` as the private record. In JsCore the
 parameter has type `Ty.obj` of its fields. The executor accepts the guards
@@ -767,38 +792,38 @@ parameter has type `Ty.obj` of its fields. The executor accepts the guards
 which evaluates to that property of the argument object. The checker's entry
 for the parameter is a record of those properties (`paramEntsK`), so Aeneas
 `field id k (param i)` and the JavaScript read meet in the same `SExpr`.
-`export_agrees_k` states the claim for arguments passed through `inputK`:
-a record is an object keyed by the record's field names from `tab.names`. A record
+`export_agrees_k` uses `inputK` to encode the arguments. A record
+is an object keyed by the record's field names from `tab.names`. A record
 argument of the wrong shape is not yet claimed to throw (the certificate has
 no `_rejects` theorem for such exports), and objects with getters are outside
-the JsCore model: the emitter reads each property twice. The edits for this
+the JsCore model. The emitter reads each property twice. The edits for this
 module swap the copied fields, drop a field guard and rename a guarded key.
 
 A root may also take a payload enum of `u32` and `bool` fields (`perimeter`
-and `reshape` in `tools/payload_enum.rs`), passed as the default emitter's
+and `reshape` in `tools/payload_enum.rs`), with an encoding such as
 `{ $tag: "Rect", w: 3, h: 4 }`. The compact emitter tests the tag against each
 variant in turn (`argument["$tag"] === "Rect"`), guards that variant's fields
 and passes the private record `[1, 0, argument["w"], argument["h"]]`, whose
-unused slots hold their defaults; an unknown tag throws. In JsCore the
+unused slots hold their defaults. An unknown tag throws. In JsCore the
 parameter has type `Ty.pay` of its variants. The executor reads each tag
 test as a branch on `SExpr.tagIs i name` and, in each arm, refines the
 argument to the variant's object (`refineS`, `tag_sim`). The checker peels
-those branches (`chkDisp`): in the arm for variant `n` the parameter's entry
+those branches (`chkDisp`). In the arm for variant `n` the parameter's entry
 is `payEnt`, the record whose tag is `n`'s index, whose used slots are the
 argument's properties and whose other slots are `tab.defaults`. Arms for no
 remaining variant are unreachable. `GoodP` states what the exporter's
 `encodeRecord` gives (the tag in slot 0, fields of their slot's type,
 defaults elsewhere), and the certificate proves it per constructor. The edits
 rename a tested variant, pass another variant's tag and swap two copied
-fields. Wrong payload arguments are not yet claimed to throw, so dropping a
-field guard is not caught. A root with two payload enum arguments (`pair`)
-nests the dispatch and the certificate exhausts the kernel's memory for now;
-records holding payload enums and payload enums in loops are still refused.
+fields. Wrong payload arguments have no general rejection theorem here.
+The nested dispatch in `pair` stays outside the registered fixtures because
+of the proof's memory cost. These registrations do not cover records
+holding payload enums or loops carrying payloads.
 
-`certify_aeneas_units.py --only Results` checks one fixture on its own.
-
-For a flat record with two `u32` fields, `--only Fields` checks the
-[arithmetic fixture](tools/aeneas_field_arithmetic.rs) one export at a time.
+Use the focused [certificate command](CI.md#fast-development-feedback-and-timings)
+with `--fixture Results` for that group or `--fixture Fields` for the
+[arithmetic fixture](tools/aeneas_field_arithmetic.rs) with two `u32`
+fields, one export at a time.
 The [browser fixture](tools/aeneas_field_arithmetic.mjs) separately certifies
 the module with all five exports, including its scalar companion. Its export
 list deliberately reverses the source order. Each theorem uses the source
@@ -839,7 +864,7 @@ comparisons.
 
 #### Conditional and nested field reads
 
-Use `--only Paths` for the [four single exports](tools/aeneas_field_paths.rs).
+Use `--fixture Paths` for the [four single exports](tools/aeneas_field_paths.rs).
 The [browser check](tools/aeneas_field_paths.mjs) also certifies the
 reordered four-export module and rejects stale bytes. Both forms use
 the record IDs in the actual source document. For example, the child
@@ -890,47 +915,60 @@ remain outside the stable JsCore theorem.
 
 #### The default emitter
 
-The same script certifies the output of the default emitter, `llbc-emit-js`,
-which is what `tools/compile_crate.sh` gives a user. For each fixture named in
-`DEFAULT_EMITTER` it compiles one module per listed export: Charon starts from
-that function (`--start-from`), so the module holds it and what it calls, and
-imports the Lean-generated `scalar.mjs`. (The default emitter refuses a crate
-when any of its functions is outside its subset, and a small module keeps the
-certificate's parse proof cheap.) Every listed export must get a
-kernel-checked certificate against the tree Aeneas exports for the same Rust
-function. The fixtures are `tools/default_emitter_fixture.rs` (branches and
-checked arithmetic, and the loop shapes of `aeneas_loop_fixture.rs`: rotated
-state, a negated flag, a `switch`, calls in a loop, a dead checked add and
-nested loops) and the existing compiler fixtures `branching.rs`,
-`guard_order.rs` (`comparison_order`, `false_only`), `checked_add.rs` and
-`compare_not.rs` (its `u32` and `bool` exports), as far as the checker reads
-them.
+The [fixture harness](tools/certify_aeneas_units.py) uses the shared
+backend with `backend-js/compact-control` for both groups of local
+fixtures. The names in [the registration report](tools/proof_coverage.py)
+identify their inputs.
 
-The default emitter writes a loop as `$loopN: while (true)` whose body ends in
-`continue $loopN` or `break $loopN`, with the locals the loop body never
-assigns left as mutable `let` slots. The executor used to mark those slots
-constant for the loop; after an inner loop, the outer loop could then no
-longer assign them. It now pins them instead (every iteration must leave them
-unchanged), which is the same claim, so nested loops read. `symLoop` takes the
-names to generalise as an argument, and its soundness proof was already
-stated for any choice.
+- `default` groups in `DEFAULT_EMITTER` use `llbc-emit-js` without a
+  mode switch. Charon starts from the selected root and its dependencies
+  using `--start-from`. Most groups generate one module per export.
+  The shared scalar output contains the relevant Oxc-built arithmetic and
+  guards. This path does not import the historical `scalar.mjs`.
+- `compact` groups use `scalar-unit-emit aeneas` on the source tree and
+  manifest, with any explicit boundary flags the group needs.
+- [Registry fixtures](#registry-fixtures) reuse the native comparison's
+  combined LLBC and JavaScript. They are separate from the local ledger.
 
-Before `throw new Error("Rust panic")` the default emitter stores the panic
-message in locals (`v5 = "right operand"; v4 = v5;`). The executor reads a
-string literal as an unknown value (`havoc`, which stands for any value), and
-a local holding one may be copied; neither may be used as a scalar. Its
-soundness case is immediate, since a string literal and a read of a bound
-local always evaluate. With it the executor reads `branching`'s `both`, `either` and `classify`,
-whose panics carry messages. The fixtures below certify `both` and `either`.
+The [signed word checks](tools/certify_signed.py) use one extraction
+and one emitted module per selection. They prove agreement on all typed
+32-bit inputs for signed AND, OR, XOR, equality and casts between `u32`
+and `i32`. Each proof also checks the input guards in the JsCore model.
+The checker parses a separate changed copy for each export and proves a
+wrong result at a concrete input. Native boundary tests cover negative zero
+and other JS values outside the Lean input model.
 
-`const_items.rs` gives `capped`, `enabled` and `tier`, which read Rust
-`const` items (`LIMIT`, `ENABLED`, `Tier::TOP`). Aeneas makes each a closed
-irreducible definition whose body is a literal; the exporter reads such a
-constant as its literal, and the source proof unfolds it by its equation. The
-default emitter prints the literal in place. Aeneas refuses the crate's `f64`
-constants, so this fixture is translated one export at a time
-(`PER_EXPORT_AENEAS`). `doubled` and `masked` compute their constants with
-`*` and bit operators, which the checker does not read yet.
+For LLBC groups, Aeneas normally translates the whole source fixture once.
+`PER_EXPORT_AENEAS` groups feed the same selected extraction to both
+Aeneas and JavaScript emission. This avoids unrelated declarations that
+Aeneas cannot translate. Checking a selected graph does not certify an
+different module produced from the same crate, including one built
+without compact control flow.
+
+`DefaultLoops` exercises rotated state, a negated flag, dispatch, calls
+in a loop, a dead checked addition and nested loops. The symbolic executor
+can pin unchanged mutable slots across an inner loop, so later assignments
+in the outer loop remain valid. `Branching` includes `both` and `either`
+with short-circuiting panic paths. `classify` in [branching.rs](tools/branching.rs)
+remains outside the ledger's registrations. `GuardOrder`, `CheckedAdd`
+and `CompareNot` cover ordered checks and comparisons. The byte comparisons
+in `CompareNotU8` use the Aeneas frontend.
+
+`const_items.rs` gives `capped`, `enabled` and `tier`, which read the Rust
+`const` items `LIMIT`, `ENABLED` and `Tier::TOP`. Aeneas makes each a closed
+irreducible definition whose body is a literal. The source proof unfolds it
+by its equation. The same fixture covers `MIN`, `MAX` and `BITS` on `u8`,
+`u32` and `u64` through `max_distance`, `bit_index`, `byte_limit`, `long_limit`
+and `bit_width`. The default emitter checks the core impl and its linked
+initializer before printing the literal. The `u64` limits use JavaScript
+BigInt literals, and `BITS` always returns a `u32`. The exporter recognizes
+the corresponding Aeneas library definitions by name and the source proof
+checks the exact values. Aeneas refuses the crate's `f64` constants, so this
+fixture is translated one export at a time (`PER_EXPORT_AENEAS`). The fixture
+also checks `doubled`, whose `DOUBLE` is computed from `LIMIT * 2`.
+The shared constant reader also validates pointer-sized limits against
+the source width. Those limits and the `masked`, `shifted` and `scaled`
+cases are outside this group's certificates.
 
 The Aeneas exporter reads `Ord::min`, `max` and `clamp` on `u32`.
 For `min` and `max`, the functional document compares the operands with
@@ -940,10 +978,66 @@ The `scalar_order_finish` tactic proves the operands equal in that case.
 The source proof for `clamp` retains the `low <= high` assertion and
 the two comparisons in the order of Aeneas's `UScalar.clamp`.
 
-The default command still refuses these three foreign calls at this
-revision. The mutation rules for swapped choices, a changed lower bound
-and a missing guard are for JavaScript with those shapes. They do not
-establish JavaScript coverage for a refused export.
+The default emitter resolves these exact methods through the `Ord`
+implementation on `u32`. The `OrdMethods` fixture checks all three JS
+exports. Its mutations swap the chosen operands, change the lower-bound
+result and remove the inverted-range guard.
+
+`OptionPredicates` exercises `is_some`, `is_none` and copying a private
+`Option<u32>`. The exporter represents the predicates as matches on the
+source tag. The JS executor sees the corresponding null tests. Flipping
+a null test or overwriting the copy with `null` must fail a certificate.
+
+`DefaultUnwrap` covers the default output of `half_unwrap`, `half_expect`
+and `half_or` in [unwrap.rs](tools/unwrap.rs). The first two panic on
+`None`. The third returns the supplied fallback. Their controls include
+changing each `None` branch. The `Unwrap` checks for Aeneas units cover
+`Result` separately.
+
+`ByteEmpty`, `ByteIndex` and `CompareNotUsize` each use one LLBC extraction
+per export for both JS emission and Aeneas. The harness checks the source
+target header against the unit's embedded hashes and requires both the
+agreement and invalid-input rejection claims. These are 64-bit source
+targets with bounded slices or local conversions from `u32`. They do
+not expose arbitrary 64-bit `usize` values at the JS boundary. The generic
+`Claim` excludes Aeneas `arrayOutOfBounds` errors. Separate
+[shared LLBC](proof/AeneasDefaultIndex.lean) and
+[bounded Aeneas-unit](proof/AeneasBoundedIndex.lean) proofs apply
+`export_bad_offset` to each checked module. They check
+that the read throws when a valid `u32` index is at least the modeled
+byte length, including equality. JavaScript tests also compare getter
+order and exceptions on objects outside that pure input model.
+The `as_bytes_observations` lemma in [AeneasByteSlices](proof/AeneasByteSlices.lean)
+relates a valid UTF-8 view to its byte length and reads. It makes no
+claim about execution of the JavaScript `TextEncoder`.
+
+[`U64Ops`](tools/u64_ops.rs) checks shifts by a `u64` count and by
+in-range integer literals. A count of 64 or more triggers a panic.
+Left shift keeps the low 64 bits. Checked multiplication compares the
+exact BigInt product with `u64::MAX`. The wrapping operation keeps the
+low 64 bits instead. XOR operates on all 64 bits.
+
+The [source model](proof/AeneasScalar.lean) treats a widening cast and
+`u64::from` on a `u8` or `u32` alike. A separate operation narrows a
+`u64` to either type. JavaScript takes the BigInt remainder
+modulo `2^8` or `2^32` before converting it to Number. In `upper_product` the
+operands widen before multiplication and the product shifts right
+by 32 before narrowing. Replacing the product with a square, changing
+the shift to 31 or using the wrong target width must fail the translation
+claim even when the executor can still read the edited program.
+
+`Assertions` checks explicit assertions and an unreachable path. The
+failure tree uses the existing panic claim. For the expected-false case
+the comparison with `false` stays explicit so the checker can see its
+polarity. The mutations remove the throw or reverse the predicate.
+The certificate uses the 2024 source with debug assertions enabled. The
+native checks additionally exercise a build with debug assertions off
+and the Rust 2018 literal-message sequence.
+
+The [local certificate command](CI.md#fast-development-feedback-and-timings)
+accepts a whole fixture or individual exports. Both use the same proof
+driver and invocation flags as a complete fixture run. For a non-isolated
+source, filtering exports preserves the full Aeneas source module.
 
 The other default-emitter edits are a loop bound or step changed, a checked add dropped, a negation
 dropped, a literal changed, a condition negated, a constant returned in
@@ -953,8 +1047,19 @@ The nested-loop fixture requires the loop bound, step, checked addition
 and condition mutations. A missing target for any of those edits fails
 the suite. All additional applicable edits must also be rejected.
 
-The unit suite asks the driver for `--direct-kernel` on both original and
-edited modules. For the closed execution and translation claims,
+For standalone scalar fixtures, the driver takes one `--batch` of
+`--reflected-kernel` requests per fixture. Each original and each edited
+module has its own certificate. Each original runs in a fresh Lean process.
+For `Loops`, `Stores`, `Paths` and `Fields`, up to five edits of the same
+export can share imports. Each edit starts with a fresh command state.
+The harness requires all diagnostics in order, checks each failure against
+its own file and source location, and rejects a batch if any edit succeeds.
+Lean’s elaborator quotes the parsed program so execution and translation
+can reuse it. For every module, including edits, the harness checks the exact byte binding and
+requires the kernel theorem `parses` relating the quoted program to the
+parser's result. Malformed syntax controls run separately.
+
+For the closed execution and translation claims,
 [JsCoreDecide](proof/JsCoreDecide.lean) builds the same decidable proof as
 `decide +kernel` and submits it to Lean’s kernel. It reports a failed check
 directly. This avoids evaluating the rejected claim again in the elaborator
@@ -963,111 +1068,193 @@ resource limits are unchanged. The harness requires a kernel mismatch at
 the intended claim. A process or resource failure invalidates the run even
 when the output also contains a mismatch.
 
-`tools/aeneas_closure_fixture.rs` holds closures called directly: one that
-captures nothing, one that captures a `u32`, two chained, and one that
-branches on its capture. Aeneas gives each closure a type (a reducible alias of
-`Unit` when it captures nothing, of the captured value's type when it captures
-one) and a `call` function taking the closure and the argument. The exporter
-reads the alias of `Unit` as `()`; the call is an ordinary call of a function
-of the unit, which the checker inlines. The default emitter passes the
-closure as `{ _0: k }` and the argument as `[x]`, which the executor reads as a
-record and a dense array. A tail call whose callee returns a checked add
-(`return $add(a, b)` once inlined) is read as `let x = a + b; return x`
-(`tailBind`, with `evalT_tailBind` proving the two evaluate alike), so it
-checks as any other call. Closures with several captures (a tuple), closures
-passed to a generic `F: Fn*` parameter and the `Option` combinators are not
-read yet.
+The `Closures` group covers four directly called closures in
+[aeneas_closure_fixture.rs](tools/aeneas_closure_fixture.rs). The Aeneas
+definitions encode a noncapturing environment as `Unit` and a single
+capture as the captured type. The exporter reads the `Unit` alias as `()`
+and inlines the closure call. The executor can bind a checked operation
+returned directly by an inlined callee through `tailBind`.
+`ClosureCalls` selects `direct`, `captured`, `bumped` and `selected_bump`
+from [closures.rs](tools/closures.rs). The last retains the original
+higher-order writeback and adds an [equality proof](tools/fixtures/selected_bump.lean.in)
+for the normalized form. Native tests for other closure combinators do
+not extend those translation claims.
 
-`u32` division and remainder are certified. JsCore parses `*` (see below; an
-operand beyond `2^53` or a negative zero product is stuck) and
-`Math.floor(a / b)` (a quotient of two safe non-negative integers with a
-positive divisor; anything else is stuck), and `/` only inside it. The
-executor reads the default emitter's `$u32_div` and `$u32_rem` (a throw when
-the divisor is `0`, then the quotient or `%`) as checked operations that panic
-on a zero divisor, as Aeneas's `/` and `%` on `U32` fail. The exporter reads
-`HDiv` and `HMod` on `U32` as `Tree.div` and `Tree.rem`, whose `source_eq`
-cases use `UScalar.div_spec` and `rem_spec`.
+`BitOpsArith` targets `mul_u32`, `div_u32`, `rem_u32` and `even`.
+The shared arithmetic helpers check zero divisors before the floor
+quotient or remainder. The source trees use `Tree.div` and `Tree.rem`
+with `UScalar.div_spec` and `rem_spec`. For multiplication, JsCore's
+`roundDouble` rounds the product to nearest with ties to even.
+Rounding a product above `2^53` still leaves it above `u32::MAX`.
+The upper-bound guard therefore agrees with the source overflow check.
+The mutations target operators, guards and divisors.
 
-`u32` multiplication is certified too. JsCore's `*` now follows IEEE-754:
-products of safe integers are rounded to the nearest double (ties to even, as
-`roundDouble`), and the fuzz compares products past `2^53` exactly against
-Node's (as `BigInt` digits). The executor reads `$u32_mul` (`const product =
-left * right`, a throw when it is above `0xffffffff`, then the product) as a
-checked multiplication: a rounded product above `2^53` is still above the
-bound, so the throw matches Aeneas's overflow. The exporter reads `HMul` on
-`U32` as `Tree.mul` (`UScalar.mul_equiv`). This certifies `tools/bit_ops.rs`'s
-`mul_u32`, `div_u32`, `rem_u32` and `even`, and `tools/closures.rs`'s
-`direct` (`|v| v * v`) and `captured` (`|v| v * k`). Their edits make a
-multiplication an addition and a remainder a division.
+`Iterators` selects `classify`, `halves` and `parity_code` in
+[iterators.rs](tools/iterators.rs) with their private helpers. A callee
+can bind a remainder, branch, then return an optional quotient. The
+checker threads the caller's continuation through both arms. These proofs
+do not extend to every iterator adapter in the source file.
 
-An inlined callee may now take several steps (`let r = x % 2;` then a branch
-returning `Some(x / 2)` or `None`): each bound value is one checked step, and
-the caller's rest runs after the callee's last local. A callee arm that
-returns a checked operation directly (`return $u32_div(x, 2)` once inlined)
-reads as `let y = x / 2; return y`, as a tail call does. This certifies
-`tools/iterators.rs`'s `classify`, `halves` and `parity_code`, which call
-`half` and `parity`. Aeneas cannot translate that file whole (other functions
-use iterator adapters it lacks), so each of these exports is translated with
-only what it calls (`PER_EXPORT_AENEAS`). Their edits add a division made a
-remainder and a changed divisor.
+`Generics` starts from specialized Aeneas units. `DefaultGenerics` checks
+LLBC monomorphization separately. They overlap on cases such as `rect_total`.
+The branching helper in `tiles` is registered only on the Aeneas path.
+The text groups cover selected integer formatting, parsing, formatting
+macros and token-backed maps. Their external definitions and heap
+conditions are specific to the [fixture harness](tools/certify_aeneas_units.py).
 
-A bound value may also be a branch of such steps, a panic or a failed
-`assert!`, and Aeneas's `if !e { A } else { B }` checks against JavaScript's
-`if (e) B else A`. This certifies `branching`'s `both` and `either`, whose
-right operand calls a function that asserts.
+#### Direct fixture proofs
+
+The [direct checker](tools/certify_direct.py) extracts one LLBC module
+for the selected exports. It compares the shared JavaScript with native
+Rust, runs Aeneas, and asks Lean to parse both the emitted bytes and each
+edit. A negative case needs a concrete wrong result. The check fails if
+the wrong program only fails to parse.
+
+- `CheckedBits` covers signed complement and shifts. The proofs distinguish
+  a negative count and a count of at least 32 from a valid sign-extending
+  shift. `SignedWrapping` covers `i32` addition, subtraction and multiplication
+  including products that need more than 53 bits of intermediate precision.
+- [SignedArithmetic, SignedOrder and ClosureOnce](tools/certify_signed_arithmetic.py)
+  cover eight exports and 15 independent edits. The proofs distinguish
+  normal return from signed overflow, including both underflow points in
+  `offset`. The pinned Lean matcher cannot compile a negative bit-vector
+  pattern. The checker recognizes the entire extracted `sign` match and
+  spells the negative arm as `4294967295#iscalar`. The
+  [literal equality](tools/signed_words/sign.lean.in) follows by `rfl`.
+  The [closure proof](tools/signed_words/once.lean.in) executes the two
+  integer captures and checks subtraction. It makes no claim about
+  arbitrary captures or destruction.
+- `CheckedOptions` covers signed and unsigned 32-bit `checked_add` and
+  `checked_sub`. The [proof](tools/signed_words/CheckedOptions.lean.in)
+  checks the public Boolean or number and the exact final private heap.
+  A present result has one value cell and an absent result has none.
+  This distinguishes a genuine zero from a fallback with the same public
+  value. Eight edits must change a public result. A change in heap contents
+  alone cannot count. This proof covers no public `Option` representation.
+- `CollectionText` checks `copies`, `different`, `same` and `shout` over
+  valid Rust UTF-8 slices. [Explicit definitions](tools/certify_collection_text.py)
+  supply the selected opaque library operations. The proof relates an
+  owned copy back to its borrowed bytes using the slice's own size bound.
+  Node checks lone UTF-16 surrogates outside Lean's string domain. The
+  proofs assume sufficient memory.
+- `CollectionPop` checks `pop_twice` on every pair of `u32` inputs. It uses
+  the fresh Aeneas loop with one explicit [model for `Vec::pop`](tools/certify_collection_pop.py).
+  The model returns the last element and remaining prefix, with an empty
+  case. The proof checks both overflow paths and the argument guards.
+  Allocation and capacity stay outside the claim. Four edits change the
+  executed result or the panic behavior on concrete inputs.
+
+#### Registry fixtures
+
+The [native comparison](tools/crate_parity.py) extracts selected package
+definitions from the [locked dependencies](tools/crate-parity/Cargo.toml).
+The [fixture harness](tools/certify_aeneas_units.py) reuses those LLBC
+bytes for Aeneas and checks the same JavaScript module against each
+selected export's model. A single-export selection keeps the other
+functions in the module. The scalar fixtures require both agreement and
+invalid-input rejection claims. The lookup and branch-hint proofs cover
+valid bytes and booleans respectively.
+
+- `NomPredicates` checks all seven selected `nom::character` byte
+  classifiers in one module. Each altered classifier must still parse and
+  fail the translation claim. The alphanumeric case replaces the call to
+  the alphabetic predicate with a call to the digit predicate. The other
+  cases change an ASCII boundary or literal.
+- `MinimalLexical` checks `lower_n_mask`, `lower_n_halfway` and `nth_bit`
+  in one module. Each export has two mutation controls. The checker
+  recognizes an inverted branch with its arms exchanged and a checked
+  shift. Tightening the guard in `nth_bit` must also invalidate the proof
+  for its caller `lower_n_halfway`.
+- `PhfDisplace` checks `phf_shared::displace` on all tuples of four `u32`
+  values. The harness matches the two opaque `Wrapping<u32>` methods and
+  supplies [modular addition and multiplication](tools/phf-displace/FunsExternal.lean).
+  The [proof](tools/phf-displace/Checked.lean.in) covers the full shared
+  module and invalid arguments in the model. The five controls alter the
+  low and high product halves, either addition and the last truncation.
+- `PhfPtrhash` checks `phf_shared::ptrhash::fast_reduct32` and
+  `phf_shared::ptrhash::hash_pilot` in one module. The first combines
+  widening, multiplication, a right shift and narrowing. The second
+  uses wrapping multiplication and XOR. Changing a shift count or
+  duplicating an operand must fail the translation check. Replacing
+  BigInt XOR with OR can fail earlier during symbolic execution.
+- `VsimdHex` checks `vsimd::hex::unhex`. Both targets must yield identical
+  JavaScript, declarations and Aeneas source. [The initializer proof](tools/vsimd/HexProof.lean)
+  shows that each byte gives its hex digit value or 255. A
+  [kernel parser check](tools/vsimd/CheckedModule.lean) binds the full text.
+  [Sixteen groups of sixteen bytes](tools/vsimd/Unhex.lean) establish the
+  concrete interpreter result for every `u8`. The kernel must independently
+  reject a tightened guard, a changed digit and a constant index. The
+  preflight interprets all four modules and compares the complete lists of
+  mismatches. The proof does not cover non-byte inputs or prove Node's behavior.
+- `OxcHints` checks both inputs of `oxc_data_structures::branch_hints::likely`
+  and `unlikely` in the selected two-export module. Aeneas leaves
+  `core::hint::cold_path` external. Its [explicit model](tools/oxc-hints/FunsExternal.lean)
+  returns unit without observable effects. The [compiler](emitter/src/scalar_core/cold_path.rs)
+  checks the foreign declaration, signature, call, destination and unwind
+  path before emitting that unit value. The [proof](tools/oxc-hints/BranchHints.lean)
+  uses the unchanged generated functions and parses the exact shared
+  JavaScript. Both results must equal the input. A changed return on
+  each cold branch must still parse and fail on the corresponding boolean.
+  Native replay also checks both exports alongside `str::const_str_eq`
+  and exercises the JavaScript input guards.
+
+[Cargo root selection](emitter/src/cargo_roots.rs) checks the package
+and the active `ptrhash` feature during extraction. The harness requires
+the compiler to reject the same LLBC without the Cargo evidence.
+Lean checks the supplied models and module. Package identity, feature
+selection and Rust extraction remain assumptions. The registry
+harness is independent of `compile_crate.sh`, which does not accept
+`--start-from` together with `--certify`.
 
 ### The scanner build
+
+This section covers the compact LLBC scanner in `dist/scanner.mjs`.
 
 `proof/ScannerCheck.lean` fixes the loop tree the executor computes for the
 scanner's `scan` export and proves, once, that for a byte array of at most
 `u32::MAX` bytes and `u32` state it gives the record `scanBytes` gives, or
 panics exactly where `scanBytes` overflows. With `ScannerValidation.loop_rel`
 it derives model and stream theorems from one fact, `Computes program path`.
-`proof/ValidateScannerJsMain.lean` writes `proof/generated/ScannerArtifact.lean`,
-checked entirely by Lean's kernel:
+[ValidateScannerJsMain](proof/ValidateScannerJsMain.lean) writes
+`proof/generated/ScannerArtifact.lean` for the installed bytes. The
+following claims assume modeled byte arrays with stable contents and
+lengths at most `u32::MAX`, and `u32` state.
 
-- `bytes_match` and `parses`: the shared parser reads the exact bytes of
-  `scanner.mjs` and `scalar-add.mjs`.
-- `scan_computes`: the executor computes the scanner tree from `scan`.
-- `scan_implements_spec`: for every byte list and `u32` state, calling `scan`
-  returns the `{ phase, headings }` record `scanBytes` gives, or throws on
-  heading-count overflow.
-- `scan_implements_model`: the same against `MarkdownModel.scan`, the Aeneas
-  model of `src/scanner.rs`.
-- `scan_rejects`: arguments that are not a byte array and two `u32`s throw.
-- `scan_bounded`: a valid phase and room for one heading per byte give a
-  normal return with a phase in `0..=2`.
-- `stream_implements_spec` and `stream_counts_markers`: a caller feeding each
-  returned state into the next call gets `scanBytes` of the whole stream, and
-  from the initial state the line-start `# ` markers of the whole stream, or a
-  throw exactly when that count exceeds `u32::MAX`.
+- `bytes_match0`, `characters_match0` and `parses` connect the exact
+  scanner module to the quoted program, including its checked-add helper.
+- `scan_computes` extracts the scanner tree from `scan`.
+- `scan_implements_spec` gives the record `scanBytes` computes or a throw
+  on heading-count overflow.
+- `scan_implements_model` relates the export to `MarkdownModel.scan`.
+- `scan_rejects` requires a throw for modeled inputs failing the guards.
+- `scan_bounded` ensures that a valid phase and room for one heading per
+  byte give a normal return with phase in `0..=2`.
+- `stream_implements_spec` and `stream_counts_markers` relate repeated
+  calls to `scanBytes` on the flattened stream. Starting from zero,
+  the result counts line-start `# ` markers or throws when that count
+  exceeds `u32::MAX`.
 
-`tools/test_counter_validation.py scanner` checks that 21 edits plus trailing
-code and a duplicated module are refused: the loop bound, label, start and step,
-the indexed local, a case label, a `continue` or a `break` (changing
-fall-through), loose equality, an unchecked add, the phase reset, the byte and
-`u32` guards, the import, the export, the returned fields, `return` followed by
-a newline, a malformed numeral, an undeclared local, an extra statement and the
-overflow bound in `scalar-add.mjs`.
-
-The byte theorems assume, as JavaScript guarantees for a `Uint8Array`, that
-every element is at most 255; the chunk's length and contents are stable
-during the call.
+`tools/test_counter_validation.py scanner` checks 24 edits plus trailing
+code and a duplicate module. Seven must fail during parsing and 19 must
+fail the kernel's symbolic execution check. The edits cover loop control,
+byte indexing, checked arithmetic, phase updates, boundary guards, imports,
+exports, result order and syntax. A separate change after generation must
+fail the exact-byte theorem.
 
 ### Bitwise operators on `u32`
 
 Rust `x & y`, `x | y` and `x ^ y` on `u32` are pure in Aeneas
 (`ok (x &&& y)`) and export as `ScalarExpr.word`. The compact-control emitter
-prints them as `(x & y) >>> 0`: JavaScript's operators give a signed 32-bit
+uses expressions such as `(x & y) >>> 0`. JavaScript's operators give a signed 32-bit
 result, and `>>> 0` reads it back as a `u32`. The symbolic executor types
 `x & y` on 32-bit operands as `Ty.i32` (`SExpr.bit`) and `v >>> 0` as `u32`
-(`SExpr.toU32`); `pureE_sound` proves both against JsCore. The checker reads
+(`SExpr.toU32`). `pureE_sound` proves both against JsCore. The checker reads
 `word op a b` as `toU32 (bit op a b)`, and `word_js` proves that this equals
 Aeneas's `UScalar` operator for every pair of `u32` values. The fuzzer
 compares every pair of 19 boundary operands (signs, 2^31, 2^32, 2^53) under
 each operator with Node, and wraps random numeric expressions in a bitwise
 operator chosen by a hash of their text. `tools/aeneas_bit_ops_fixture.rs`
-certifies six exports; the edits for this fixture swap one operator for
+registers six exports. The edits for this fixture swap one operator for
 another, drop the `>>> 0`, and change a hexadecimal constant.
 
 
@@ -1078,47 +1265,59 @@ the compact-control emitter prints them as `x + y >>> 0` and `x - y >>> 0`.
 The symbolic executor reads `+` and `-` on 32-bit operands as the exact
 `SExpr.sum`, typed `Ty.wide` (magnitude below `2^34`, well inside the exact
 range), and `>>> 0` of a wide value as `u32`. The checker reads `wrap op a b`
-as `toU32 (sum op a b)`; `wrap_add_js` and `wrap_sub_js` prove that equal to
+as `toU32 (sum op a b)`. `wrap_add_js` and `wrap_sub_js` prove that equal to
 Aeneas's `wrapping_add` and `wrapping_sub`. `!x` exports as
 `ScalarExpr.complement`, is emitted as `(x ^ 0xffffffff) >>> 0`, and the
-checker reads it that way (`complement_js`). Certified from the existing
-fixtures: `not_u32` and `low_byte` in `tools/bit_ops.rs`, and
+checker reads it that way (`complement_js`). The fixture groups target
+`not_u32` and `low_byte` in `tools/bit_ops.rs`, and
 `wrapping_add_u32` and `wrapping_sub_u32` in `tools/wrapping_checked.rs`. The
 edits swap `+` for `-`, swap the operands of `-`, and drop the `>>> 0`.
+
+The `DefaultWrapping` group targets `wrapping_mul_u32` on the LLBC
+path. The shared backend splits one operand into two 16-bit parts so
+both partial products are exact. [JsCoreSymSound](proof/JsCoreSymSound.lean)
+justifies this expansion and [`wrap_mul_js`](proof/AeneasJsCoreCheck.lean)
+relates the low 32 bits to the Aeneas model. Mutations narrow the low
+mask, substitute a single potentially rounded product, or square one
+operand.
 
 ### Wrapping shifts on `u32`
 
 `x.wrapping_shl(n)` and `x.wrapping_shr(n)` shift by `n % 32` and never fail,
 so they export as `ScalarExpr.wrap` like `wrapping_add`. The compact-control
-emitter masks the count as the default emitter does, `m = (n & 31) >>> 0`, and
+emitter masks the count with `m = (n & 31) >>> 0` and
 then prints the ordinary shift, including its `if (m >= 32) throw` guard. The
-symbolic executor decides that guard: `litBool` reads `(x & k) >>> 0 >= b` with
+symbolic executor decides that guard. `litBool` reads `(x & k) >>> 0 >= b` with
 `k < b` as `false` (`masked_eval` proves it never holds), so the guard leaves
 no branch. The checker reads `wrap shl a b` as `toU32 (shl a m)` and
-`wrap shr a b` as `shr a m`; `wrap_shl_js` and `wrap_shr_js` prove these equal
-to Aeneas's `wrapping_shl` and `wrapping_shr`. Certified: `wrapping_shl_u32`
-and `wrapping_shr_u32` in `tools/wrapping_checked.rs`. The edits widen the mask
+`wrap shr a b` as `shr a m`. `wrap_shl_js` and `wrap_shr_js` prove these equal
+to Aeneas's `wrapping_shl` and `wrapping_shr`. The group targets
+`wrapping_shl_u32` and `wrapping_shr_u32` in `tools/wrapping_checked.rs`.
+The edits widen the mask
 to 63 (the guard then stays and is refused), swap the shift direction and drop
-the shift; widening the dead guard to `>= 33` changes nothing and is skipped.
+the shift. Widening the dead guard to `>= 33` changes nothing and is skipped.
 
 ### Shifts on `u32`
 
 `x << y` and `x >> y` on `u32` by a `u32` count fail in Aeneas when the count
-is 32 or more (`x <<< y` is `Result`-valued), so they export as a tree,
-`Tree.shift`, not an expression. The compact-control emitter tests the count
-first, because JavaScript masks it to five bits:
-`if (y >= 32) { throw ... }`, then `x << y >>> 0` or `x >>> y`. JsCore gains
-`<<` (`BinOp.shl`: ToInt32 of the left operand, shifted by the masked count),
-and the symbolic executor types `x << y` on a 32-bit word by a `u32` as
-`Ty.i32` (`SExpr.shl`) and `x >>> y` for a non-zero count as `u32`
-(`SExpr.shr`). The checker reads `shift op a b` against the JavaScript guard
-`32 <= y` with a panic arm, and binds the shifted value as an expression for
-the rest of the tree (`chkB_shift_sound`): a count of 32 or more is an
-`integerOverflow` failure in Aeneas and a panic in JavaScript, and below 32
-`shift_js` proves the JavaScript value equal to Aeneas's. The fuzzer adds `<<`
-to the boundary grid and its precedence cases; `<<=` and `>>` stay rejected.
-Certified: `shl_u32`, `shr_u32` and `pack` in `tools/bit_ops.rs`. The edits
-move the guard to 33, turn `<<` into `>>>` and back, and drop the `>>> 0`. A
-literal count is typed `i32` by Aeneas (`x << 16` is `x <<< 16#i32`); the
-exporter reads a literal below 32 as a `u32` literal, and the certificate's
-`source_eq` proves the two shifts equal. The ordinary profile refuses other `i32` counts. The [word profile](emitter/SHARED-CONFORMANCE.md#checked-and-bitwise-word-operations-from-aeneas) checks signed counts separately.
+is 32 or more. Aeneas represents the operation as a result and the
+exporter produces a `Tree.shift`. The shared compact-control emitter
+checks the count before JavaScript can mask it to five bits. It then
+uses `x << y >>> 0` or `x >>> y`.
+
+JsCore models `<<` on Numbers through `ToInt32` and a masked shift count.
+The executor types `x << y` as `Ty.i32` (`SExpr.shl`) and `x >>> y`
+for a nonzero count as `u32` (`SExpr.shr`). `chkB_shift_sound` relates
+the guard and panic arm to `integerOverflow`. For counts below 32,
+`shift_js` proves the value equals Aeneas's. The fuzzer includes `<<`
+in the boundary grid and precedence cases. A signed Number right shift
+is outside this model. The supported `>>` case uses non-negative BigInts
+and counts below 64.
+
+The `ScalarBitOps` group includes `shl_u32`, `shr_u32` and `pack` in
+[bit_ops.rs](tools/bit_ops.rs). Mutations move the guard to 33, switch
+shift directions or drop `>>> 0`. Aeneas types an unsuffixed literal
+count as `i32`. The exporter reads a literal below 32 as a `u32` literal
+and `source_eq` proves the two shifts equal. This profile refuses other
+`i32` counts. The [word profile](emitter/SHARED-CONFORMANCE.md#checked-and-bitwise-word-operations-from-aeneas)
+checks signed counts separately.

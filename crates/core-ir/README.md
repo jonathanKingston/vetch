@@ -1,14 +1,19 @@
 # Typed Core IR
 
-A standalone, dependency-free Rust crate for shared scalar and immutable record semantics. The opt-in LLBC and Aeneas paths consume it through a frontend-independent
-compilation unit. It does not depend on Oxc; JavaScript construction belongs to
-the separate backend. Production defaults remain on the existing emitter.
+The default LLBC compiler and the Aeneas frontend both use this Rust
+crate to check typed operations and compilation units. JavaScript
+construction belongs to the [Oxc backend](../backend-js/README.md).
+See the [conformance inventory](../../emitter/SHARED-CONFORMANCE.md) for
+the operations and boundary policies exercised by each frontend.
 
 ## Types and operations
 
-`Type` is Unit, Boolean, unsigned u8/u32/usize, or a nominal `RecordId`. Every validated function has an explicit
-`PointerWidth::Bits32` or `Bits64` profile; usize is never inferred from the machine
-running the interpreter. Signatures, block parameters and values carry types.
+[`Type`](src/lib.rs) includes Unit, Boolean, unsigned `u8`, `u32`,
+`u64` and `usize`, signed `i32`, `f64`, records, arrays, slices, text,
+vectors and tagged values. A boundary policy restricts which types can
+cross a public interface. Every validated function has an explicit
+`PointerWidth::Bits32` or `Bits64` profile. The source target determines
+`usize` width. Signatures, block parameters and values carry types.
 
 Instructions are ordered SSA definitions: literals, copies, Boolean not,
 width-directed binary arithmetic, comparisons, and unsigned casts. Comparison

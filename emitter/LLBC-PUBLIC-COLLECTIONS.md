@@ -1,7 +1,8 @@
 # Public conditional vector updates
 
-The experimental LLBC external route accepts two checked forms on a writable
-nominal record. The original emitter stays the default.
+The shared LLBC external-view route accepts two checked forms on a writable
+nominal record. The [default compiler](src/shared_cli.rs) can select it
+for an unhosted owned-collection request such as the Todo model.
 
 * `(&mut R, bool) -> bool` walks a vector field, assigning one Boolean field on
   each row whose current value differs from the argument.
@@ -28,9 +29,9 @@ Neither a mutable handle nor an untyped late field value may be returned.
 
 ## Reproduce
 
-Use the workspace's pinned extraction of `src/todo.rs`, the existing legacy
-Todo module and scalar dependency, and the native executable built from
-`tools/todo_native.rs`.
+Use `scalar-unit-emit` as `$EMITTER`, the pinned extraction of `src/todo.rs`,
+the reference module `target/legacy-reference/dist/todo.mjs` with its sibling
+scalar dependency, and the native executable from `tools/todo_native.rs`.
 
 ```sh
 node tools/llbc_public_collections.mjs "$EMITTER" "$TODO_LLBC" "$TODO_JS" "$TODO_NATIVE" "$TSC"
@@ -46,8 +47,7 @@ Each single export must also produce identical JavaScript and declarations
 when compiled without flags. The `fresh_set_all` tests exercise the public
 Core entry on a second layout.
 
-The former hand-written model of public collections is in Git history.
-It did not establish correspondence with the source matcher or emitted bytes.
-The separate
-[LLBC inventory](../tools/retirement.json) covers standalone dispatch,
+The earlier standalone model lacked a connection to the source matcher
+or emitted JavaScript. The [LLBC inventory](../tools/retirement.json)
+and its [driver](../tools/verify_retirement.mjs) cover standalone dispatch,
 text edits, read-only projections and restore for `src/todo.rs`.

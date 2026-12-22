@@ -1,101 +1,152 @@
 # Rust support
 
-Start with the [quickstart](QUICKSTART.md). Support varies by compiler profile:
-see [the roadmap](ROADMAP.md) and [shared-backend conformance](emitter/SHARED-CONFORMANCE.md).
+Start with the [quickstart](QUICKSTART.md). `rustc` checks types and borrows,
+then Charon extracts typed LLBC. The default `llbc-emit-js` compiler lowers
+it through shared Core and prints JavaScript with Oxc. The
+[crate build](tools/compile_crate.sh) uses the shared `compact-control`
+profile for both ordinary and certified output. An unsupported translation
+stops the build. The legacy printer is a separate test reference.
 
 ## What compiles
 
-This describes the default profile and gives representative examples, not an
-exhaustive compatibility matrix. In the default profile, exported functions take and return `u32`, `u8`, `u64`, `i32`, `f64` or `bool`
-(a `u8` argument outside 0 through 255 throws `RangeError`). Checked `u8` `+`, `-`, `*`, `/` and `%` panic
-like Rust. A `u64` crosses the boundary as a BigInt, as with wasm-bindgen (anything else, including a
-Number, throws `RangeError`); `u64` comparisons and checked `+` and `-` work, and other `u64`
-arithmetic is refused.
-They can also return local records and `Result`. Inside the crate you can use:
+Support depends on the receiver, concrete types, target and operations
+reached from each export. The linked examples show tested combinations.
+To limit extraction to a public function and its dependencies,
+[select roots](QUICKSTART.md#4-compile-selected-functions-optional) with
+`--start-from`. The compiler still checks the library. The `export_only` binding
+filters exports after extraction.
 
-- Boolean logic including `!`, ordering comparisons on `u8`/`u32`/`u64`/`usize`,
-  `if`/`else`, `while` loops with `break` and `continue`, integer `match`,
-  local enums (fieldless, or with payloads) and `Result`.
-- `for` loops over `a..b` and `a..=b` on `u32`/`i32`/`usize`, their `.rev()`
-  and `.step_by(n)`, arrays and slices of scalars (`for x in &arr`,
-  `arr.iter()`), and `.enumerate()` of any of these.
-- `usize` arithmetic. `usize` is 32-bit, as on wasm32, so it panics past
-  `u32::MAX` where 64-bit native Rust would not.
-- Scalar `const` items, private `Option` of a scalar or a tuple of scalars
-  (a private fn can return one), matched with `if let`, `_` arms and guards,
-  and `.unwrap()`, `.expect()` and `.unwrap_or()` on those Options and on
-  `Result`. Shared borrows of scalars (`&u32`).
-- Checked `u32`/`i32` arithmetic, which panics like Rust. Also `%`, bitwise ops,
-  shifts, selected methods such as `wrapping_add` and `checked_add`, `f64` and
-  supported numeric casts.
-- Local structs, `&mut` borrows of locals and fields, methods, direct calls, and
-  `?` on `Result` with a local error type.
-- Generic functions and traits with static dispatch (monomorphised).
-- Closures, capturing or not, called directly or passed to a generic `F: Fn*`
-  parameter, and `map`, `and_then`, `filter`, `is_some_and`, `is_none_or`,
-  `map_or`, `unwrap_or_else` and `or_else` on a supported `Option` with a
-  closure argument. Closures may mutate captured locals, and `&mut u32`-style
-  borrows of scalar locals and fields work.
+### Numbers and control flow
 
-**Strings and vectors.** A crate whose functions use `String` or `Vec`, or
-export a `&str` or non-byte slice parameter, is compiled with the owned
-collection subset automatically (the same as `"owned_collections": true` in
-`bindings.json`). Exports may then take `&str`, `&[T]`, `&Vec<T>`, records and
-`Option`s of these, and return `String`, `Vec<T>` and records; JS sees
-`string`, `Array` and plain objects. Inside, you can use `String::new`,
-`push_str`, `+=` and `clear` on a local or field `String`, `+ &str`,
-`to_string`/`to_owned`/`clone`, `==`/`!=`, `len`, `is_empty`, `contains`,
-`starts_with`/`ends_with`, `replace`, `strip_prefix`/`strip_suffix`,
-`split_once`, `trim`, and `Vec::new`, `push`, `pop`, `len`, indexing, `remove`
-and `for x in &v` / `v.iter()`. In this subset, `chars()` and
-`chars().enumerate()` iterate Unicode scalar values. A local `char` can be
-compared or pushed onto a local `String`. See the [collection fixture](tools/collections.rs)
-for examples, including a private helper returning `Option<String>`.
-This subset refuses trait implementations other
-than enum `TryFrom`/`Clone`, `.unwrap()` on `Result`, and `&mut String`
-parameters.
+| Rust | JavaScript boundary and tested operations |
+| --- | --- |
+| [`u8`](tools/u8_ops.rs) | Integer from 0 through 255. Checked addition, subtraction, multiplication, division, remainder, comparisons and casts. |
+| [`u32` and `i32`](tools/wrapping_checked.rs) | Integer in the corresponding range. Checked arithmetic, bitwise operations, shifts and selected wrapping and checked methods. |
+| [`u64`](tools/u64_ops.rs) | `bigint` in range. Comparisons, checked addition, subtraction and multiplication, `wrapping_mul`, XOR, casts to and from `u8` and `u32`, and `u64::from` for both smaller types. The shift count can be a `u64` or an in-range `i32` literal such as `x << 63`. A runtime count of 64 or more panics. |
+| [`f64`](tools/signed_float.rs) and `bool` | Numbers and booleans. Floating-point arithmetic, selected casts, comparisons and short-circuit logic. |
+| [`usize`](tools/iterators.rs) | Local arithmetic follows the extracted target. A 32-bit intermediate can overflow on wasm32 where the 64-bit host succeeds. Selected counts such as `text.chars().count()` can return `usize`. Use `u32` for public indices and cast locally. |
 
-**Definition maps (experimental).** With `"owned_collections": true`, the
-default JavaScript emitter handles standard `BTreeMap<String, u32>`
-construction, `contains_key`, `len`, and `insert`. A returned map is an opaque
-token scoped to its emitting module. An export can take one borrowed token;
-it cannot consume one by value. Nested maps, callbacks and operations that
-observe sorted order are outside this subset. Native/JavaScript comparisons
-cover this path; the map operations do not yet have Lean certificates.
+- Signed right shifts extend the sign bit. In [bit operations](tools/bit_ops.rs),
+  a negative shift count or one at least 32 panics on a 32-bit operand.
+  The [signed kernel checks](tools/certify_signed.py) also cover
+  `i32::wrapping_add`, `wrapping_sub` and `wrapping_mul` on all inputs.
+- [Scalar constants](tools/const_items.rs) include `MIN`, `MAX` and `BITS`
+  on `u8`, `u32` and `u64`. The [`u32` methods](tools/ord_methods.rs)
+  include `min`, `max` and `clamp`. Inverted clamp bounds panic.
+- Use `if`, integer `match`, `while`, `break`, `continue` and
+  [range loops](tools/ranges.rs). Tested iterators include reversal,
+  half-open `step_by`, borrowed arrays and slices, `iter` and `enumerate`.
+  General adapter chains and inclusive stepped ranges remain gaps.
+- [Assertions](tools/assertions.rs) cover boolean `assert!`, literal
+  messages, `unreachable!()` and `debug_assert!` when enabled by `rustc`.
+  Formatted messages and `assert_eq!` need separate support.
 
-For [byte vectors](examples/byte-vectors), `Vec<u8>` crosses as an ordinary
-array of integers from 0 through 255. A borrowed `&[u8]` still takes a
-`Uint8Array`. Run the example with the same bundle as the quickstart.
+### Records, enums and calls
+
+- Local structs, field updates, methods, direct calls, [generic functions
+  and statically dispatched traits](tools/generics.rs) work for supported
+  concrete instances. Public entry points are monomorphic.
+- Match [numeric enums](tools/numeric_enum.rs) and use nested patterns
+  with [payload enums](tools/payload_enum.rs). The [`Result` examples](tools/result_try.rs)
+  propagate local errors with `?`. Private scalar [`Option` values](tools/option_predicates.rs)
+  support copies, `is_some` and `is_none`. Selected `Option` and `Result`
+  values support [`unwrap`, `expect` and `unwrap_or`](tools/unwrap.rs).
+- [Closures](tools/closures.rs) can capture and mutate locals, borrow
+  fields and pass through `Fn`, `FnMut` and `FnOnce` parameters. Tested
+  `Option` methods include `map`, `and_then`, `filter`, `is_some_and`,
+  `is_none_or`, `map_or`, `unwrap_or_else` and `or_else`. Stored closures
+  and `dyn Trait` remain outside this subset. [Host callbacks](tools/host_callbacks.rs)
+  require named functions and an approved host interface.
+
+### Text and collections
+
+The compiler recognizes supported collection signatures automatically.
+JS receives strings, arrays or plain objects for the corresponding
+Rust values. An important exception is a borrowed `&[u8]`, which uses
+`Uint8Array`. A `Vec<u8>` uses an ordinary array of byte values.
+
+- [Text operations](tools/collections.rs) include building and clearing
+  strings, `push_str`, `+=`, concatenation, cloning, equality, `contains`,
+  `starts_with` and `ends_with`. See [formatting](tools/format_macro.rs)
+  for plain Display placeholders and escaped braces, and [decimal parsing](tools/str_parse.rs)
+  for `u32` and `i32` with a fallback.
+- `str::len` counts UTF-8 bytes. [`chars()` loops](tools/char_loops.rs)
+  iterate Unicode scalar values. A single `next()` or `next_back()` can
+  return the first or last scalar as `Option<char>`, check for presence
+  or choose a default. Selected [`char` predicates](tools/verify_char_predicates.py)
+  accept a JS string containing exactly one Unicode scalar. For a `char`
+  argument, [`is_ascii()`](tools/char_ascii.rs) accepts the standard
+  method's immediate shared borrow, including under `!` and `&&`. Lean
+  [checks the decoded scalar](tools/fixtures/AsciiScalar.lean) for the direct
+  call. A guarded `MASK & (1 << c as u128) != 0` with a local literal
+  `u128` constant and a `false` non-ASCII branch uses four private `u32`
+  words. Lean proves the shift and index bounds and the four-word result.
+  Native comparisons cover the wrapper, dynamic array read and compositions.
+  The two full `unicode-ident` predicates can also use a non-ASCII branch
+  that looks up a bit in two immutable byte tables. Vetch checks both
+  table definitions, the fallback index and every arithmetic bound. It
+  emits checked reads through shared Core. [Lean](tools/fixtures/BoundedByteLookup.lean)
+  proves the index calculations safe under those bounds. The tests compare
+  both predicates to native Rust on every Unicode scalar. This does not
+  allow arbitrary `get_unchecked` calls.
+  The [byte-vector example](examples/byte-vectors/lib.rs) uses `str::as_bytes`
+  and `String::as_bytes` for private UTF-8 views. The emitted `TextEncoder`
+  call has differential tests and no translation certificate.
+- Byte slices support [`is_empty`](tools/byte_empty.rs) and
+  [checked reads](tools/byte_index.rs). The [composition checks](tools/feature-compositions.md)
+  cover selected `any` and `all` predicates on bytes and text byte views.
+  These include `iter().copied()` before either consumer with a pure byte
+  predicate and at most one supported scalar capture. They also cover
+  `filter(...).count()` with byte comparisons and shifts, and both counting
+  folds used by `bytecount`. `position` and `rposition` return indices in
+  the original slice. On `text.as_bytes()`, comparisons with literal and
+  captured bytes and checks outside the ASCII digit interval return UTF-8
+  byte offsets. A matching byte can lie inside a multibyte character.
+  Identity and widening maps support selected checked
+  sums and collection into fresh `Vec<u8>` or `Vec<u32>` outputs. On
+  wasm32, impossible reservations trap before the first element read.
+- Vectors support [literal and repeat forms](tools/vec_macro.rs), selected
+  `push`, `pop`, length and indexing operations, and
+  [mutable slots and reborrows](tools/cli_equivalence/mutable_vector.rs). JS callers must
+  preserve exclusive access. Do not pass a mutable array again through
+  another argument, even inside a record.
+- [Definition maps](tools/text_maps.rs) support empty `BTreeMap<String, u32>`
+  construction, `contains_key`, `len` and `insert`. A map crosses as an opaque
+  token tied to its module. An export can borrow one token. Insertion needs
+  a mutable borrow and returns the prior value as `null` or an object with
+  a `value` field. Owned map inputs and sorted traversal remain unsupported.
+
+### Safe Rust async tasks
+
+The separate [experimental async frontend](examples/async-proof-spike/README.md)
+supports seven forms. A task can omit `await`, await a ready value, suspend
+once, suspend once and request a wake, stay pending until cancellation,
+await a fresh one-shot receiver, or retain a result across a second
+receiver await. The task owns its receivers and their waker registrations.
+The frontend generates synchronous Rust before Charon runs. Optional
+Lean checks cover this model, the
+emitted JavaScript and the modeled event protocol. The frontend and browser
+scheduler remain outside that proof. The ordinary crate path still rejects
+native coroutine LLBC. The separate [two-poll experiment](examples/async-proof-spike/README.md#one-suspension-and-resumption)
+checks a specific pending child under explicit frame and pointer assumptions.
+
+## Common limits and verification
+
+Exports check JS arguments on entry. Supported Rust panics throw
+`Error("Rust panic")`. General unwinding and user-defined destructors
+remain unsupported. Other refusal examples include
+[`rotate_left`](tools/unsupported.rs), [public `i64` inputs](tools/unsupported_match.rs)
+and [`unwrap_err`](tools/result_unwrap.rs). Match a `Result` explicitly
+when the method you need is unavailable.
+
+Run the byte-vector example and [focused checks](CI.md#fast-development-feedback-and-timings)
+with the pinned bundle. The syntax suite compares native Rust and JavaScript.
+[Certificates](README.md#certifying-your-exports) apply to specific emitted
+modules. The [syntax roadmap](SYNTAX-ROADMAP.md) tracks remaining gaps.
 
 ```sh
-bash tools/compile_crate.sh ../aeneas-bundle examples/byte-vectors examples/byte-vectors/bindings.json out/bytes.mjs
+bash tools/compile_crate.sh "$AENEAS_DIR" examples/byte-vectors examples/byte-vectors/bindings.json out/bytes.mjs
 node examples/byte-vectors/check.mjs out/bytes.mjs
+python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case examples --case crates
+python3 tools/validate.py async --aeneas-dir "$AENEAS_DIR"
 ```
-
-The exported functions check their JS arguments on entry. Rust panics become a
-thrown `Error("Rust panic")`, with no unwinding or `Drop`.
-
-Some things are rejected with a message naming the function. The ones you are
-most likely to hit:
-
-| Rust | Error today | Workaround |
-| --- | --- | --- |
-| Iterator chains outside the supported shapes | `foreign Rust call …` and similar | `while i < n { …; i += 1 }` |
-| `total += x` with `x: &u32` | `unsupported rvalue: Ref` | `total += *x` |
-| An `Option` payload or operation outside the active subset | Unsupported enum or payload shape | Match explicitly or use a supported record or local enum |
-| `usize` public parameters | `public inputs must be u32, i32, f64 or bool` | Pass `u32` |
-| Exported `char` parameters or results | Unsupported public type | Pass or return a string |
-| `format!`, `split`, or unsupported `Vec<String>` methods | `foreign Rust call …` | Build a local string, use `split_once`, or use the vector methods above |
-| A `&mut String` parameter | `unsupported write place` | Return the new `String` |
-| Other std methods (`unwrap_err`, …), or a named `fn` passed to `Option::map` | `foreign Rust call "NAME"`, `function pointers need a checked callback state` | `match` explicitly, or wrap the `fn` in a closure |
-| Unsupported non-scalar `const` items or tuple shapes | `const items must be u8, u32, usize, i32, f64 or bool`, `only non-generic named records…` | Inline the value, use a struct |
-| Closures stored or returned, `dyn Trait`, `async` | rejected | Named `fn` items for DOM callbacks |
-
-Rust type and borrow errors come from `rustc` during the Charon step, as usual.
-On `LLBC emission failed:`, the runtime and LLBC may already exist.
-[ROADMAP.md](ROADMAP.md) tracks the full subset and what comes next.
-
-**What you get for your own crate.** Lean proves properties of the
-[scalar expression language](EMISSION-PROOF.md). The quickstart checks
-fixed expectations in Node. It does not run native Rust or certify the
-generated module. Compare your own module with native Rust on the same inputs.

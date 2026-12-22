@@ -48,6 +48,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = "tools/proof_coverage.json"
+ROADMAP = "SYNTAX-ROADMAP.md"
+BEGIN = "<!-- begin proof inventory -->"
+END = "<!-- end proof inventory -->"
 PUB_FN = re.compile(r"^pub (?:const )?fn (\w+)", re.M)
 EMIT_FIXTURE = re.compile(r'\bemit_fixture\(\s*"(\w+)"')
 HOST_FN = re.compile(r"\bfn (dom_\w+)\s*\(")
@@ -146,6 +149,27 @@ def percent(part, whole):
     return 100.0 * part / whole if whole else 100.0
 
 
+def roadmap_inventory(text, counts):
+    """Replace just the marked inventory, leaving the editorial priorities intact."""
+    if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(END) < text.index(BEGIN):
+        raise ValueError(f"{ROADMAP} requires one ordered pair of inventory markers")
+    registered, total = counts["unique"], counts["feature_functions"]
+    lines = [
+        f"The local ledger registers **{registered} of {total}** public fixture functions "
+        f"({percent(registered, total):.1f}%).",
+        f"It includes {counts['default']} shared LLBC entries and {counts['compact']} shared Aeneas scalar-unit",
+        f"entries. The count excludes {counts['overlap']} duplicate registrations.",
+        f"The number of unregistered functions is **{counts['unregistered']}**.",
+    ]
+    remaining = [(row["unregistered"], path) for path, row in counts["by_source"].items()
+                 if row["unregistered"]]
+    if remaining:
+        lines.extend(["", "| Largest gaps by source | Unregistered |", "| --- | ---: |"])
+        for n, path in sorted(remaining, key=lambda item: (-item[0], item[1]))[:5]:
+            lines.append(f"| [`{Path(path).name}`]({path}) | {n} |")
+    return text.partition(BEGIN)[0] + BEGIN + "\n\n" + "\n".join(lines) + "\n\n" + END + text.partition(END)[2]
+
+
 def base_percent(base):
     """Certified percentage at the base revision, from its ledger, or None."""
     text = read(base, LEDGER)
@@ -168,7 +192,7 @@ def main(argv=None):
     parser.add_argument("--base", help="git revision whose ledger new work is compared against")
     parser.add_argument("--json", action="store_true", help="include registrations by source and shared input format")
     parser.add_argument("--write", action="store_true",
-                        help="rewrite the ledger's unproved list and percentage from the tree "
+                        help="refresh the ledger and the marked proof inventory in the syntax roadmap "
                              "(for removing entries; CI still refuses additions)")
     args = parser.parse_args(argv)
 
@@ -180,6 +204,11 @@ def main(argv=None):
     pct = round(percent(len(proved), len(functions)), 1)
 
     if args.write:
+        roadmap = read(None, ROADMAP)
+        if roadmap is not None:
+            refreshed = roadmap_inventory(roadmap, registration_counts(functions, *profiles))
+            if refreshed != roadmap:
+                (ROOT / ROADMAP).write_text(refreshed)
         grouped = {}
         for source, fn in sorted(unproved_now):
             grouped.setdefault(source, []).append(fn)
