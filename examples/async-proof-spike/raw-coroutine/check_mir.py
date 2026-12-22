@@ -22,6 +22,7 @@ CASES = {
     "pending": ("with_pending", "PendingOnce"),
     "wake_once": ("with_wake", "WakeOnce"),
 }
+RECEIVER = "vetch_async_host::Receiver"
 ARITY = {"ctor": 1, "resume": 2, "drop": 1, "child": 2}
 
 
@@ -97,18 +98,26 @@ def observations(name, traces):
     return {key: tuple(re.sub(r"\((\d+), \[", rename, op) for op in paths[key]) for key in sorted(paths)}
 
 
-def adapt_frame(code):
-    # Charon represents the pin pointer read explicitly, models the upvar
-    # in variant 0 and nests saved slot 0 inside its tuple for variant 3.
-    pin = "copy (1, [.field none 0])"
-    frame, = re.findall(r"(?m)^assign \((\d+), \[\]\) \(" + re.escape(pin) + r"\)$", code)
-    code = code.replace(pin, "readPin (1, [.field none 0])")
+def adapt_frame(code, captures, drop):
+    # Rustc numbers the upvars from zero and saved fields within each
+    # variant. The logical frame reserves its first fields for captures.
+    if drop:
+        frame = "1"  # &mut Self
+    else:
+        pin = "copy (1, [.field none 0])"
+        frame, = re.findall(r"(?m)^assign \((\d+), \[\]\) \(" + re.escape(pin) + r"\)$", code)
+        code = code.replace(pin, "readPin (1, [.field none 0])")
     prefix = f"({frame}, [.deref, .field "
-    code = code.replace(prefix + "none 0])", prefix + "(some 0) 0])")
-    return code.replace(prefix + "(some 3) 0])", prefix + "(some 3) 1, .field none 1, .field none 0])")
+    for i in range(captures):
+        code = code.replace(prefix + f"none {i}])", prefix + f"(some 0) {i}])")
+
+    def saved(m):
+        return prefix + f"(some {m[1]}) {captures + int(m[2])}, .field none 1, .field none 0])"
+    return re.sub(re.escape(prefix) + r"\(some ([34])\) (\d+)\]\)", saved, code)
 
 
-def mir_blocks(output, task, slot, *, storage):
+def mir_blocks(output, task, slot, *, storage, captures=1):
+    arities = {**ARITY, "ctor": captures}
     sections = {}
     header = []
     current = None
@@ -117,7 +126,7 @@ def mir_blocks(output, task, slot, *, storage):
             header.append(line.rstrip())
         elif line.startswith("body "):
             _, current, arity = line.split()
-            require(current not in sections and int(arity) == ARITY[current], "unexpected MIR body")
+            require(current not in sections and int(arity) == arities[current], "unexpected MIR body")
             sections[current] = []
         else:
             require(current is not None, "operation before MIR body")
@@ -126,14 +135,21 @@ def mir_blocks(output, task, slot, *, storage):
         # The direct checker permits the recognized local child's own name.
         slot, = [v[5:] for v in header if v.startswith("slot ")]
         require(re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", slot), "expected a local child")
-    require(header == [f"task {task}", f"slot {slot}", "variant 0", "variant 1", "variant 2", "variant 3 0"],
-            "unexpected saved coroutine layout")
+    fields, variants = [slot], ["variant 3 0"]
+    if captures == 2:
+        require(slot == RECEIVER, "expected a receiver pair")
+        # The untouched second owner, retained word, two await slots and
+        # one shared drop flag. Both suspended layouts must use flag 4.
+        fields = [RECEIVER, "u32", RECEIVER, RECEIVER, "bool"]
+        variants = ["variant 3 0,2,4", "variant 4 1,3,4"]
+    require(header == [f"task {task}", *(f"slot {f}" for f in fields),
+                       "variant 0", "variant 1", "variant 2", *variants], "unexpected saved coroutine layout")
 
     result = {}
     for name, lines in sections.items():
         code = "\n".join(lines)
-        if name == "resume":
-            code = adapt_frame(code)
+        if name == "resume" or (name == "drop" and slot == RECEIVER):
+            code = adapt_frame(code, captures, name == "drop")
         blocks = {}
         bb = None
         for line in code.splitlines():
@@ -148,7 +164,7 @@ def mir_blocks(output, task, slot, *, storage):
                 # Charon removes unused unit temporaries. Check the local
                 # occurs only in this assignment before discarding it.
                 unit = re.fullmatch(r"assign \(([1-9]\d*), \[\]\) \(eval \.unit \[\]\)", line)
-                if not storage and unit and int(unit[1]) > ARITY[name] and code.count(f"({unit[1]}, [") == 1:
+                if not storage and unit and int(unit[1]) > arities[name] and code.count(f"({unit[1]}, [") == 1:
                     continue
                 blocks[bb].append(line)
         result[name] = blocks
@@ -179,9 +195,9 @@ def tool(binary, env):
                     "-L", lib, HERE / "mir.rs", "-o", binary], cwd=binary.parent,
                    env=dict(env, LD_LIBRARY_PATH=libs), check=True, timeout=90)
 
-    def probe(source):
+    def probe(source, extern=()):
         return subprocess.check_output([binary, "--sysroot", sysroot, *RUST, "-Funsafe-code", "-Zthreads=1",
-                                        "-Zmir-opt-level=0", source.name], cwd=source.parent,
+                                        "-Zmir-opt-level=0", *extern, source.name], cwd=source.parent,
                                        env=dict(env, LD_LIBRARY_PATH=libs), text=True, timeout=45)
     return probe
 
