@@ -9,6 +9,7 @@ import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {requireLeanSuccess} from './lean_rejection.mjs';
 import {Contracts, absent, hash, load, matchPair, moduleAt, pair, read, root, save} from './cli_parity/checks.mjs';
+import {checkTemporary} from './aeneas_guard_body.mjs';
 import {checkGuardOrder} from './guard_order_cases.mjs';
 import {checkByteReads, checkGuardReads} from './cli_equivalence/byte_reads.mjs';
 import {scannerCases, observeScanner, checkScannerBoundary, checkScannerChangingLength} from './scanner_unit_cases.mjs';
@@ -39,13 +40,18 @@ assert.equal(leanBits, 64);
 function extract(f, out, bits, {source,names,module,crate,functions}) {
   // The LLBC file stem also names the module emitted by Aeneas. Isolate
   // module names and paths from Scanner.olean in the existing host gate.
-  const llbc = join(out, module+'.llbc'), lean = join(out, module+'.lean');
+  const llbc = join(out, module+'.llbc');
   f.run('charon', join(bundle,'charon'), [
     'rustc', '--preset=aeneas', '--sysroot=default', '--no-dedup-serialized-ast',
     '--dest-file='+llbc, '--', '--crate-type=lib', '--crate-name='+crate, '--edition=2024',
     '--out-dir='+out, '-C', 'overflow-checks=on',
     ...(bits === 32 ? ['--target=wasm32-unknown-unknown'] : []), source,
   ], undefined, root);
+  return translate(f,out,bits,{source,names,module,functions});
+}
+
+function translate(f,out,bits,{source,names,module,functions}) {
+  const llbc = join(out, module+'.llbc'), lean = join(out, module+'.lean');
   const {has_errors, translated} = load(llbc);
   assert.equal(has_errors, false);
   assert.equal(translated.target_information.length, 1);
@@ -236,6 +242,16 @@ for (const bits of [32,64]) for (const index of [true,false]) {
   f.receipt.complete = true;
   f.save();
   console.log('Bounded',group,profiles,f.receipt.refusals);
+}
+// The readable-order fixture inserts two assignments after Charon. Keep
+// its oracle separate from the unmodified scanner's native and size checks.
+{
+  const out = join(dest,'temporary64');
+  mkdirSync(out);
+  const f = functionalFixture({root,stage,bundle,out,lean:'lean',integrated:true});
+  f.kernel[f.kernel.indexOf('-M4096')] = '-M6144';
+  report.temporary64 = await checkTemporary({f,out,bin,compact,runtime,
+    scanner:join(dest,'scanner64/Chunk.llbc'),types,inputs,translate,certify,checkClaims,checkEdits});
 }
 report.guard64 = await checkMixedUnit();
 types.check();

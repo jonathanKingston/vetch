@@ -468,6 +468,20 @@ the ordinary uncompressed build are outside this extra theorem.
 byte certificates, negative controls, native histories and strict
 declaration checks. Chromium checks the same emitted artifacts.
 
+The synthetic `guard-body-use` case inserts a temporary before a loop test
+and consumes it in the body. Its two added assignments have only a
+`kind` field. The readable emitter still consumes that original input.
+The [Aeneas test](tools/aeneas_guard_body.mjs) supplies two fresh IDs,
+the enclosing loop span and empty comment lists in a separate copy.
+It erases those additions and checks equality with the original document
+before using the copy. The extraction and compact byte certificates bind
+the annotated input. This test compares the readable emitter and compact
+Aeneas output on 4,247 histories. The empty input preserves the initial
+count, an ordinary byte sets it to nine and a heading can increment it to
+ten. The JavaScript mutation changes the nine in that increment. This
+fixture has no native Rust oracle of its own. The original scanner keeps
+its native comparisons, proof inputs and size limits.
+
 In `tools/guard_order.rs`, the final unsuccessful loop test still increments
 the tick counter. A different loop has two exits that return different
 offsets. The compact emitter assigns the computed scalar to a carried
@@ -847,6 +861,24 @@ arguments refer to the very same heap object. Another theorem covers
 rejected JsCore inputs. An accessor can change a
 value between reads or throw. Those effects remain outside the stable
 source theorem and have separate runtime checks.
+
+#### Direct live field reads
+
+Use `--only Projections` for the [by-value and borrowed
+reads](tools/aeneas_word_projection.rs). Each live wrapper decodes a flat
+record of two `u32` fields and passes the same object to a unary worker.
+The [projection checker](proof/JsCoreRecordChoice.lean) resolves the
+export, decoder, worker and observer and checks their bodies. It verifies
+the selected key and the returned value. Substituting the other field,
+rejecting zero, changing the receiver, replacing the result with zero or
+skipping the decoder must fail the boundary theorem for each export.
+
+The [agreement proof](proof/AeneasJsCorePaths.lean) uses the extracted
+source equation on stable own data properties. The successful call leaves
+the modeled heap unchanged. A second theorem covers arguments rejected
+by the two-field JsCore guard. The ordinary record argument proof remains
+separate. Changing getters, reentry and exception identity require runtime
+comparisons.
 
 #### Conditional and nested field reads
 

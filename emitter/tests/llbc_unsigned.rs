@@ -234,7 +234,7 @@ fn all_six_comparisons_admit_unsigned_and_boolean_order_still_refuses() {
     assert!(compile(&source(vec![f], 8), &["run".into()]).is_err());
 }
 #[test]
-fn pre_cfg_admission_rejects_unused_and_unreachable_width_arithmetic() {
+fn pre_cfg_admission_checks_unused_and_unreachable_width_arithmetic() {
     for width in ["U8", "Usize"] {
         for op in ["Add", "Sub"] {
             for dead in [false, true] {
@@ -247,6 +247,52 @@ fn pre_cfg_admission_rejects_unused_and_unreachable_width_arithmetic() {
                 }
                 statements.extend([statement(json!({"Assign":[place(0,ty(width)),{"BinaryOp":[{op:"Panic"},copy(1,ty(width)),literal(width,"1")]}]})),statement(json!({"Assign":[place(0,ty(width)),{"Use":[copy(1,ty(width)),null]}]})),statement(json!("Return"))]);
                 f["body"]["Structured"]["body"]["statements"] = json!(statements);
+                if width == "U8" {
+                    use core_ir::{ExecutionError, Trap};
+                    // Even though a later assignment discards the result, the
+                    // operation can trap. A preceding endless loop prevents it.
+                    for bytes in [4, 8] {
+                        let unit =
+                            compile(&source(vec![f.clone()], bytes), &["run".into()]).unwrap();
+                        let run = |value| {
+                            unit.execute(
+                                FunctionId(0),
+                                &[Value::UInt {
+                                    ty: UInt::U8,
+                                    value,
+                                }],
+                                128,
+                            )
+                        };
+                        let (edge, trap) = if op == "Add" {
+                            (255, Trap::Overflow)
+                        } else {
+                            (0, Trap::Underflow)
+                        };
+                        if dead {
+                            assert_eq!(run(edge), Err(ExecutionError::StepLimit));
+                        } else {
+                            assert_eq!(run(edge), Err(ExecutionError::Trap(trap)));
+                            assert_eq!(
+                                run(7),
+                                Ok(Value::UInt {
+                                    ty: UInt::U8,
+                                    value: 7
+                                })
+                            );
+                        }
+                    }
+                    // Type-check the original operation even behind the loop.
+                    let assign = &mut f["body"]["Structured"]["body"]["statements"]
+                        [usize::from(dead)]["kind"]["Assign"][1]["BinaryOp"];
+                    assign[2] = literal("U32", "1");
+                    assert!(
+                        compile(&source(vec![f], 8), &["run".into()])
+                            .unwrap_err()
+                            .contains("operand type mismatch")
+                    );
+                    continue;
+                }
                 assert!(
                     compile(&source(vec![f], 8), &["run".into()])
                         .unwrap_err()

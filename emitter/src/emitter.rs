@@ -19,6 +19,8 @@ mod callbacks;
 #[path = "numeric_enum.rs"]
 mod numeric_enum;
 
+#[path = "fixed_arrays.rs"]
+mod fixed_arrays;
 #[path = "format_macro.rs"]
 mod format_macro;
 
@@ -355,6 +357,9 @@ fn scalar_method(
         destination.i32()
     };
     let code = match (name, operands, args) {
+        ("rotate_right", [_, b], [x, y]) if unsigned && amount(b) && returns_self => {
+            (wrap(format!("(({x} >>> {y}) | ({x} << (32 - {y})))")), None)
+        }
         ("wrapping_add", [_, b], [x, y]) if same(b) && returns_self => {
             (wrap(format!("{x} + {y}")), None)
         }
@@ -437,11 +442,19 @@ enum Helper {
     TextMap,
     Push,
     Patterns,
+    Fixed,
+    Slot,
+    Overwrite,
+    Chunks,
 }
 
 impl Helper {
     fn source(self) -> &'static str {
         match self {
+            Self::Fixed => fixed_arrays::BOUNDARY,
+            Self::Chunks => fixed_arrays::CHUNKS,
+            Self::Slot => fixed_arrays::SLOT,
+            Self::Overwrite => fixed_arrays::WRITE,
             Self::Scalar => SCALAR_IMPORT,
             Self::ScalarAdd => ADD_ONLY_IMPORT,
             Self::ScalarAddShared => CHECKED_ADD_IMPORT,
@@ -882,6 +895,32 @@ pub fn emit(source: Source, bindings: Bindings) -> Result<EmittedModule> {
         bindings,
         callbacks: BTreeSet::new(),
     };
+    if let Some(root) = &module.bindings.dependency_root {
+        let parts = root.split("::").collect::<Vec<_>>();
+        if parts.len() < 2
+            || parts.iter().any(|p| identifier(p).is_err())
+            || matches!(parts[0], "alloc" | "core" | "std" | "crate")
+            || source.has_errors
+            || !module.bindings.imports.is_empty()
+            || module
+                .functions
+                .values()
+                .filter(|d| module.is_dependency_root(d))
+                .count()
+                != 1
+        {
+            return Err(
+                "expected one public, structured dependency root without host imports".into(),
+            );
+        }
+    }
+    if module.bindings.fixed_arrays {
+        // Array references must stay materialized across indexing and stores.
+        if module.bindings.compact_locals || module.bindings.readable_locals {
+            return Err("fixed arrays require materialized locals".into());
+        }
+        module.bindings.owned_collections = true;
+    }
     module.callbacks = callbacks::targets(&module.functions);
     // A crate whose own functions take or return `String` or `Vec`, or export
     // a `&str` parameter, gets the owned collection subset without asking.
@@ -966,12 +1005,42 @@ impl RangeIter {
 }
 
 impl Module {
+    // A dependency extraction is an explicit module, separate from local
+    // code. Only structured definitions from the selected crate are linked.
+    fn emits_function(&self, decl: &Declaration) -> bool {
+        let meta = &decl.item_meta;
+        if meta.is_extern {
+            return false;
+        }
+        match &self.bindings.dependency_root {
+            None => meta.is_local,
+            Some(path) => {
+                !meta.is_local
+                    && decl.body.get("Structured").is_some()
+                    && meta.name.first().and_then(PathPart::ident) == path.split("::").next()
+            }
+        }
+    }
+
+    fn is_dependency_root(&self, decl: &Declaration) -> bool {
+        self.emits_function(decl)
+            && decl.item_meta.attr_info.public
+            && decl.src == "Normal"
+            && self.bindings.dependency_root.as_ref().is_some_and(|path| {
+                decl.item_meta
+                    .name
+                    .iter()
+                    .map(PathPart::ident)
+                    .eq(path.split("::").map(Some))
+            })
+    }
+
     /// Whether a local function's signature or locals name `String` or
     /// `Vec`, or a public one takes `&str` or a non-byte slice.
     fn uses_collections(&self) -> bool {
         self.functions
             .values()
-            .filter(|d| d.item_meta.is_local && !d.item_meta.is_extern)
+            .filter(|d| self.emits_function(d))
             .any(|decl| {
                 let Ok(signature) = decode::<Signature>(&decl.signature) else {
                     return false;
@@ -1128,8 +1197,9 @@ impl Module {
                 .map(RangeIter::Enumerate);
         }
         if path == ["core", "slice", "iter", "Iter"] {
-            return (!matches!(inner.get(), Type::Ref(..)) && Self::copy_scalar(inner.get()))
-                .then_some(RangeIter::Slice);
+            return ((!matches!(inner.get(), Type::Ref(..)) && Self::copy_scalar(inner.get()))
+                || self.bindings.fixed_arrays && inner.get().fixed().is_some())
+            .then_some(RangeIter::Slice);
         }
         let inclusive = self.range_kind(inner.get())?;
         match (path.as_slice(), inclusive) {
@@ -1249,11 +1319,7 @@ impl Module {
         let mut declarations = Vec::new();
         let mut exports = Vec::new();
         let mut export_arities = BTreeMap::new();
-        for decl in self
-            .functions
-            .values()
-            .filter(|d| d.item_meta.is_local && !d.item_meta.is_extern)
-        {
+        for decl in self.functions.values().filter(|d| self.emits_function(d)) {
             // Every read of a literal `const` inlines it (`const_item`).
             if matches!(const_literal(decl), Ok(Some(_))) {
                 continue;
@@ -1272,7 +1338,9 @@ impl Module {
                 }
             }
             let name = short_name(&decl.item_meta)?;
-            let export = if decl.item_meta.attr_info.public
+            let export = if (self.bindings.dependency_root.is_none()
+                || self.is_dependency_root(decl))
+                && decl.item_meta.attr_info.public
                 && decl.src == "Normal"
                 && self
                     .bindings
@@ -1299,6 +1367,15 @@ impl Module {
             let (code, typing) = FunctionEmitter::new(self, &mut emission, decl)
                 .and_then(|mut emitter| emitter.emit(export, callback))
                 .map_err(|err| format!("{name}: {err}"))?;
+            if self.bindings.fixed_arrays
+                && decl.src.get("GlobalInitializer").is_some()
+                && decode::<Signature>(&decl.signature)?
+                    .output
+                    .get()
+                    .array_value()
+            {
+                outputs.push(format!("let $cache{};", decl.def_id));
+            }
             outputs.push(code);
             if let Some(typing) = typing {
                 declarations.push(typing);
@@ -1654,7 +1731,9 @@ impl<'a> FunctionEmitter<'a> {
                         .module
                         .tuple_arity(adt)
                         .is_ok_and(|arity| *index < arity)
-                        || (Module::scalar_tuple(base.ty.get()) || self.owned_tuple(adt))
+                        || (Module::scalar_tuple(base.ty.get())
+                            || self.owned_tuple(adt)
+                            || self.module.bindings.fixed_arrays && fixed_arrays::zip_item(adt))
                             && adt
                                 .generics
                                 .get("types")
@@ -1679,7 +1758,8 @@ impl<'a> FunctionEmitter<'a> {
     /// so it cannot panic or depend on program state: a literal initializer
     /// is inlined, and any other calls the emitted initializer, which is pure.
     fn const_item(&self, global: &GlobalDeclaration, ty: &Type) -> Result<String> {
-        if !(ty.unsigned("U8")
+        if !((self.module.bindings.fixed_arrays && ty.array_value())
+            || ty.unsigned("U8")
             || ty.unsigned("U32")
             || ty.unsigned("Usize")
             || ty.i32()
@@ -1706,8 +1786,20 @@ impl<'a> FunctionEmitter<'a> {
         };
         let init = Id::try_from(init).map_err(|_| "invalid const item initializer")?;
         let decl = lookup(&self.module.functions, init, "const initializer")?;
-        if !decl.item_meta.is_local || decl.src.get("GlobalInitializer").is_none() {
+        if !self.module.emits_function(decl) || decl.src.get("GlobalInitializer").is_none() {
             return Err("const item initializer must be a local function".into());
+        }
+        // Evaluate a constant table once, then give each read its own copy.
+        if self.module.bindings.fixed_arrays && ty.array_value() {
+            let copy = if ty.fixed().is_some() {
+                "slice()"
+            } else {
+                "map(row => row.slice())"
+            };
+            return Ok(format!(
+                "($cache{init} ??= {}()).{copy}",
+                self.module.function_name(decl)?
+            ));
         }
         match const_literal(decl)? {
             Some(literal) => Ok(literal),
@@ -1731,6 +1823,23 @@ impl<'a> FunctionEmitter<'a> {
             Operand::Read(_) => Err("only const items can be read".into()),
             Operand::Copy(place, _) => {
                 let ty = place.ty.get();
+                if self.module.bindings.fixed_arrays {
+                    if let Some(layout) = ty.fixed() {
+                        let array = self.place(place, false)?;
+                        // Both plain arrays and Uint32Array copy on slice.
+                        // A byte array can be a Node Buffer whose slice aliases.
+                        return Ok(if layout.byte {
+                            format!("Array.from({array})")
+                        } else {
+                            format!("{array}.slice()")
+                        });
+                    }
+                    if matches!(ty, Type::Ref(_, base, Mutability::Shared)
+                        if base.get().fixed().is_some() || base.get().blocks().is_some())
+                    {
+                        return self.place(place, false);
+                    }
+                }
                 if !(ty.unsigned("U32")
                     || ty.unsigned("Usize")
                     || ty.unsigned("U8")
@@ -2037,10 +2146,18 @@ impl<'a> FunctionEmitter<'a> {
                 }
                 if let Type::Ref(_, base, mutability) = target {
                     let ty = base.get();
+                    if module.bindings.fixed_arrays
+                        && matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
+                        && *mutability == Mutability::Mut
+                        && ty.fixed().is_some()
+                    {
+                        return self.place(&borrow.place, false);
+                    }
                     if matches!(borrow.kind, BorrowKind::Shared)
                         && *mutability == Mutability::Shared
                         && (ty.builtin("Str")
                             || matches!(ty, Type::Array(..))
+                            || module.bindings.fixed_arrays && ty.blocks().is_some()
                             || matches!(ty, Type::Slice(item, _)
                                 if !matches!(item.get(), Type::Ref(..)) && Module::copy_scalar(item.get()))
                             || matches!(ty, Type::Adt(adt) if module.is_payload_enum(adt))
@@ -2076,13 +2193,14 @@ impl<'a> FunctionEmitter<'a> {
                     // which `next` advances in place.
                     if matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
                         && *mutability == Mutability::Mut
-                        && module.range_iter(ty).is_some()
+                        && (module.range_iter(ty).is_some()
+                            || module.bindings.fixed_arrays && module.word_zip(ty))
                     {
                         match &borrow.place.kind {
                             PlaceKind::Local(_) => return self.place(&borrow.place, false),
                             PlaceKind::Projection(base, Projection::Deref)
                                 if matches!(base.ty.get(), Type::Ref(_, inner, Mutability::Mut)
-                                    if module.range_iter(inner.get()).is_some()) =>
+                                    if module.range_iter(inner.get()).is_some() || module.bindings.fixed_arrays && module.word_zip(inner.get())) =>
                             {
                                 return self.place(base, false);
                             }
@@ -2175,7 +2293,11 @@ impl<'a> FunctionEmitter<'a> {
                         let variants = module.u32_variants(adt)?;
                         Ok(lookup(&variants, *variant, "enum variant")?.to_string())
                     }
-                    Aggregate::Array(ty, _, _) if ty.get().unsigned("U32") => {
+                    Aggregate::Array(ty, _, _)
+                        if ty.get().unsigned("U32")
+                            || module.bindings.fixed_arrays
+                                && (ty.get().unsigned("U8") || ty.get().fixed().is_some()) =>
+                    {
                         Ok(format!("[{}]", values.join(", ")))
                     }
                     Aggregate::Adt(adt, None, None)
@@ -2194,9 +2316,10 @@ impl<'a> FunctionEmitter<'a> {
                         {
                             return Ok("undefined".into());
                         }
-                        if module
-                            .tuple_arity(adt)
-                            .is_ok_and(|arity| arity == values.len())
+                        if module.bindings.fixed_arrays && Module::scalar_tuple(target)
+                            || module
+                                .tuple_arity(adt)
+                                .is_ok_and(|arity| arity == values.len())
                         {
                             return Ok(format!("[{}]", values.join(", ")));
                         }
@@ -2441,7 +2564,8 @@ impl<'a> FunctionEmitter<'a> {
                 Some(value.clone())
             }
             ("next", [receiver], [value])
-                if module.scalar_option(destination)
+                if (module.scalar_option(destination)
+                    || module.bindings.fixed_arrays && module.fixed_iter_option(destination))
                     && matches!(receiver.ty(), Type::Ref(_, range, Mutability::Mut)
                         if module.range_iter(range.get()).is_some()) =>
             {
@@ -2788,7 +2912,7 @@ impl<'a> FunctionEmitter<'a> {
             )?;
             return Ok(format!("{alias}({joined})"));
         }
-        if meta.is_local {
+        if self.module.emits_function(decl) {
             if ["types", "const_generics", "trait_refs"].iter().any(|key| {
                 reference
                     .generics
@@ -2798,6 +2922,20 @@ impl<'a> FunctionEmitter<'a> {
                 return Err("generic call".into());
             }
             return Ok(format!("{}({joined})", self.module.function_name(decl)?));
+        }
+        if self.module.bindings.fixed_arrays
+            && !meta.is_local
+            && let Some(code) = self.array_call(meta, name, &call.args, &args, destination)
+        {
+            return Ok(code);
+        }
+        if self.module.bindings.dependency_root.is_some()
+            && !matches!(
+                meta.name.first().and_then(PathPart::ident),
+                Some("core" | "alloc")
+            )
+        {
+            return Err(format!("missing dependency body for {name:?}"));
         }
         if name == "parse"
             && matches!(meta.name.as_slice(), [root, owner, PathPart::Other(_), _]
@@ -3187,6 +3325,17 @@ impl<'a> FunctionEmitter<'a> {
         indent: &str,
         lines: &mut Vec<String>,
     ) -> Result<usize> {
+        if self.module.bindings.fixed_arrays
+            && let PlaceKind::Projection(base, Projection::Deref) = &dest.kind
+            && matches!(base.ty.get(), Type::Ref(_, inner, Mutability::Mut) if inner.get().fixed().is_some())
+        {
+            self.emission.helpers.insert(Helper::Overwrite);
+            lines.push(format!(
+                "{indent}$overwrite({}, {rhs});",
+                self.place(base, false)?
+            ));
+            return Ok(0);
+        }
         if self.module.bindings.compact_locals
             && dest.ty.get().unit()
             && let PlaceKind::Local(temp) = dest.kind
@@ -3492,7 +3641,14 @@ impl<'a> FunctionEmitter<'a> {
                         + self.assignment(out, &rhs?, &rest[used..], &indent, lines)?;
                 }
                 StatementKind::Assign(dest, value) => {
-                    let rhs = self.value(value, dest.ty.get())?;
+                    let rhs = self
+                        .value(value, dest.ty.get())
+                        .map_err(|e| match dest.kind {
+                            PlaceKind::Local(slot) if self.module.bindings.fixed_arrays => {
+                                format!("local {slot}: {e}")
+                            }
+                            _ => e,
+                        })?;
                     if self.module.bindings.readable_locals
                         && Self::comparison(value)
                         && let PlaceKind::Local(temp) = dest.kind
@@ -3686,9 +3842,25 @@ impl<'a> FunctionEmitter<'a> {
         )];
         let typing = if export.is_some() || callback {
             let mut params = Vec::new();
+            let mut borrows = Vec::new();
             let mut has_map_parameter = false;
             for (index, arg) in args.iter().enumerate() {
                 let local = lookup(&by_index, index + 1, "parameter")?;
+                if self.module.bindings.fixed_arrays
+                    && let Some(parameter) =
+                        self.array_parameter(local.ty.get(), arg, &mut lines, &mut borrows)
+                {
+                    params.push(parameter);
+                    continue;
+                }
+                if self.module.bindings.fixed_arrays && local.ty.get().borrowed_bytes() {
+                    for (previous, mutable, _) in &borrows {
+                        if *mutable {
+                            lines.push(format!("  $disjoint({arg}, {previous});"));
+                        }
+                    }
+                    borrows.push((arg.clone(), false, false));
+                }
                 if self.module.bindings.owned_collections
                     && local.ty.get().public_type().is_none()
                     && !local.ty.get().borrowed_bytes()

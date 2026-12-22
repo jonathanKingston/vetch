@@ -533,8 +533,17 @@ impl FunctionEmitter<'_> {
                             && module.vector_element(receiver.ty(), name == "index_mut")
                                 .is_some_and(|element| module.collection_item(item.get(), 8).is_ok_and(|ty| ty == element))) =>
             {
-                self.emission.helpers.insert(Helper::Index);
-                format!("$index({}, {})", args[0], args[1])
+                if module.bindings.fixed_arrays
+                    && name == "index_mut"
+                    && matches!(dest, Type::Ref(_, item, Mutability::Mut)
+                        if item.get().unsigned("U8") || item.get().unsigned("U32"))
+                {
+                    self.emission.helpers.insert(Helper::Slot);
+                    format!("$slot({}, {})", args[0], args[1])
+                } else {
+                    self.emission.helpers.insert(Helper::Index);
+                    format!("$index({}, {})", args[0], args[1])
+                }
             }
             (Some("alloc"), Some("vec"), "remove", [receiver, offset])
                 if offset.ty().unsigned("Usize")

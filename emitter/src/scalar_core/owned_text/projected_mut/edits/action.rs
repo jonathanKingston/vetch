@@ -8,17 +8,20 @@ const FLOW: &str = "text dispatch requires exact selector, argument, write and c
 const UNWIND: [usize; 4] = [4, 3, 2, 1];
 
 pub(crate) struct Dispatch {
+    pub selector: l::Id,
     pub model: l::Id,
     pub arms: Vec<(u32, Arm)>,
 }
 
 pub(crate) enum Arm {
     Append {
+        callee: l::Id,
         plan: schedule::Schedule,
         row: l::Id,
     },
     ById(l::Id),
     Set {
+        callee: l::Id,
         field: usize,
         nominal: l::Id,
         tags: Vec<u32>,
@@ -214,6 +217,7 @@ impl Context<'_, '_> {
         )?;
         let (field, _) = hash_change::check_setter(self.source, setter, ty, &self.records.enums)?;
         Ok(Arm::Set {
+            callee: id,
             field,
             nominal,
             tags: tags.into_values().collect(),
@@ -261,7 +265,14 @@ impl Context<'_, '_> {
             let l::Type::Adt(row) = element.get() else {
                 return Err(FLOW.into());
             };
-            (Arm::Append { plan, row: row.id }, 2)
+            (
+                Arm::Append {
+                    callee: id,
+                    plan,
+                    row: row.id,
+                },
+                2,
+            )
         };
         require(
             *self.scope.call(
@@ -366,7 +377,7 @@ pub(crate) fn check(
     endings(exit, &UNWIND, "Return")?;
     let action = cx.start(start)?;
     let ty = &action["ty"];
-    let (_, tags) =
+    let (selector, tags) =
         dispatch_prefix::checked_tags(source, converter, &unit, &result["ty"], ty, &cx.copy)?;
     store(extract, &action, &moved(&field(&result, Some(0), 0, ty)))?;
     cx.end(retire, &result)?;
@@ -404,6 +415,7 @@ pub(crate) fn check(
     }
     require(cx.live.len() + 5 == slots.len())?;
     Ok(Dispatch {
+        selector,
         model: record(source, model)?.def_id,
         arms,
     })

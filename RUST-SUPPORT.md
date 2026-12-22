@@ -73,6 +73,15 @@ bash tools/compile_crate.sh ../aeneas-bundle examples/byte-vectors examples/byte
 node examples/byte-vectors/check.mjs out/bytes.mjs
 ```
 
+The [RustCrypto SHA-256 example](examples/rustcrypto-sha256) compiles
+`Sha256::digest` through one structured LLBC graph. The `monomorphic`
+binding selects a local entry and includes named crates for Charon to
+specialize. The [trait](examples/mono-bytes) and
+[array builder](examples/llbc-byte-builder) examples isolate these features.
+To compile only a dependency function through the ordinary preset, use
+`dependency_root` with `fixed_arrays` for fixed array references and block
+slices.
+
 The exported functions check their JS arguments on entry. Rust panics become a
 thrown `Error("Rust panic")`, with no unwinding or `Drop`.
 
