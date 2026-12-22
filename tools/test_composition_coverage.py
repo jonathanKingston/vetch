@@ -29,8 +29,8 @@ class CompositionCoverageTests(unittest.TestCase):
         for method in ("position", "rposition"):
             for source, forms in (
                 ("bytes", ("eq_star", "ne_zero", "eq_u8", "ne_u8", "first_eq_u8", "first_ne_u8",
-                           "outside_digits", "outside_continuation")),
-                ("text", ("ne_ascii_zero", "eq_u8", "ne_u8", "outside_digits")),
+                           "outside_digits", "outside_continuation", "pair", "first_pair")),
+                ("text", ("ne_ascii_zero", "eq_u8", "ne_u8", "outside_digits", "pair", "first_pair")),
             ):
                 prefix = f"{source}_{method}_"
                 self.assertEqual(
