@@ -111,8 +111,12 @@ questions.
    Core Lean executes the projected operations at each stop and checks
    the expected effects derived from the accepted plan and lowered LLBC.
    Run `python3 -B examples/async-proof-spike/raw-coroutine/check_pinned_mir.py "$AENEAS_DIR"`
-   on Linux with the pinned `rustc-dev` component. The optional
-   `check_mir.py` compares against 0.1.343 over 34 structural paths.
+   on Linux with the pinned `rustc-dev` component. The [receiver variant](examples/async-proof-spike/raw-coroutine/README.md#receiver-ownership-using-only-the-pinned-tools)
+   accepts `controlled.rs` and `sequence.rs` in one batch. It checks the
+   saved value, ownership of the second receiver across the first wait
+   and cleanup on cancellation. It assumes normal receiver replies.
+   The optional `check_mir.py` compares the three unary examples against
+   0.1.343 over 34 structural paths.
    These checks leave the ordinary coroutine admission rule unchanged.
 
 ## Evidence behind the priorities
