@@ -175,7 +175,7 @@ const reject=[
   ['missing',(_,m)=>delete m.source_artifacts,'pointer-aware Aeneas requires source_artifacts'],
   ['stale-lean',(_,m)=>m.source_artifacts.lean_module+=' ',stale],
   ['stale-llbc',(_,m)=>m.source_artifacts.llbc+=' ',stale],
-  ['width',(_,m,d)=>d.source_target.pointer_bytes=4,'Aeneas pointer admission requires explicit matching 64-bit source and Lean widths'],
+  ['tamper-width',(_,m,d)=>d.source_target.pointer_bytes=4,'Aeneas pointer admission requires explicit matching 64-bit source and Lean widths'],
   ['format',r=>r.format+='1',entry],
   ['root',r=>r.declaration='AuditSource.other',entry],
   ['body',r=>r.body=r.declaration,entry],
@@ -210,7 +210,7 @@ const reject=[
   ['cast',editSource(ops=>ops[3].Assign[1].Use[0].Copy[0].kind.Local=5),flow],
   ['loan',editSource(ops=>ops[18].Assign[1].Ref.kind='Mut'),flow],
   ...(filtered?[
-    ['read',editSource(ops=>ops[30].Assign[1].Use[0].Copy[0].kind.Projection[1].Field[1]=0),flow],
+    ['tamper-read',editSource(ops=>ops[30].Assign[1].Use[0].Copy[0].kind.Projection[1].Field[1]=0),flow],
     ['all',editSource(ops=>ops[35].Switch.branches[0].statements[0].kind.Assign[1].Use[0].Const.Untagged.kind.Bool=false),reads],
     ['selector',editSource(ops=>ops[35].Switch.data.scrutinee.Discriminant.kind.Projection[1].Field[1]=1),flow],
     ['active',editSource(ops=>ops[31].Switch.branches[1].statements[0].kind.Assign[1].BinaryOp[0]={Sub:'Panic'}),flow],
@@ -220,7 +220,7 @@ const reject=[
     ['continue',editSource(ops=>ops[47].Continue=1),flow],
     ['copy-call',editSource((ops,d)=>ops[39].Switch.branches[0].statements[6].kind.Call.call.func.Regular.kind.Fun=d.def_id),flow],
   ]:[
-    ['read',editSource(ops=>ops[34].Assign[1].Use[0].Copy[0].kind.Projection[1].Field[1]=1),flow],
+    ['tamper-read',editSource(ops=>ops[34].Assign[1].Use[0].Copy[0].kind.Projection[1].Field[1]=1),flow],
   ['title-loan',editSource(ops=>ops[40].Assign[1].Ref.kind='Mut'),flow],
   ['increment',editSource(ops=>ops[54].Assign[1].BinaryOp[0]={Sub:'Panic'}),flow],
   ['drop',editSource(ops=>ops[46].Drop.place.kind.Local=18),flow],

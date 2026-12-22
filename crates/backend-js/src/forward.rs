@@ -91,3 +91,42 @@ impl Plan {
         }
     }
 }
+
+/// Mark functions that can reach a recursive call. Repeatedly remove
+/// functions with no remaining outgoing calls. This also marks callers
+/// leading into a cycle, but never unrelated callees. Count parallel call
+/// sites separately on both sides. No recursion in the compiler itself.
+pub(super) fn recursive_paths(unit: &core_ir::CompilationUnit) -> Vec<bool> {
+    let functions = unit.functions();
+    let count = functions.len();
+    if unit.boundary() != core_ir::Boundary::CheckedRustScalars
+        || !unit.host_capabilities().is_empty()
+        || unit.external_abi().is_some()
+        || !unit.records().is_empty()
+        || !unit.enums().is_empty()
+    {
+        return vec![false; count];
+    }
+    let mut incoming = vec![Vec::new(); count];
+    let mut remaining = vec![0usize; count];
+    for (caller, function) in functions.iter().enumerate() {
+        for block in &function.ir().blocks {
+            for instruction in &block.instructions {
+                if let core_ir::Operation::Call { function, .. } = instruction.operation {
+                    incoming[function.0].push(caller);
+                    remaining[caller] += 1;
+                }
+            }
+        }
+    }
+    let mut leaves: Vec<_> = (0..count).filter(|&i| remaining[i] == 0).collect();
+    while let Some(leaf) = leaves.pop() {
+        for &caller in &incoming[leaf] {
+            remaining[caller] -= 1;
+            if remaining[caller] == 0 {
+                leaves.push(caller);
+            }
+        }
+    }
+    remaining.into_iter().map(|n| n != 0).collect()
+}

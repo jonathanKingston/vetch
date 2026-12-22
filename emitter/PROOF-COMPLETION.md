@@ -44,7 +44,7 @@ subprocess commands byte-for-byte. It adds 35 original timing wrappers plus the
 return-unit command, with unchanged arguments and failure behavior. Combined
 light checks passed: 65 Node tests and 42 Python tests.
 
-The [compact receipt](PROOF-COMPLETION-VALIDATION.json) retains exact source,
+The compact receipt `PROOF-COMPLETION-VALIDATION.json` (removed in the December 2026 proof cleanup as no code read it; see git history) retained exact source,
 certificate, guard and generated-output hashes. Raw command/source receipts are
 archived separately. The complete Linux gate remains authoritative. These checks
 do not close Rust/Charon extraction, actual frontend/TypeFact/heap preservation,

@@ -393,11 +393,9 @@ private def pathRow? (rows : Array Json) (i : Nat) (field : Json) :
     x != y && #[fst,snd].all (fun f => (f.getObjVal? "ty").toOption == some field))
   return (ty,x,y)
 
-private def pathProof? (art entry exported callee : String) (index : Nat) (unit : Json)
+private def pathProof? (parsed : JsCore.Program) (art entry exported callee : String) (index : Nat) (unit : Json)
     (ps : Array Json) (result tree : Json) (direct : Bool) : Option (String × List String) := do
   guard (result == .str "u32" && (callee.splitOn ".").all simpleIdentifier)
-  let target ← (unit.getObjVal? "source_target").toOption
-  guard ((target.getObjValAs? Nat "pointer_bytes").toOption == some 8)
   let rows ← (unit.getObjValAs? (Array Json) "records").toOption
   let first ← ps[0]?
   let i ← (first.getObjValAs? Nat "record").toOption
@@ -415,6 +413,31 @@ private def pathProof? (art entry exported callee : String) (index : Nat) (unit 
   let param := fun (n : Nat) => Json.arr #[.str "param",toJson n]
   let field := fun (row n : Nat) (v : Json) => Json.arr #[.str "field",toJson row,toJson n,v]
   let row := Json.mkObj [("record",toJson i)]
+  -- A live entry binds one local before calling its unary worker. Leave
+  -- the initializer to the proof so bypassing the decoder fails the same
+  -- claim. The kernel rechecks each resolved body against the exact bytes.
+  if ps == #[row] && (unit.getObjVal? "source_target").isOk == false then
+    let (ty,x,y) ← pathRow? rows i (.str "u32")
+    let which ← if tree == .arr #[.str "ret",field i 0 (param 0)] then some false
+      else if tree == .arr #[.str "ret",field i 1 (param 0)] then some true else none
+    let m ← parsed.lookup entry
+    let (fn,_) ← m.exports.find? (·.2 == exported)
+    let entryFn ← m.function? fn
+    let [.decl _ [(_,some _)], .ret (some (.call _ [_]))] := entryFn.body | none
+    let proof := layout leaf x y ++
+      validation s!"RecordProjection.validates program {path} {key} {leaf} {which}" ++
+      s!"theorem {id}_agrees (p0 : _root_.{ty}) :\n" ++
+      s!"    AeneasJsCoreFields.Agrees (_root_.{callee} p0)\n" ++
+      s!"      (callExport 42 program {path} {key} [(AeneasJsCoreFields.row p0.{x} p0.{y}).input {leaf}]) :=\n" ++
+      s!"  AeneasJsCorePaths.project {id}_record p0.{x} p0.{y} ({art}.source_eq{index} p0) (by\n" ++
+      s!"    simp [{art}.program{index}, {art}.encodeRecord{i}, AeneasScalar.evalCalls,\n" ++
+      "      AeneasScalar.evalExpr, AeneasJsCoreFields.pick])\n\n" ++
+      s!"theorem {id}_rejects (inputs : List Input) (bad : RecordEntry.accepted {leaf} .same inputs = false) :\n" ++
+      s!"    callExport 42 program {path} {key} inputs = .error .thrown :=\n" ++
+      s!"  RecordProjection.denies {id}_record inputs bad\n\n"
+    return (proof,claims)
+  let target ← (unit.getObjVal? "source_target").toOption
+  guard ((target.getObjValAs? Nat "pointer_bytes").toOption == some 8)
   if ps == #[row,.str "bool"] then
     let (ty,x,y) ← pathRow? rows i (.str "u32")
     let .arr #[.str "branch",test,yArm,nArm] := tree | none
@@ -893,11 +916,10 @@ def main (args : List String) : IO UInt32 := do
   let mut texts : List (String × String × String) := []
   for (spec, file, incl) in modules do
     texts := texts ++ [(spec, ← IO.FS.readFile file, incl)]
-  if (JsCore.Parse.parseProgram (texts.map fun (s, t, _) => (s, t))).isNone then
+  let some parsed := JsCore.Parse.parseProgram (texts.map fun (s, t, _) => (s, t)) | do
     IO.eprintln "Aeneas translation validation rejected the JavaScript modules: they do not parse as JsCore."
     return 1
   let depth := functions.size
-  let parsed := (JsCore.Parse.parseProgram (texts.map fun (s, t, _) => (s, t))).getD []
   let store := mapsStore? parsed entry
   let mut needsMaps := false
   let mut mapCount := 0
@@ -934,7 +956,7 @@ def main (args : List String) : IO UInt32 := do
       certified := certified ++ [exported]
       axioms := axioms ++ claims
     else if let some (pathProof,claims) := (if multi && views.isEmpty then
-        pathProof? art entry exported callee index unit ps result tree direct else none) then
+        pathProof? parsed art entry exported callee index unit ps result tree direct else none) then
       needsPaths := true
       body := body ++ pathProof
       certified := certified ++ [exported]

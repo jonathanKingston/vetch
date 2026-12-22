@@ -48,6 +48,27 @@ pub(crate) use host_calls::static_text::lower as lower_static_text;
 pub(crate) use host_calls::values::{Profile as HostProfile, lower as lower_hosted_values};
 pub(crate) mod products;
 pub(crate) mod render_replay;
+/// Bind a typed functional description to its original pointer-aware source pair.
+pub(crate) fn functional_source<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+    artifacts: &SourceArtifacts,
+) -> Result<(crate::llbc::Source, T)> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Unit<T> {
+        version: u32,
+        source_target: source_provenance::SourceTarget,
+        program: T,
+    }
+    let doc: Unit<T> =
+        serde_json::from_slice(bytes).map_err(|e| format!("bound functional JSON: {e}"))?;
+    if doc.version != 1 {
+        return Err("unsupported bound functional version".into());
+    }
+    let source = source_provenance::bound_source(Some(&doc.source_target), Some(artifacts))?;
+    Ok((source, doc.program))
+}
+
 mod source_provenance;
 mod wire_shapes;
 pub(crate) use source_provenance::{
@@ -1373,6 +1394,35 @@ impl Lower<'_> {
                 let result = self.push(&mut out, c::Operation::Numeric(op));
                 self.finish_value(index, result, &frame, exit)
             }
+            (tag @ ("u8_add" | "u8_sub" | "u8_mul" | "u8_div" | "u8_rem"), [a, b])
+                if matches!(self.features, Features::Scalar | Features::BoundScalar) =>
+            {
+                let exit = mode.value()?;
+                let (left, lhs) = self.expression(a, &frame, &mut out)?;
+                let (right, rhs) = self.expression(b, &frame, &mut out)?;
+                // The witness distinguishes ByteOp from ordinary word arithmetic.
+                if lhs != c::Type::UInt(c::UInt::U8) || rhs != lhs {
+                    return Err("expected two u8 operands for checked byte arithmetic".into());
+                }
+                let result = self.push(
+                    &mut out,
+                    c::Operation::Binary {
+                        ty: c::UInt::U8,
+                        op: match tag {
+                            "u8_add" => c::Arithmetic::Add,
+                            "u8_sub" => c::Arithmetic::Sub,
+                            "u8_mul" => c::Arithmetic::Mul,
+                            "u8_div" => c::Arithmetic::Div,
+                            "u8_rem" => c::Arithmetic::Rem,
+                            _ => return Err("unknown byte arithmetic operator".into()),
+                        },
+                        overflow: c::Overflow::Checked,
+                        left,
+                        right,
+                    },
+                );
+                self.finish_value(index, result, &frame, exit)
+            }
             (tag @ ("shl" | "shr"), [a, b]) => {
                 let exit = mode.value()?;
                 let (left, ty) = self.expression(a, &frame, &mut out)?;
@@ -1918,7 +1968,7 @@ pub(crate) fn lower_with_profile(
     ))
 }
 
-pub(crate) fn lower_bounded_bytes(
+pub(crate) fn lower_bound_scalars(
     bytes: &[u8],
     roots: &[String],
     artifacts: Option<&SourceArtifacts>,
@@ -1926,6 +1976,60 @@ pub(crate) fn lower_bounded_bytes(
 ) -> Result<crate::compilation::Program> {
     let doc = document(bytes)?;
     source_provenance::bound_width(doc.source_target.as_ref(), artifacts, profile)?;
+    lower_scalar_document(doc, roots, Features::BoundScalar)
+}
+
+// The only call in a public byte-control root may return a hoisted
+// loop directly. The order of first use fixes the private suffix. Check
+// this before lowering can prune unreachable declarations or rename IDs.
+pub(crate) fn lower_byte_controls(
+    bytes: &[u8],
+    roots: &[String],
+    artifacts: Option<&SourceArtifacts>,
+    profile: c::PointerWidth,
+) -> Result<crate::compilation::Program> {
+    fn nested(v: &Value) -> bool {
+        v.as_array().is_some_and(|items| {
+            matches!(items.first().and_then(Value::as_str), Some("call" | "loop"))
+                || items.iter().any(nested)
+        })
+    }
+
+    let doc = document(bytes)?;
+    source_provenance::bound_width(doc.source_target.as_ref(), artifacts, profile)?;
+    let invalid = "expected only direct private byte-loop calls";
+    let (public, helpers) = doc.functions.split_at_checked(roots.len()).ok_or(invalid)?;
+    if public.iter().map(|f| &f.name).ne(roots) {
+        return Err(invalid.into());
+    }
+    let mut targets = Vec::new();
+    for f in public {
+        match parts(&f.body)? {
+            ("call", [name, args]) => {
+                let name = name.as_str().ok_or(invalid)?;
+                for arg in args.as_array().ok_or(invalid)? {
+                    if !matches!(
+                        parts(arg)?.0,
+                        "param" | "literal" | "byte_literal" | "boolean"
+                    ) {
+                        return Err(invalid.into());
+                    }
+                }
+                if !targets.contains(&name) {
+                    targets.push(name);
+                }
+            }
+            _ if nested(&f.body) => return Err(invalid.into()),
+            _ => {}
+        }
+    }
+    if helpers.iter().map(|f| f.name.as_str()).ne(targets)
+        || helpers
+            .iter()
+            .any(|f| !matches!(parts(&f.body), Ok(("loop", args)) if !args.iter().any(nested)))
+    {
+        return Err(invalid.into());
+    }
     lower_scalar_document(doc, roots, Features::BoundScalar)
 }
 
@@ -2344,6 +2448,8 @@ fn lower_document(
                 dependencies(none, remaining - 1, found, features)?;
                 dependencies(some, remaining - 1, found, features)?;
             }
+            ("u8_add" | "u8_sub" | "u8_mul" | "u8_div" | "u8_rem", [_, _])
+                if matches!(features, Features::Scalar | Features::BoundScalar) => {}
             (
                 "ret" | "done" | "str_is_empty" | "string_from_str" | "str_trim" | "string_as_str",
                 [_],
