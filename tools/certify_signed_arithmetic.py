@@ -1,18 +1,18 @@
-"""Direct shared 32-bit arithmetic, comparison and captured FnOnce certificates."""
+"""Direct shared 32-bit arithmetic, selection, comparison and captured FnOnce certificates."""
 
 from dataclasses import dataclass
 import re
 
 import certify_direct
 
-GROUPS = {"ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision",
+GROUPS = {"ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision", "SignedPick",
           "ClosureOnce", "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
 NEGATIONS = {"checked_neg_i32", "wrapping_neg_i32", "wrapping_neg_u32"}
 UNARY = {"shifted", "masked", "neg_i32", "offset", "sign"} | NEGATIONS
 CHECKED_UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
 UNSIGNED = CHECKED_UNSIGNED | {"masked", "wrapping_neg_u32"}
 OPTIONS = CHECKED_UNSIGNED | {"checked_add_i32", "checked_sub_i32", "checked_neg_i32"}
-ORDER = {"less_i32", "at_most_i32", "sign"}
+SELECTION = {"less_i32", "at_most_i32", "sign", "pick_i32"}
 WRAPPING_SHIFTS = {"wrapping_shl_i32", "wrapping_shr_i32"}
 
 # The pinned matcher cannot compile the negative BitVec pattern. The positive
@@ -43,7 +43,7 @@ class Control:
     label: str
     pattern: str
     replacement: str
-    args: tuple[int, ...]
+    args: tuple[int | bool, ...]
     overflow: bool = False
 
 
@@ -55,7 +55,12 @@ LOWER = ("lower", "lower overflow admitted", r" < -0x80000000", " < -2147483649"
 OFFSET = r"( = \$\w+ %s \$\w+;\n\tif \(\$\w+ < )-0x80000000"
 CAPTURES = r" = (\$\w+_kernel)\((\$\w+), (\$\w+)\);"
 QUOTIENT = r"\((\$\w+) - \1 % (\$\w+)\) / \2 \| 0;"
+PICK = r" = (\$\w+_kernel)\((\$\w+), (\$\w+), (\$\w+)\);"
 CONTROLS = {
+    "pick_i32": [
+        Control("left", "left argument lost", PICK, r" = \1(\2, \4, \4);", (True, MIN, MAX)),
+        Control("right", "right argument lost", PICK, r" = \1(\2, \3, \3);", (False, MIN, MAX)),
+    ],
     "shifted": [Control("wrong", "OFFSET changed", " = -7;", " = -6;", (0,)),
                 Control(*LOWER, (MIN + 6,), True)],
     "masked": [Control("width", "MASK shift changed", " = 4;", " = 5;", (16,)),
@@ -133,6 +138,8 @@ def edits(fn, text):
 
 
 def input_types(fn):
+    if fn == "pick_i32":
+        return ("bool", "i32", "i32")
     if fn in WRAPPING_SHIFTS:
         return ("i32", "u32")
     ty = "u32" if fn in UNSIGNED else "i32"
@@ -140,9 +147,10 @@ def input_types(fn):
 
 
 def sample(fn, case, control):
-    inputs = ", ".join(f".num ({x})" for x in control.args)
+    args_by_type = [(ty, str(x).lower()) for ty, x in zip(input_types(fn), control.args, strict=True)]
+    inputs = ", ".join(f".bool {x}" if ty == "bool" else f".num ({x})" for ty, x in args_by_type)
     mk = {"u32": "U32.ofNatCore", "i32": "I32.ofIntCore"}
-    args = " ".join(f"({mk[ty]} ({x}) (by decide))" for ty, x in zip(input_types(fn), control.args, strict=True))
+    args = " ".join(x if ty == "bool" else f"({mk[ty]} ({x}) (by decide))" for ty, x in args_by_type)
     rust = f"(SignedModel.{fn} {args})"
     if control.overflow:
         if fn == "shifted":
@@ -184,7 +192,7 @@ open Aeneas Aeneas.Std JsCore"""]
     else:
         pieces = ["import Lean\nimport JsCore.Reflect\nimport JsCoreDecide",
                   read("Checked"), read("CheckedBits")]
-        if set(exports) - ORDER:
+        if set(exports) - SELECTION:
             pieces.append(read("Arithmetic"))
         if "div_i32" in exports:
             pieces.append(read("Division"))
