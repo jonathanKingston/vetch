@@ -135,7 +135,7 @@ def model(root, host, wasm, env):
         rows.append([read(doc, sources, kind) for kind in KINDS])
     if rows[0] != rows[1] or rows[0][0][1] != rows[0][1][1]:
         raise ValueError("byte trie tables disagree between targets or use different leaves")
-    source = (root / "proof/BoundedByteLookup.lean").read_text()
+    source = (root / "tools/fixtures/BoundedByteLookup.lean").read_text()
     source += "\nset_option maxRecDepth 20000\n"
     return source + "".join(quotation(kind, *row) for kind, row in zip(KINDS, rows[0]))
 
