@@ -328,6 +328,9 @@ def readE (penv : List Ent) (env : List Ent) : AExpr → Option SExpr
   | .cast .usize a => readE penv env a
   | .cast .u32 a => readE penv env a
   | .cast .u8 a => return .rem (← readE penv env a) (.lit 256)
+  | .cast .u64 a => return .toBig (← readE penv env a)
+  | .narrowLong .u8 a => return .narrowBig 256 (← readE penv env a)
+  | .narrowLong .u32 a => return .narrowBig 4294967296 (← readE penv env a)
   -- A field-less enum is its discriminant, so `e as u32` reads as `e`.
   | .enumTag _ a => readE penv env a
   | .byteSliceLength (.param i) => match penv[i]? with
@@ -477,6 +480,7 @@ theorem readNode_sound (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env
   | .unit, _, hr, _, _ | .literal .., _, hr, _, _ | .boolean .., _, hr, _, _
   | .equal .., _, hr, _, _ | .different .., _, hr, _, _ | .less .., _, hr, _, _
   | .greater .., _, hr, _, _ | .not .., _, hr, _, _ | .record .., _, hr, _, _
+  | .narrowLong .., _, hr, _, _
   | .byteLiteral .., _, hr, _, _ | .cast .., _, hr, _, _ | .lessEqual .., _, hr, _, _
   | .greaterEqual .., _, hr, _, _ | .byteSliceLength .., _, hr, _, _ | .vectorEmpty .., _, hr, _, _
   | .enumLiteral .., _, hr, _, _ | .optionalU32None .., _, hr, _, _ | .optionalU32Some .., _, hr, _, _
@@ -690,6 +694,21 @@ theorem readE_sound (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env L)
           refine ⟨.num (UScalar.cast .U8 x).val, ?_, rfl⟩
           have hb := x.hBounds; simp at hb
           simp [evalE, ewa, u32Max, cast_u8_u8_val]; omega
+    case u64 =>
+      cases hsa : readE penv env a <;> simp [readE, hsa] at hs
+      subst hs
+      rename_i sa
+      cases hva : AeneasScalar.evalExpr P L a <;> simp [AeneasScalar.evalExpr, hva] at hv
+      rename_i va
+      obtain ⟨_, ewa, ea⟩ := readE_sound hP hL a sa hsa va hva
+      cases va <;> simp [AeneasScalar.castValue] at hv <;> subst hv <;> simp [Enc] at ea <;> subst ea
+      case uint x =>
+        refine ⟨.big (UScalar.cast .U64 x).val, ?_, rfl⟩
+        simp [evalE, ewa, u32_val_le, (AeneasScalar.wordToLong x).2]
+      case byte x =>
+        refine ⟨.big (UScalar.cast .U64 x).val, ?_, rfl⟩
+        have hb := x.hBounds; simp at hb
+        simp [evalE, ewa, u32Max, (AeneasScalar.byteToLong x).2]; omega
     all_goals
       simp only [readE] at hs
       simp only [AeneasScalar.evalExpr, Bind.bind, Option.bind] at hv
@@ -702,6 +721,22 @@ theorem readE_sound (hP : ParamsRel ctx JL penv P) (hL : LocalsRel ctx JL env L)
         all_goals refine ⟨_, ewa, ?_⟩
         all_goals simp [Enc, cast_u32_u32_val, cast_u32_u8_val, cast_usize_val, u32_val_le]
         all_goals (simp only [u32Max] at hle; omega)
+  | .narrowLong t a, s, hs, v, hv => by
+    cases t <;> try (simp [readE] at hs; done)
+    all_goals
+      cases hsa : readE penv env a <;> simp [readE, hsa] at hs
+      subst hs
+      rename_i sa
+      cases hva : AeneasScalar.evalExpr P L a <;> simp [AeneasScalar.evalExpr, hva] at hv
+      rename_i va
+      obtain ⟨_, ewa, ea⟩ := readE_sound hP hL a sa hsa va hva
+      cases va <;> simp [AeneasScalar.narrowLongValue] at hv
+      subst hv; simp [Enc] at ea; subst ea
+      rename_i x
+    · refine ⟨.num (UScalar.cast .U32 x).val, ?_, rfl⟩
+      simp [evalE, ewa, (AeneasScalar.longToWord x).2]
+    · refine ⟨.num (UScalar.cast .U8 x).val, ?_, rfl⟩
+      simp [evalE, ewa, (AeneasScalar.longToByte x).2]
   | .byteSliceLength x, s, hs, v, hv => by
     cases x <;> try (simp [readE] at hs; done)
     rename_i i
@@ -928,7 +963,7 @@ def below (b : Nat) : SExpr → Bool
   | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y | .concat x y
   | .parseOr _ x y =>
     below b x && below b y
-  | .not x | .toU32 x => below b x
+  | .not x | .toU32 x | .toBig x | .narrowBig _ x => below b x
   | .byteLen _ => true
   | .byteAt _ x => below b x
   | .null | .undef | .str _ | .pfield _ _ | .tagIs _ _ | .big _ => true
@@ -962,7 +997,8 @@ theorem evalE_prefix (ctx : Ctx) (X Y : List Value) :
     intro h
     simp only [below, Bool.and_eq_true] at h
     simp only [evalE, iha h.1, ihb h.2]
-  | not a iha | toU32 a iha => intro h; simp only [below] at h; simp only [evalE, iha h]
+  | not a iha | toU32 a iha | toBig a iha | narrowBig _ a iha =>
+    intro h; simp only [below] at h; simp only [evalE, iha h]
   | byteLen i => intro _; rfl
   | null => intro _; rfl
   | undef => intro _; rfl
@@ -1827,7 +1863,13 @@ def chkB (tab : Tab) (cal : Callee) (penv : List Ent) (fs : List SExpr) (env : L
   | .longArith (.shift d) a b, .branch c .panic j, K => match readE penv env a, readE penv env b with
     | some ra, some rb => eqc (some (.lessEq (.big 64) rb)) c.expr && K (env ++ [.scalar (shift64Js d ra rb)]) n j
     | _, _ => false
-  -- Checked `u64` `+` and `-` are JsCore's checked operations on BigInts.
+  | .longArith .wrappingMul a b, j, K => match readE penv env a, readE penv env b with
+    | some ra, some rb => K (env ++ [.scalar (.rem (.sum .mul ra rb) (.big 18446744073709551616))]) n j
+    | _, _ => false
+  | .longArith .xor a b, j, K => match readE penv env a, readE penv env b with
+    | some ra, some rb => K (env ++ [.scalar (.bit .xor ra rb)]) n j
+    | _, _ => false
+  -- Checked `u64` `+`, `-` and `*` are JsCore's checked operations on BigInts.
   | .longArith .add a b, .bind .add sa sb j, K =>
     eqc (readE penv env a) sa && eqc (readE penv env b) sb && K (env ++ [.scalar (.local n)]) (n + 1) j
   | .longArith .add a b, .arith .add sa sb, K =>
@@ -1836,6 +1878,11 @@ def chkB (tab : Tab) (cal : Callee) (penv : List Ent) (fs : List SExpr) (env : L
   | .longArith .sub a b, .bind .sub sa sb j, K =>
     eqc (readE penv env a) sa && eqc (readE penv env b) sb && K (env ++ [.scalar (.local n)]) (n + 1) j
   | .longArith .sub a b, .arith .sub sa sb, K =>
+    eqc (readE penv env a) sa && eqc (readE penv env b) sb &&
+      K (env ++ [.scalar (.local n)]) (n + 1) (.ret (.local n))
+  | .longArith .mul a b, .bind .mul sa sb j, K =>
+    eqc (readE penv env a) sa && eqc (readE penv env b) sb && K (env ++ [.scalar (.local n)]) (n + 1) j
+  | .longArith .mul a b, .arith .mul sa sb, K =>
     eqc (readE penv env a) sa && eqc (readE penv env b) sb &&
       K (env ++ [.scalar (.local n)]) (n + 1) (.ret (.local n))
   | .loop _ _ init body, .loop init' body' after, K =>
@@ -3438,6 +3485,22 @@ theorem u64_sub_rel : U64Rel .sub .sub := by
     left; refine ⟨z, hz, ?_, ?_, ?_⟩ <;> simp only [Op.apply] <;> omega
   · right; refine ⟨⟨_, u64_sub_fail x y (by omega)⟩, ?_⟩; simp only [Op.apply]; omega
 
+theorem u64_mul_rel : U64Rel .mul .mul := by
+  intro x y
+  -- BigInt multiplication is exact. Check the full product before converting it back to u64.
+  have cast : (x.val : Int) * y.val = ((x.val * y.val : Nat) : Int) := (Int.natCast_mul _ _).symm
+  simp only [Op.apply, u64Max, cast]
+  by_cases room : x.val * y.val < 18446744073709551616
+  · left
+    refine ⟨U64.ofNatCore (x.val * y.val) room, ?_, by omega, by omega, ?_⟩
+    · show UScalar.mul x y = _
+      simp [UScalar.mul, UScalar.tryMk, UScalar.tryMkOpt, room, U64.ofNatCore]
+    · rw [U64.ofNatCore_val_eq room]
+  · right
+    refine ⟨⟨.integerOverflow, ?_⟩, by omega⟩
+    show UScalar.mul x y = _
+    simp [UScalar.mul, UScalar.tryMk, UScalar.tryMkOpt, room]
+
 theorem checked_big_ok (op : Op) (x y : Int) (hb : 0 ≤ x ∧ x ≤ u64Max ∧ 0 ≤ y ∧ y ≤ u64Max)
     (c : 0 ≤ op.apply x y ∧ op.apply x y ≤ u64Max) :
     checked op (some (.big x)) (some (.big y)) = .ok (.big (op.apply x y)) := by
@@ -3536,6 +3599,55 @@ theorem chkB_u64_sound {α : Type} {Q : α → Outcome → Prop} (op : AeneasSca
       cases jop <;> intro h <;> simp only [chkB, Bool.and_eq_true] at h <;> (try simp at h; done)
       obtain ⟨⟨ha, hb⟩, hk⟩ := h
       exact arith_case .sub u64_sub_rel sa sb ha hb hk
+  case mul =>
+    cases j
+    all_goals try (intro h; simp [chkB] at h; done)
+    case bind jop sa sb j' =>
+      cases jop <;> intro h <;> simp only [chkB, Bool.and_eq_true] at h <;> (try simp at h; done)
+      obtain ⟨⟨ha, hb⟩, hk⟩ := h
+      exact bind_case .mul u64_mul_rel sa sb j' ha hb hk
+    case arith jop sa sb =>
+      cases jop <;> intro h <;> simp only [chkB, Bool.and_eq_true] at h <;> (try simp at h; done)
+      obtain ⟨⟨ha, hb⟩, hk⟩ := h
+      exact arith_case .mul u64_mul_rel sa sb ha hb hk
+  case wrappingMul =>
+    intro h
+    cases ha : readE penv env a with
+    | none => simp [chkB, ha] at h
+    | some ra =>
+    cases hb : readE penv env b with
+    | none => simp [chkB, ha, hb] at h
+    | some rb =>
+    simp only [chkB, ha, hb] at h
+    refine operands ra rb _ (by simp [eqc, ha]) (by simp [eqc, hb]) fun x y ex ey => ?_
+    simp only [AeneasScalar.LongOp.apply, bind_tc_ok]
+    let val : SExpr := .rem (.sum .mul ra rb) (.big 18446744073709551616)
+    let z : U64 := core.num.U64.wrapping_mul x y
+    have ez : evalE ctx JL val = some (.big z.val) := by
+      have hn : 0 ≤ (x.val : Int) * y.val := Int.mul_nonneg (by omega) (by omega)
+      rw [show z.val = (x.val * y.val) % 18446744073709551616 by simp [z, U64.size, U64.numBits]]
+      simp [val, evalE, ex, ey, hn, Int.natCast_emod]
+    have entry : EntRel ctx JL (.scalar val) (.long z) := ⟨_, ez, rfl⟩
+    simpa using hK (env ++ [.scalar val]) [] j (.long z) (by simpa [val] using h)
+      (by simpa using localsRel_push hL entry)
+  case xor =>
+    intro h
+    cases ha : readE penv env a with
+    | none => simp [chkB, ha] at h
+    | some ra =>
+    cases hb : readE penv env b with
+    | none => simp [chkB, ha, hb] at h
+    | some rb =>
+    simp only [chkB, ha, hb] at h
+    refine operands ra rb _ (by simp [eqc, ha]) (by simp [eqc, hb]) fun x y ex ey => ?_
+    simp only [AeneasScalar.LongOp.apply, bind_tc_ok]
+    let val : SExpr := .bit .xor ra rb
+    let z : U64 := x ^^^ y
+    have ez : evalE ctx JL val = some (.big z.val) := by
+      simp [val, evalE, ex, ey, z, UScalar.val_xor]
+    have entry : EntRel ctx JL (.scalar val) (.long z) := ⟨_, ez, rfl⟩
+    simpa using hK (env ++ [.scalar val]) [] j (.long z) (by simpa [val] using h)
+      (by simpa using localsRel_push hL entry)
   case shift d =>
     cases j
     all_goals try (intro h; simp [chkB] at h; done)

@@ -4,6 +4,8 @@ use super::*;
 use crate::scalar_core::byte_slices;
 
 mod ascii;
+mod outside;
+mod pair;
 const TEST: &str = "byte iterator requires an immutable comparison predicate";
 
 pub(in crate::scalar_core::slice_iterators::bytes) fn as_bytes(
@@ -18,6 +20,13 @@ pub(in crate::scalar_core::slice_iterators::bytes) fn as_bytes(
     }
 }
 
+fn byte_literal(operand: &Value) -> Result<u8> {
+    operand["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"][1]
+        .as_str()
+        .and_then(|s| s.parse::<u8>().ok())
+        .ok_or_else(|| TEST.into())
+}
+
 fn reborrow(dest: Value, from: Value, ty: &Value) -> Value {
     let metadata = project(from.clone(), json!("PtrMetadata"), &usize_type());
     set(
@@ -26,30 +35,76 @@ fn reborrow(dest: Value, from: Value, ty: &Value) -> Value {
     )
 }
 
+// Keep each arm's operations, dropping only source annotations.
+fn arm(block: &Value) -> Option<Vec<Value>> {
+    if block
+        .as_object()?
+        .keys()
+        .any(|k| !matches!(k.as_str(), "id" | "span" | "statements"))
+    {
+        return None;
+    }
+    block["statements"]
+        .as_array()?
+        .iter()
+        .map(|step| {
+            if step
+                .as_object()?
+                .keys()
+                .any(|k| !matches!(k.as_str(), "id" | "span" | "comments_before" | "kind"))
+            {
+                return None;
+            }
+            step.get("kind").cloned()
+        })
+        .collect()
+}
+
+fn normalize_switch(actual: &mut [Value], index: usize) -> Result<()> {
+    let arms = actual
+        .get_mut(index)
+        .and_then(|s| s.pointer_mut("/Switch/branches"))
+        .and_then(Value::as_array_mut)
+        .ok_or(TEST)?;
+    let [pass, fail] = arms.as_mut_slice() else {
+        return Err(TEST.into());
+    };
+    *pass = Value::Array(arm(pass).ok_or(TEST)?);
+    *fail = Value::Array(arm(fail).ok_or(TEST)?);
+    Ok(())
+}
+
 impl Plan<'_> {
     pub(in crate::scalar_core::slice_iterators::bytes) fn short_root(
         &self,
         d: &l::Declaration,
         text_call: Option<&Value>,
         start: &Value,
+        adapter: Option<&Value>,
         apply: &Value,
     ) -> Result<()> {
         let (iter_call, apply_call) = self.calls(d, start, apply)?;
         let bytes = slice(&byte());
         let input = shared(&region(), &self.input_type());
-        let mut types = vec![boolean(), input.clone()];
-        if let Some(capture) = self.capture.ty() {
-            types.push(capture);
-        }
+        let mut types = vec![self.consumer.short_output()];
+        types.extend(self.parameters(&region()));
+        let (data, capture) = if self.consumer.needle_first() {
+            (1 + self.capture.count(), 1)
+        } else {
+            (1, 2)
+        };
         let receiver = types.len();
         let it = receiver + 1;
-        let view = it + 1;
-        let iterator = iter(self.iter, &region(), &byte());
-        types.extend([
-            borrow(&region(), &iterator, "Mut"),
-            iterator,
-            shared(&region(), &bytes),
-        ]);
+        let base = iter(self.iter, &region(), &byte());
+        let iterator = self
+            .copied
+            .map_or_else(|| base.clone(), |n| nominal(n, &base));
+        types.extend([borrow(&region(), &iterator, "Mut"), iterator]);
+        if adapter.is_some() {
+            types.push(base);
+        }
+        let view = types.len();
+        types.push(shared(&region(), &bytes));
         if text_call.is_some() {
             types.extend([shared(&region(), &bytes), input]);
         }
@@ -57,11 +112,15 @@ impl Plan<'_> {
         let owner = closure(self.env, &vec![region(); self.region_count()]);
         types.push(owner.clone());
         if let Some(capture) = self.capture.ty() {
-            types.push(shared(&region(), &capture));
+            types.extend(std::iter::repeat_n(
+                shared(&region(), &capture),
+                self.capture.count(),
+            ));
         }
         let l = |i| place(i, &types[i]);
         let actual = self.steps(d, &types, receiver - 1).ok_or(BAD)?;
-        let mut steps = vec![live(0), live(receiver), live(it), live(view)];
+        let mut steps = vec![live(0)];
+        steps.extend((receiver..=view).map(live));
         if let Some(method) = text_call {
             let n = id(&method["kind"]["Fun"]).ok_or(BAD)?;
             let text = view + 2;
@@ -70,43 +129,49 @@ impl Plan<'_> {
             steps.extend([
                 live(result),
                 live(text),
-                reborrow(l(text), l(1), &self.input_type()),
+                reborrow(l(text), l(data), &self.input_type()),
                 call(l(result), &target, &[moved(l(text))]),
                 reborrow(l(view), l(result), &bytes),
                 dead(text),
             ]);
         } else {
-            steps.push(reborrow(l(view), l(1), &bytes));
+            steps.push(reborrow(l(view), l(data), &bytes));
         }
         let unit =
             json!({"Const":{"Untagged":{"kind":{"Adt":[null,[]]},"ty":tuple(self.tuple,&[])}}});
+        steps.push(call(l(view - 1), &iter_call, &[moved(l(view))]));
+        if let Some(method) = adapter {
+            let method = self
+                .context(d)
+                .and_then(|c| c.normalized(method))
+                .ok_or(BAD)?;
+            steps.extend([dead(view), call(l(it), &method, &[moved(l(it + 1))])]);
+        }
         steps.extend([
-            call(l(it), &iter_call, &[moved(l(view))]),
             set(
                 l(receiver),
                 json!({"Ref":{"place":l(it),"kind":"TwoPhaseMut","ptr_metadata":unit}}),
             ),
-            dead(view),
+            dead(it + 1),
             live(state),
         ]);
         let mut fields = Vec::new();
-        if self.capture != Capture::None {
+        for i in 0..self.capture.count() {
+            let slot = state + 1 + i;
             steps.extend([
-                live(state + 1),
+                live(slot),
                 set(
-                    l(state + 1),
-                    json!({"Ref":{"place":l(2),"kind":"Shared","ptr_metadata":unit}}),
+                    l(slot),
+                    json!({"Ref":{"place":l(capture+i),"kind":"Shared","ptr_metadata":unit}}),
                 ),
             ]);
-            fields.push(moved(l(state + 1)));
+            fields.push(moved(l(slot)));
         }
         steps.push(set(
             l(state),
             json!({"Aggregate":[{"Adt":[owner["Untagged"]["Adt"],null,null]},fields]}),
         ));
-        if !fields.is_empty() {
-            steps.push(dead(state + 1));
-        }
+        steps.extend((1..=fields.len()).rev().map(|i| dead(state + i)));
         steps.extend([
             call(l(0), &apply_call, &[moved(l(receiver)), moved(l(state))]),
             dead(state),
@@ -131,28 +196,37 @@ impl Plan<'_> {
             &(0..self.region_count()).map(free).collect::<Vec<_>>(),
         );
         let receiver = borrow(&region(), &env, "Mut");
-        let item = shared(&region(), &byte());
+        let item = if self.copied.is_some() {
+            byte()
+        } else {
+            shared(&region(), &byte())
+        };
         let mut types = vec![boolean(), receiver, self.bundle(&free(1)), item.clone()];
-        if d.body["Structured"]["body"]["statements"]
+        let statements = d.body["Structured"]["body"]["statements"]
             .as_array()
-            .ok_or(TEST)?
-            .iter()
-            .any(|s| s["kind"].get("Call").is_some())
+            .ok_or(TEST)?;
+        if matches!(self.consumer, Consumer::Position { .. })
+            && self.capture == Capture::None
+            && statements.iter().any(|s| s["kind"].get("Switch").is_some())
         {
-            return self.ascii(d, types);
+            return self.outside(d, types);
         }
-        types.push(byte());
         let extra = match self.capture {
             Capture::None => 0,
             Capture::Byte => 1,
+            Capture::BytePair => return self.either_byte(d, types, &env),
             Capture::Word | Capture::Char => 2,
         };
+        if statements.iter().any(|s| s["kind"].get("Call").is_some()) {
+            return self.ascii(d, types);
+        }
+        types.push(byte());
         // |&b| b ... introduces one copy of the destructured byte.
         // |b| *b ... reads the same argument directly.
         let rows = d.body["Structured"]["locals"]["locals"]
             .as_array()
             .ok_or(TEST)?;
-        let destructured = rows.len() == types.len() + extra + 1;
+        let destructured = self.copied.is_none() && rows.len() == types.len() + extra + 1;
         if destructured {
             types.push(byte());
         }
@@ -166,12 +240,17 @@ impl Plan<'_> {
         let actual = self.steps(d, &types, 2).ok_or(TEST)?;
         let l = |i| place(i, &types[i]);
         let proof = readonly_host_leaf::copy_u8(self.source)?;
+        let value = if self.copied.is_some() {
+            l(3)
+        } else {
+            deref(l(3), &byte())
+        };
         let mut steps = vec![
             live(0),
             live(3),
             set(l(3), json!({"Use":[moved(field(l(2),0,&item)),"No"]})),
             live(4),
-            read(l(4), copy(deref(l(3), &byte()), &proof)),
+            read(l(4), copy(value, &proof)),
         ];
         if destructured {
             steps.extend([live(5), read(l(5), copy(l(4), &proof))]);
@@ -197,10 +276,7 @@ impl Plan<'_> {
         let op = &actual.get(steps.len()).ok_or(TEST)?["Assign"][1]["BinaryOp"];
         let relation = comparison(&op[0]).ok_or(TEST)?;
         let (operand, literal) = if self.capture == Capture::None {
-            let n = op[2]["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"][1]
-                .as_str()
-                .and_then(|s| s.parse::<u8>().ok())
-                .ok_or(TEST)?;
+            let n = byte_literal(&op[2])?;
             (json!({"Const":int("U8",usize::from(n))}), Some(n))
         } else {
             (moved(l(right)), None)

@@ -3,10 +3,6 @@
 mod slots;
 use super::*;
 
-pub(super) fn filtered(n: usize, base: &Value, closure: &Value) -> Value {
-    json!({"Untagged":{"Adt":{"id":n,"generics":arguments(&[base,closure],&[]),"builtin":null}}})
-}
-
 impl Plan<'_> {
     fn bound_predicate(&self, kind: usize, p: &Value, outer: &Value, item: &Value) -> Value {
         reference(
@@ -38,6 +34,7 @@ pub(super) fn lower(
         consumer: Consumer::FilterCount,
         capture: Capture::None,
         text: None,
+        copied: None,
         iter,
         tuple: id(&proof["trait_decl_ref"]["generics"]["types"][1]["Untagged"]["Adt"]["id"])
             .ok_or(BAD)?,
@@ -49,7 +46,7 @@ pub(super) fn lower(
     nominals::unit(source, &tuple(plan.tuple, &[]))?;
     let adapter = plan.filtered_dispatch(filter, count).ok_or(METHOD)?;
     let body = plan.closure_body(path).ok_or(CLOSURE)?;
-    plan.filter_root(d, start, filter, count, adapter)?;
+    plan.adapter_root(d, start, filter, count, adapter)?;
     Ok(lower::filtered_count(plan.filter_predicate(body)?))
 }
 
@@ -69,37 +66,6 @@ fn clause(index: usize, origin: &str, base: &Value, predicate: bool) -> Value {
     };
     json!({"clause_id":index,"origin":origin,"trait_":{"regions":regions,"outlives":[],"skip_binder":base}})
 }
-fn type_param(index: usize, name: &str, variance: &str) -> Value {
-    json!({"index":index,"name":name,"variance":variance})
-}
-fn nominal_filter(t: &l::Translated, n: usize) -> Option<()> {
-    let d = t.type_decls.get(n)?.as_ref()?;
-    let path = foreign(
-        &d.item_meta,
-        "core::iter::adapters::filter::Filter",
-        None,
-        None,
-    )?;
-    indexed(t, json!({"Type":n}), &path)?;
-    let mut params = empty();
-    params["types"] = json!([
-        type_param(0, "I", "Covariant"),
-        type_param(1, "P", "Covariant")
-    ]);
-    (d.def_id == n
-        && d.kind == "Opaque"
-        && d.ptr_metadata == "None"
-        && d.src == "Normal"
-        && t.type_decls
-            .iter()
-            .flatten()
-            .filter(|row| row.def_id == n)
-            .count()
-            == 1
-        && json!(d.generics) == params)
-        .then_some(())
-}
-
 struct Chain {
     iterator: usize,
     slice_impl: usize,
@@ -129,7 +95,12 @@ impl Plan<'_> {
         if f.body != "Opaque" || !std::ptr::eq(f, t.fun_decls.get(n)?.as_ref()?) {
             return None;
         }
-        nominal_filter(t, chain.filter)?;
+        nominal_adapter(
+            t,
+            chain.filter,
+            "core::iter::adapters::filter::Filter",
+            &["I", "P"],
+        )?;
         let owner = checked_trait(
             t,
             chain.iterator,

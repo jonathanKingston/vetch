@@ -123,7 +123,7 @@ theorem evalE_append (params : Ctx) (locals more : List Value) :
       cases hb : evalE params locals b with
       | none => cases va <;> simp [ha, hb] at h
       | some vb => rw [iha va ha, ihb vb hb]; rw [ha, hb] at h; exact h
-  | toU32 a iha =>
+  | toU32 a iha | toBig a iha | narrowBig _ a iha =>
     intro v h
     simp only [evalE] at h ⊢
     cases ha : evalE params locals a with
@@ -740,6 +740,50 @@ theorem shift64?_spec {fn : Function} {shl : Bool} (h : shift64? fn = some shl) 
     · cases h
   · cases h
 
+def narrow64Body (v r : Name) (m : Int) : List Stmt :=
+  [.branch (.bin .strictEq (.typeOf (.var v)) (.lit (.str "bigint")))
+      (.block [.decl true [(r, some (.bin .rem (.var v) (.lit (.big m))))],
+        .ret (some (.toNumber (.var r)))]) (some (.block [])),
+    .ret (some (.bin .rem (.var v) (.lit (.num m))))]
+
+theorem narrow64?_spec {fn : Function} {m : Nat} (hh : narrow64? fn = some m) :
+    ∃ v r, fn.params = [v] ∧ r ≠ v ∧ (m = 256 ∨ m = 4294967296) ∧ fn.body = narrow64Body v r m := by
+  unfold narrow64? at hh
+  split at hh
+  · rename_i v a r b i s c k hp hb
+    split at hh
+    · rename_i cond
+      obtain ⟨rfl, rfl, rfl, rfl, hrv, rfl, hi⟩ := cond
+      rcases hi with rfl | rfl <;> cases hh
+      · exact ⟨_, _, hp, hrv, .inl rfl, hb⟩
+      · exact ⟨_, _, hp, hrv, .inr rfl, hb⟩
+    · cases hh
+  · cases hh
+
+theorem narrow64_bounds {m : Nat} (hm : m = 256 ∨ m = 4294967296) (x : Int) :
+    0 ≤ x % m ∧ x % m ≤ u32Max := by
+  have hpos : 0 < (m : Int) := by omega
+  have lt := Int.emod_lt_of_pos x hpos
+  unfold u32Max
+  exact ⟨Int.emod_nonneg _ (by omega), by omega⟩
+
+theorem narrow64_call {p : Program} {path path' : String} {g : Name} {fn : Function}
+    (hr : resolve p (p.length + 1) path g = some (path', fn)) {m : Nat} (hh : narrow64? fn = some m)
+    {x : Int} (hx : 0 ≤ x) (h : Heap) :
+    callFunction 30 p path g [.big x] h = .ok (.num (x % m), h) := by
+  obtain ⟨v, r, hp, hrv, hm, hb⟩ := narrow64?_spec hh
+  have hrv' : (r == v) = false := by simpa using hrv
+  have hvr : (v == r) = false := by simpa using Ne.symm hrv
+  have hpos : 0 < m := by omega
+  have ex : -exactLimit ≤ x % m ∧ x % m ≤ exactLimit := by
+    have bound := narrow64_bounds hm x
+    unfold u32Max at bound
+    unfold exactLimit
+    omega
+  simp only [callFunction.eq_2, hr, hp, hb, bindParams]
+  simp [narrow64Body, execList, execStmt, execDecl, evalExpr, lookup, List.find?, List.any, hrv', hvr,
+    binary, Lit.value, bind, Except.bind, pure, Except.pure, typeName, List.take, JsCore.exact, ex, hx, hpos]
+
 def shift64Val (shl : Bool) (x y : Nat) : Nat :=
   if shl then (x <<< y) % 18446744073709551616 else x >>> y
 
@@ -767,11 +811,13 @@ theorem shift64_call {p : Program} {path path' : String} {g : Name} {fn : Functi
 def helper64Body (l r s : Name) (yes : Stmt) (no : Option Stmt) : Op → List Stmt
   | .sub => [.decl true [(s, some (.bin .sub (.var l) (.var r)))],
       .branch (.bin .lt (.var s) (.lit (.big 0))) yes no, .ret (some (.var s))]
+  | .mul => [.decl true [(s, some (.bin .mul (.var l) (.var r)))],
+      .branch (.bin .gt (.var s) (.lit (.big 18446744073709551615))) yes no, .ret (some (.var s))]
   | _ => [.decl true [(s, some (.bin .add (.var l) (.var r)))],
       .branch (.bin .gt (.var s) (.lit (.big 18446744073709551615))) yes no, .ret (some (.var s))]
 
 theorem helper64?_spec {fn : Function} {op : Op} (h : helper64? fn = some op) :
-    ∃ l r s yes no, fn.params = [l, r] ∧ l ≠ r ∧ s ≠ l ∧ s ≠ r ∧ (op = .add ∨ op = .sub) ∧
+    ∃ l r s yes no, fn.params = [l, r] ∧ l ≠ r ∧ s ≠ l ∧ s ≠ r ∧ (op = .add ∨ op = .sub ∨ op = .mul) ∧
       isThrow yes = true ∧ isEmptyElse no = true ∧ fn.body = helper64Body l r s yes no op := by
   unfold helper64? at h
   split at h
@@ -788,8 +834,13 @@ theorem helper64?_spec {fn : Function} {op : Op} (h : helper64? fn = some op) :
         · rename_i hk
           obtain ⟨rfl, rfl, rfl⟩ := hk
           cases h
-          exact ⟨_, _, _, _, _, hp, hlr, hsl, hsr, .inr rfl, hy, hn, hb⟩
-        · cases h
+          exact ⟨_, _, _, _, _, hp, hlr, hsl, hsr, .inr (.inl rfl), hy, hn, hb⟩
+        · split at h
+          · rename_i hk
+            obtain ⟨rfl, rfl, rfl⟩ := hk
+            cases h
+            exact ⟨_, _, _, _, _, hp, hlr, hsl, hsr, .inr (.inr rfl), hy, hn, hb⟩
+          · cases h
     · cases h
   · cases h
 
@@ -809,37 +860,18 @@ theorem helper64_call {p : Program} {path path' : String} {g : Name} {fn : Funct
   have ht : ∀ ls f, 10 ≤ f → execStmt f p path' ls h yes = .error .thrown :=
     fun ls f hf => execStmt_lift (throw_exec hy' ls h) thrown_ne_fuel hf
   simp only [callFunction.eq_2, hr, hp, hb, bindParams]
-  rcases hop with rfl | rfl
-  · by_cases hok : 0 ≤ Op.add.apply x y ∧ Op.add.apply x y ≤ u64Max
-    · simp only [hok, and_self, ↓reduceIte]
-      have hc : ¬ (x + y > 18446744073709551615) := by simp [Op.apply] at hok; omega
-      rcases isEmptyElse_cases hn with rfl | rfl <;> (try simp only [Op.apply]) <;>
-      simp [helper64Body, execList.eq_3, execList.eq_2, execStmt.eq_2, execStmt.eq_6, execStmt.eq_7, execStmt.eq_13,
-        execDecl.eq_3, execDecl.eq_2, evalExpr.eq_16, evalExpr.eq_6, evalExpr.eq_2, lookup, List.find?, List.any,
-        hrl, hlr', hsl', hsr', hls, hrs, beq_self_eq_true, binary, Lit.value, bind, Except.bind, pure, Except.pure,
-        List.cons_append, List.nil_append, ↓reduceIte, List.take, hc]
-    · simp only [hok, ↓reduceIte]
-      have hc : x + y > 18446744073709551615 := by simp [Op.apply] at hok; omega
-      rcases isEmptyElse_cases hn with rfl | rfl <;> (try simp only [Op.apply]) <;>
-      simp [helper64Body, execList.eq_3, execList.eq_2, execStmt.eq_2, execStmt.eq_6, execStmt.eq_7, execStmt.eq_13,
-        execDecl.eq_3, execDecl.eq_2, evalExpr.eq_16, evalExpr.eq_6, evalExpr.eq_2, lookup, List.find?, List.any,
-        hrl, hlr', hsl', hsr', hls, hrs, beq_self_eq_true, binary, Lit.value, bind, Except.bind, pure, Except.pure,
-        List.cons_append, List.nil_append, ↓reduceIte, List.take, hc, ht]
-  · by_cases hok : 0 ≤ Op.sub.apply x y ∧ Op.sub.apply x y ≤ u64Max
-    · simp only [hok, and_self, ↓reduceIte]
-      have hc : ¬ (x - y < 0) := by simp [Op.apply] at hok; omega
-      rcases isEmptyElse_cases hn with rfl | rfl <;> (try simp only [Op.apply]) <;>
-      simp [helper64Body, execList.eq_3, execList.eq_2, execStmt.eq_2, execStmt.eq_6, execStmt.eq_7, execStmt.eq_13,
-        execDecl.eq_3, execDecl.eq_2, evalExpr.eq_16, evalExpr.eq_6, evalExpr.eq_2, lookup, List.find?, List.any,
-        hrl, hlr', hsl', hsr', hls, hrs, beq_self_eq_true, binary, Lit.value, bind, Except.bind, pure, Except.pure,
-        List.cons_append, List.nil_append, ↓reduceIte, List.take, hc]
-    · simp only [hok, ↓reduceIte]
-      have hc : x - y < 0 := by simp [Op.apply] at hok; omega
-      rcases isEmptyElse_cases hn with rfl | rfl <;> (try simp only [Op.apply]) <;>
-      simp [helper64Body, execList.eq_3, execList.eq_2, execStmt.eq_2, execStmt.eq_6, execStmt.eq_7, execStmt.eq_13,
-        execDecl.eq_3, execDecl.eq_2, evalExpr.eq_16, evalExpr.eq_6, evalExpr.eq_2, lookup, List.find?, List.any,
-        hrl, hlr', hsl', hsr', hls, hrs, beq_self_eq_true, binary, Lit.value, bind, Except.bind, pure, Except.pure,
-        List.cons_append, List.nil_append, ↓reduceIte, List.take, hc, ht]
+  have hp0 := Int.mul_nonneg hx.1 hy.1
+  rcases hop with rfl | rfl | rfl
+  case' inl => by_cases hc : x + y > 18446744073709551615
+  case' inr.inl => by_cases hc : x - y < 0
+  case' inr.inr => by_cases hc : x * y > 18446744073709551615
+  all_goals
+    rcases isEmptyElse_cases hn with rfl | rfl <;>
+    simp [helper64Body, execList.eq_3, execList.eq_2, execStmt.eq_2, execStmt.eq_6, execStmt.eq_7, execStmt.eq_13,
+      execDecl.eq_3, execDecl.eq_2, evalExpr.eq_16, evalExpr.eq_6, evalExpr.eq_2, lookup, List.find?, List.any,
+      hrl, hlr', hsl', hsr', hls, hrs, beq_self_eq_true, binary, Lit.value, bind, Except.bind, pure, Except.pure,
+      List.cons_append, List.nil_append, ↓reduceIte, List.take, hc, ht, Op.apply, hm] <;>
+    omega
 
 /-- The concrete call a division or remainder helper stands for. -/
 theorem divHelper_call {p : Program} {path path' : String} {g : Name} {fn : Function}
@@ -1456,7 +1488,7 @@ theorem evalE_below (L M : List Value) : ∀ s : SExpr, SExpr.below L.length s =
   | .shl a b, h | .shr a b, h | .concat a b, h | .parseOr _ a b, h => by
     simp only [SExpr.below, Bool.and_eq_true] at h
     simp only [evalE, evalE_below L M a h.1, evalE_below L M b h.2]
-  | .not a, h | .toU32 a, h => by
+  | .not a, h | .toU32 a, h | .toBig a, h | .narrowBig _ a, h => by
     simp only [SExpr.below] at h
     simp only [evalE, evalE_below L M a h]
   | .byteLen _, _ => rfl
@@ -2070,6 +2102,18 @@ private theorem wrappingMul_sound {ps : Ctx} {base : Nat} {lv : List Value}
           bind, Except.bind, pure, Except.pure]
       · cases hv
     · cases hv
+  · split at hv
+    · rename_i s t hs ht
+      simp only [Option.some.injEq] at hv; subst hv
+      obtain ⟨w, hw, dw⟩ := lookupS_sound he hs
+      obtain ⟨z, hz, dz⟩ := lookupS_sound he ht
+      obtain ⟨x, rfl, hx, hx0, _⟩ := den_u64 dw
+      obtain ⟨y, rfl, hy, hy0, _⟩ := den_u64 dz
+      have hn := Int.mul_nonneg hx0 hy0
+      refine ⟨.big ((x * y) % 18446744073709551616), ⟨by simp [evalE, hx, hy, hn], ?_⟩, 3, ?_⟩
+      · simp only [hasTy, u64Max]; omega
+      · simp [evalExpr, hw, hz, binary, Lit.value, hn, bind, Except.bind, pure, Except.pure]
+    · cases hv
   · cases hv
 
 theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h : Heap}
@@ -2142,6 +2186,21 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
       refine ⟨w, ⟨?_, hty⟩, f + 1, ?_⟩
       · simp [evalE, fieldOf, harg, hpa, hw]
       · simp [evalExpr, hf, getField, hha, hw, bind, Except.bind, pure, Except.pure]
+    · cases hv
+  | .toBigInt a, v, hv => by
+    simp only [pureE] at hv
+    split at hv
+    · rename_i s ha
+      simp only [Option.some.injEq] at hv; subst hv
+      obtain ⟨w, hw, f, hf⟩ := pureE_sound he hh p path a _ ha
+      obtain ⟨x, rfl, hx, hx0, hx1⟩ := den_u32 hw
+      have hbig : x ≤ u64Max := by unfold u32Max at hx1; unfold u64Max; omega
+      have hexact : -exactLimit ≤ x ∧ x ≤ exactLimit := by
+        unfold u32Max at hx1
+        unfold exactLimit
+        omega
+      exact ⟨.big x, ⟨by simp [evalE, hx, hx0, hx1], by simp [hasTy, hx0, hbig]⟩, f + 1,
+        by simp [evalExpr, hf, hexact, bind, Except.bind, pure, Except.pure]⟩
     · cases hv
   | .not a, v, hv => by
     simp only [pureE] at hv
@@ -2330,6 +2389,28 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
             exact ⟨by simp [evalE, hx, hx0, hm', hmu]; omega, by simp only [hasTy]; omega⟩
           · cases hv
         · cases hv
+      · -- remI32, preserving an unsigned remainder by a positive literal
+        dsimp only at hv
+        split at hv
+        · rename_i m
+          split at hv
+          · rename_i hty
+            simp only [Option.some.injEq] at hv; subst hv
+            obtain ⟨rfl, rfl, hm⟩ := hty
+            obtain ⟨x, rfl, hx, hx0, hx1⟩ := den_u32 hwa
+            obtain ⟨y, rfl, hy, hy0, hy1⟩ := den_u32 hwb
+            have hym : y = (m : Int) ∧ (m : Int) ≤ u32Max := by
+              simp only [evalE] at hy; split at hy
+              · rename_i hmu; simp only [Option.some.injEq, Value.num.injEq] at hy; exact ⟨hy.symm, hmu⟩
+              · cases hy
+            obtain ⟨rfl, hmu⟩ := hym
+            refine ⟨bitwise Nat.lor (x % (m : Int)) 0, ⟨?_, bitwise_i32 _ _ _⟩, _, run _ ?_⟩
+            · simp [evalE, hx, hx0, hm, hmu, BitOp.bits, show 0 ≤ u32Max by decide]
+            · simp only [binary, Int.tmod_eq_emod_of_nonneg hx0]
+              unfold u32Max at hx1 hmu
+              rw [ite_eq_left (by omega)]
+          · cases hv
+        · cases hv
       all_goals first
         | -- band, bor, bxor
           dsimp only at hv
@@ -2339,7 +2420,22 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
             obtain ⟨x, rfl, hx⟩ := den_word hty.1 hwa
             obtain ⟨y, rfl, hy⟩ := den_word hty.2 hwb
             exact ⟨_, ⟨by simp [evalE, hx, hy, BitOp.bits], bitwise_i32 _ _ _⟩, _, run _ rfl⟩
-          · cases hv
+          · first
+            | (cases hv; done)
+            | -- Nonnegative 64-bit BigInts stay in range under XOR.
+              split at hv
+              · rename_i hty64
+                obtain ⟨rfl, rfl⟩ := hty64
+                simp only [Option.some.injEq] at hv; subst hv
+                obtain ⟨x, rfl, hx, hx0, hx1⟩ := den_u64 hwa
+                obtain ⟨y, rfl, hy, hy0, hy1⟩ := den_u64 hwb
+                have bound : Nat.xor x.toNat y.toNat < 2^64 := Nat.xor_lt_two_pow (n := 64)
+                  (show x.toNat < 2^64 from by unfold u64Max at hx1; omega)
+                  (show y.toNat < 2^64 from by unfold u64Max at hy1; omega)
+                refine ⟨.big (Nat.xor x.toNat y.toNat), ⟨by simp [evalE, hx, hy, hx0, hy0], ?_⟩,
+                  _, run _ (by simp [binary, hx0, hy0])⟩
+                simp only [hasTy, u64Max]; omega
+              · cases hv
         | -- ushr, by zero
           dsimp only at hv
           split at hv
@@ -3549,8 +3645,17 @@ theorem call_good : ∀ path sh n g vs T, symCall (k + 1) p path sh n g vs = som
             simp only [hok, ↓reduceIte] at hc
             exact ⟨30, _, hc, rfl, hh, hn⟩
           · cases hs
+        · -- Narrow a checked BigInt only after taking the remainder.
+          have hcast := ‹narrow64? fn = some _›
+          simp only [Option.some.injEq] at hs; subst hs
+          rcases hvs with _ | ⟨hw, hnil⟩
+          rcases hnil with _ | _
+          obtain ⟨x, rfl, hx, hx0, _⟩ := den_u64 hw
+          obtain ⟨_, _, _, _, hm, _⟩ := narrow64?_spec hcast
+          refine ⟨30, _, narrow64_call hr hcast hx0 h, ?_, hh, hn⟩
+          exact ⟨by simp [evalE, hx, hx0, hm], (show 0 ≤ _ ∧ _ ≤ u32Max from narrow64_bounds hm x)⟩
         · -- any other function is inlined
-          rename_i vs _ _ _ _ _ _ _ _ _
+          rename_i vs _ _ _ _ _ _ _ _ _ _ _
           split at hs
           · rename_i hlen
             simp only [bind, Option.bind] at hs
@@ -4721,7 +4826,7 @@ theorem canon_eval (ps : Ctx) (lv : List Value) : ∀ s : SExpr, evalE ps lv s.c
   | plus a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | rem a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | bit op a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
-  | toU32 a iha => simp only [SExpr.canon, evalE, iha]
+  | toU32 a iha | toBig a iha | narrowBig _ a iha => simp only [SExpr.canon, evalE, iha]
   | sum op a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | shl a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
   | shr a b iha ihb => simp only [SExpr.canon, evalE, iha, ihb]
@@ -4838,7 +4943,7 @@ theorem unbind_eval (ps : Ctx) (L R : List Value) (x : Value) (n i : Nat) (hn : 
   | parseOr _ a b iha ihb =>
     simp only [SExpr.unbind, evalE, iha, ihb]
   | «not» a iha => simp only [SExpr.unbind, evalE, iha]
-  | toU32 a iha => simp only [SExpr.unbind, evalE, iha]
+  | toU32 a iha | toBig a iha | narrowBig _ a iha => simp only [SExpr.unbind, evalE, iha]
   | byteAt p a iha => simp only [SExpr.unbind, evalE, iha]
   | mapHas _ _ w a iha | mapGet _ _ w a iha =>
     simp only [SExpr.unbind, evalE, iha, unbind_mapAfter]

@@ -415,6 +415,8 @@ class AeneasUnitTests(unittest.TestCase):
             ("Branching", "equal_bool", "equality flipped", "$v31 === $v4", "$v31 !== $v4"),
             ("Branching", "different_bool", "equality flipped", "$v3 !== $v41", "$v3 === $v41"),
             ("CompareNot", "ge_u32", "comparison made strict", "$v3 >= $v4", "$v3 > $v4"),
+            ("CompareNotUsize", "ge_usize", "comparison made strict", "$v3 >= $v5", "$v3 > $v5"),
+            ("CompareNotUsize", "gt_usize", "comparison made inclusive", "$v3 > $v5", "$v3 >= $v5"),
             ("DefaultGenerics", "swapped_left", "pair field switched", "$v3[0]", "$v3[1]"),
             ("DefaultGenerics", "swapped_flag", "pair field switched", "$v3[1]", "$v3[0]"),
         ]:
@@ -426,6 +428,46 @@ class AeneasUnitTests(unittest.TestCase):
                 for invalid in (prefix, expected, text.replace("return ", "return $other; "), text + "\n" + text):
                     with self.assertRaisesRegex(AssertionError, label):
                         units.default_edits(group, fn, invalid)
+
+    def test_doubled_changes_the_constant_without_altering_the_helper(self):
+        helper = "function $mul($a, $b) { const $product = $a * $b; return $product; }\n"
+        source = helper + "const $x = 10; const $y = 2; const $z = $mul($x, $y);"
+        edits = dict(units.default_edits("ConstItems", "doubled", source))
+        self.assertEqual(edits["DOUBLE changed"], source.replace(" = 2;", " = 3;"))
+        self.assertEqual(edits["multiplication made addition"], source.replace(" * ", " + "))
+        for invalid in (helper, source + source):
+            with self.assertRaisesRegex(AssertionError, "DOUBLE changed"):
+                units.default_edits("ConstItems", "doubled", invalid)
+
+    def test_dynamic_byte_offset_and_guard_edits_are_independently_required(self):
+        source = ('function $index($array, $index) {\n'
+                  '  if ($index >= $array.length) { throw new Error("Rust panic"); }\n'
+                  '  const $v = $array[$index]; return $v;\n}\n')
+        edits = dict(units.default_edits("ByteIndex", "read_byte", source))
+        for label, before, after in [
+            ("byte offset ignored", "= $array[$index];", "= $array[0];"),
+            ("bounds check weakened", "if ($index >= $array.length)", "if ($index > $array.length)"),
+        ]:
+            with self.subTest(label=label):
+                self.assertEqual(edits[label], source.replace(before, after))
+                for invalid in (source.replace(before, after), source + before):
+                    with self.assertRaisesRegex(AssertionError, label):
+                        units.default_edits("ByteIndex", "read_byte", invalid)
+
+    def test_shared_u64_literal_shifts_require_the_count_guard_direction_and_modulus(self):
+        guard = 'if (typeof $x !== "bigint" || $x < 0n || $x > 18446744073709551615n) { throw new RangeError(); }'
+        check = 'if (64n <= $r) { throw new Error("Rust panic"); }'
+        for fn, count, result in (("shl_literal_u64", 63, "($l << $r) % 18446744073709551616n"),
+                                  ("shr_literal_u64", 32, "$l >> $r")):
+            source = guard + check + f"const $v = {count}n; return {result};"
+            with self.subTest(fn=fn):
+                edits = dict(units.default_edits("U64Ops", fn, source))
+                self.assertEqual(edits["u64 literal changed"], source.replace(f"= {count}n;", f"= {count + 1}n;"))
+                self.assertEqual(edits["u64 shift count masked before guard"], source.replace("<= $r", "<= ($r % 64n)"))
+                self.assertEqual("u64 shift modulus changed" in edits, fn.startswith("shl"))
+                for missing in (guard, check, result, f"= {count}n;"):
+                    with self.assertRaisesRegex(AssertionError, "missing mutation targets"):
+                        units.default_edits("U64Ops", fn, source.replace(missing, ""))
 
     def test_dispatch_requires_both_the_equivalent_and_active_edits(self):
         text = "const $slot = 0xffffffff;"
@@ -1292,9 +1334,9 @@ class FocusedTests(unittest.TestCase):
 
     def test_full_gate_keeps_all_integration_checks(self):
         events = []
-        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_u8_ops", "verify_u64_ops", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_format_macro", "verify_collections", "verify_text_maps", "verify_integer_to_string", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_str_parse", "verify_generics", "verify_scanner", "verify_compact_scanner",
+        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_assertions", "verify_u8_ops", "verify_u64_ops", "verify_byte_empty", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_shared_closures", "verify_format_macro", "verify_collections", "verify_shared_vectors", "verify_text_maps", "verify_integer_to_string", "verify_unwrap", "verify_option_predicates", "verify_ord_methods", "verify_payload_enum", "verify_result_try", "verify_str_parse", "verify_generics", "verify_scanner", "verify_compact_scanner",
                    "verify_typed_host", "verify_host_callbacks", "verify_numeric_enum", "verify_try_from_enum",
-                   "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart",
+                   "verify_dom_rust_types", "verify_todo", "verify_compositions", "verify_records", "verify_quickstart",
                    "verify_certify_crate", "verify_explicit_units",
                    "verify_browser", "verify_shared_counter_browser",
                    "verify_dom_examples", "verify_shared_todo_browser",

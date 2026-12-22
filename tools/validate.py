@@ -46,7 +46,7 @@ def parser():
                         help="syntax only, repeat to batch native/JS checks (default all): "
                         + ", ".join(verify_syntax.CASES))
     result.add_argument("--fixture", action="append", type=fixture_selector, metavar="NAME[.EXPORT]",
-                        help="certificates or diagnostic certificate-preflight only, repeat groups or exports such as ConstItems.capped (default all): "
+                        help="certificates or diagnostic certificate-preflight only, repeat groups or exports such as ConstItems.max_distance (default all): "
                         + ", ".join(verify_certificates.FIXTURES))
     result.add_argument("--jobs", type=int, choices=(1, 2),
                         help="concurrent lean-models, syntax or certificate checks (default 2, use 1 for serial)")

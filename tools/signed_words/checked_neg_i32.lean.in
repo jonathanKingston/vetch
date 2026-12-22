@@ -1,0 +1,25 @@
+theorem checked_checked_neg_i32 (x : I32) :
+    OptionAgreement (SignedModel.checked_neg_i32 x) .bool ((I32.checked_sub 0#i32 x).map signed)
+      Actual.program "checked_neg_i32" [.num x.val] := by
+  refine checkedOption accepts_checked_neg_i32 (unaryOk x) ?_
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  have safe := exact_word (-x.val) (by omega)
+  have info := AeneasCheckedNeg.checked_value x
+  change ∃ v, Aeneas.Std.bind (AeneasCheckedNeg.checkedWord x) SignedModel.found = .ok v ∧ _
+  cases h : I32.checked_sub 0#i32 x with
+  | none =>
+    rw [h] at info
+    obtain ⟨model, minimum⟩ := info
+    refine ⟨false, by rw [model, bind_ok]; rfl, ?_⟩
+    have lo : ¬ -x.val < -2147483648 := by omega
+    have hi : -x.val > 2147483647 := by omega
+    clear minimum
+    option_body
+  | some z =>
+    rw [h] at info
+    obtain ⟨model, value, ok⟩ := info
+    refine ⟨true, by rw [model, bind_ok]; rfl, ?_⟩
+    have lo : ¬ -x.val < -2147483648 := by omega
+    have hi : ¬ -x.val > 2147483647 := by omega
+    have norm := normalize (-x.val) (by omega)
+    option_body

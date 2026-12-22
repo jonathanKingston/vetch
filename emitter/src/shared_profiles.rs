@@ -279,6 +279,7 @@ pub(super) fn collection_signature(source: &llbc::Source, bindings: &Bindings) -
                     .is_some_and(|name| names.iter().any(|s| s == name))
             })
             && (llbc_emit_js::compilation::char_predicate(d)
+                || llbc_emit_js::compilation::byte_position(source, d)
                 || serde_json::from_value::<llbc::Signature>(d.signature.clone()).is_ok_and(
                     |sig| {
                         sig.inputs

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 pub(super) enum Op {
     Add,
     Sub,
+    Mul,
     Shift(ShiftDirection),
 }
 
@@ -36,12 +37,13 @@ impl Op {
                     Stmt::return_(value),
                 ]
             }
-            Self::Add | Self::Sub => {
+            Self::Add | Self::Sub | Self::Mul => {
                 let result = m.symbol("result")?;
-                let (op, test, bound) = if self == Self::Add {
-                    (Binary::Add, Binary::Greater, u64::MAX)
-                } else {
-                    (Binary::Sub, Binary::Less, 0)
+                let (op, test, bound) = match self {
+                    Self::Add => (Binary::Add, Binary::Greater, u64::MAX),
+                    Self::Sub => (Binary::Sub, Binary::Less, 0),
+                    Self::Mul => (Binary::Mul, Binary::Greater, u64::MAX),
+                    Self::Shift(_) => unreachable!(),
                 };
                 vec![
                     Stmt::constant(&result, binary(op)),
@@ -69,6 +71,7 @@ impl Op {
             let name = m.symbol(match self {
                 Self::Add => "checkedAddU64",
                 Self::Sub => "checkedSubU64",
+                Self::Mul => "checkedMulU64",
                 Self::Shift(ShiftDirection::Left) => "checkedShlU64",
                 Self::Shift(ShiftDirection::Right) => "checkedShrU64",
             })?;

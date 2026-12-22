@@ -3,7 +3,7 @@
 use super::{Capture, Consumer, Plan, Predicate, Result};
 use core_ir::{
     Arithmetic, Block, BlockId, Comparison, Edge, Function, Instruction, Operation, Overflow,
-    Terminator, Type, UInt, Value, ValueId,
+    PointerWidth, Terminator, Trap, Type, UInt, Value, ValueId, VectorElement,
 };
 
 const TEST: BlockId = BlockId(1);
@@ -131,33 +131,72 @@ fn done(value: ValueId) -> Edge {
     }
 }
 
+enum Increment {
+    Compare(Comparison),
+    Filter(super::FilterPredicate),
+    Byte,
+    Collect(PointerWidth),
+}
 pub(super) fn function(width: UInt, initial: u64, predicate: Comparison) -> Function {
-    accumulate(width, initial, predicate, None, None)
+    accumulate(width, initial, Increment::Compare(predicate))
 }
 pub(super) fn filtered_count(test: super::FilterPredicate) -> Function {
-    accumulate(UInt::Usize, 0, test.op, Some(test.limit), test.shift)
+    accumulate(UInt::Usize, 0, Increment::Filter(test))
 }
-fn accumulate(
-    width: UInt,
-    initial: u64,
-    predicate: Comparison,
-    literal: Option<u8>,
-    shift: Option<(core_ir::WordOp, u8)>,
-) -> Function {
+pub(super) fn mapped_sum(width: UInt) -> Function {
+    accumulate(width, 0, Increment::Byte)
+}
+pub(super) fn mapped_collect(width: UInt, pointer: PointerWidth) -> Function {
+    accumulate(width, 0, Increment::Collect(pointer))
+}
+fn accumulate(width: UInt, initial: u64, increment: Increment) -> Function {
     let mut b = Builder::default();
-    let count = Type::UInt(width);
+    let element = VectorElement::UInt(width);
+    let accumulator = if matches!(increment, Increment::Collect(_)) {
+        Type::Vector(element)
+    } else {
+        Type::UInt(width)
+    };
+    let check_capacity = matches!(increment, Increment::Collect(PointerWidth::Bits32));
     let slice = b.arg(Type::ByteSlice);
-    let needle = match literal {
-        Some(n) => b.literal(UInt::U8, u64::from(n)),
-        None => b.arg(BYTE),
+    let (needle, comparison) = match increment {
+        Increment::Compare(op) => (b.arg(BYTE), Some((op, None))),
+        Increment::Filter(test) => (
+            b.literal(UInt::U8, u64::from(test.limit)),
+            Some((test.op, test.shift)),
+        ),
+        // An unconditional map needs no public predicate argument.
+        Increment::Byte | Increment::Collect(_) => (b.literal(UInt::U8, 0), None),
     };
     let parameters = b.parameters.iter().map(|(_, t)| *t).collect();
     let cursor = Cursor::start(&mut b, slice, needle);
-    let initial = b.literal(width, initial);
-    let start = b.finish(Terminator::Jump(cursor.edge(TEST, &[initial])));
+    let initial = if matches!(accumulator, Type::Vector(_)) {
+        b.emit(Operation::VectorEmpty(element))
+    } else {
+        b.literal(width, initial)
+    };
+    let enter = cursor.edge(TEST, &[initial]);
+    let start = if check_capacity {
+        // Map over a slice preserves exact size. Vec reserves the entire
+        // allocation before the first read. A 64-bit isize fits every
+        // admitted JS byte view, even at four bytes per output element.
+        let first_invalid = (1_u64 << 31) / if width == UInt::U8 { 1 } else { 4 };
+        let limit = b.literal(UInt::Usize, first_invalid);
+        let condition = b.compare(SIZE, Comparison::Less, cursor.length, limit);
+        b.finish(Terminator::Branch {
+            condition,
+            yes: enter,
+            no: Edge {
+                target: BlockId(5),
+                arguments: vec![],
+            },
+        })
+    } else {
+        b.finish(Terminator::Jump(enter))
+    };
 
     let cursor = Cursor::params(&mut b);
-    let total = b.arg(count);
+    let total = b.arg(accumulator);
     let condition = cursor.has_byte(&mut b);
     let test = b.finish(Terminator::Branch {
         condition,
@@ -166,49 +205,80 @@ fn accumulate(
     });
 
     let cursor = Cursor::params(&mut b);
-    let total = b.arg(count);
+    let total = b.arg(accumulator);
     let byte = cursor.read(&mut b);
-    // The checked shift amount is less than eight. Widen for Word32 and
-    // truncate before the comparison to preserve Rust's u8 left shift.
-    let byte = if let Some((op, n)) = shift {
-        let left = b.emit(Operation::Cast {
-            value: byte,
-            target: UInt::U32,
-        });
-        let right = b.literal(UInt::U32, u64::from(n));
-        let shifted = b.emit(Operation::Word32 { op, left, right });
-        b.emit(Operation::Cast {
-            value: shifted,
-            target: UInt::U8,
+    let apply = if let Some((predicate, shift)) = comparison {
+        // The checked shift amount is less than eight. Widen for Word32 and
+        // truncate before the comparison to preserve Rust's u8 left shift.
+        let byte = if let Some((op, n)) = shift {
+            let left = b.emit(Operation::Cast {
+                value: byte,
+                target: UInt::U32,
+            });
+            let right = b.literal(UInt::U32, u64::from(n));
+            let shifted = b.emit(Operation::Word32 { op, left, right });
+            b.emit(Operation::Cast {
+                value: shifted,
+                target: UInt::U8,
+            })
+        } else {
+            byte
+        };
+        let condition = b.compare(BYTE, predicate, byte, cursor.probe);
+        let one = b.literal(width, 1);
+        let zero = b.literal(width, 0);
+        b.finish(Terminator::Branch {
+            condition,
+            yes: cursor.edge(NEXT, &[total, one]),
+            no: cursor.edge(NEXT, &[total, zero]),
         })
     } else {
-        byte
+        let value = if width == UInt::U8 {
+            byte
+        } else {
+            b.emit(Operation::Cast {
+                value: byte,
+                target: width,
+            })
+        };
+        b.finish(Terminator::Jump(cursor.edge(NEXT, &[total, value])))
     };
-    let condition = b.compare(BYTE, predicate, byte, cursor.probe);
-    let one = b.literal(width, 1);
-    let zero = b.literal(width, 0);
-    let apply = b.finish(Terminator::Branch {
-        condition,
-        yes: cursor.edge(NEXT, &[total, one]),
-        no: cursor.edge(NEXT, &[total, zero]),
-    });
 
     let cursor = Cursor::params(&mut b);
-    let total = b.arg(count);
-    let increment = b.arg(count);
-    let sum = b.add(width, total, increment);
-    let next = cursor.next(&mut b, &[sum]);
+    let total = b.arg(accumulator);
+    let value = b.arg(Type::UInt(width));
+    let updated = if matches!(accumulator, Type::Vector(_)) {
+        b.emit(Operation::VectorAppendWithCapacityTrap {
+            vector: total,
+            value,
+        })
+    } else {
+        b.add(width, total, value)
+    };
+    let next = cursor.next(&mut b, &[updated]);
 
-    let value = b.arg(count);
-    let result = b.emit(Operation::Cast {
-        value,
-        target: UInt::Usize,
-    });
+    let value = b.arg(accumulator);
+    let result = if comparison.is_none() {
+        value
+    } else {
+        b.emit(Operation::Cast {
+            value,
+            target: UInt::Usize,
+        })
+    };
     let exit = b.finish(Terminator::Return(result));
+    let mut blocks = vec![start, test, apply, next, exit];
+    if check_capacity {
+        blocks.push(b.finish(Terminator::Trap(Trap::Explicit)));
+    }
     Function {
         parameters,
-        result: SIZE,
-        blocks: vec![start, test, apply, next, exit],
+        result: if comparison.is_none() {
+            accumulator
+        } else {
+            SIZE
+        },
+        blocks,
     }
 }
 
@@ -222,6 +292,7 @@ pub(super) fn short_circuit(plan: &Plan<'_>, predicate: Predicate) -> Result<Fun
     let arg = match plan.capture {
         Capture::None => None,
         Capture::Byte => Some(b.arg(BYTE)),
+        Capture::BytePair => return Err(super::BAD.into()),
         Capture::Word => Some(b.arg(Type::UInt(UInt::U32))),
         Capture::Char => Some(b.arg(Type::Str)),
     };
@@ -286,6 +357,148 @@ pub(super) fn short_circuit(plan: &Plan<'_>, predicate: Predicate) -> Result<Fun
     Ok(Function {
         parameters,
         result: Type::Bool,
+        blocks,
+    })
+}
+
+/// A forward search increments only after a miss at i < len. A reverse
+/// search starts at len and decrements only while i > 0, before reading.
+/// Both report the original slice index and stop before a second read.
+pub(super) fn position(plan: &Plan<'_>, predicate: Predicate) -> Result<Function> {
+    use core_ir::OptionPayload;
+    const HIT: BlockId = BlockId(5);
+    const PAYLOAD: OptionPayload = OptionPayload::UInt(UInt::Usize);
+    let mut b = Builder::default();
+    const SECOND: BlockId = BlockId(6);
+    let input = if plan.text.is_some() {
+        Type::Str
+    } else {
+        Type::ByteSlice
+    };
+    let mut second = None;
+    let (data, probe, op, upper) = match (plan.capture, predicate) {
+        (
+            Capture::None,
+            Predicate::Literal(op @ (Comparison::Equal | Comparison::NotEqual), value),
+        ) => (b.arg(input), b.literal(UInt::U8, value.into()), op, None),
+        (Capture::Byte, Predicate::Capture(op @ (Comparison::Equal | Comparison::NotEqual))) => {
+            if plan.consumer.needle_first() {
+                let needle = b.arg(BYTE);
+                (b.arg(input), needle, op, None)
+            } else {
+                (b.arg(input), b.arg(BYTE), op, None)
+            }
+        }
+        (Capture::BytePair, Predicate::EitherByte) => {
+            let (data, first, other) = if plan.consumer.needle_first() {
+                let first = b.arg(BYTE);
+                let other = b.arg(BYTE);
+                (b.arg(input), first, other)
+            } else {
+                (b.arg(input), b.arg(BYTE), b.arg(BYTE))
+            };
+            second = Some(other);
+            (data, first, Comparison::Equal, None)
+        }
+        (Capture::None, Predicate::Outside(low, high)) => (
+            b.arg(input),
+            b.literal(UInt::U8, low.into()),
+            Comparison::Less,
+            Some(high),
+        ),
+        _ => return Err(super::BAD.into()),
+    };
+    let parameters = b.parameters.iter().map(|(_, t)| *t).collect();
+    // Keep the optional index in UTF-8 bytes, even inside a Unicode scalar.
+    let slice = if plan.text.is_some() {
+        b.emit(Operation::StrAsBytes(data))
+    } else {
+        data
+    };
+    let reverse = plan.consumer.reverse();
+    let mut cursor = Cursor::start(&mut b, slice, probe);
+    if reverse {
+        cursor.index = cursor.length;
+    }
+    let start = b.finish(Terminator::Jump(cursor.edge(TEST, second.as_slice())));
+    let extra = |b: &mut Builder| second.map(|_| b.arg(BYTE));
+
+    let cursor = Cursor::params(&mut b);
+    let other = extra(&mut b);
+    let condition = if reverse {
+        let zero = b.literal(UInt::Usize, 0);
+        b.compare(SIZE, Comparison::Less, zero, cursor.index)
+    } else {
+        cursor.has_byte(&mut b)
+    };
+    let test = b.finish(Terminator::Branch {
+        condition,
+        yes: cursor.edge(APPLY, other.as_slice()),
+        no: Edge {
+            target: DONE,
+            arguments: vec![],
+        },
+    });
+
+    let mut cursor = Cursor::params(&mut b);
+    let other = extra(&mut b);
+    if reverse {
+        let one = b.literal(UInt::Usize, 1);
+        cursor.index = b.emit(Operation::Binary {
+            ty: UInt::Usize,
+            op: Arithmetic::Sub,
+            overflow: Overflow::Checked,
+            left: cursor.index,
+            right: one,
+        });
+    }
+    let byte = cursor.read(&mut b);
+    let condition = b.compare(BYTE, op, byte, cursor.probe);
+    let hit = |cursor: &Cursor, condition, no| Terminator::Branch {
+        condition,
+        yes: Edge {
+            target: HIT,
+            arguments: vec![cursor.index],
+        },
+        no,
+    };
+    let miss = if let Some(other) = other {
+        cursor.edge(SECOND, &[other, byte])
+    } else if upper.is_some() {
+        cursor.edge(SECOND, &[byte])
+    } else {
+        cursor.edge(NEXT, &[])
+    };
+    let apply = b.finish(hit(&cursor, condition, miss));
+    let cursor = Cursor::params(&mut b);
+    let other = extra(&mut b);
+    let next = if reverse {
+        b.finish(Terminator::Jump(cursor.edge(TEST, other.as_slice())))
+    } else {
+        cursor.next(&mut b, other.as_slice())
+    };
+
+    let none = b.emit(Operation::OptionNone(PAYLOAD));
+    let exhausted = b.finish(Terminator::Return(none));
+    let index = b.arg(SIZE);
+    let some = b.emit(Operation::OptionSome(index));
+    let found = b.finish(Terminator::Return(some));
+    let mut blocks = vec![start, test, apply, next, exhausted, found];
+    if upper.is_some() || second.is_some() {
+        // Both comparisons use the same byte and unchanged original index.
+        let cursor = Cursor::params(&mut b);
+        let other = extra(&mut b);
+        let byte = b.arg(BYTE);
+        let (op, limit) = match upper {
+            Some(high) => (Comparison::Greater, b.literal(UInt::U8, high.into())),
+            None => (Comparison::Equal, other.ok_or(super::BAD)?),
+        };
+        let matched = b.compare(BYTE, op, byte, limit);
+        blocks.push(b.finish(hit(&cursor, matched, cursor.edge(NEXT, other.as_slice()))));
+    }
+    Ok(Function {
+        parameters,
+        result: Type::Option(PAYLOAD),
         blocks,
     })
 }

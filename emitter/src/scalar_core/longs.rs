@@ -1,4 +1,5 @@
-//! Fixed-width checked u64 shifts, independent of the pointer profile.
+//! Fixed-width u64 operations, independent of the pointer profile.
+mod widen;
 use super::{Env, Lower, Result, c, l, ty, words};
 
 const LONG: c::Type = c::Type::UInt(c::UInt::U64);

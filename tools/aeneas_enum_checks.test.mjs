@@ -835,9 +835,23 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
   exporterSha256:'f020ef551db5ee5adc633a6de03bd704e7b380c875c9122be37f4f5e95b5210f',
  });
  // Both enum refusals were replayed with the combined exporter.
- assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-scalar-syntax-enum-replay.json',import.meta.url))),{
+ const mergedEnum=new URL('./fixtures/decisions-scalar-syntax-enum-replay.json',import.meta.url);
+ assert.equal(hash(mergedEnum),'c37914a928193ba498246c5c367a2b664b2a470bfa91c5ed186b902e558f3e04');
+ assert.deepEqual(JSON.parse(fs.readFileSync(mergedEnum)),{
   ...JSON.parse(fs.readFileSync(scalarSyntax)),sourceBase:'d063e3d2693b6c1571ff1d9c4d0ac4256f63dac3',otherParent:'8ace853f4b125c4fac2fa5a8c9941bd43520d747',
   previousSha256:hash(scalarSyntax),mainSha256:hash(decisionsVec),
+  exporterSha256:'72c0894bdef29e5dfb7296dfc8f9d7c3865a3510f605d2a13f9b812e0f2bfd35',
+ });
+ // The narrowLong exporter retains both exact enum refusals across the merge.
+ const narrowEnum=new URL('./fixtures/narrow-long-enum-replay.json',import.meta.url);
+ assert.equal(hash(narrowEnum),'10463de0f6195ee29aaa79e1c4af59d88f2195d20a137f4f0ccea6c2efed4ac8');
+ assert.deepEqual(JSON.parse(fs.readFileSync(narrowEnum)),{
+  ...JSON.parse(fs.readFileSync(scalarSyntax)),sourceBase:'e79b32926aa78b59633584d33df90b372b0e7e4d',previousSha256:hash(scalarSyntax),
+  exporterSha256:'4f6abf36a17c1b7b479077b66b27dfa3267eba9f02e5b6972375ce98d99c04b5',
+ });
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-narrow-long-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(narrowEnum)),sourceBase:'944299c16bce237d9e95dd412a3ecc8b30b24644',otherParent:'fbba0ca934a6aca01c457d4a9730ed4d30671522',
+  previousSha256:hash(narrowEnum),mainSha256:hash(mergedEnum),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);

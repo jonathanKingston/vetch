@@ -1,0 +1,35 @@
+import PopSource
+import JsCoreParse
+
+set_option maxRecDepth 12000
+set_option maxHeartbeats 2000000
+set_option Aeneas.customDoElab false
+namespace PopCheck
+open Aeneas Aeneas.Std JsCore
+
+-- The extracted loop is noncomputable. The strict certificate proves this
+-- executable normal form equal to the entire function, including its final pop.
+def arithmetic (a b : U32) : Result U32 := do
+  let p ← b * 10#u32
+  p + a
+
+structure Sample where
+  a : U32
+  b : U32
+
+def Sample.exported (_ : Sample) := "pop_twice"
+
+def Sample.run (s : Sample) (p : Program) :=
+  callExport 64 p "fixture" s.exported [.num s.a.val, .num s.b.val]
+
+def Sample.accepts (s : Sample) (p : Program) (rust : Result U32 := arithmetic s.a s.b) : Bool :=
+  match rust.match, s.run p with
+  | .ok r, .ok (.num n, []) => decide ((r.val : Int) = n)
+  | .vis (.fail .integerOverflow) _, .error .thrown => true
+  | _, _ => false
+
+def Sample.refutes (s : Sample) (p changed : Program)
+    (rust : Result U32 := arithmetic s.a s.b) : Bool :=
+  s.accepts p rust && match s.run changed with
+  | .ok (.num _, []) => !s.accepts changed rust
+  | _ => false

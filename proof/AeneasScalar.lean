@@ -171,17 +171,22 @@ def ByteOp.tag : ByteOp → String
   | .div => "u8_div"
   | .rem => "u8_rem"
 
-/-- Checked `u64` addition, subtraction and shifts by a `u64`. -/
+/-- Binary operations on `u64`. Pure operations return their result without an overflow check. -/
 inductive LongOp where
   | add | sub
   | shift (op : ShiftOp)
+  | mul
+  | wrappingMul | xor
   deriving DecidableEq, Repr
 
 def LongOp.apply : LongOp → U64 → U64 → Result U64
   | .add, x, y => x + y
   | .sub, x, y => x - y
+  | .mul, x, y => x * y
   | .shift .shl, x, y => x <<< y
   | .shift .shr, x, y => x >>> y
+  | .wrappingMul, x, y => .ok (core.num.U64.wrapping_mul x y)
+  | .xor, x, y => .ok (x ^^^ y)
 
 /-- `u64` comparisons. -/
 inductive LongCmp where
@@ -203,8 +208,11 @@ def LongCmp.tag : LongCmp → String
 def LongOp.tag : LongOp → String
   | .add => "u64_add"
   | .sub => "u64_sub"
+  | .mul => "u64_mul"
   | .shift .shl => "u64_shl"
   | .shift .shr => "u64_shr"
+  | .wrappingMul => "u64_wrapping_mul"
+  | .xor => "u64_xor"
 
 def WordOp.tag : WordOp → String
   | .and => "bit_and"
@@ -254,6 +262,8 @@ inductive ScalarExpr where
   | longLiteral (value : Fin 18446744073709551616)
   /-- A comparison of two `u64` operands. -/
   | longCmp (op : LongCmp) (left right : ScalarExpr)
+  /-- Truncate a u64 to a byte or word, separately from Number-only casts. -/
+  | narrowLong (target : Scalar) (value : ScalarExpr)
   deriving Repr
 inductive Condition where
   | atom (value : ScalarExpr)
@@ -360,6 +370,8 @@ def equalValues : Value → Value → Option Bool
   | _, _ => none
 
 def castValue : Scalar → Value → Option Value
+  | .u64, .byte x => some (.long (UScalar.cast .U64 x))
+  | .u64, .uint x => some (.long (UScalar.cast .U64 x))
   | .usize, .uint x => some (.usize (UScalar.cast .Usize x))
   | .u8, .byte x => some (.byte (UScalar.cast .U8 x))
   | .u8, .uint x => some (.byte (UScalar.cast .U8 x))
@@ -371,6 +383,32 @@ def castValue : Scalar → Value → Option Value
   | .u32, .usize x => some (.uint (UScalar.cast .U32 x))
   | _, _ => none
 
+
+def narrowLongValue : Scalar → Value → Option Value
+  | .u8, .long x => some (.byte (UScalar.cast .U8 x))
+  | .u32, .long x => some (.uint (UScalar.cast .U32 x))
+  | _, _ => none
+
+-- The From implementations and unsigned casts perform the same zero extension.
+theorem byteToLong (x : U8) :
+    castValue .u64 (.byte x) = some (.long (core.convert.num.FromU64U8.from x)) ∧
+    (UScalar.cast .U64 x).val = x.val :=
+  ⟨rfl, U8.cast_U64_val_eq x⟩
+
+theorem wordToLong (x : U32) :
+    castValue .u64 (.uint x) = some (.long (core.convert.num.FromU64U32.from x)) ∧
+    (UScalar.cast .U64 x).val = x.val :=
+  ⟨rfl, U32.cast_U64_val_eq x⟩
+
+theorem longToByte (x : U64) :
+    narrowLongValue .u8 (.long x) = some (.byte (UScalar.cast .U8 x)) ∧
+    (UScalar.cast .U8 x).val = x.val % 256 :=
+  ⟨rfl, UScalar.cast_val_eq .U8 x⟩
+
+theorem longToWord (x : U64) :
+    narrowLongValue .u32 (.long x) = some (.uint (UScalar.cast .U32 x)) ∧
+    (UScalar.cast .U32 x).val = x.val % 4294967296 :=
+  ⟨rfl, UScalar.cast_val_eq .U32 x⟩
 
 -- Signed-to-unsigned conversion reduces modulo 2^32, including negative inputs.
 theorem signedWordCast (x : I32) :
@@ -520,6 +558,7 @@ def evalExpr (params locals : List Value) : ScalarExpr → Option Value
       | some (.long x), some (.long y) => some (.boolean (op.apply x y))
       | _, _ => none
   | .cast target value => do castValue target (← evalExpr params locals value)
+  | .narrowLong target value => do narrowLongValue target (← evalExpr params locals value)
   | .byteSliceLength slice => match evalExpr params locals slice with
       | some (.bytes value) => some (.usize (Slice.len value)) | _ => none
   | .vectorLength element vector => do evalVectorLength element (← evalExpr params locals vector)
@@ -1036,6 +1075,7 @@ def encodeExprRuntime : ScalarExpr → String
   | .complement a => "[\"bit_not\"," ++ encodeExprRuntime a ++ "]"
   | .longLiteral v => "[\"u64_literal\"," ++ toString v.val ++ "]"
   | .longCmp op a b => "[\"" ++ op.tag ++ "\"," ++ encodeExprRuntime a ++ "," ++ encodeExprRuntime b ++ "]"
+  | .narrowLong target value => "[\"narrow_long\"," ++ encodeScalar target ++ "," ++ encodeExprRuntime value ++ "]"
 
 -- Use the nested kernel recursor explicitly. Well-founded encoding through
 -- List.map changes definitional reduction and breaks existing rfl byte witnesses.
@@ -1082,6 +1122,7 @@ def encodeExpr : ScalarExpr → String :=
     (fun _ a => "[\"bit_not\"," ++ a ++ "]")
     (fun v => "[\"u64_literal\"," ++ toString v.val ++ "]")
     (fun op _ _ a b => "[\"" ++ op.tag ++ "\"," ++ a ++ "," ++ b ++ "]")
+    (fun target _ value => "[\"narrow_long\"," ++ encodeScalar target ++ "," ++ value ++ "]")
     [] (fun _ _ value rest => value :: rest)
 
 def encodeCondition : Condition → String
@@ -1311,3 +1352,7 @@ end AeneasScalar
 
 #print axioms AeneasScalar.empty_tag_injective
 #print axioms AeneasScalar.signedWordCast
+#print axioms AeneasScalar.byteToLong
+#print axioms AeneasScalar.wordToLong
+#print axioms AeneasScalar.longToByte
+#print axioms AeneasScalar.longToWord

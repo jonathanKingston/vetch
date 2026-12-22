@@ -30,7 +30,7 @@ impl Plan<'_> {
             || f.signature
                 != signature(
                     &[&variable(0), &variable(1)],
-                    &filtered(c.filter, &variable(0), &variable(1)),
+                    &adapted(c.filter, &variable(0), &variable(1)),
                 )
         {
             return None;
@@ -86,7 +86,7 @@ impl Plan<'_> {
             let method = if is_default {
                 let sig = signature(
                     &[&subject, &variable_at(0, 0)],
-                    &filtered(c.filter, &subject, &variable_at(0, 0)),
+                    &adapted(c.filter, &subject, &variable_at(0, 0)),
                 );
                 let raw = &entry["skip_binder"]["item_meta"];
                 let meta: l::ItemMeta = serde_json::from_value(raw.clone()).ok()?;
@@ -116,7 +116,7 @@ impl Plan<'_> {
         let source = &f.src["TraitImpl"];
         let n = id(&source["impl_ref"]["id"])?;
         let j = id(&source["item_id"])?;
-        let subject = filtered(c.filter, &variable(0), &variable(1));
+        let subject = adapted(c.filter, &variable(0), &variable(1));
         let trait_ref = reference(c.iterator, &[&subject, &variable(2)]);
         let imp = implementation(t, n, &trait_ref)?;
         let params = |v: fn(usize) -> Value| {
@@ -139,7 +139,7 @@ impl Plan<'_> {
         let (_, prefix) = path.as_array()?.split_last()?;
         let block = &prefix.last()?["Impl"]["Trait"]["impl_trait"]["Untagged"];
         authority::parameters(block["params"].clone(), params(|i| variable_at(1, i)))?;
-        let bound_ty = filtered(c.filter, &variable_at(0, 0), &variable_at(0, 1));
+        let bound_ty = adapted(c.filter, &variable_at(0, 0), &variable_at(0, 1));
         if prefix != imp["item_meta"]["name"].as_array()?.as_slice()
             || block["skip_binder"] != reference(c.iterator, &[&bound_ty, &variable_at(0, 2)])
         {

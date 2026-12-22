@@ -1,0 +1,52 @@
+-- Decoding and then borrowing a Rust string preserves its complete slice.
+-- The input slice supplies the usize bound, including on 64-bit targets.
+theorem borrowOwned_of_decode {view : Str} {text : String} (h : decode view = some text) :
+    borrowOwned text = .ok view := by
+  have roundTrip (b : U8) :
+      (⟨⟨(UInt8.ofNat b.val).toNat, (UInt8.ofNat b.val).toNat_lt⟩⟩ : U8) = b := by
+    apply UScalar.eq_of_val_eq
+    change (UInt8.ofNat b.val).toNat = b.val
+    exact Nat.mod_eq_of_lt b.hmax
+  have content : ownedBytes text = view.val := by
+    rw [ownedBytes, decode_exact h, AeneasJsCoreMaps.list_bytes]
+    simp only [bytes, Array.toList_map, List.map_map, Function.comp_def, roundTrip]
+    exact List.map_id _
+  rw [borrowOwned, content, dite_eq_left view.property]
+  exact congrArg (fun v : Str => Result.ok v) (Slice.val_from view view.property)
+
+-- Rust's str is always valid UTF-8. Quantify over every decoded slice,
+-- using its own usize bound even for the temporary owned string in copies.
+theorem owned {a : Str} {x : String} (ha : decode a = some x) :
+    toOwned a = .ok x := by simp [toOwned, ha]
+
+theorem sameText {a b : Str} {x y : String}
+    (ha : decode a = some x) (hb : decode b = some y) : (a = b) ↔ (x = y) := by
+  constructor
+  · rintro rfl
+    exact Option.some.inj (ha.symm.trans hb)
+  · rintro rfl
+    exact Result.ok_injective ((borrowOwned_of_decode ha).symm.trans (borrowOwned_of_decode hb))
+
+theorem decoded (s : String)
+    (fits : s.toByteArray.size ≤ U32.max := by rw [U32.max_eq]; decide +kernel) :
+    decode (toStr s fits) = some s := by
+  have h := toOwned_literal s fits
+  unfold toOwned at h
+  split at h
+  · rename_i text eq
+    exact eq.trans (congrArg some (Result.ok_injective h))
+  · exact (fail_not_ok h).elim
+
+def Agreement {α : Type} (rust : Result α) (encode : α → Value)
+    (p : Program) (fn : String) (args : List Input) : Prop :=
+  ∃ v, rust = .ok v ∧ callExport 32 p "fixture" fn args = .ok (encode v, [])
+
+-- A non-string or missing argument must throw. Extra arguments are ignored.
+-- Lone UTF-16 surrogates are outside JsCore and are tested directly in Node.
+def validText : Nat → List Input → Bool
+  | 0, _ => true
+  | n+1, .str _ :: rest => validText n rest
+  | _, _ => false
+
+def Guarded (p : Program) (fn : String) (count : Nat) : Prop :=
+  ∀ args, validText count args = false → callExport 32 p "fixture" fn args = .error .thrown

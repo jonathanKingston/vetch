@@ -149,6 +149,10 @@ inductive SExpr where
   units), or `fallback` where it fails. Undefined for a text of `2^53` units or
   more, where JavaScript's index arithmetic is no longer exact. -/
   | parseOr (signed : Bool) (text fallback : SExpr)
+  /-- Exact BigInt conversion of an unsigned Number. -/
+  | toBig (value : SExpr)
+  /-- Reduce a BigInt to the low byte or word before converting to Number. -/
+  | narrowBig (modulus : Nat) (value : SExpr)
   deriving DecidableEq, Repr
 
 inductive Cond where
@@ -299,15 +303,19 @@ def evalE (params : Ctx) (locals : List Value) : SExpr → Option Value
   | .undef => some .undef
   | .rem a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => if 0 ≤ x ∧ 0 < y then some (.num (x % y)) else none
+    | some (.big x), some (.big y) => if 0 ≤ x ∧ 0 < y then some (.big (x % y)) else none
     | _, _ => none
   | .bit op a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => some (bitwise op.bits x y)
+    | some (.big x), some (.big y) =>
+      if op = .xor ∧ 0 ≤ x ∧ 0 ≤ y then some (.big (Nat.xor x.toNat y.toNat)) else none
     | _, _ => none
   | .toU32 a => match evalE params locals a with
     | some (.num x) => some (.num (toUint32 x))
     | _ => none
   | .sum op a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => some (.num (match op with | .add => x + y | .sub => x - y | .div => if y = 0 then -1 else x / y | .rem => if y = 0 then -1 else x % y | .mul => x * y))
+    | some (.big x), some (.big y) => if op = .mul then some (.big (x * y)) else none
     | _, _ => none
   | .shl a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => some (.num (ofInt32Bits ((toUint32 x <<< (toUint32 y % 32)) % 4294967296)))
@@ -351,6 +359,12 @@ def evalE (params : Ctx) (locals : List Value) : SExpr → Option Value
         | some n => some (.num n)
         | none => evalE params locals f
       else none
+    | _ => none
+  | .toBig a => match evalE params locals a with
+    | some (.num x) => if 0 ≤ x ∧ x ≤ u32Max then some (.big x) else none
+    | _ => none
+  | .narrowBig m a => match evalE params locals a with
+    | some (.big x) => if 0 ≤ x ∧ (m = 256 ∨ m = 4294967296) then some (.num (x % m)) else none
     | _ => none
 
 def evalAll (params : Ctx) (locals : List Value) : List SExpr → Option (List Value)

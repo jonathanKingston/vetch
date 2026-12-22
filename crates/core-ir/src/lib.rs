@@ -31,6 +31,15 @@ pub enum UInt {
     Usize,
 }
 impl UInt {
+    /// Fixed u64 is always BigInt in the JS backend, whereas a 64-bit
+    /// usize has a mixed representation. Do not alias those two types.
+    pub fn accepts_cast(self, target: Self) -> bool {
+        match (self, target) {
+            (Self::U64, other) | (other, Self::U64) => matches!(other, Self::U8 | Self::U32),
+            _ => true,
+        }
+    }
+
     fn bits(self, profile: PointerWidth) -> u32 {
         match self {
             Self::U8 => 8,
@@ -391,6 +400,10 @@ pub enum Operation {
         right: ValueId,
     },
     Numeric(Numeric),
+    Xor64 {
+        left: ValueId,
+        right: ValueId,
+    },
     Shift64 {
         direction: ShiftDirection,
         left: ValueId,
@@ -1455,7 +1468,7 @@ fn operation_type(
             Type::Option(OptionPayload::UInt(UInt::U32))
         }
         Operation::Numeric(op) => op.validate(local)?,
-        Operation::Shift64 { left, right, .. } => {
+        Operation::Shift64 { left, right, .. } | Operation::Xor64 { left, right } => {
             expect(local, left, Type::UInt(UInt::U64))?;
             expect(local, right, Type::UInt(UInt::U64))?;
             Type::UInt(UInt::U64)
@@ -1507,12 +1520,7 @@ fn operation_type(
             Type::Bool
         }
         Operation::Cast { value, target } => {
-            if target == UInt::U64
-                || !matches!(
-                    lookup(local, value)?,
-                    Type::UInt(UInt::U8 | UInt::U32 | UInt::Usize)
-                )
-            {
+            if !matches!(lookup(local, value)?, Type::UInt(from) if from.accepts_cast(target)) {
                 return Err(ValidationError::InvalidCast);
             }
             Type::UInt(target)
@@ -2352,6 +2360,10 @@ fn evaluate(
             }
         }
         Operation::Numeric(op) => op.evaluate(values)?,
+        Operation::Xor64 { left, right } => Value::UInt {
+            ty: UInt::U64,
+            value: (integer(&values[&left]) ^ integer(&values[&right])) as u64,
+        },
         Operation::Shift64 {
             direction,
             left,

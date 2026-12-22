@@ -117,8 +117,28 @@ pub fn flag(x: u32) -> bool {
     }
 }
 
-// `&mut` borrows of scalars, from a closure that mutates captured locals or
-// fields, or from a `&mut u32` parameter, are JS `{ get, set }` cells.
+// A shared reborrow must observe the preceding write through a mutable loan.
+fn read(target: &u32) -> u32 {
+    *target
+}
+
+fn bump_read(target: &mut u32, by: u32) -> u32 {
+    *target += by;
+    // A shared reborrow passes the updated number to the callee.
+    read(target)
+}
+
+pub fn selected_bump(x: u32, by: u32) -> u32 {
+    let mut value = x;
+    let mut other = bump_read(&mut value, by);
+    // The false arm moves an unnamed &mut temporary. Read the selected
+    // local directly so a write to the wrong cell is observable.
+    let alias = if x > 5 { &mut value } else { &mut other };
+    bump_read(alias, 1);
+    *alias += by;
+    if x > 5 { value } else { other }
+}
+
 fn bump(target: &mut u32, by: u32) {
     *target += by;
 }

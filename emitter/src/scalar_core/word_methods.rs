@@ -5,6 +5,7 @@ use c::{Arithmetic, WordOp};
 use serde_json::json;
 
 const U32: c::Type = c::Type::UInt(c::UInt::U32);
+const U64: c::Type = c::Type::UInt(c::UInt::U64);
 #[derive(Clone, Copy)]
 pub(crate) enum Method {
     Wrap(Arithmetic),
@@ -24,6 +25,15 @@ impl Method {
         right: c::ValueId,
         mut push: impl FnMut(c::Operation) -> c::ValueId,
     ) -> Result<c::Operation> {
+        if word == U64 && matches!(self, Self::Wrap(Arithmetic::Mul)) {
+            return Ok(c::Operation::Binary {
+                ty: c::UInt::U64,
+                op: Arithmetic::Mul,
+                overflow: c::Overflow::Wrapping,
+                left,
+                right,
+            });
+        }
         if !matches!(word, U32 | c::Type::I32) {
             return Err("expected a 32-bit integer for a word method".into());
         }
@@ -136,6 +146,11 @@ impl RecordContext<'_> {
         let ty = &binder["Impl"]["Ty"]["skip_binder"];
         let word = if ty == &unsigned && !matches!(method, Method::CheckedNeg) {
             U32
+        } else if matches!(method, Method::Wrap(Arithmetic::Mul))
+            && self.shared_profile.is_some()
+            && ty == &json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}})
+        {
+            U64
         } else if ty == &signed {
             c::Type::I32
         } else {

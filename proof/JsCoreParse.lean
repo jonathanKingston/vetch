@@ -12,14 +12,17 @@ differ from the parse:
   insertion never applies.
 * Numerals are canonical decimal (optionally with an unsigned exponent, `1e3`)
   or `0x` hexadecimal integers of at most `2^53`. Fractions, signed exponents,
-  separators, legacy octal and BigInt are rejected.
+  separators and legacy octal are rejected. BigInt literals use only
+  canonical decimal digits followed by `n`.
 * Strings are double-quoted without escapes or line breaks.
 * Only ASCII identifiers. Reserved words, contextual keywords and the modeled
   globals cannot be bound. Computed keys must be a literal string naming a
   permitted identifier. Object keys cannot be `__proto__` or repeat.
 * Arrays are dense literals. Only a literal numeric subscript can be an
   assignment target. `void` is restricted to the effect-free `void 0`.
-* Loose equality (`==`, `!=`) and every other operator fail to parse.
+* Division occurs inside `Math.floor` and in the complete signed quotient
+  declaration checked by `quotientDecl`. Both forms use integer operands.
+* Loose equality (`==`, `!=`) and every other unsupported operator fail to parse.
 * Whitespace is space, tab and line feed; comments are `//` to end of line.
 
 The parser also enforces JavaScript's early errors through
@@ -68,8 +71,11 @@ def takeWhile' (p : Char → Bool) : List Char → List Char × List Char
 
 def skipLine : List Char → List Char
   | [] => []
-  | '\n' :: rest => '\n' :: rest
-  | _ :: rest => skipLine rest
+  -- Leave every JS line terminator for the lexer. It accepts LF only and
+  -- must reject the others so no executable expression disappears into a comment.
+  | c :: rest =>
+    if c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029' then c :: rest
+    else skipLine rest
 
 def hexDigitsValue : List Char → Option Nat
   | [] => some 0
@@ -186,7 +192,7 @@ def reserved : List String :=
     "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while",
     "with", "yield", "let", "static", "implements", "interface", "package",
     "private", "protected", "public", "await", "async", "of", "as", "from", "get",
-    "set", "eval", "arguments", "undefined", "NaN", "Infinity", "Number",
+    "set", "eval", "arguments", "undefined", "NaN", "Infinity", "Number", "BigInt",
     "Uint8Array", "Array", "Error", "TypeError", "RangeError", "Object", "globalThis", "Math",
     "__proto__", "constructor", "prototype"]
 
@@ -248,6 +254,12 @@ def subscript (o : Expr) : Expr → Expr
     | [] => .index o (.lit (.str k))
   | i => .index o i
 
+/-- Only the immediately enclosing `| 0` erases the sign of a zero remainder.
+Both operands are still evaluated exactly once, left to right. -/
+def bitOr : Expr → Expr → Expr
+  | .bin .rem x y, .lit (.num 0) => .bin .remI32 x y
+  | x, y => .bin .bor x y
+
 def distinctKeys (fields : List (Name × Expr)) : Bool := distinct (fields.map (·.1))
 
 mutual
@@ -297,7 +309,7 @@ def borTail : Nat → Expr → Tokens → Option (Expr × Tokens)
   | 0, _, _ => none
   | f + 1, l, ts =>
       match punct "|" ts with
-      | some ts => do let (r, ts) ← bxorExpr f ts; borTail f (.bin .bor l r) ts
+      | some ts => do let (r, ts) ← bxorExpr f ts; borTail f (bitOr l r) ts
       | none => some (l, ts)
 
 def bxorExpr : Nat → Tokens → Option (Expr × Tokens)
@@ -511,13 +523,18 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
         let ⟨.str key, _⟩ :: rest := rest | none
         let rest ← punct ")" rest
         return (.hasOwn e key, rest)
-    -- `Math.floor(a / b)` only: `/` is parsed nowhere else.
+    -- General expressions only admit `/` inside `Math.floor(a / b)`.
+    -- quotientDecl separately accepts one complete local declaration.
     | ⟨.ident "Math", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "floor", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
         let (a, rest) ← unary f rest
         let rest ← punct "/" rest
         let (b, rest) ← unary f rest
         let rest ← punct ")" rest
         return (.floorDiv a b, rest)
+    | ⟨.ident "BigInt", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
+        let (e, rest) ← expr f rest
+        let rest ← punct ")" rest
+        return (.toBigInt e, rest)
     | ⟨.ident "Number", _⟩ :: ⟨.punct "(", _⟩ :: rest => do
         let (e, rest) ← expr f rest
         let rest ← punct ")" rest
@@ -605,6 +622,37 @@ def bindings (f : Nat) (constant : Bool) : Nat → Tokens → Option (List (Name
       | some ts => do let (rest, ts) ← bindings f constant g ts; return ((n, init) :: rest, ts)
       | none => do let ts ← punct ";" ts; return ([(n, init)], ts)
 
+/-- The shared i32 quotient always divides an exact multiple of y. See the
+    signed division certificate for the identity, bounds and evaluation proof.
+    Read only simple names. Neither re-reading nor sign tests can run JS code.
+    Outside the two i32 ranges the denominator is zero, so floorDiv is stuck.
+    The final ToInt32 erases a possible minus zero. -/
+def signedQuotient (a b : Name) : Expr :=
+  let x := Expr.var a
+  let y := Expr.var b
+  let zero := Expr.lit (.num 0)
+  let i32 (u : Expr) := Expr.and (.isInteger u) (.and
+    (.bin .ge u (.lit (.num (-2147483648)))) (.bin .le u (.lit (.num 2147483647))))
+  let negative (u : Expr) := Expr.bin .lt u zero
+  let magnitude (u : Expr) := Expr.cond (negative u) (.bin .sub zero u) u
+  let denom := Expr.cond (.and (i32 x) (i32 y)) (magnitude y) zero
+  let q := Expr.floorDiv (magnitude x) denom
+  let same := Expr.bin .strictEq (negative x) (negative y)
+  .bin .bor (.cond same q (.bin .sub zero q)) zero
+
+/-- Only a whole local `const z = (x - x % y) / y | 0;`. Checking the
+    delimiter, repeated identifiers and binding restrictions here avoids
+    accepting arbitrary division, effectful operands or different precedence. -/
+def quotientDecl : Tokens → Option (Stmt × Tokens)
+  | ⟨.ident z, _⟩ :: ⟨.punct "=", _⟩ :: ⟨.punct "(", _⟩ ::
+    ⟨.ident x, _⟩ :: ⟨.punct "-", _⟩ :: ⟨.ident x', _⟩ :: ⟨.punct "%", _⟩ ::
+    ⟨.ident y, _⟩ :: ⟨.punct ")", _⟩ :: ⟨.punct "/", _⟩ :: ⟨.ident y', _⟩ ::
+    ⟨.punct "|", _⟩ :: ⟨.num 0, _⟩ :: ⟨.punct ";", _⟩ :: rest =>
+      if x == x' && y == y' && ![z, x, y].any reserved.contains then
+        some (.decl true [(z, some (signedQuotient x y))], rest)
+      else none
+  | _ => none
+
 def endsClause (ts : Tokens) : Bool := isPunct "}" ts || isWord "case" ts || isWord "default" ts
 
 mutual
@@ -624,9 +672,12 @@ def stmt : Nat → Bool → Tokens → Option (Stmt × Tokens)
           return (.decl false bs, rest)
         else none
     | ⟨.ident "const", _⟩ :: rest =>
-        if declaration then do
-          let (bs, rest) ← bindings f true (rest.length + 1) rest
-          return (.decl true bs, rest)
+        if declaration then
+          match quotientDecl rest with
+          | some result => some result
+          | none => do
+            let (bs, rest) ← bindings f true (rest.length + 1) rest
+            return (.decl true bs, rest)
         else none
     | ⟨.ident "if", _⟩ :: rest => do
         let rest ← punct "(" rest
@@ -795,6 +846,7 @@ def globalE (gs : List Name) : Nat → Expr → Option Expr
     | .bin op l r => do return .bin op (← globalE gs f l) (← globalE gs f r)
     | .and l r => do return .and (← globalE gs f l) (← globalE gs f r)
     | .or l r => do return .or (← globalE gs f l) (← globalE gs f r)
+    | .toBigInt a => do return .toBigInt (← globalE gs f a)
     | .toNumber a => do return .toNumber (← globalE gs f a)
     | .isWellFormed a => do return .isWellFormed (← globalE gs f a)
     | .isArray a => do return .isArray (← globalE gs f a)

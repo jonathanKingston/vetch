@@ -70,7 +70,7 @@ class SyntaxBatchTests(unittest.TestCase):
         self.assertTrue(all(not folder.exists() for folder in folders.values()))
 
     def test_isolated_core_comparisons_build_the_checker_without_the_unit_emitter(self):
-        for name in ("collections", "integer_to_string", "str_parse"):
+        for name in ("collections", "integer_to_string", "str_parse", "u64_ops"):
             with self.subTest(name=name), patch.object(syntax, "extraction_env", return_value={}), \
                     patch.object(TIMINGS, "run") as build:
                 syntax.prepare(validate.ROOT, Path(self.base[-1]), [name])
@@ -150,7 +150,7 @@ class CertificateBatchTests(unittest.TestCase):
         for args in [["certificates"], [*self.base, "--fixture", "unknown"],
                      [*self.base, "--fixture", "CheckedAdd.missing"],
                      [*self.base, "--fixture", "CheckedAdd,Sections"],
-                     [*self.base, "--case", "iterators"], ["rust", "--fixture", "CheckedAdd"]]:
+                     [*self.base, "--case", "assertions"], ["rust", "--fixture", "CheckedAdd"]]:
             with self.subTest(args=args), patch.object(validate, "execute") as execute:
                 with self.assertRaises(SystemExit) as error:
                     validate.main(args)
@@ -209,17 +209,21 @@ class CertificateBatchTests(unittest.TestCase):
         driver = {"ValidateAeneasJsMain"}
         records = common | {"JsCoreRecordEntry", "JsCoreRecordChoice"}
         maps, text = {"AeneasJsCoreMaps"}, {"JsCoreText"}
+        checked, wrapping = {"AeneasCheckedNeg"}, {"AeneasWrappingNeg"}
         proofs = common | {"AeneasEncoding", "AeneasFunctionalLoops", "AeneasPrivateDecoders",
                            "AeneasFrontRemoval", "JsCoreDecide", "JsCore.Reflect", "AeneasJsCoreFields", "AeneasJsCorePaths"}
         cases = [
             ("certificates", ["CheckedAdd"], maps | text | proofs),
+            ("certificates", ["WordNegation"], maps | text | proofs | checked | wrapping),
+            ("certificate-preflight", ["WordNegation.checked_neg_i32"], checked),
+            ("certificate-preflight", ["WordNegation.wrapping_neg_u32"], wrapping),
             ("certificate-preflight", ["Moves.plus", "Fields.plus", "Stores.plus", "Paths.plus"], set()),
             ("certificate-preflight", ["Moves.keep"], text),
             ("certificate-preflight", ["TextMaps"], maps),
             ("certificate-preflight", ["Paths.choose"], records),
             ("certificate-preflight", ["Sections", "TextMaps.replace", "Moves.keep", "Moves.keep"], records | maps | text),
             ("certificate-preflight", ["DefaultLoops.nested"], set()),
-            ("certificate-preflight", [], records | maps | text),
+            ("certificate-preflight", [], records | maps | text | checked | wrapping),
         ]
         projects = set()
         for suite, names, extra in cases:

@@ -600,10 +600,17 @@ fn scalar_into(
                 }
                 // Keep the standalone private-kernel interface on its original subset.
                 Operation::Shift64 { .. }
+                | Operation::Xor64 { .. }
                 | Operation::Binary {
                     ty: UInt::U64,
-                    op: Arithmetic::Add | Arithmetic::Sub,
+                    op: Arithmetic::Add | Arithmetic::Sub | Arithmetic::Mul,
                     overflow: Overflow::Checked,
+                    ..
+                }
+                | Operation::Binary {
+                    ty: UInt::U64,
+                    op: Arithmetic::Mul,
+                    overflow: Overflow::Wrapping,
                     ..
                 }
                 | Operation::Binary {
@@ -1497,18 +1504,39 @@ fn scalar_into(
                 ),
                 Operation::Binary {
                     ty: UInt::U64,
-                    op: op @ (Arithmetic::Add | Arithmetic::Sub),
+                    op,
                     left,
                     right,
                     overflow: Overflow::Checked,
                 } => {
-                    let op = if op == Arithmetic::Add {
-                        longs::Op::Add
-                    } else {
-                        longs::Op::Sub
+                    let op = match op {
+                        Arithmetic::Add => longs::Op::Add,
+                        Arithmetic::Sub => longs::Op::Sub,
+                        Arithmetic::Mul => longs::Op::Mul,
+                        _ => unreachable!("unsupported u64 arithmetic rejected in preflight"),
                     };
                     op.call(m, decls, &mut long_helpers, &vars[&left], &vars[&right])?
                 }
+                Operation::Binary {
+                    ty: UInt::U64,
+                    op: Arithmetic::Mul,
+                    overflow: Overflow::Wrapping,
+                    left,
+                    right,
+                } => Expr::binary(
+                    Binary::Rem,
+                    Expr::binary(
+                        Binary::Mul,
+                        Expr::local(&vars[&left]),
+                        Expr::local(&vars[&right]),
+                    ),
+                    Expr::bigint(1u128 << 64),
+                ),
+                Operation::Xor64 { left, right } => Expr::binary(
+                    Binary::BitXor,
+                    Expr::local(&vars[&left]),
+                    Expr::local(&vars[&right]),
+                ),
                 Operation::Shift64 {
                     direction,
                     left,
@@ -1524,11 +1552,11 @@ fn scalar_into(
                     words::checked(m, op, &vars[&left], &vars[&right], &mut body)?
                 }
                 Operation::Binary {
+                    ty: UInt::U32,
                     overflow: Overflow::Wrapping,
                     op,
                     left,
                     right,
-                    ..
                 } => words::wrapping(op, &vars[&left], &vars[&right])?,
                 Operation::Word32 { op, left, right } => {
                     words::bitwise(op, &vars[&left], &vars[&right], &mut body)?

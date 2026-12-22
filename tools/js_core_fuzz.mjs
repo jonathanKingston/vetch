@@ -373,7 +373,9 @@ function stmt(cx, depth) {
         return [`if (${c}) {`, ...indent(yes), '} else {', ...indent(no), '}'];
       },
       () => {
-        // Bounded loop: the counter is incremented first and never assigned elsewhere.
+        // Keep loop progress independent of the assignment operator under test.
+        // An incorrect += can otherwise stick at two for 20,000 iterations.
+        // The generated bodies and a separate dense case exercise +=.
         const counter = cx.program.name('i');
         const label = chance(0.7) ? `$loop${cx.program.labels++}` : null;
         const limit = 1 + int(5);
@@ -383,7 +385,7 @@ function stmt(cx, depth) {
         const head = `${label ? `${label}: ` : ''}while (${counter} < ${limit}) {`;
         // Trace lines before and after the body show which iterations ran and
         // how far each got, so a jump to the wrong place is observable.
-        return [`let ${counter} = 0;`, head, `  ${counter} += 1;`,
+        return [`let ${counter} = 0;`, head, `  ${counter} = ${counter} + 1;`,
           `  ${cx.trace} = ${cx.trace} + ${1 + int(99)};`, ...indent(body),
           `  ${cx.trace} = ${cx.trace} + ${100 + int(900)};`, '}',
           `${cx.trace} = ${cx.trace} - ${1 + int(9)};`];
@@ -496,6 +498,18 @@ const REJECTED = [
   ['hex BigInt', wrap('  return 0x1n;')],
   ['BigInt with a leading zero', wrap('  return 01n;')],
   ['BigInt fraction', wrap('  return 1.5n;')],
+  ['nested parameter shadowing', wrap('  { return a; let a = 0; }')],
+  ['nested local shadowing', wrap('  const x = 3; { return x; const x = 2; }')],
+  ['shadowing across switch cases', wrap('  switch (a[0]) { case 5: return a; case 7: let a = 0; }')],
+  ['line comment ending with CR', wrap('  return 1 // end\r + 3\n;')],
+  ['line comment ending with LS', wrap('  return 1 // end\u2028 + 3\n;')],
+  ['line comment ending with PS', wrap('  return 1 // end\u2029 + 3\n;')],
+  ['different dividend', wrap('  const q = (a - b % y) / y | 0; return q;')],
+  ['different divisor', wrap('  const q = (a - a % b) / y | 0; return q;')],
+  ['unexpected quotient precedence', wrap('  const q = (a - a % y) / y | 0 + 1; return q;')],
+  ['shadowed BigInt', wrap('  const BigInt = a; return BigInt(1);')],
+  ['BigInt with two arguments', wrap('  return BigInt(1, 2);')],
+  ['bare BigInt', wrap('  return BigInt;')],
   ['inexact numeral', wrap('  return 9007199254740993;')],
   ['empty hex', wrap('  return 0x;')],
   ['string escape', wrap('  return "a\\n";')],
@@ -627,11 +641,16 @@ let first = null;
   const batch = REJECTED.map(([, text]) => ({
     modules: [['main.mjs', text], ['./scalar.mjs', scalarText]], entry: 'main.mjs', export: 'entry', args: [], fuel: 1000,
   }));
-  // Signed Number shifts parse, but only nonnegative BigInts with counts
-  // below 64 have a modeled >>. Pass a real view so a.length itself succeeds.
+  // BigInt >> only models nonnegative operands with a count below 64.
+  // The Number shift probes are mandatory comparisons in the dense suite.
   const unmodeled = [
-    ['a.length >> 1', 1], ['-8 >> 1', -4],
+    ['(0n - 1n) >> 1n', -1n], ['8n >> (0n - 1n)', 16n],
     ['1n >> 64n', 0n], ['1n << 64n', 18446744073709551616n],
+    ['Number(9007199254740993n)', 9007199254740992],
+    ['Number(18446744073709551615n)', 18446744073709551616],
+    ['(0n - 1n) ^ 5n', -6n],
+    // Keep bare negative zero, a different outer operator and a zero divisor out.
+    ['-6 % 3', -0], ['-6 % 3 | 1', 1], ['-6 % 3 | 0 ^ 1', 1], ['1 % 0 | 0', 0],
   ];
   for (const [expr] of unmodeled) {
     batch.push({modules: [['main.mjs', wrap(`return ${expr};`)]], entry: 'main.mjs',
@@ -646,13 +665,12 @@ let first = null;
   for (const [i, [expr, value]] of unmodeled.entries()) {
     const index = REJECTED.length + i;
     assert.deepEqual(await runNode(batch[index]), { value: encode(value) }, expr);
-    if (answers[index].fault !== 'stuck') failures.push(`expected stuck: ${expr}`);
+    assert.equal(answers[index].fault, 'stuck', `expected stuck: ${expr}`);
   }
 }
 
-// Every pair of these operands under & | ^ << and >>>, then turned back into a u32
-// as the emitter prints it: ToInt32 / ToUint32 wrap, sign bits, and shift
-// counts at and past 32.
+// Every operand pair under & | ^ << >> and >>>, plus the emitter's u32
+// conversions. Exercise ToInt32 / ToUint32, sign bits and counts at and past 32.
 function bitwiseGrid() {
   const values = ['0', '1', '5', '31', '32', '33', '255', '65535', '2147483647', '2147483648', '4294967295',
     '4294967296', '4294967297', '9007199254740991', '9007199254740992', '(0 - 1)', '(0 - 2147483648)',
@@ -661,7 +679,7 @@ function bitwiseGrid() {
   for (const x of values) {
     const row = [];
     for (const y of values) {
-      for (const op of ['&', '|', '^', '>>>', '<<']) row.push(`${x} ${op} ${y}`);
+      for (const op of ['&', '|', '^', '>>>', '>>', '<<']) row.push(`${x} ${op} ${y}`);
       row.push(`(${x} & ${y}) >>> 0`, `(${x} | ${y}) >>> 0`, `(${x} ^ ${y}) >>> 0`, `(${x} << ${y}) >>> 0`);
     }
     bodies.push(`return [${row.join(', ')}];`);
@@ -709,16 +727,22 @@ const dense = [
   '$b: { const x = 1; break $b; } const x = 2; return x;',
   'let r = 0; $b: { $c: { r = 1; break $b; } r = 2; } return r;',
   'return [a[0] % 4, a[1] % 6, 7 % 7, 0 % 3, 4294967295 % 256, 1 + 9 % 4, 9 % 4 + 1, 17 % 9 % 5];',
-  'return [a.length % 2 === 0, a[0] % 256 === a[0]];',
+  'const x = -7; const y = -3; return [a.length % 2 === 0, a[0] % 256 === a[0], ' +
+    'x % 3 | 0, 7 % y | 0, x % y | 0, -6 % y | 0, -2147483648 % -1 | 0, 4294967295 % 4294967296 | 0];',
   'return [a[0] * 3, a[1] * a[0], 7 * 0, 2 * 3 + 1, 1 + 2 * 3, 4294967295 * 2097152];',
   'return [4294967295 * 4294967295, 9007199254740991 * 9007199254740991, 4294967295 * 2097153, 3 * 3002399751580331, 9007199254740992 * 3];',
   'return [4294967295 * 4294967295 > 4294967295, 65536 * 65536 > 4294967295, 65535 * 65537 > 4294967295, (0 - 3) * 5, (0 - 2) * 4503599627370496];',
   'return [Math.floor(a[0] / 2), Math.floor(a[1] / a[0]), Math.floor(7 / 7), Math.floor(0 / 3), Math.floor(4294967295 / 4294967295)];',
   'return [a[0] & 4, a[1] | 9, a[0] ^ a[1], 1 & 2 | 4 ^ 6, 7 ^ 2 & 3, (6 | 1) === 7, (5 & 1) === 1];',
   'return [(1 | 2) === 3, 1 + 2 >>> 1, 8 >>> 1 + 1, 3 < 8 >>> 1, 6 >>> 1 >>> 1, (a[0] & 255) === a[0]];',
-  'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1]];',
+  'return [1 << 2 + 1, 1 + 2 << 1, 3 < 1 << 2, 1 << 2 >>> 1, 8 >>> 1 << 2, 1 << 1 << 1, a[0] << a[1], a.length >> 1, -8 >> 1, -3 >> 1, 2147483648 >> -1];',
   'return [8n >> 1n + 1n === 2n, 1n << 63n >> 62n === 2n, 1n < 5n >> 1n];',
   ...bigIntShifts(),
+  'let x = 7; x += 3; x += 1; return x;',
+  'return [BigInt(0), BigInt(255), BigInt(4294967295), BigInt(a[0]), BigInt(9007199254740992)];',
+  'return [Number(0n), Number(4294967295n), Number(9007199254740992n), Number(0n - 1n)];',
+  'const x = 18446744073709551615n; return [Number(x % 256n), Number(x % 4294967296n), x ^ 4294967295n];',
+  'const x = BigInt(4294967295); return [x * x % 18446744073709551616n, (x * x >> 32n) ^ 0n];',
   // Negative number literals and the i32 guard's Object.is(v, -0).
   'return [-1, 2 - -1, -2147483648, -5 * 3, (-5) * 3, -4294967295 + 1, -1 < 0, a[0] - -1, -0x80000000, -9007199254740991];',
   'const x = a[0]; const y = 0 - 1; const z = -2147483648; return [Object.is(x, -0), Object.is(y, -0), Object.is(z, -0), Object.is(a, -0)];',
@@ -729,6 +753,12 @@ const dense = [
   'const s = "a" + "😀" + "b"; return [s.length, "".length, "x".length, s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2), s.charCodeAt(3), "+12".charCodeAt(a[0] - 4) - 48];',
   // Booleans in string concatenation (format! of a bool), and a format! chain.
   'return ["" + true, "" + false, "x" + (a[0] < a[1]), (a[0] > a[1]) + "y", "" + "s" + " {" + -3 + "} × " + 7 + ": " + true + "!"];',
+  // This declaration truncates toward zero and applies ToInt32. The Rust
+  // overflow guard is a separate part of the public division proof.
+  ...[[7, 2], [-7, 2], [7, -2], [-7, -2], [0, -1], [1, -2147483648],
+      [-2147483648, -1], [-2147483648, 1], [2147483647, -3], [-2147483648, 3]]
+    .map(([x, y]) => `const x = ${x}; const y = ${y}; const q = (x - x % y) / y | 0; return q;`),
+  '{ const x = 1; } { const x = 2; return x; }',
   ...bitwiseGrid(),
 ].map(body => ({
   modules: [['main.mjs', 'function put(b) { b[0] = 3; return void 0; }\n' + wrap(body)]],

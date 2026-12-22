@@ -13,8 +13,8 @@ and `const`, assignment (`=`, `+=`, `-=`) to locals and object fields, `if`,
 labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
 `return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
 `Uint8Array` length and indexing,
-`+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
-`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
+`+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
+`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, exact `BigInt(x)` and `Number(x)` conversions, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
 
@@ -33,7 +33,7 @@ particular:
   a method call on a non-string receiver stuck.
 * Locals may not shadow one another, so block scoping is the prefix of the
   local list that existed when the block started.
-* The globals `undefined`, `Number`, `Uint8Array`, `Error`, `TypeError` and
+* The globals `undefined`, `Number`, `BigInt`, `Uint8Array`, `Error`, `TypeError` and
   `RangeError` are assumed to be the unmodified built-ins.
 
 Early (load-time) errors that JavaScript reports for this syntax are checked
@@ -65,13 +65,15 @@ inductive BinOp where
   | add | sub | lt | gt | le | ge | strictEq | strictNe
   /-- `%`, modelled for a non-negative dividend and a positive divisor only. -/
   | rem
+  /-- `(x % y) | 0` converts a possibly negative zero to the Number +0. -/
+  | remI32
   /-- `&`, `|`, `^` and `>>>` on integers, through ToInt32 / ToUint32. -/
   | band | bor | bxor | ushr
   /-- `<<`: masked on numbers and exact on non-negative BigInts. -/
   | shl
   /-- `*` of safe integers, rounded to a double. -/
   | mul
-  /-- `>>` on non-negative BigInts. -/
+  /-- `>>`: sign-extending on numbers and exact on non-negative BigInts. -/
   | shr
   deriving DecidableEq, Repr
 
@@ -106,15 +108,16 @@ inductive Expr where
   | bin (op : BinOp) (left right : Expr)
   | and (left right : Expr)
   | or (left right : Expr)
-  /-- `Number(arg)`: only a number argument is modeled (it is returned as is). -/
+  /-- `Number(arg)` accepts an existing number or an exactly representable BigInt. -/
   | toNumber (arg : Expr)
   | isWellFormed (receiver : Expr)
   | isArray (arg : Expr)
   | hasOwn (arg : Expr) (key : Name)
   /-- `test ? yes : no`: only a Boolean test is modeled. -/
   | cond (test yes no : Expr)
-  /-- `Math.floor(left / right)`, the only use of `/` modeled: for a
-  non-negative integer `left` and positive integer `right` it is integer division. -/
+  /-- Integer division of a nonnegative left operand by a positive right operand.
+      Models `Math.floor(left / right)` and the magnitude step in the parsed
+      signed quotient declaration. -/
   | floorDiv (left right : Expr)
   /-- A module-level `const`, read from the module's instance. -/
   | global (name : Name)
@@ -129,6 +132,8 @@ inductive Expr where
   `len` copies of `value`, for a length that is an array index count
   (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
   | arrayFill (value len : Expr)
+  /-- `BigInt(arg)` on integer Numbers in the exact range. -/
+  | toBigInt (arg : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -400,11 +405,20 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .strictNe, x, y => .ok (.bool (decide (x ≠ y)))
   -- A negative dividend may give `-0`, a zero divisor `NaN`: both are unmodelled.
   | .rem, .num x, .num y => if 0 ≤ x ∧ 0 < y then .ok (.num (x % y)) else .error .stuck
+  -- In the fused expression no code can observe the sign of a zero
+  -- remainder before ToInt32. A zero divisor remains outside the model.
+  | .remI32, .num x, .num y =>
+    if y ≠ 0 ∧ x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 then
+      .ok (bitwise Nat.lor (x.tmod y) 0)
+    else .error .stuck
   | .band, .num x, .num y => .ok (bitwise Nat.land x y)
   | .bor, .num x, .num y => .ok (bitwise Nat.lor x y)
   | .bxor, .num x, .num y => .ok (bitwise Nat.xor x y)
   -- The shift count is ToUint32 of the right operand, masked to five bits.
   | .ushr, .num x, .num y => .ok (.num ((toUint32 x) >>> (toUint32 y % 32)))
+  -- Number::signedRightShift applies ToInt32 before sign extension.
+  -- Lean's Int shift floors division by a power of two, including for negative inputs.
+  | .shr, .num x, .num y => .ok (.num (ofInt32Bits (toUint32 x) >>> (toUint32 y % 32)))
   -- Shifting the unsigned pattern and keeping 32 bits gives the same bits as ToInt32.
   | .shl, .num x, .num y => .ok (.num (ofInt32Bits ((toUint32 x <<< (toUint32 y % 32)) % 4294967296)))
   -- A product of safe integers, rounded to a double as JavaScript does; `-0`
@@ -417,6 +431,9 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .add, .big x, .big y => .ok (.big (x + y))
   | .sub, .big x, .big y => .ok (.big (x - y))
   | .mul, .big x, .big y => .ok (.big (x * y))
+  -- Nonnegative BigInts use all bits of both operands, without a Number conversion.
+  | .bxor, .big x, .big y =>
+    if 0 ≤ x ∧ 0 ≤ y then .ok (.big (Nat.xor x.toNat y.toNat)) else .error .stuck
   | .rem, .big x, .big y => if 0 ≤ x ∧ 0 < y then .ok (.big (x % y)) else .error .stuck
   -- This subset only needs non-negative BigInts and counts below 64.
   -- Unlike a Number shift, the BigInt shift itself never truncates to a word.
@@ -572,6 +589,7 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         let (v, h) ← evalExpr f p path ls h a
         match v with
         | .num n => return (.num n, h)
+        | .big n => return (← exact n, h)
         | _ => .error .stuck
     | .isWellFormed a => do
         let (v, h) ← evalExpr f p path ls h a
@@ -624,6 +642,11 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
           if 0 ≤ k ∧ k < 4294967296 then
             .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
           else .error .stuck
+        | _ => .error .stuck
+    | .toBigInt a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .num n => if -exactLimit ≤ n ∧ n ≤ exactLimit then return (.big n, h) else .error .stuck
         | _ => .error .stuck
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)
@@ -830,6 +853,9 @@ def declaredIn : List Stmt → List Name
   | _ :: rest => declaredIn rest
 
 structure Context where
+  /-- Locals that can already be present at entry to a nested block.
+      A declaration in that block hides such a local even before its initializer. -/
+  locals : List Name := []
   labels : List Name := []
   inLoop : Bool := false
   inBreakable : Bool := false
@@ -861,15 +887,23 @@ def stmtOk : Nat → Context → Stmt → Bool
         !cx.labels.contains l && !cx.blockLabels.contains l &&
         stmtOk f { cx with blockLabels := l :: cx.blockLabels } body
 
-/-- A statement list forming one scope: its declarations are distinct. -/
+/-- A scope cannot redeclare any existing outer local. A name from a closed
+    block can be reused later. Unbound local reads already get stuck. -/
 def listOk : Nat → Context → List Stmt → Bool
   | 0, _, _ => false
-  | f + 1, cx, body => distinct (declaredIn body) && stmtsOk f cx body
+  | f + 1, cx, body =>
+      let names := declaredIn body
+      distinct names && names.all (fun n => !cx.locals.contains n) &&
+        stmtsOk f cx body
 
 def stmtsOk : Nat → Context → List Stmt → Bool
   | 0, _, _ => false
   | _ + 1, _, [] => true
-  | f + 1, cx, s :: rest => stmtOk f cx s && stmtsOk f cx rest
+  | f + 1, cx, s :: rest =>
+      let next := match s with
+        | .decl _ bindings => { cx with locals := bindings.map (·.1) ++ cx.locals }
+        | _ => cx
+      stmtOk f cx s && stmtsOk f next rest
 end
 
 /- No statement declares any of `names`, at any depth. The parser reads
@@ -895,9 +929,7 @@ def stmtsAvoid (names : List Name) : Nat → List Stmt → Bool
 end
 
 def Function.wellFormed (fn : Function) : Bool :=
-  distinct fn.params &&
-  fn.params.all (fun n => !(declaredIn fn.body).contains n) &&
-  listOk 100000 {} fn.body
+  distinct fn.params && listOk 100000 { locals := fn.params } fn.body
 
 def Module.localNames (m : Module) : List Name :=
   m.functions.map (·.name) ++ m.imports.flatMap (·.names.map (·.2))

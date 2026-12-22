@@ -23,11 +23,16 @@ from validation_timing import TIMINGS, timed
 from test_typed_host import verify_typed_host
 from test_host_callbacks import verify_host_callbacks
 from verify_generated_scalars import verify as verify_generated_scalars
+from verify_char_ascii import verify as verify_char_ascii
+from verify_shared_vectors import verify_shared_vectors
+from verify_byte_predicates import verify as verify_byte_predicates
 from shared_range_rejections import verify_range_adapters, verify_shared_ranges
 from shared_slice_rejections import verify_shared_slices
 from shared_observation_rejections import verify_word_observations
+from verify_closures_shared import verify_shared_closures
 from verify_string_builders import verify as verify_string_builders
 from verify_text_expressions import verify as verify_text_expressions
+from verify_char_predicates import verify_char_iteration, verify_char_loops
 from verify_scalar_core import verify as verify_scalar_core, verify_calls
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -396,6 +401,17 @@ def emit_fixture(name, bundle, rust_env, temp):
     return output
 
 
+@timed("feature compositions")
+def verify_compositions(root, bundle, rust_env, temp, chrome=None, no_sandbox=False):
+    flags = ["--chrome", chrome] if chrome else []
+    if no_sandbox:
+        flags.append("--chrome-no-sandbox")
+    subprocess.run(["python3", "tools/check_feature_compositions.py",
+                    "--charon", bundle / "charon", "--emitter", root / "target/emitter/debug/llbc-emit-js",
+                    "--out", temp / "compositions", "--summary", *flags],
+                   cwd=root, env=rust_env, check=True)
+
+
 def verify_unsupported(bundle, rust_env, temp):
     """Check the documented refusals with the same diagnostics in local and full runs."""
     verify_rejection("unsupported", "scalar Core requires local normal callees",
@@ -630,6 +646,52 @@ def verify_wrapping_checked(bundle, rust_env, temp):
          temp / "wrapping_checked.llbc", native, output, temp / "shared-methods"])
 
 
+def verify_u64_witnesses(temp, original):
+    """A native result is useful only when LLBC proves the selected operation."""
+    source = json.loads(original)
+    t = source["translated"]
+
+    def statements(name):
+        f = next(d for d in t["fun_decls"] if d and d["item_meta"]["name"][-1].get("Ident") == [name, 0])
+        return [s["kind"] for s in f["body"]["Structured"]["body"]["statements"]]
+
+    def binary(name):
+        return next(s["Assign"][1]["BinaryOp"] for s in statements(name)
+                    if "Assign" in s and "BinaryOp" in s["Assign"][1])
+
+    def method(name):
+        call = next(s["Call"] for s in statements(name) if "Call" in s)
+        return call, t["fun_decls"][call["call"]["func"]["Regular"]["kind"]["Fun"]]
+
+    byte_call, byte_from = method("byte_from")
+    _, word_from = method("word_from")
+    _, wrap = method("wrapping_mul_u64")
+    site = byte_from["src"]["TraitImpl"]
+    owner = t["trait_decls"][site["trait_ref"]["id"]]
+    impl = t["trait_impls"][site["impl_ref"]["id"]]
+    u32 = {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U32"}}}}
+    bad_from = "invalid standard unsigned widening conversion"
+    unsupported = "scalar Core refuses statement/effect"
+    for label, obj, key, bad, reason in [
+        ("mul-wrap", binary("mul_u64")[0], "Mul", "Wrap", unsupported),
+        ("mul-width", binary("mul_u64")[2]["Copy"][0], "ty", u32, unsupported),
+        ("xor-width", binary("xor_u64")[2]["Move"], "ty", u32, unsupported),
+        ("wrap-source", wrap["src"]["InherentImpl"], "self_ty", u32,
+         "invalid inherent integer method identity"),
+        ("wrap-output", wrap["signature"], "output", u32, "invalid inherent integer method signature or call"),
+        ("from-source", byte_from["signature"], "inputs", [u32], bad_from),
+        ("from-trait", owner["item_meta"], "lang_item", "Other", bad_from),
+        ("from-slot", impl["methods"][0]["skip_binder"], "id", word_from["def_id"], bad_from),
+        ("from-duplicate", t, "trait_impls", t["trait_impls"] + [impl], bad_from),
+        ("from-unwind", byte_call["on_unwind"]["statements"][-1], "kind", "Return",
+         "scalar Core refuses call unwind effects"),
+    ]:
+        previous = obj[key]
+        obj[key] = bad
+        verify_malformed_llbc(temp, f"wrong-u64-{label}", source, reason)
+        obj[key] = previous
+
+
 @timed("u64 boundary, comparisons and arithmetic")
 def verify_u64_ops(bundle, rust_env, temp):
     output = emit_fixture("u64_ops", bundle, rust_env, temp)
@@ -637,7 +699,41 @@ def verify_u64_ops(bundle, rust_env, temp):
     run = partial(subprocess.run, cwd=ROOT, check=True)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/u64_ops_native.rs", "-o", native], env=rust_env)
-    run(["node", "tools/u64_ops.mjs", native, output])
+    run(["node", "tools/u64_ops.mjs", native, output, ROOT / "target/emitter/debug/scalar-unit-check",
+         output.with_suffix(".llbc"), temp / "u64-roots.json"])
+
+    # Mutate real LLBC so each width check is exercised separately.
+    original = output.with_suffix(".llbc").read_bytes()
+    verify_u64_witnesses(temp, original)
+    u32 = {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U32"}}}}
+    for name, edit, diagnostic in [
+        ("shl_u64", "local", "LLBC place type mismatch"),
+        ("shr_u64", "result", "LLBC scalar signature/locals mismatch"),
+        ("shl_u64", "kind", "mistyped or malformed unsigned literal"),
+        ("shr_u64", "wrap", "scalar Core refuses statement/effect"),
+        ("shl_literal_u64", "64", "i32 shift count literal out of range"),
+        ("shr_literal_u64", "-1", "u64 shift requires a u64 count or an in-range i32 literal"),
+        ("shl_literal_u64", "01", "mistyped or noncanonical i32 literal"),
+        ("shr_literal_u64", "mismatch", "mistyped or noncanonical i32 literal"),
+    ]:
+        source = json.loads(original)
+        body = next(d["body"]["Structured"] for d in source["translated"]["fun_decls"]
+                    if d and d["item_meta"]["name"][-1].get("Ident") == [name, 0])
+        dest, rhs = next(s["kind"]["Assign"] for s in body["body"]["statements"]
+                         if "Assign" in s["kind"] and "BinaryOp" in s["kind"]["Assign"][1])
+        op, _, count = rhs["BinaryOp"]
+        if edit in ("local", "result"):
+            place = count["Move"] if edit == "local" else dest
+            body["locals"]["locals"][place["kind"]["Local"]]["ty"] = u32
+        elif edit == "kind":
+            rhs["BinaryOp"][2] = {"Const": {"Untagged": {
+                "kind": {"Integer": {"Unsigned": ["U32", "1"]}}, "ty": count["Move"]["ty"]}}}
+        elif edit == "wrap":
+            op["Shr"] = "Wrap"
+        else:
+            literal = count["Const"]["Untagged"]["kind"]["Integer"]
+            literal["Signed"] = ["I64", "32"] if edit == "mismatch" else ["I32", edit]
+        verify_malformed_llbc(temp, f"wrong-{name}-{edit}", source, diagnostic)
 
 
 @timed("u8 boundary, comparisons and casts")
@@ -648,6 +744,111 @@ def verify_u8_ops(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/u8_ops_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/u8_ops.mjs", native, output])
+
+
+@timed("explicit assertions")
+def verify_assertions(bundle, rust_env, temp):
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+    # A debug assertion is controlled by rustc, independently of overflow checks.
+    # The 2018 literal-message path uses begin_panic in both Assert and Panic.
+    for edition, mode in (("2024", "on"), ("2024", "off"), ("2018", "on")):
+        stem = f"assertions-{edition}-{mode}"
+        flags = ("-C", f"debug-assertions={mode}")
+        llbc = extract_fixture(stem, bundle, rust_env, temp, ROOT / "tools/assertions.rs",
+                               edition=edition, rust_flags=flags)
+        module = llbc.with_suffix(".mjs")
+        native = temp / f"{stem}-native"
+        run([emitter, llbc, module, ROOT / "bindings.json"])
+        run(["rustc", f"--edition={edition}", "-C", "overflow-checks=on", *flags,
+             "tools/assertions_native.rs", "-o", native], env=rust_env)
+        run(["node", "tools/assertions.mjs", native, module, mode, edition])
+
+    # Change one property of a real Assert at a time. No output may be published.
+    for edit, message in (
+        ("condition", "assertion condition must be bool"),
+        ("local", "assertion condition must be bool"),
+        ("message", "assertion message must be a string local"),
+        ("failure", "only explicit panicking assertions are supported"),
+        ("check", "only explicit panicking assertions are supported"),
+        ("target", "unsupported assertion panic target"),
+        ("result", "unsupported assertion panic target"),
+        ("safety", "unsupported assertion panic target"),
+        ("dead", "assertion unwind with cleanup is outside the subset"),
+        ("cleanup", "assertion unwind with cleanup is outside the subset"),
+    ):
+        source = json.loads((temp / "assertions-2024-on.llbc").read_text())
+        functions = source["translated"]["fun_decls"]
+        fn, = (f for f in functions if f and f["item_meta"]["name"][-1] == {"Ident": ["assert_below", 0]})
+        site, = (s["kind"]["Assert"] for s in fn["body"]["Structured"]["body"]["statements"]
+                 if "Assert" in s["kind"])
+        call = site["assert"]["call"]
+        target = functions[call["func"]["Regular"]["kind"]["Fun"]]
+        if edit == "condition":
+            site["assert"]["cond"]["Move"]["ty"] = fn["signature"]["inputs"][0]
+        elif edit == "local":
+            site["assert"]["cond"]["Move"]["kind"]["Local"] = 1
+        elif edit == "message":
+            call["args"][0]["Move"]["kind"]["Local"] = 1
+        elif edit == "failure":
+            site["on_failure"] = "UndefinedBehavior"
+        elif edit == "check":
+            site["assert"]["check_kind"] = "Overflow"
+        elif edit == "target":
+            target["item_meta"]["name"][0]["Ident"][0] = "other"
+        elif edit == "result":
+            target["signature"]["output"] = fn["signature"]["output"]
+        elif edit == "safety":
+            call["safety"] = "Unsafe"
+        elif edit == "dead":
+            site["on_unwind"]["statements"].insert(0, {"kind": {"StorageDead": 1000000}})
+        else:
+            site["on_unwind"]["statements"].insert(0, {"kind": "Return"})
+        verify_malformed_llbc(temp, f"assertion-{edit}", source, message)
+
+    # The short-circuit literal message takes the standalone PanicFmt path.
+    def panic_sites(block):
+        for statement in block["statements"]:
+            kind = statement["kind"]
+            if "Panic" in kind:
+                yield kind["Panic"]
+            elif "Switch" in kind:
+                for branch in kind["Switch"]["branches"]:
+                    yield from panic_sites(branch)
+
+    for edit, message in (
+        ("owner", "literal panic requires the exact standard PanicFmt declaration"),
+        ("output", "literal panic requires the exact standard PanicFmt declaration"),
+        ("type", "literal panic requires the exact standard formatting arguments type"),
+        ("local", "literal panic temporaries must each have exactly one checked use"),
+        ("safety", "literal panic requires exactly typed local and call regions"),
+        ("region", "literal panic requires exactly typed local and call regions"),
+        ("cleanup", "literal panic refuses observable or unclassified unwind effects"),
+    ):
+        source = json.loads((temp / "assertions-2024-on.llbc").read_text())
+        functions = source["translated"]["fun_decls"]
+        fn, = (f for f in functions if f and f["item_meta"]["name"][-1] == {"Ident": ["debug_enabled", 0]})
+        site = next(panic_sites(fn["body"]["Structured"]["body"]))
+        call = site["call"]
+        reference = call["func"]["Regular"]
+        target = functions[reference["kind"]["Fun"]]
+        operand = call["args"][0]["Move"]
+        if edit == "owner":
+            target["item_meta"]["name"][0]["Ident"][0] = "other"
+        elif edit == "output":
+            target["signature"]["output"] = fn["signature"]["output"]
+        elif edit == "type":
+            args = source["translated"]["type_decls"][operand["ty"]["Untagged"]["Adt"]["id"]]
+            args["item_meta"]["lang_item"] = None
+        elif edit == "local":
+            operand["kind"]["Local"] = 1
+        elif edit == "safety":
+            call["safety"] = "Unsafe"
+        elif edit == "region":
+            reference["generics"]["regions"] = []
+        else:
+            site["on_unwind"]["statements"].insert(0, {"kind": "Return"})
+        verify_malformed_llbc(temp, f"panic-fmt-{edit}", source, message)
 
 
 @timed("unsigned ordering and boolean negation")
@@ -668,7 +869,104 @@ def verify_const_items(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/const_items_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/const_items.mjs", native, output])
+    # Check the foreign owner, read and initializer independently on Charon output.
+    original = output.with_suffix(".llbc").read_text()
+    for edit in ("crate", "owner", "index", "read", "type", "initializer", "signature"):
+        reads = []
+
+        def collect_reads(node):
+            if "Read" in node:
+                reads.append(node["Read"])
+            return node
+
+        source = json.loads(original, object_hook=collect_reads)
+        crate = source["translated"]
+        limit, = (g for g in crate["global_decls"] if g and g["item_meta"]["name"][-1] == {"Ident": ["MAX", 0]}
+                  and g["ty"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] == "U32")
+        init = crate["fun_decls"][limit["value"]["Untagged"]["kind"]["Call"][0]["kind"]["Fun"]]
+        read, = (ref for ref in reads if ref["kind"]["Global"]["id"] == limit["def_id"])
+        if edit == "initializer":
+            init["src"]["GlobalInitializer"]["id"] += 1
+        elif edit == "signature":
+            init["signature"]["is_unsafe"] = True
+        elif edit == "read":
+            read["kind"]["Global"]["generics"]["types"].append(limit["ty"])
+        elif edit == "type":
+            read["ty"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U8"
+        else:
+            # Keep both declarations and the independent item index consistent
+            # when testing the receiver, so a name mismatch can't mask the test.
+            paths = [item["value"] for item in crate["item_names"]
+                     if item["value"] == limit["item_meta"]["name"]]
+            if edit != "index":
+                paths.extend(item["item_meta"]["name"] for item in (limit, init))
+            for path in paths:
+                if edit in ("crate", "index"):
+                    path[0]["Ident"][0] = "other"
+                else:
+                    path[2]["Impl"]["Ty"]["skip_binder"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U16"
+        verify_malformed_llbc(temp, f"wrong-constant-{edit}", source,
+                              "invalid scalar const item")
     verify_rejection("const_array", "const item requires a scalar type", bundle, rust_env, temp)
+
+
+@timed("byte slice emptiness")
+def verify_byte_empty(bundle, rust_env, temp):
+    output = emit_fixture("byte_empty", bundle, rust_env, temp)
+    native = temp / "byte-empty-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/byte_empty_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/byte_empty.mjs", native, output])
+    verify_byte_predicates(ROOT, bundle, rust_env, temp, extract_fixture, verify_llbc_rejection)
+
+    # Keep the method name and independently invalidate its owner, signature,
+    # instantiation, borrow or result on actual Charon output.
+    original = output.with_suffix(".llbc").read_text()
+    declaration = "byte slice is_empty declaration mismatch"
+    receiver = "byte slice is_empty requires a shared local receiver and bool result"
+    for edit, diagnostic in {
+        "owner": "scalar Core refuses generic calls",
+        "binder": declaration,
+        "generic": declaration,
+        "lifetime": "byte slice intrinsic generic signature mismatch",
+        "signature": declaration,
+        "type": "byte slice intrinsic call metadata mismatch",
+        "borrow": receiver,
+        "result": receiver,
+        "region": "invalid readonly byte method region",
+    }.items():
+        calls = []
+
+        def collect_calls(node):
+            if "call" in node:
+                calls.append(node)
+            return node
+
+        source = json.loads(original, object_hook=collect_calls)
+        call, = calls
+        method = call["call"]["func"]["Regular"]
+        decl = source["translated"]["fun_decls"][method["kind"]["Fun"]]
+        path = decl["item_meta"]["name"]
+        if edit == "owner":
+            path[1]["Ident"][0] = "other"
+        elif edit == "binder":
+            path[2]["Impl"]["Ty"]["skip_binder"] = None
+        elif edit == "generic":
+            path[2]["Impl"]["Ty"]["params"]["types"].clear()
+        elif edit == "lifetime":
+            decl["generics"]["regions"].clear()
+        elif edit == "signature":
+            decl["signature"]["is_unsafe"] = True
+        elif edit == "type":
+            method["generics"]["types"][0]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U32"
+        elif edit == "borrow":
+            call["call"]["args"][0]["Move"]["ty"]["Untagged"]["Ref"][2] = "Mut"
+        elif edit == "region":
+            method["generics"]["regions"][0]["Body"] = 4294967295
+        else:
+            call["dest"]["ty"]["Untagged"]["Scalar"] = "Char"
+        verify_malformed_llbc(temp, f"wrong-byte-empty-{edit}", source, diagnostic)
 
 
 @timed("range loops")
@@ -823,6 +1121,19 @@ def verify_collections(bundle, rust_env, temp):
 
     verify_string_builders(ROOT, focused("byte_length", "greet", "two_lines"), verify_llbc_rejection)
     verify_word_observations(ROOT, rust_env, focused("indexed", "total", "weighted_slice"))
+    verify_char_iteration(focused("without_spaces"), verify_llbc_rejection)
+    verify_char_ascii(
+        ROOT, rust_env, temp, partial(extract_fixture, bundle=bundle, rust_env=rust_env, temp=temp),
+        verify_llbc_rejection,
+    )
+    verify_char_loops(
+        ROOT, native,
+        extract_fixture("char_loops", bundle, rust_env, temp),
+        extract_fixture("char_loops-wasm", bundle, rust_env, temp,
+                        source=ROOT / "tools/char_loops.rs",
+                        rust_flags=("--target=wasm32-unknown-unknown",)),
+        verify_llbc_rejection, focused,
+    )
     _verify_collection_text(output, native, focused)
     verify_text_expressions(
         ROOT, rust_env, temp, partial(extract_fixture, bundle=bundle, rust_env=rust_env, temp=temp),
@@ -1063,10 +1374,15 @@ def verify_integer_to_string(bundle, rust_env, temp):
 def verify_closures(bundle, rust_env, temp):
     output = emit_fixture("closures", bundle, rust_env, temp)
     native = temp / "closures-native"
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    # Both CLI configurations must preserve capture order and the checked ABI.
+    compact = temp / "closures-compact.mjs"
+    bindings = temp / "closures-compact.json"
+    bindings.write_text('{"readable_locals": true, "compact_locals": true}')
+    run([ROOT / "target/emitter/debug/llbc-emit-js", output.with_suffix(".llbc"), compact, bindings])
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/closures_native.rs", "-o", native], env=rust_env)
-    run(["node", "tools/closures.mjs", native, output])
+    run(["node", "tools/closures.mjs", native, output, compact])
 
 
 @timed("unwrap, expect and unwrap_or")
@@ -1113,6 +1429,75 @@ def verify_unwrap(bundle, rust_env, temp):
                 kind["BuiltinOrAuto"]["builtin_data"] = "Unknown"
         verify_malformed_llbc(temp, f"unwrap-{edit}", source,
                               "invalid standard Option or Result extraction")
+
+
+@timed("u32 Ord methods")
+def verify_ord_methods(bundle, rust_env, temp):
+    output = emit_fixture("ord_methods", bundle, rust_env, temp)
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    compact = temp / "ord-methods-compact.mjs"
+    bindings = temp / "ord-methods-compact.json"
+    # Public aliases must not shadow built-ins or the private helpers.
+    bindings.write_text(json.dumps({
+        "readable_locals": True, "compact_locals": True,
+        "exports": {"min_u32": "Math", "max_u32": "max", "clamp_u32": "Error"},
+    }))
+    run([emitter, output.with_suffix(".llbc"), compact, bindings])
+    native = temp / "ord-methods-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/ord_methods_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/ord_methods.mjs", native, output, compact])
+
+    # Keep the name and arity but break one identity link at a time.
+    for edit in ("trait", "method", "impl", "owner", "signature"):
+        source = json.loads(output.with_suffix(".llbc").read_text())
+        crate = source["translated"]
+        minimum, = (f for f in crate["fun_decls"] if f and f["item_meta"]["name"][-1] == {"Ident": ["min", 0]}
+                    and "TraitImpl" in f["src"])
+        target = minimum["src"]["TraitImpl"]
+        trait = crate["trait_decls"][target["trait_ref"]["id"]]
+        impl = crate["trait_impls"][target["impl_ref"]["id"]]
+        if edit == "trait":
+            trait["item_meta"]["name"][-1]["Ident"][0] = "Other"
+        elif edit == "method":
+            trait["methods"][target["item_id"]]["skip_binder"]["name"] = "max"
+        elif edit == "impl":
+            impl["methods"][target["item_id"]]["skip_binder"]["id"] += 1
+        elif edit == "owner":
+            impl["item_meta"]["name"][0]["Ident"][0] = "other"
+        else:
+            minimum["signature"]["output"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U8"
+        diagnostic = ("invalid u32 Ord method signature or call"
+                      if edit == "signature" else "invalid u32 Ord method identity")
+        verify_malformed_llbc(temp, f"ord-methods-{edit}", source, diagnostic)
+
+
+@timed("scalar Option predicates and copies")
+def verify_option_predicates(bundle, rust_env, temp):
+    output = emit_fixture("option_predicates", bundle, rust_env, temp)
+    native = temp / "option-predicates-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/option_predicates_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/option_predicates.mjs", native, output])
+    # An unrelated method with the same name must not become a null test.
+    for edit in ("impl", "signature", "payload"):
+        source = json.loads(output.with_suffix(".llbc").read_text())
+        functions = source["translated"]["fun_decls"]
+        method, = (f for f in functions if f and f["item_meta"]["name"][-1] == {"Ident": ["is_some", 0]})
+        if edit == "impl":
+            method["item_meta"]["name"][2]["Impl"]["Ty"]["skip_binder"]["Untagged"]["Adt"]["id"] += 1
+        elif edit == "signature":
+            method["signature"]["inputs"][0]["Untagged"]["Ref"][2] = "Mut"
+        else:
+            present, = (f for f in functions if f and f["item_meta"]["name"][-1] == {"Ident": ["present", 0]})
+            calls = (s["kind"]["Call"]["call"]["func"]["Regular"]
+                     for s in present["body"]["Structured"]["body"]["statements"] if "Call" in s["kind"])
+            target, = (call for call in calls if call["kind"]["Fun"] == method["def_id"])
+            target["generics"]["types"][0] = {"Untagged": {"Scalar": "Bool"}}
+        verify_malformed_llbc(temp, f"option-predicate-{edit}", source,
+                              "invalid standard Option predicate")
 
 
 @timed("payload enums")
@@ -1601,14 +1986,21 @@ def verify_scanner(bundle, rust_env, temp):
 def verify_byte_index(bundle, rust_env, temp):
     run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     index_fixture = emit_fixture("byte_index", bundle, rust_env, temp)
+    compact = temp / "byte-index-compact.mjs"
+    bindings = temp / "byte-index-bindings.json"
+    bindings.write_text('{"readable_locals": true, "compact_locals": true}')
+    run([ROOT / "target/emitter/debug/llbc-emit-js", temp / "byte_index.llbc", compact, bindings])
     run(["node", "--input-type=module", "-e", """
         import assert from 'node:assert/strict';
         import { pathToFileURL } from 'node:url';
+        import { checkByteIndex } from './tools/byte_index_cases.mjs';
         const { read_byte } = await import(pathToFileURL(process.argv[1]));
+        const compact = await import(pathToFileURL(process.argv[2]));
         assert.equal(read_byte(Uint8Array.of(4, 255), 1), 255);
         assert.throws(() => read_byte(Uint8Array.of(4), 1), /^Error: Rust panic$/);
         assert.throws(() => read_byte(Uint8Array.of(), 0xffffffff), /^Error: Rust panic$/);
-    """, index_fixture])
+        checkByteIndex(compact.read_byte, read_byte, assert);
+    """, index_fixture, compact])
 
 
 @timed("numeric_enum")
@@ -2113,17 +2505,23 @@ def verify_all(args):
         verify_bit_ops(bundle, native_env, temp)
         verify_wrapping_checked(bundle, native_env, temp)
         verify_compare_not(bundle, native_env, temp)
+        verify_assertions(bundle, native_env, temp)
         verify_u8_ops(bundle, native_env, temp)
         verify_u64_ops(bundle, native_env, temp)
+        verify_byte_empty(bundle, native_env, temp)
         verify_const_items(bundle, native_env, temp)
         verify_ranges(bundle, native_env, temp)
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
+        verify_shared_closures(ROOT, bundle, native_env, temp)
         verify_format_macro(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
+        verify_shared_vectors(ROOT, bundle, native_env, temp)
         verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
+        verify_option_predicates(bundle, native_env, temp)
+        verify_ord_methods(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
         verify_str_parse(bundle, native_env, temp)
@@ -2143,6 +2541,7 @@ def verify_all(args):
         verify_dom_rust_types(native_env, temp)
         verify_todo(bundle, native_env, temp)
         verify_unsupported(bundle, native_env, temp)
+        verify_compositions(ROOT, bundle, native_env, temp, args.chrome, args.chrome_no_sandbox)
         # Generate diagnostic call modules outside dist and production packaging.
         call_fixtures = ROOT / "target/browser-fixtures"
         call_fixtures.mkdir(parents=True, exist_ok=True)

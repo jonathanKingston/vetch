@@ -139,13 +139,16 @@ impl<'a> Plan<'a> {
         path.push(json!({"Builtin":["Closure",0]}));
         indexed(t, json!({"Type":self.env}), &json!(path))?;
         let fields = ty.kind["Struct"].as_array()?;
-        match (fields.as_slice(), self.capture.ty()) {
-            ([], None) => {}
-            ([field], Some(t))
-                if field["name"] == "_0"
-                    && field["is_positional"] == true
-                    && field["ty"] == shared(&free(2), &t) => {}
-            _ => return None,
+        if fields.len() != self.capture.count() {
+            return None;
+        }
+        for (i, field) in fields.iter().enumerate() {
+            if field["name"] != format!("_{i}")
+                || field["is_positional"] != true
+                || field["ty"] != shared(&free(n - fields.len() + i), &self.capture.ty()?)
+            {
+                return None;
+            }
         }
         let info = &ty.src["Closure"]["info"];
         let method = id(&info["closure_body"]["id"])?;

@@ -1,0 +1,19 @@
+def wrapping_mul_i32 : Spec :=
+  ⟨"wrapping_mul_i32", [.i32, .i32],
+    .bit .or (.toU32 (.sum .mul (.toU32 (.param 0)) (.toU32 (.param 1)))) (.lit 0),
+    [.num 65536, .num 65536],
+    model signed (SignedModel.wrapping_mul_i32 (I32.ofIntCore 65536 (by decide))
+      (I32.ofIntCore 65536 (by decide)))⟩
+
+def wrapping_mul_i32_agreement (program : Program) : Prop :=
+  ∀ (x y : I32), Agrees (SignedModel.wrapping_mul_i32 x y) signed program "wrapping_mul_i32"
+    [.num x.val, .num y.val]
+
+theorem wrapping_mul_i32_agrees (program : Program) (h : wrapping_mul_i32.accepts program = true) :
+    wrapping_mul_i32_agreement program := by
+  intro x y
+  refine agrees (Spec.symbol h) ?_ (IScalar.wrapping_mul x y) rfl ?_
+  · exact pairOk x y
+  change Outcome.ok (bitwise Nat.lor (toUint32 ((toUint32 x.val : Int) * toUint32 y.val)) 0) =
+    .ok (.num (x.bv * y.bv).toInt)
+  rw [wordResult, BitVec.ofInt_mul, wordArg, wordArg]
