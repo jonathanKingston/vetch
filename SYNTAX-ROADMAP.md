@@ -53,7 +53,7 @@ questions.
 | **0. Preserve executable behavior** | Keep the shared default for crate builds, the CLI and browser workloads. Fix any wrong result, panic, ownership or exported-type regression before admitting more inputs. | Run the old positive inventory through shared emission, check public names and arities, strict TypeScript, native values and writes before panic. The [retirement checks](tools/retirement.json) add independent differential evidence. Keep malformed inputs and forbidden aliases as negative controls. |
 | **1A. Safe async Rust** | Advance from ready values to real suspension and resumption, retained state, replacement wakers and cancellation. Exercise promises, timers and fetch. | Match the actual Rust `Future`, prove the lowered state transitions and result against exact shared JavaScript, and require cancellation to release the active operation. Keep the native coroutine extraction experiment isolated from the production pins. |
 | **1B. Borrowed bytes, text and iterators** | Extend the checked byte `map().sum()`, `position` and `rposition` cases to more predicates and adapters. Extend `collect` beyond byte copies and widening. Add byte-indexed UTF-8 views. | Start with bytecount and nom. Include empty inputs, invalid boundaries, multi-byte text, changed captures, early exit and width-sensitive overflow. Replay the same LLBC in native comparisons and eligible proofs. |
-| **2. Public paths and scalar widths** | Extend the checked `u64` conversions and constant tables to further widths. Resolve unambiguous re-exports and more module configurations. | Keep phf_shared and vsimd as regressions. Target unicode-ident tables and pure same-name re-exports next. Model thread-local state and unwinding before attempting fastrand. Check declaration identity, masks, shift counts and precision at 32/53/64-bit boundaries on host and wasm32 LLBC. Reject private or renamed paths without evidence. |
+| **2. Public paths and scalar widths** | Extend the checked `u64` conversions and constant tables to further widths. Resolve unambiguous re-exports and more module configurations. | Keep phf_shared, vsimd, both Unicode tables and the bytecount re-exports as regressions. Prioritize checked iterator state and borrowed slice regions for percent decoding. Model thread-local state and unwinding before attempting fastrand. Check declaration identity, masks, shift counts and precision at 32/53/64-bit boundaries on host and wasm32 LLBC. Reject private or renamed paths without evidence. |
 | **3. Compositions and ownership** | Cover borrowed outputs with explicit lifetimes, nested records, vectors, recoverable errors, `?`, closure captures, reference writeback and generic helpers. | Compare matched branches, error propagation, output shape, state after failure and cleanup with Rust. Use the scanner, TodoMVC, typed DOM and [composition inventory](tools/feature-compositions.md) as independent consumers. |
 | **4. Whole libraries** | Grow from selected definitions to complete Cargo libraries under named feature sets. Separate macro and extraction costs from unsupported LLBC. | Account for every public root, including re-exports. Record extraction time, peak memory, module size, declarations and native parity. A selected function cannot stand in for the entire crate. |
 | **5. Remaining semantics** | Specify dynamic dispatch, escaping closures, general destructors, borrowing across arbitrary awaits, unwinding, threads, atomics and platform-specific APIs. Review unsafe code separately. | Require a workload, an ABI, an ownership and effects model, and explicit positive and negative criteria before enabling each family. |
@@ -118,7 +118,7 @@ popularity. Never add them together as a syntax score.
 | 524 isolated scalar programs | 187 admitted at baseline. All 57,680 baseline default observations agreed with Rust. Compact local naming exposed a mutable-borrow discrepancy. | Exercise reassignment and writeback in each naming mode. |
 | 291 collection and text programs | 170 admitted at baseline. There were 2,295 wrong observations in 54,545 comparisons. | Compare post-call state even if the operation panics. |
 | 271 language idioms | 111 agreed, 159 were refused and one emitted an incorrect record at baseline. | Probe JS property names, nested fields and interactions between features. |
-| 26 selected functions across 10 packages | Seven of the original 24 emitted at baseline. Now 18 of those 24 and both new Oxc branch hints emit and link, for 20 of 26 across 20 extraction groups. | Retain a reason for each remaining refusal and look through it to the next blocker. |
+| 26 selected functions across 10 packages | Seven of the original 24 emitted at baseline. Now 20 of those 24 and both Oxc branch hints emit and link, for 22 of 26 across 20 extraction groups. | Retain a reason for each remaining refusal and look through it to the next blocker. |
 | 335 original public fixture functions | 199 distinct proof registrations at baseline. | Preserve registrations, record actual proof completion separately, and require semantic mutations. |
 
 The original probes inform prioritization. The maintained tests include
@@ -135,10 +135,10 @@ It also checks all 148 individually selected shared exports.
 
 <!-- begin proof inventory -->
 
-The local ledger registers **273 of 367** public fixture functions (74.4%).
-It includes 153 shared LLBC entries and 130 shared Aeneas scalar-unit
+The local ledger registers **281 of 367** public fixture functions (76.6%).
+It includes 161 shared LLBC entries and 130 shared Aeneas scalar-unit
 entries. The count excludes 10 duplicate registrations.
-The number of unregistered functions is **94**.
+The number of unregistered functions is **86**.
 
 | Largest gaps by source | Unregistered |
 | --- | ---: |
@@ -146,7 +146,7 @@ The number of unregistered functions is **94**.
 | [`collections.rs`](tools/collections.rs) | 12 |
 | [`closures.rs`](tools/closures.rs) | 11 |
 | [`iterators.rs`](tools/iterators.rs) | 9 |
-| [`wrapping_checked.rs`](tools/wrapping_checked.rs) | 9 |
+| [`ranges.rs`](tools/ranges.rs) | 6 |
 
 <!-- end proof inventory -->
 
@@ -170,13 +170,25 @@ The [unsigned product](tools/signed_words/checked_mul_u32.lean.in) and
 [remainder](tools/signed_words/checked_rem_u32.lean.in) proofs cover
 overflow and a zero divisor through the same `Option` convention.
 
+The [constant expressions](tools/signed_words/masked.lean.in) use an
+unsigned mask and a [checked offset](tools/signed_words/shifted.lean.in).
+[Signed wrapping shifts](tools/signed_words/WrappingShifts.lean.in)
+mask the count for every `u32` input. [Negation](tools/signed_words/bind_negation.mjs)
+uses existing models for three opaque standard-library methods after
+checking their LLBC identities. [Generic selection](tools/signed_words/pick_i32.lean.in)
+checks both argument positions and rejects invalid inputs even on the
+unselected side.
+
 Prioritize silent precision loss and missed panics within each group.
 
-One confirmed blocker is `i32::MIN % -1`. Native Rust and the shared
-module panic, while the pinned Aeneas model returns zero.
-[Reproduce that disagreement](tools/check_signed_remainder.py) with
-`python3 tools/check_signed_remainder.py --aeneas-dir "$AENEAS_DIR"`.
-The command checks one counterexample and issues no proof registration.
+There are [two signed remainder discrepancies](tools/signed_words/README.md)
+at `i32::MIN` and `-1`. Native Rust and shared JavaScript panic for `%`,
+while the pinned Aeneas model returns zero. For `checked_rem`, the model
+produces `Some(0)`. Rust returns `None` and both executables produce the
+fixture’s fallback `7`. Run
+`python3 tools/check_signed_remainder.py --aeneas-dir "$AENEAS_DIR"`
+to check the exact emitted bytes and both counterexamples. Neither
+function receives proof credit.
 
 Refresh the table with `python3 tools/proof_coverage.py --write` after
 changing the proof registrations. This also updates the ledger.
@@ -198,13 +210,14 @@ python3 tools/probe_crates.py --aeneas-dir "$AENEAS_DIR" --crate bytecount --cra
 `examples` checks 12,055 calls across three local Cargo libraries using
 their actual editions, including 336 expected panics. `crates` builds the
 [native oracle](tools/crate-parity) with locked, offline dependencies.
-The 160,710 cases exercise 21 unmodified functions in seven packages.
+The 2,384,838 cases exercise 23 unmodified functions in eight packages.
 They include 1,792 nom predicate calls, 512 vsimd calls, 512 percent-encoding
 calls, 196 Oxc string pairs, four Oxc branch hints, 222 minimal-lexical
 masks (28 panics), 14,096 phf_shared displacements, 249 ptrhash checks and
-142,848 bytecount folds plus 279 filtered counts. The four branch-hint
+142,848 bytecount folds, 279 filtered counts and 2,224,128 Unicode
+identifier results. The four branch-hint
 cases run in both the three-export Oxc module and the two-export proof module,
-giving 160,714 result comparisons. The optimized native routine supplies a
+giving 2,384,842 result comparisons. The optimized native routine supplies a
 second oracle for both bytecount folds, including lengths just below, at and
 above word, SIMD and accumulation boundaries. The models cover the short
 path. The shared compiler still refuses the full dispatcher.
@@ -225,11 +238,24 @@ helper after decoding and detects a change to the threshold. It also proves
 the four-word mask calculation and bounds for every `u128` and `char`.
 Execution tests cover the JS wrapper and dynamic array read.
 
-The character tests additionally isolate the unchanged ASCII branches of
-`unicode-ident`’s `is_xid_start` and `is_xid_continue`. Both targets match
-the original crate on all 128 ASCII inputs. The isolated programs return
-`false` for every non-ASCII scalar. The full predicates still need verified
-bounds for the table lookup and stay on the refusal list.
+Both `unicode-ident` functions now use the original `lib.rs` and `tables.rs`.
+The paired host and wasm32 modules each match native Rust on both answers
+for all 1,112,064 Unicode scalars. The separate Cargo comparison above
+uses the same case set. Keep the isolated ASCII branches as controls.
+The [shared lowering](emitter/src/compilation/string_arguments/char_predicates/lookup.rs)
+uses a checked byte read for each immutable table access. It verifies the
+eager fallback, the order of the offset arithmetic and the maximum
+leaf index before admitting this particular use of `get_unchecked`.
+Changing the table bytes, width and base together must change the results
+as predicted even for an odd width. Each root also has 39 rejection tests.
+
+[Lean](proof/BoundedByteLookup.lean) proves that checked reads agree
+with reads at proved indices under these bounds. The [replay](tools/check_trie_bounds.py)
+checks the exact registry payloads and the host and wasm32 quotations.
+The highest indices are 5,215 and 8,063 for an 8,064-byte leaf. Two
+changed tables take the index to 8,095. The proof covers table arithmetic.
+Native comparisons cover decoded characters, branch selection and emitted
+JavaScript. General unchecked indexing remains outside the supported subset.
 
 The [iterator cases](tools/verify_byte_predicates.py) make 257,472
 comparisons per target and naming profile. They include 72,720 checks
@@ -288,7 +314,7 @@ invalid module or harness error fails the command.
 | phf_shared 0.14.0 | 3/3 | `displace`, `ptrhash::fast_reduct32` and `ptrhash::hash_pilot`. The latter two require matching Cargo package and feature evidence. |
 | percent-encoding 2.3.2 | 1/2 | `percent_encode_byte` uses a checked static UTF-8 table. Its native tests cover all bytes on both targets. `percent_decode_str` needs a borrowed slice region and iterator result. |
 | vsimd 0.8.0 | 1/1 | `hex::unhex` reads a computed `&[u8; 256]` table. Both target widths cover every byte. |
-| unicode-ident 1.0.27 | 0/2 | Both XID predicates stop at storage planning. They also need `u128`, tables and an unchecked lookup. |
+| unicode-ident 1.0.27 | 2/2 | `is_xid_start` and `is_xid_continue` use a guarded ASCII mask and an authenticated pair of immutable tables. |
 | fastrand 2.5.0 | 0/1 | The feature-gated wildcard re-export lacks visibility evidence. `get_seed` also swaps a thread-local generator out of a cell and relies on `RestoreOnDrop` to restore it during unwinding. |
 | oxc_span 0.162.0 | 0/1 | `min_edit_distance` stops at vector index and allocator instantiation. |
 

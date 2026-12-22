@@ -107,6 +107,12 @@ include `pub use self::operations::twice` and
 additional evidence that the name cannot be shadowed. Conditional modules,
 renamed uses and unsupported attributes can prevent that check.
 
+For a private `mod operations;` with `pub use operations::twice;`,
+`--start-from crate::twice` can select the same function as
+`--start-from crate::operations::twice`. The compiler checks the public
+name in the Cargo extraction and asks Charon for the definition. If you
+already have a standalone LLBC file, use the definition path.
+
 `--start-from` permits a whole-crate rename table and applies the entries for
 the selected names. Use `export_only` in a normal build when you want
 to select after extraction. Every build explicitly picks the package's

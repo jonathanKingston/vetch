@@ -82,6 +82,13 @@ Rust values. An important exception is a borrowed `&[u8]`, which uses
   `u128` constant and a `false` non-ASCII branch uses four private `u32`
   words. Lean proves the shift and index bounds and the four-word result.
   Native comparisons cover the wrapper, dynamic array read and compositions.
+  The two full `unicode-ident` predicates can also use a non-ASCII branch
+  that looks up a bit in two immutable byte tables. Vetch checks both
+  table definitions, the fallback index and every arithmetic bound. It
+  emits checked reads through shared Core. [Lean](proof/BoundedByteLookup.lean)
+  proves the index calculations safe under those bounds. The tests compare
+  both predicates to native Rust on every Unicode scalar. This does not
+  allow arbitrary `get_unchecked` calls.
   The [byte-vector example](examples/byte-vectors/lib.rs) uses `str::as_bytes`
   and `String::as_bytes` for private UTF-8 views. The emitted `TextEncoder`
   call has differential tests and no translation certificate.

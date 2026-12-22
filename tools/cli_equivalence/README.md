@@ -346,6 +346,16 @@ an inline module disqualifies this form. The selected function still needs
 the same public, exported, source and index evidence. This check assumes
 the retained files and compiler metadata describe the same crate.
 
+For a selected Cargo build, `tools/compile_crate.sh` also accepts an
+unambiguous `crate::name` re-export from one private module. If Charon
+omits the declaration under that spelling, the compiler reads the
+embedded root file to find the definition path and repeats extraction.
+The Cargo receipt and root file must match on both runs. Every requested
+definition must then pass the original checks. The three public
+`bytecount` functions produce the same LLBC, JavaScript and declarations
+as the explicit definition paths in `crate::naive`. Standalone LLBC selection
+still requires the defining path.
+
 An alias alone, other wildcard forms, a private parent without a re-export,
 or missing or conflicting evidence fails closed. The older adapter, checked
 hosted policies, scalar-root and add-only profiles keep their existing scope.
