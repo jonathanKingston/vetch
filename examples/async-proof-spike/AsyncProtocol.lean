@@ -289,6 +289,123 @@ theorem traces {k : Kind} {rust js : Machine} (hr : Correct k rust) (hj : Correc
   ⟨fun _ => ⟨run_iff hr _ _ _, run_iff hj _ _ _⟩,
    replay_safe _ _ _ (by cases k <;> unfold Safe Life <;> simp [OwnsWaker, initial, Phase.closed, Phase.done, Phase.suspended, Phase.started])⟩
 
+/-! A unary task holds its original input while live. On completion the host
+applies the checked value function once. Signals carry no value here, and
+cancelling a live frame discards its input without invoking the function.
+Both machines use the Aeneas value function. Its agreement with the emitted
+JavaScript continuation is the separate scalar translation obligation. -/
+namespace Unary
+
+inductive Payload where
+  | held (input : U32)
+  | returned (result : Result U32)
+  | released
+
+structure State where
+  frame : Frame
+  payload : Payload
+
+def initial (x : U32) : State := ⟨AsyncProtocol.initial, .held x⟩
+
+def State.advance (s : State) (finish : U32 → Result U32) (p : Phase) (wake store : Bool) : State :=
+  if s.frame.phase.closed then s else
+  ⟨s.frame.advance p wake store, match s.payload, p with
+    | .held x, .completed => .returned (finish x)
+    | .held _, .cancelled => .released
+    | d, _ => d⟩
+
+def Runs (m : Machine) (finish : U32 → Result U32) : State → List Event → State → Prop
+  | s, [], dst => s = dst
+  | s, e :: es, dst => ∃ (p : Phase) (w r : Bool),
+    m s.frame.phase e p w r ∧ Runs m finish (s.advance finish p w r) es dst
+
+/-- A separate description in terms of just the first one or two polls
+before cancellation. No unary task ever registers a waker. -/
+def waiting (k : Kind) (x : U32) : State :=
+  ⟨⟨.waiting, 0, 0, if k = .wakeOnce then 1 else 0, 1, 0, ⟨0,0,0,0⟩⟩, .held x⟩
+
+def terminal (p : Phase) (d : Payload) (suspended wakes : Nat) : State :=
+  ⟨⟨p, 1, p.done.toNat, wakes, suspended, suspended, ⟨0,0,0,0⟩⟩, d⟩
+
+def afterPending (k : Kind) (x : U32) (result : Result U32) : List Event → State
+  | [] => waiting k x
+  | .signal :: es => afterPending k x result es
+  | .poll :: _ => terminal .completed (.returned result) 1 (if k = .wakeOnce then 1 else 0)
+  | .cancel :: _ => terminal .cancelled .released 1 (if k = .wakeOnce then 1 else 0)
+
+def expected (k : Kind) (x : U32) (result : Result U32) : List Event → State
+  | [] => initial x
+  | .signal :: es => expected k x result es
+  | .cancel :: _ => terminal .cancelled .released 0 0
+  | .poll :: es => if k = .eager then terminal .completed (.returned result) 0 0
+                    else afterPending k x result es
+
+variable {k : Kind} {m : Machine} {finish : U32 → Result U32}
+
+private theorem step_iff (ok : Correct k m) (s dst : State) (e : Event) (es : List Event) :
+    Runs m finish s (e :: es) dst ↔
+    Runs m finish (s.advance finish (next k s.frame.phase e)
+      (notify k s.frame.phase e) (register k s.frame.phase e)) es dst := by
+  constructor
+  · rintro ⟨p,w,r,obs,h⟩
+    obtain ⟨rfl, rfl, rfl⟩ := (ok _ _ _ _ _).mp obs
+    exact h
+  · exact fun h => ⟨_, _, _, (ok _ _ _ _ _).mpr ⟨rfl, rfl, rfl⟩, h⟩
+
+private theorem closed (ok : Correct k m) (s dst : State) (es : List Event)
+    (h : s.frame.phase.closed = true) : Runs m finish s es dst ↔ dst = s := by
+  induction es with
+  | nil => exact eq_comm
+  | cons e es ih =>
+    rw [step_iff ok]
+    unfold State.advance
+    simp only [h, ↓reduceIte, ih]
+
+private theorem pending_iff (ok : Correct k m) (shape : k = .once ∨ k = .wakeOnce)
+    (x : U32) (es : List Event) (dst : State) :
+    Runs m finish (waiting k x) es dst ↔ dst = afterPending k x (finish x) es := by
+  induction es with
+  | nil => exact eq_comm
+  | cons e es ih =>
+    rw [step_iff ok]
+    cases e with
+    | signal => rcases shape with rfl | rfl <;> exact ih
+    | poll | cancel => rcases shape with rfl | rfl <;> exact closed ok _ _ _ rfl
+
+private theorem run_iff (ok : Correct k m) (shape : k = .eager ∨ k = .once ∨ k = .wakeOnce)
+    (x : U32) (es : List Event) (dst : State) :
+    Runs m finish (initial x) es dst ↔ dst = expected k x (finish x) es := by
+  induction es with
+  | nil => exact eq_comm
+  | cons e es ih =>
+    rw [step_iff ok]
+    cases e with
+    | signal => rcases shape with rfl | rfl | rfl <;> exact ih
+    | cancel => rcases shape with rfl | rfl | rfl <;> exact closed ok _ _ _ rfl
+    | poll =>
+      rcases shape with rfl | rfl | rfl
+      · exact closed ok _ _ _ rfl
+      · exact pending_iff ok (.inl rfl) _ _ _
+      · exact pending_iff ok (.inr rfl) _ _ _
+
+def Returns (k : Kind) (rust js : Machine) (finish : U32 → Result U32) (value : U32 → Nat) : Prop :=
+  ∀ x, ∃ y : U32, y.val = value x ∧ ∀ es dst,
+    (Runs rust finish (initial x) es dst ↔ dst = expected k x (.ok y) es) ∧
+    (Runs js finish (initial x) es dst ↔ dst = expected k x (.ok y) es)
+
+theorem ready_returns {rust js : Machine} {value : U32 → Nat}
+    (shape : k = .eager ∨ k = .once ∨ k = .wakeOnce)
+    (hr : Correct k rust) (hj : Correct k js)
+    (formula : ∀ x, ∃ y, finish x = .ok y ∧ y.val = value x) :
+    Returns k rust js finish value := by
+  intro x
+  obtain ⟨y, hy, hval⟩ := formula x
+  refine ⟨y, hval, fun es dst => ?_⟩
+  rw [← hy]
+  exact ⟨run_iff hr shape x es dst, run_iff hj shape x es dst⟩
+
+end Unary
+
 /-! The one-shot receiver carries a u32 from a successful signal to the
 continuation. A returned input records what the continuation consumed, with
 no live payload left in the released frame. -/
