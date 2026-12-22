@@ -55,6 +55,7 @@ FIXTURES = [
      ["boundary", "grouped", "returning", "looping", "local"]),
     ("DefaultLoops", "tools/default_emitter_fixture.rs", "default_emitter_fixture", "DefaultSource",
      ["pick", "clamp", "rotate", "captured", "flip", "classify", "calls", "nested"]),
+    ("MutString", "tools/mut_string.rs", "mut_string", "MutStringSource", ["append", "decorate"], ["--mut-string"]),
     ("Branching", "tools/branching.rs", "branching", "BranchingSource",
      ["equal_u32", "different_u32", "equal_bool", "different_bool", "both", "either"]),
     ("GuardOrder", "tools/guard_order.rs", "guard_order", "GuardOrderSource",
@@ -145,7 +146,7 @@ FIXTURES = [
 ]
 
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
-DEFAULT_EMITTER = {"VecMacro", "VecSort", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
+DEFAULT_EMITTER = {"VecMacro", "VecSort", "MutString", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse"}
 
@@ -159,7 +160,7 @@ KERNEL_REJECTION = re.compile(
     r"^\s*\(kernel\) application type mismatch\s+id \(Eq\.refl true\)\s+"
     r"argument has type\s+true = true\s+but function has type\s+"
     r"decide\s*\((Option\.map Tree\.canon(?: |\r?\n[ \t]+)\(symExport|AeneasJsCoreCheck\.chkTopK?"
-    r"|AeneasJsCoreMaps\.(?:chk|newMapShape))\b")
+    r"|AeneasJsCoreMaps\.(?:chk|newMapShape)|AeneasJsCoreCells\.chkK?)\b")
 
 # label: (pattern, replacement); applied once, to the first match, where the pattern matches.
 MUTATIONS = {
@@ -306,6 +307,7 @@ DEFAULT_MUTATIONS = {
     "decimal conversion dropped": (r'v0 = \("" \+ (v\d+)\);', r"v0 = \1;"),
     "decimal text prefixed": (r'\("" \+ (v\d+)\)', r'("+" + \1)'),
     "sort reversed": (r"\(a, b\) => a - b", "(a, b) => b - a"),
+    "string append dropped": (r"(\w+\.value = \w+\.value) \+ \w+;", r"\1;"),
     "loop bound": (r"\$gt\((\w+), 0\)", r"$gt(\1, 1)"),
     "step changed": (r"\$sub\((\w+), 1\)", r"$sub(\1, 2)"),
     "checked add dropped": (r"\$add\((\w+), 1\)", r"\1"),
@@ -801,6 +803,53 @@ def bind_sort(text):
     return text.replace(header, header + "public import AeneasSort\n")
 
 
+# `String` editing methods a `&mut String` goes through: the pinned Aeneas
+# release leaves them opaque. Give each its model in proof/AeneasMutString.lean
+# and have the bodies call the model directly.
+MUT_STRING_AXIOMS = {
+    "axiom alloc.string.String.clear : String → Result String\n":
+        "def alloc.string.String.clear : String → Result String := AeneasMutString.clear\n",
+    "axiom alloc.string.String.push_str : String → Str → Result String\n":
+        "def alloc.string.String.push_str : String → Str → Result String := AeneasMutString.pushStr\n",
+    "axiom alloc.string.String.push : String → Char → Result String\n":
+        "def alloc.string.String.push : String → Char → Result String := AeneasMutString.push\n",
+    ("axiom alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign\n"
+     "  : String → Str → Result String\n"):
+        ("def alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign\n"
+         "  : String → Str → Result String := AeneasMutString.pushStr\n"),
+    "axiom alloc.string.String.Insts.CoreCloneClone.clone : String → Result String\n":
+        "def alloc.string.String.Insts.CoreCloneClone.clone : String → Result String := AeneasMutString.clone\n",
+    ("axiom alloc.string.String.Insts.CoreOpsDerefDerefStr.deref\n"
+     "  : String → Result Str\n"):
+        ("def alloc.string.String.Insts.CoreOpsDerefDerefStr.deref\n"
+         "  : String → Result Str := AeneasMutString.deref\n"),
+}
+MUT_STRING_CALLS = {
+    "alloc.string.String.clear": "AeneasMutString.clear",
+    "alloc.string.String.push_str": "AeneasMutString.pushStr",
+    "alloc.string.String.push": "AeneasMutString.push",
+    "alloc.string.String.Insts.CoreOpsArithAddAssignShared0Str.add_assign": "AeneasMutString.pushStr",
+    "alloc.string.String.Insts.CoreCloneClone.clone": "AeneasMutString.clone",
+    "alloc.string.String.Insts.CoreOpsDerefDerefStr.deref": "AeneasMutString.deref",
+}
+
+
+def bind_mut_string(text):
+    """Link a generated module's `String` edits, if it makes any, to `AeneasMutString`."""
+    if not any(axiom in text for axiom in MUT_STRING_AXIOMS):
+        return text
+    header = "\npublic import Aeneas\n"
+    if text.count(header) != 1:
+        raise AssertionError("unexpected generated header")
+    for axiom, definition in MUT_STRING_AXIOMS.items():
+        if text.count(axiom) > 1:
+            raise AssertionError("duplicate opaque String declaration")
+        text = text.replace(axiom, definition)
+    for call, model in MUT_STRING_CALLS.items():
+        text = re.sub(r"(?<!def )\b" + re.escape(call) + r"\b(?![._])", model, text)
+    return text.replace(header, header + "public import AeneasMutString\n")
+
+
 def run(cmd, env=None, check=True):
     result = subprocess.run([str(c) for c in cmd], env=env, capture_output=True, text=True)
     if check and result.returncode != 0:
@@ -928,7 +977,7 @@ def prepare(root, bundle, rust_env, out, name, source, crate, namespace, exports
          "-C", "overflow-checks=on", root / source], rust_env)
     run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_sort(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text()))))))
+    generated.write_text(bind_mut_string(bind_sort(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))))
     run(["lean", "-DwarningAsError=true", f"--root={out}", "-o", out / f"{name}.olean", out / f"{name}.lean"], env)
     target_flags, bindings = target64(out, name, llbc) if source in TARGET64_SOURCES else ([], {})
     for fn in exports:

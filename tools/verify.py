@@ -590,6 +590,11 @@ def verify_collections(bundle, rust_env, temp):
             assert.deepEqual(make(), expected);
         }
     """, output], input=cases, text=True)
+    output = emit_fixture("mut_string", bundle, rust_env, temp)
+    native = temp / "mut-string-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/mut_string_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/mut_string.mjs", native, output])
 
 
 @timed("opaque string-keyed definition maps")
