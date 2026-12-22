@@ -1,6 +1,7 @@
 """Replay percent-encoding's private hex probe. This does not certify a JS decoder."""
 
 import argparse
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import tomllib
 
 from certify_aeneas_units import kernel
 from certify_vsimd import AXIOMS, check_reports
+from test_validation import require_rejection
 from toolchain_preflight import extraction_env
 from upstream_toolchain_watch import ROOT, local_pins
 from verify_char_predicates import _module
@@ -37,15 +39,15 @@ def native(out, run):
     print(run([out / "native"]).stdout.strip(), flush=True)
 
 
-def calls(value):
+def call_sites(value):
     if isinstance(value, list):
         for item in value:
-            yield from calls(item)
+            yield from call_sites(item)
     elif isinstance(value, dict):
         if "Call" in value:
-            yield value["Call"]["call"]["func"]["Regular"]["kind"]["Fun"]
+            yield value["Call"]["call"]["func"]["Regular"]["kind"]
         for item in value.values():
-            yield from calls(item)
+            yield from call_sites(item)
 
 
 def locals_in(doc, version, roots, wasm):
@@ -71,6 +73,36 @@ def locals_in(doc, version, roots, wasm):
     return local
 
 
+def challenge(check, record, key, replacement, reason):
+    """Change one LLBC field and require the specific validator to reject it."""
+    original = record[key]
+    try:
+        record[key] = replacement
+        check()
+    except AssertionError as error:
+        if not str(error).startswith(reason):
+            raise
+        return
+    finally:
+        record[key] = original
+    raise AssertionError(f"accepted altered LLBC field {key}")
+
+
+def check_link(selections, source_file):
+    probe = selections["AfterPercent"]["after_percent_sign"]["item_meta"]
+    caller = selections["Decoder"]
+    callee = caller["after_percent_sign"]
+    closure = caller["call_once"]
+    source = probe["source_text"]
+    sites = [site for site in call_sites(closure["body"]) if site["Fun"] == callee["def_id"]]
+    if (set(selections["AfterPercent"]) != {"after_percent_sign"} or probe["attr_info"]["public"]
+            or not source or source not in source_file or source != callee["item_meta"]["source_text"]
+            or closure["item_meta"]["name"][:-2] != caller["next"]["item_meta"]["name"]
+            or len(sites) != 1):
+        raise AssertionError("expected the same private helper in PercentDecode::next")
+    return sites[0]
+
+
 def extract(bundle, out, version, run):
     selections = {}
     for label, roots in (("AfterPercent", PROBE), ("Decoder", DECODER)):
@@ -80,22 +112,68 @@ def extract(bundle, out, version, run):
             run([bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default",
                  "--no-dedup-serialized-ast", *(f"--start-from={root}" for root in roots),
                  f"--dest-file={path}", "--", *FLAGS, *target, "lib.rs"])
-            local = locals_in(json.loads(path.read_bytes()), version, roots, wasm)
+            doc = json.loads(path.read_bytes())
+            check = partial(locals_in, doc, version, roots, wasm)
+            local = check()
             if local != selections.setdefault(label, local):
                 raise AssertionError(f"host and wasm32 {label} local declarations differ")
 
-    probe = selections["AfterPercent"]["after_percent_sign"]["item_meta"]
+            if roots == PROBE:
+                tr = doc["translated"]
+                helper = local["after_percent_sign"]
+                reason = "incorrect percent-encoding extraction"
+                challenge(check, tr["target_information"][0]["value"], "target_pointer_size",
+                          8 if wasm else 4, reason)
+                challenge(check, tr["runtime_checks"], "overflow_checks", False, reason)
+                challenge(check, helper["signature"], "is_unsafe", True, "unexpected local declaration")
+                challenge(check, helper["item_meta"], "started_from", False, "unexpected roots")
+
+    link = partial(check_link, selections, (out / "lib.rs").read_text())
+    site = link()
     caller = selections["Decoder"]
-    callee = caller["after_percent_sign"]
-    closure = caller["call_once"]
-    source = probe["source_text"]
-    if (set(selections["AfterPercent"]) != {"after_percent_sign"} or probe["attr_info"]["public"]
-            or not source or source not in (out / "lib.rs").read_text()
-            or source != callee["item_meta"]["source_text"]
-            or closure["item_meta"]["name"][:-2] != caller["next"]["item_meta"]["name"]
-            or list(calls(closure["body"])).count(callee["def_id"]) != 1):
-        raise AssertionError("expected the same private helper in PercentDecode::next")
-    print("LLBC host and wasm32 agree on the private helper and its real caller", flush=True)
+    reason = "expected the same private helper"
+    challenge(link, site, "Fun", caller["percent_decode"]["def_id"], reason)
+    challenge(link, caller["after_percent_sign"]["item_meta"], "source_text", "", reason)
+    print("LLBC host and wasm32 agree on the private helper and its real caller. "
+          "All ten altered inputs were rejected", flush=True)
+
+
+def check_refusal(checked, path, line):
+    diagnostic = require_rejection(checked, "percent cursor rollback", mode="kernel-false-claim")
+    advanced = "ok (none, { slice := it.slice, i := it.i + 2 })"
+    original = "ok (none, it)"
+    message = (f"{path}:{line}:2: error: Tactic `rfl` failed: The left-hand side {advanced} "
+               f"is not definitionally equal to the right-hand side {original} "
+               f"case neg it : Iter ⊢ {advanced} = {original}")
+    if " ".join(diagnostic.split()) != message:
+        raise AssertionError(f"expected only the low-digit cursor discrepancy\n{diagnostic}")
+
+
+def rollback_control(lean, out, model):
+    """Replay the same claim after committing both reads on a malformed low digit."""
+    generated = (model / "Funs.lean").read_text()
+    # The first residual return is adjacent to the successful two-digit return.
+    returns = re.findall(r"(?m)^ +ok \((some )?(\w+), (\w+)\)$", generated)
+    if (len(returns) != 5 or not returns[0][0]
+            or any(some or it != "iter" for some, _, it in returns[1:])):
+        raise AssertionError("review generated percent helper return sites")
+    old = f"ok ({returns[1][1]}, iter)"
+    new = f"ok ({returns[1][1]}, {returns[0][2]})"
+    if old == new or generated.count(old) != 1:
+        raise AssertionError("expected one low-digit rollback site")
+
+    # A separate file avoids accidentally importing the successful Funs.olean.
+    # Preserve cursor's proof, then require its remaining goal to be precisely
+    # the two-byte commit against the original cursor before attempting rfl.
+    _, proof = (out / "Cursor.lean").read_text().split("public import AfterPercent.Funs\n")
+    proof, _ = proof.split("#print axioms digit_domain")
+    text = generated.replace(old, new) + "\n" + proof
+    text += "  change Result.ok ((none : Option Std.U8), {it with i := it.i + 2}) = Result.ok (none, it)\n"
+    text += "  clear b lo a hi\n"
+    line = text.count("\n") + 1
+    path = out / "BadRollback.lean"
+    path.write_text(text + "  rfl\nend PercentCursor\n")
+    check_refusal(kernel(lean, out, path), path, line)
 
 
 def prove(bundle, out, env, run):
@@ -122,7 +200,8 @@ def prove(bundle, out, env, run):
                "'PercentCursor.decoded' depends on axioms: [propext, Quot.sound]",
                f"'PercentCursor.cursor' {AXIOMS}"]
     check_reports(kernel(lean, out, out / "Cursor.lean"), reports, "private hex probe")
-    print("Lean proved the private Aeneas helper's byte and cursor under explicit core models")
+    rollback_control(lean, out, model)
+    print("Lean proved the private Aeneas helper and rejected an incorrect low-digit commit")
 
 
 def main():
