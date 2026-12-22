@@ -18,6 +18,16 @@ PER_EXPORT_AENEAS = set()
 '''
 
 
+class RoadmapTests(unittest.TestCase):
+    def test_current_inventory_matches_registrations(self):
+        profiles = proof_coverage.registered_exports()
+        functions, *_ = proof_coverage.measure(profiles)
+        counts = proof_coverage.registration_counts(functions, *profiles)
+        text = (proof_coverage.ROOT / proof_coverage.ROADMAP).read_text()
+        self.assertEqual(text, proof_coverage.roadmap_inventory(text, counts),
+                         "Refresh the roadmap with python3 tools/proof_coverage.py --write")
+
+
 class ProofCoverageTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -117,6 +127,28 @@ raise AssertionError("the inventory must never execute the certificate driver")
             self.write("tools/certify_aeneas_units.py", text)
             with self.subTest(defaults=defaults), self.assertRaisesRegex(SystemExit, "duplicate registration"):
                 self.run_tool("--base", self.base)
+
+    def test_roadmap_inventory_updates_only_the_marked_section(self):
+        path = self.root / proof_coverage.ROADMAP
+        start, end = proof_coverage.BEGIN, proof_coverage.END
+        original = f"before\n{start}\nold\n{end}\nafter\n"
+        path.write_text(original)
+        self.assertEqual(self.run_tool(), (0, ""))
+        self.assertEqual(path.read_text(), original)
+        self.assertEqual(self.run_tool("--write"), (0, ""))
+        result = path.read_text()
+        self.assertTrue(result.startswith(f"before\n{start}\n\n"))
+        self.assertTrue(result.endswith(f"\n\n{end}\nafter\n"))
+        self.assertIn("**1 of 2** public fixture functions (50.0%)", result)
+        self.assertIn("(tools/feature.rs) | 1 |", result)
+        self.assertNotIn("loop_fixture.rs", result)
+        self.assertEqual(self.run_tool("--write"), (0, ""))
+        self.assertEqual(path.read_text(), result)
+        for broken in (start, end + start, original + end):
+            path.write_text(broken)
+            with self.assertRaisesRegex(ValueError, "inventory markers"):
+                self.run_tool("--write")
+            self.assertEqual(path.read_text(), broken)
 
     def test_new_uncertified_function_fails(self):
         self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")

@@ -133,9 +133,24 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
+<!-- begin proof inventory -->
+
 The local ledger registers **273 of 367** public fixture functions (74.4%).
 It includes 153 shared LLBC entries and 130 shared Aeneas scalar-unit
-entries with 10 overlaps. The historical labels `default` and `compact`
+entries. The count excludes 10 duplicate registrations.
+The number of unregistered functions is **94**.
+
+| Largest gaps by source | Unregistered |
+| --- | ---: |
+| [`signed_float.rs`](tools/signed_float.rs) | 19 |
+| [`collections.rs`](tools/collections.rs) | 12 |
+| [`closures.rs`](tools/closures.rs) | 11 |
+| [`iterators.rs`](tools/iterators.rs) | 9 |
+| [`wrapping_checked.rs`](tools/wrapping_checked.rs) | 9 |
+
+<!-- end proof inventory -->
+
+The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
 these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
 registrations, including sign-extending shifts and invalid shift counts.
@@ -155,10 +170,7 @@ The [unsigned product](tools/signed_words/checked_mul_u32.lean.in) and
 [remainder](tools/signed_words/checked_rem_u32.lean.in) proofs cover
 overflow and a zero divisor through the same `Option` convention.
 
-Of the 94 unregistered functions, 60 fall into five groups. Start
-with the signed and floating-point fixture (19), collections (12),
-closures (11), wrapping and checked methods (9) and iterators (9). Prioritize
-silent precision loss and missed panics within each group.
+Prioritize silent precision loss and missed panics within each group.
 
 One confirmed blocker is `i32::MIN % -1`. Native Rust and the shared
 module panic, while the pinned Aeneas model returns zero.
@@ -166,6 +178,8 @@ module panic, while the pinned Aeneas model returns zero.
 `python3 tools/check_signed_remainder.py --aeneas-dir "$AENEAS_DIR"`.
 The command checks one counterexample and issues no proof registration.
 
+Refresh the table with `python3 tools/proof_coverage.py --write` after
+changing the proof registrations. This also updates the ledger.
 Run `python3 tools/proof_coverage.py --json` for current registrations and
 `python3 tools/composition_coverage.py` for supplemental runtime cases.
 The registry fixtures, async kernels, 204 DOM names and composition checks
@@ -277,6 +291,12 @@ invalid module or harness error fails the command.
 | unicode-ident 1.0.27 | 0/2 | Both XID predicates stop at storage planning. They also need `u128`, tables and an unchecked lookup. |
 | fastrand 2.5.0 | 0/1 | The feature-gated wildcard re-export lacks visibility evidence. `get_seed` also swaps a thread-local generator out of a cell and relies on `RestoreOnDrop` to restore it during unwinding. |
 | oxc_span 0.162.0 | 0/1 | `min_edit_distance` stops at vector index and allocator instantiation. |
+
+The [percent-decoding helper](tools/percent-helper/README.md) has a
+source proof for successful and failed cursor updates and a native
+comparison on every pair of bytes. It relies on five library models.
+The full decoder still needs a nested mutable closure and a proof about
+the JavaScript output. Its survey result remains a refusal.
 
 ### Why start with bounded indices and iterators?
 
