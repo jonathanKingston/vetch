@@ -1,11 +1,11 @@
-//! Checked byte-slice iterator consumers with an optional scalar capture.
+//! Checked byte-slice iterator consumers with immutable scalar captures.
 //! Resolve the actual Iterator and FnMut dispatch, then check both the caller
 //! and the closure before compiling the body to an ordinary typed loop.
 //! The Iter is fresh and private. Shared input aliases cannot escape the
 //! function. The only accepted callbacks are one comparison or standard
-//! ASCII class for any/all (optionally after copied), a literal or captured
-//! byte equality test or an outside-interval test for position/rposition
-//! over slices or UTF-8 views, a checked comparison increment for fold, or
+//! ASCII class for any/all (optionally after copied), a literal, captured
+//! byte, two-needle or outside-interval test for position/rposition over
+//! slices or UTF-8 views, a checked comparison increment for fold, or
 //! one optionally shifted byte comparison for filter followed by count,
 //! or a byte copy and optional widening for map followed by checked sum.
 mod authority;
@@ -103,14 +103,23 @@ fn names(d: &l::Declaration) -> Option<Vec<Value>> {
 enum Capture {
     None,
     Byte,
+    BytePair,
     Word,
     Char,
 }
 impl Capture {
+    fn count(self) -> usize {
+        match self {
+            Self::None => 0,
+            Self::BytePair => 2,
+            Self::Byte | Self::Word | Self::Char => 1,
+        }
+    }
+
     fn ty(self) -> Option<Value> {
         match self {
             Self::None => None,
-            Self::Byte => Some(byte()),
+            Self::Byte | Self::BytePair => Some(byte()),
             Self::Word => Some(word()),
             Self::Char => Some(json!({"Untagged":{"Scalar":"Char"}})),
         }
@@ -127,6 +136,7 @@ enum Predicate {
     Literal(Comparison, u8),
     Interval(u8, u8),
     Outside(u8, u8),
+    EitherByte,
 }
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Consumer {
@@ -218,7 +228,7 @@ struct Plan<'a> {
 impl Plan<'_> {
     fn region_count(&self) -> usize {
         // Only iterating by reference binds an item lifetime.
-        1 + usize::from(self.copied.is_none()) + usize::from(self.capture != Capture::None)
+        1 + usize::from(self.copied.is_none()) + self.capture.count()
     }
     fn inputs(&self, r: &Value) -> Vec<Value> {
         if self.copied.is_some() {
@@ -256,9 +266,9 @@ impl Plan<'_> {
     fn parameters(&self, region: &Value) -> Vec<Value> {
         let mut inputs = vec![shared(region, &self.input_type())];
         if let Some(arg) = self.capture.ty() {
-            inputs.push(arg);
+            inputs.extend(std::iter::repeat_n(arg, self.capture.count()));
             if self.consumer.needle_first() {
-                inputs.swap(0, 1);
+                inputs.rotate_left(1);
             }
         }
         inputs
@@ -296,8 +306,12 @@ pub(crate) fn candidate(source: &l::Source, d: &l::Declaration) -> bool {
     };
     let first = &d.signature["inputs"][0]["Untagged"]["Ref"][1];
     let bytes = *first == slice(&byte());
-    let needle_first = d.signature["inputs"][0] == byte()
-        && d.signature["inputs"][1]["Untagged"]["Ref"][1] == slice(&byte());
+    let inputs = &d.signature["inputs"];
+    let third = &inputs[2]["Untagged"]["Ref"][1];
+    let needle_first = inputs[0] == byte()
+        && (inputs[1]["Untagged"]["Ref"][1] == slice(&byte())
+            || inputs[1] == byte()
+                && (*third == slice(&byte()) || third["Untagged"]["Adt"]["builtin"] == "Str"));
     (bytes || needle_first || first["Untagged"]["Adt"]["builtin"] == "Str")
         && steps.iter().any(|s| {
             id(&s["kind"]["Call"]["call"]["func"]["Regular"]["kind"]["Fun"])
@@ -427,6 +441,7 @@ pub(crate) fn lower(
         let capture = match d.signature["inputs"].as_array().ok_or(BAD)?.as_slice() {
             [_] => Capture::None,
             [_, _] if consumer.needle_first() => Capture::Byte,
+            [_, _, _] if matches!(consumer, Consumer::Position { .. }) => Capture::BytePair,
             [_, t] if *t == byte() => Capture::Byte,
             _ if matches!(consumer, Consumer::Position { .. }) => return Err(BAD.into()),
             [_, t] if *t == word() => Capture::Word,
@@ -444,7 +459,9 @@ pub(crate) fn lower(
         };
         let text = match prefix {
             [] => None,
-            [as_bytes] if !consumer.needle_first() => Some(body::as_bytes(source, as_bytes)?),
+            [as_bytes] if !consumer.needle_first() || capture == Capture::BytePair => {
+                Some(body::as_bytes(source, as_bytes)?)
+            }
             _ => return Err(BAD.into()),
         };
         let (copied, callback, index) = if adapter.is_some() {
