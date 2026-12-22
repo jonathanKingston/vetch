@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import patch
 
 import certify_aeneas_units as harness
+import check_signed_remainder
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -974,6 +975,28 @@ class CollectionPopTests(unittest.TestCase):
             self.assertIn(f'include_str "{case}.mjs"', proof)
             self.assertIn(f"theorem refused_{case} ", proof)
             self.assertIn(f"'PopCheck.refused_{case}' {direct.certify_direct.AXIOMS}", reports)
+
+
+class SignedRemainderGapTests(unittest.TestCase):
+    def test_separate_witnesses_for_panic_and_option_fallback(self):
+        folder = ROOT / "tools/signed_words"
+        for fn, name, outcome in (
+            ("rem_i32", "remainder_disagrees", ".error .thrown"),
+            ("checked_rem_i32", "checked_remainder_disagrees", ".ok (.num 7, [])"),
+        ):
+            with self.subTest(fn=fn):
+                script, expected = check_signed_remainder.disagreement(folder, [fn], False)
+                self.assertIn('include_str "actual.mjs"', script)
+                self.assertIn(f'SignedModel.{fn} (I32.ofIntCore (-2147483648)', script)
+                self.assertIn(f'"{fn}" [.num (-2147483648), .num (-1)] =\n      {outcome}', script)
+                self.assertEqual([r.split("'")[1] for r in expected], ["Emitted.parsed", name])
+                with self.assertRaises(ValueError):
+                    check_signed_remainder.disagreement(folder, [fn], True)
+
+    def test_ambiguous_or_unrelated_counterexample_is_rejected(self):
+        for exports in ([], ["div_i32"], ["rem_i32", "checked_rem_i32"]):
+            with self.subTest(exports=exports), self.assertRaises(ValueError):
+                check_signed_remainder.disagreement(ROOT / "tools/signed_words", exports, False)
 
 
 class SignedArithmeticTests(unittest.TestCase):
