@@ -198,6 +198,7 @@ pub(super) mod shared_input;
 mod snapshot;
 mod standalone;
 pub(super) use projection::Projection;
+pub(crate) use standalone::Actions;
 
 pub(super) fn empty_policy(bindings: Option<&[u8]>) -> Result<()> {
     // Standalone operations have no imported authority. In particular

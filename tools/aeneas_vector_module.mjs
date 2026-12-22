@@ -1,3 +1,4 @@
+import {vectorGroups as groups} from './aeneas_module_groups.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -28,14 +29,6 @@ const linked = save(file('Probe.lean'), bindFrontRemoval(read(file('Pristine.lea
 f.run('link', 'lean', [...f.kernel, '-o', file('Probe.olean'), linked]);
 const {artifacts, header, llbc, flags} = target64(f, file, 'Probe');
 const roots = names.map(n => 'AuditSource.' + n);
-const groups = [
-  ['read', [0, 1, 2, 6], 'live_aeneas_index', '--live-vector-reads'],
-  ['nested', [7], 'live_aeneas_index', '--live-vector-reads'],
-  ['update', [4, 5], 'live_aeneas_update', '--live-vector-updates'],
-  ['take', [8], 'live_aeneas_remove_front', '--live-front-removal'],
-  ['remove', [3], 'live_aeneas_remove_front', '--live-front-removal'],
-  ['unit', [9], 'private_aeneas_result', '--borrowed-text', '--vector-append', '--private-product-results'],
-];
 const parts = [];
 for (const [id, slots, role, ...modes] of groups) {
   const selected = slots.map(i => roots[i]);
