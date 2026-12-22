@@ -170,6 +170,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   assert.equal(args.length, 3, 'usage: aeneas_todo_mount_closure.mjs LEAN CERTIFICATE REFERENCE_JSON');
   const [lean, certificate, reference] = args;
-  const {out} = replayClosedCertificate(lean, certificate, reference);
+  const {out} = await replayClosedCertificate(lean, certificate, reference);
   checkMountClosure(lean, out, certificate, reference);
 }

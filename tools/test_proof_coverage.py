@@ -13,6 +13,8 @@ import proof_coverage
 CERTIFY = '''FIXTURES = [
     ("Loops", "tools/loop_fixture.rs", "crate", "Ns", ["rotate"]),
 ]
+DEFAULT_EMITTER = set()
+PER_EXPORT_AENEAS = set()
 '''
 
 
@@ -59,6 +61,62 @@ class ProofCoverageTests(unittest.TestCase):
         self.assertEqual(self.run_tool("--base", self.base), (0, ""))
         ledger = json.loads((self.root / "tools/proof_coverage.json").read_text())
         self.assertEqual(ledger, {"certified_percent": 50.0, "unproved": {"tools/feature.rs": ["old"]}})
+
+    def test_json_splits_registrations_and_counts_overlap_once_in_the_ledger(self):
+        self.write("tools/loop_fixture.rs", "pub fn rotate() {}\npub fn flip() {}\npub fn jump() {}\n")
+        self.write("tools/certify_aeneas_units.py", '''
+FIXTURES = [
+    ("Loops", "tools/loop_fixture.rs", "crate", "Ns", ["rotate", "jump"], ["--flag"]),
+    ("DefaultLoops", "tools/loop_fixture.rs", "crate", "Ns", ["rotate", "flip"]),
+]
+DEFAULT_EMITTER = {"DefaultLoops"}
+PER_EXPORT_AENEAS = {"DefaultLoops"}
+raise AssertionError("the inventory must never execute the certificate driver")
+''')
+        self.assertEqual(self.run_tool("--write"), (0, ""))
+        ledger = self.root / proof_coverage.LEDGER
+        before = ledger.read_bytes()
+        self.assertEqual(json.loads(before), {"certified_percent": 75.0, "unproved": {"tools/feature.rs": ["old"]}})
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(proof_coverage.main(["--base", self.base, "--json"]), 0)
+        report = json.loads(output.getvalue())
+        self.assertEqual(report["certified"], 3)
+        self.assertEqual(report["certified_percent"], 75.0)
+        self.assertEqual(report["registrations"], {
+            "feature_functions": 4, "default": 2, "compact": 2, "overlap": 1, "unique": 3, "unregistered": 1,
+            "by_source": {
+                "tools/feature.rs": {"feature_functions": 1, "default": 0, "compact": 0,
+                                     "overlap": 0, "unique": 0, "unregistered": 1},
+                "tools/loop_fixture.rs": {"feature_functions": 3, "default": 2, "compact": 2,
+                                          "overlap": 1, "unique": 3, "unregistered": 0},
+            },
+        })
+        self.assertEqual(ledger.read_bytes(), before)
+
+    def test_invalid_profile_assignments_fail_before_rewriting_the_ledger(self):
+        ledger = self.root / proof_coverage.LEDGER
+        before = ledger.read_bytes()
+        for text, reason in [
+            (CERTIFY.replace("DEFAULT_EMITTER = set()", ""), "missing fixture settings"),
+            (CERTIFY + "DEFAULT_EMITTER = set()\n", "duplicate fixture setting"),
+            (CERTIFY.replace('"Loops"', '""'), "fixture names"),
+            (CERTIFY.replace("DEFAULT_EMITTER = set()", 'DEFAULT_EMITTER = {"Absent"}'), "unknown fixtures"),
+            (CERTIFY.replace("PER_EXPORT_AENEAS = set()", 'PER_EXPORT_AENEAS = {"Loops"}'),
+             "PER_EXPORT_AENEAS requires DEFAULT_EMITTER"),
+            (CERTIFY.replace('["rotate"]', '["rotate", "rotate"]'), "duplicate registration"),
+        ]:
+            with self.subTest(reason=reason), self.assertRaisesRegex(SystemExit, reason):
+                self.write("tools/certify_aeneas_units.py", text)
+                self.run_tool("--write", env={"PROOF_EXEMPT": "1"})
+            self.assertEqual(ledger.read_bytes(), before)
+
+    def test_duplicate_export_across_fixtures_of_one_profile_fails(self):
+        second = '    ("Other", "tools/loop_fixture.rs", "crate", "Ns", ["rotate"]),\n'
+        for defaults in ["set()", '{"Loops", "Other"}']:
+            text = CERTIFY.replace("\n]", "\n" + second + "]").replace("set()", defaults, 1)
+            self.write("tools/certify_aeneas_units.py", text)
+            with self.subTest(defaults=defaults), self.assertRaisesRegex(SystemExit, "duplicate registration"):
+                self.run_tool("--base", self.base)
 
     def test_new_uncertified_function_fails(self):
         self.write("tools/feature.rs", "pub fn old() {}\npub fn new() {}\n")
@@ -122,6 +180,53 @@ class ProofCoverageTests(unittest.TestCase):
         self.run_tool("--write")
         self.commit("Add a function\n\nProof-exempt:")
         self.assertEqual(self.run_tool("--base", self.base)[0], 1)
+
+
+class CertificateReportTests(unittest.TestCase):
+    fixtures = [
+        ("Unit", "local.rs", "", "", ["flip", "add"]),
+        ("Direct", "local.rs", "", "", ["flip"]),
+        ("Package", None, "", "", ["count"]),
+    ]
+    rows = [
+        {"fixture": "Unit", "exports": ["flip", "add"], "mutations": [["add", "changed op"]]},
+        {"fixture": "Direct", "exports": ["flip"], "mutations": [["flip", "removed guard"]]},
+        {"fixture": "Package", "exports": ["count"], "mutations": [["count", "off by one"]]},
+    ]
+
+    def report(self, rows, **kwargs):
+        from certificate_report import summarize
+        functions = {("local.rs", name) for name in ("flip", "add", "unregistered")}
+        return summarize(rows, self.fixtures, {"Direct", "Package"}, functions, **kwargs)
+
+    def test_full_manifest_deduplicates_profiles_and_separates_registry_checks(self):
+        self.assertEqual(self.report(self.rows, require_full=True), {
+            "fixtures": 3, "exports": 4, "mutations": 3, "exports_without_mutations": ["Unit.flip"],
+            "omitted_exports": [], "registry_exports": ["Package.count"],
+            "local": {"feature_functions": 3, "shared_llbc": 1, "shared_aeneas": 2, "overlap": 1,
+                      "unique": 2, "percent": 66.7},
+        })
+
+    def test_single_export_replay_cannot_supply_full_results(self):
+        rows = [dict(self.rows[0], exports=["add"])]
+        report = self.report(rows)
+        self.assertEqual(report["omitted_exports"], ["Unit.flip", "Direct.flip", "Package.count"])
+        self.assertEqual(report["local"]["unique"], 1)
+        with self.assertRaisesRegex(ValueError, "incomplete fixture run"):
+            self.report(rows, require_full=True)
+
+    def test_invalid_results_cannot_inflate_the_summary(self):
+        row = self.rows[0]
+        cases = [
+            [], {}, [{}], [row, row], [dict(row, fixture="Other")],
+            *([dict(row, exports=bad)] for bad in ([], ["flip", "new"], ["add", "flip"], ["add", "add"])),
+            *([dict(row, mutations=bad)] for bad in (
+                None, [["new", "wrong"]], [["add", ""]], ["ab"], [["add"]], row["mutations"] * 2,
+            )),
+        ]
+        for rows in cases:
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.report(rows)
 
 
 if __name__ == "__main__":

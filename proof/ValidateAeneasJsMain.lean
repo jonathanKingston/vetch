@@ -31,7 +31,11 @@ to throw everywhere.
 With `--direct-kernel` the closed execution and translation goals use the
 same decidable proof term, without a second evaluation for diagnostics.
 
-usage: ValidateAeneasJsMain.lean [--lax] [--direct-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json
+With `--reflect-program`, strict closed-call certificates may prove several
+exports of the same standalone module against one kernel-checked syntax tree.
+It leaves the choice of execution and translation tactics unchanged.
+
+usage: ValidateAeneasJsMain.lean [--lax] [--reflect-program] [--direct-kernel|--reflected-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json
          MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+ -/
 
 open Lean
@@ -883,11 +887,14 @@ private def recordProbe (id proof : String) : IO String := do
 private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
   let lax := args.head? == some "--lax"
   let args := if lax then args.drop 1 else args
-  let reflected := args.head? == some "--reflected-kernel"
-  let direct := reflected || args.head? == some "--direct-kernel"
+  let quoteProgram := args.head? == some "--reflect-program"
+  let args := if quoteProgram then args.drop 1 else args
+  let single := args.head? == some "--reflected-kernel"
+  let reflected := quoteProgram || single
+  let direct := single || args.head? == some "--direct-kernel"
   let args := if direct then args.drop 1 else args
   let ns :: output :: artModule :: artFile :: unitFile :: manifestFile :: entry :: rest := args
-    | throw (IO.userError "usage: ValidateAeneasJsMain.lean [--lax] [--direct-kernel|--reflected-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+")
+    | throw (IO.userError "usage: ValidateAeneasJsMain.lean [--lax] [--reflect-program] [--direct-kernel|--reflected-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+")
   let some modules := triples rest
     | throw (IO.userError "modules are given as SPECIFIER FILE INCLUDE_PATH triples")
   let artText ← IO.FS.readFile artFile
@@ -897,9 +904,11 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
   let manifest ← IO.ofExcept (Json.parse (← IO.FS.readFile manifestFile))
   let functions ← IO.ofExcept (unit.getObjValAs? (Array Json) "functions")
   let exports ← IO.ofExcept (manifest.getObjValAs? (Array Json) "exports")
-  if reflected && (lax || preflight || !multi || exports.size != 1 ||
+  if single && (quoteProgram || exports.size != 1) then
+    throw (IO.userError "--reflected-kernel requires one export and implies --reflect-program")
+  if reflected && (lax || preflight || !multi || exports.isEmpty ||
       modules.length != 1 || modules.head?.map Prod.fst != some entry) then
-    throw (IO.userError "reflection requires one strict closed-call export and one standalone module")
+    throw (IO.userError "reflection requires strict closed-call exports and one standalone module")
   if preflight && (!multi || exports.size != 1 || modules.length != 1) then
     throw (IO.userError "preflight requires one closed-call fixture export and one standalone module")
   let typed : List (String × List (String × String)) := match unit.getObjValAs? (Array Json) "records" with
@@ -1071,9 +1080,10 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
     s!"import JsCoreParse\nimport AeneasJsCoreCheck\nimport {artModule}\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
     "set_option maxRecDepth 100000\n" ++
-    -- A refuted `decide +kernel` makes the elaborator re-reduce the claim to word its error,
-    -- which can exhaust memory; a heartbeat cap makes it fall back to the kernel error.
-    "set_option maxHeartbeats 50000\n\n" ++
+    -- A single reflected export still carries all the other functions in the file.
+    -- Allow room to elaborate the character list and its equality to the exact bytes.
+    (if single then "set_option maxHeartbeats 200000\n\n"
+     else "set_option maxHeartbeats 50000\n\n") ++
     s!"namespace {ns}\n" ++
     "open Aeneas Aeneas.Std JsCore JsCore.Parse JsCore.Scalar JsCore.Sym AeneasJsCoreScalar\n\n" ++
     "-- Exact module bytes read by the driver; everything below is kernel-checked.\n" ++
@@ -1084,6 +1094,9 @@ private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
      else "def program : Program := (parseProgramChars modules).getD []\n\n") ++
     "theorem parses : parseProgramChars modules = some program :=\n" ++
     (if reflected then "  by check_js_parse\n\n" else "  eq_some_getD (by decide +kernel)\n\n") ++
+    -- Keep the original cap for every semantic claim. A refuted `decide +kernel`
+    -- can otherwise exhaust memory when producing the diagnostic.
+    (if single then "set_option maxHeartbeats 50000\n\n" else "") ++
     skippedText ++ (if skipped.isEmpty then "" else "\n") ++
     table ++ fnsOk ++
     body ++

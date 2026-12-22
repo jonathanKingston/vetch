@@ -155,7 +155,7 @@ function checkedGroup({identity, extractedHash, code, original, kernel, run, f})
   return JSON.stringify({document: read(document), source: code});
 }
 
-function checked() {
+async function checked() {
   // The fixture constructs the search path from the fresh directory, the
   // pinned stage and the pinned bundle. Never inherit an extra module root.
   delete process.env.LEAN_PATH;
@@ -185,7 +185,7 @@ function checked() {
   assert.equal(f.run('version', translator, ['-version']).trim(), 'aeneas nightly-2026.12.06-7d2dc39');
   if (dispatch) {
     const plan = request.subarray(0, split).toString('utf8');
-    const result = checkedDispatch({input, plan, file, identity, names, policy, f, stage, bundle, lean});
+    const result = await checkedDispatch({input, plan, file, identity, names, policy, f, stage, bundle, lean});
     assert.deepEqual(identity, pins());
     f.save();
     return result;
@@ -307,7 +307,7 @@ function checked() {
 }
 
 try {
-  process.stdout.write(checked());
+  process.stdout.write(await checked());
 } finally {
   if (evidence === undefined) rmSync(out, {recursive: true, force: true});
 }

@@ -2,6 +2,11 @@
 set -euo pipefail
 
 app=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+export VETCH_LEAN_BUILD_WORKERS=${VETCH_LEAN_BUILD_WORKERS-2}
+case $VETCH_LEAN_BUILD_WORKERS in
+    1 | 2) ;;
+    *) echo "VETCH_LEAN_BUILD_WORKERS must be 1 or 2" >&2; exit 2 ;;
+esac
 if [[ ${JS_BACKEND-shared} != shared ]]; then
     echo "JS_BACKEND must be shared. Legacy output is available only for differential tests." >&2
     exit 2
@@ -9,10 +14,13 @@ fi
 node --test "$app/tools/aeneas_staged_replay.test.mjs" "$app/tools/aeneas_store_pairs.test.mjs" "$app/tools/aeneas_functional_fixture.test.mjs"
 node --test "$app/tools/scanner_unit_freshness.test.mjs" "$app/tools/aeneas_byte_matches.test.mjs" "$app/tools/llbc_u8_switch_tools.test.mjs" "$app/tools/aeneas_unsigned_controls.test.mjs" "$app/tools/aeneas_vector_checks.test.mjs" "$app/tools/aeneas_enum_checks.test.mjs" "$app/tools/aeneas_return_checks.test.mjs" "$app/tools/aeneas_completion.test.mjs" "$app/tools/lean_rejection.test.mjs" "$app/tools/record_rejection_checks.test.mjs" "$app/tools/aeneas_certificate.test.mjs" "$app/tools/loop_rejection_checks.test.mjs" "$app/tools/closed_call_certificate.test.mjs" "$app/tools/aeneas_loop_rejections.test.mjs" "$app/tools/loop_certificate.test.mjs" "$app/tools/product_certificate.test.mjs" "$app/tools/product_alias_checks.test.mjs" "$app/tools/exporter_reuse.test.mjs" "$app/tools/llbc_unsigned_tools.test.mjs" "$app/tools/llbc_unsigned_outputs.test.mjs"
 node "$app/tools/scanner_slice_refusals.mjs" --self-test
+node --test "$app/tools/aeneas_parallel.test.mjs" "$app/tools/aeneas_record_suites.test.mjs" \
+    "$app/tools/aeneas_todo_witness.test.mjs" "$app/tools/aeneas_loop_controls.test.mjs"
 node --test "$app/tools/todo_shared_browser_fixture.test.mjs"
 node --test "$app/tools/js_core_mutant_evidence.test.mjs"
 node --test "$app/tools/aeneas_scanner_certificate.test.mjs" "$app/tools/aeneas_scanner_controls.test.mjs"
 python3 "$app/tools/test_scanner_unit_freshness.py"
+python3 "$app/tools/test_archive_browser_fixtures.py"
 python3 "$app/tools/test_verify_refusals.py"
 python3 "$app/tools/test_refusal_timings.py"
 python3 "$app/tools/test_pr28_rejections.py"
@@ -66,79 +74,11 @@ time (
     python3 tools/gen_todo_snapshot.py schemas/todo_snapshot.json "$staged"
     diff -u src/todo_snapshot.rs "$staged/todo_snapshot.rs"
     diff -u proof/TodoSnapshot.lean "$staged/TodoSnapshot.lean"
-    lean -DwarningAsError=true --root=proof -o "$staged/CoreScalar.olean" proof/CoreScalar.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/ScalarBitOps.olean" proof/ScalarBitOps.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof proof/ScalarWrapping.lean
-    lean -DwarningAsError=true --root=proof proof/ScalarRanges.lean
-    lean -DwarningAsError=true --root=proof proof/ScalarIterators.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof proof/ScalarCompare.lean
-    lean -DwarningAsError=true --root=proof proof/ScalarUnwrap.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/CoreUnsignedValues.olean" proof/CoreUnsignedValues.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/LlbcUnsigned.olean" proof/LlbcUnsigned.lean
-    lean -DwarningAsError=true --root=proof proof/CoreOwnedText.lean
-    lean -DwarningAsError=true --root=proof proof/CoreStrTrim.lean
-    lean -DwarningAsError=true --root=proof proof/CoreVectorLength.lean
-    lean -DwarningAsError=true --root=proof proof/CoreVectorIndex.lean
-    lean -DwarningAsError=true --root=proof proof/CoreVectorAppend.lean
-    lean -DwarningAsError=true --root=proof proof/CoreOptionalRecord.lean
-    lean -DwarningAsError=true --root=proof proof/CoreOptionalU32.lean
-    lean -DwarningAsError=true --root=proof proof/CoreHostCall.lean
-    lean -DwarningAsError=true --root=proof proof/CoreExternalRemove.lean
-    lean -DwarningAsError=true --root=proof proof/CoreDispatchPrefix.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcLivePayloads.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveWordVectors.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveRecordVectors.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/NestedVectorRead.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ClosedSections.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveResultInputs.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/TextResultFlow.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ProductOperators.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/FreshTextVector.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/TextVectorTransfer.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/ScalarOptionReads.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/OptionalRecordBoundary.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof -o "$staged/LiveWordFields.olean" proof/LiveWordFields.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveRecordUpdates.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LiveScalarFields.lean
-    lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/IndexedForward.lean
-    lean -DwarningAsError=true --root=proof proof/LlbcClosedTextCall.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/CoreByteSlices.olean" proof/CoreByteSlices.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/CoreByteBoundsReuse.olean" proof/CoreByteBoundsReuse.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/CoreInitialization.olean" proof/CoreInitialization.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/CoreArrays.olean" proof/CoreArrays.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -j1 -DwarningAsError=true --root=proof proof/LlbcFixedArray.lean
+    python3 tools/lean_models.py core "$staged"
     LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
         node tools/llbc_temporary_proof.mjs "$staged"
-    lean -DwarningAsError=true --root=proof -o "$staged/CoreRecords.olean" proof/CoreRecords.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/CoreRecordStorage.olean" proof/CoreRecordStorage.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof proof/LlbcProjectedRecord.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/CoreStorageEffects.olean" proof/CoreStorageEffects.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/CoreRecordPaths.olean" proof/CoreRecordPaths.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/CoreCalls.olean" proof/CoreCalls.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/CoreControl.olean" proof/CoreControl.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/ScalarCallLinking.olean" proof/ScalarCallLinking.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof -o "$staged/CoreAddJs.olean" proof/CoreAddJs.lean
-    LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}" \
-        lean -DwarningAsError=true --root=proof proof/CoreScalarJs.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/ScalarEmitter.olean" proof/ScalarEmitter.lean
+    python3 tools/lean_models.py scalar "$staged"
     export LEAN_PATH="$staged${LEAN_PATH:+:$LEAN_PATH}"
-    lean -DwarningAsError=true --root=proof -o "$staged/LlbcCheckedAdd.olean" proof/LlbcCheckedAdd.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/ScalarBranching.olean" proof/ScalarBranching.lean
     lean -DwarningAsError=true --run proof/ScalarEmitMain.lean > "$staged/scalar.mjs"
     lean -DwarningAsError=true --run proof/ScalarEmitMain.lean --add-only > "$staged/scalar-add.mjs"
     lean -DwarningAsError=true --run proof/ScalarEmitMain.lean --rust > "$staged/scalar_bindings.rs"
@@ -161,17 +101,7 @@ time (
     python3 tools/test_enum_mapping.py proof/LlbcEnum.lean
     lean -DwarningAsError=true proof/LlbcResult.lean
     python3 tools/test_result_mapping.py proof/LlbcResult.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/BrowserPlatform.olean" proof/BrowserPlatform.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/BrowserWire.olean" proof/BrowserWire.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/BrowserGuards.olean" proof/BrowserGuards.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/TodoSnapshot.olean" proof/TodoSnapshot.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/BrowserJson.olean" proof/BrowserJson.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/BrowserBoundary.olean" proof/BrowserBoundary.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/CoreHostResult.olean" proof/CoreHostResult.lean
-    lean -DwarningAsError=true --root=proof proof/CoreRenderer.lean
-    lean -DwarningAsError=true --root=proof proof/CoreStringPatterns.lean
-    lean -DwarningAsError=true --root=proof -o "$staged/LlbcDelegatedSave.olean" proof/LlbcDelegatedSave.lean
-    lean -DwarningAsError=true --root=proof proof/CoreInitialObservation.lean
+    python3 tools/lean_models.py browser "$staged"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean bindings > "$staged/dom-bindings.json"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean js > "$staged/dom-checked.mjs"
     lean -DwarningAsError=true --run proof/BrowserBoundary.lean entry > "$staged/todo-entry.mjs"
@@ -1055,33 +985,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerJs.olean" "$2/proof/ScannerJs.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerSpec.olean" "$2/proof/ScannerSpec.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerValidation.olean" "$2/proof/ScannerValidation.lean"
-        if on_main; then
-            check node "$2/tools/test_shared_scanner.mjs" "$1/scanner-native" \
-                "$1/scanner-unit-llbc.mjs" "$1/dist/scanner.mjs" "$1/checked-scanner"
-            if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
-                cp "$1/scanner-unit-llbc.mjs" "$1/scanner-unit-llbc.d.mts" "$LLBC_RETIREMENT_INPUTS/"
-                check bash "$2/tools/cli_equivalence/historical_scanner.sh" "$1" "$LLBC_RETIREMENT_INPUTS/historical-scanner"
-            fi
-        fi
-        # One JavaScript specification for every validator, checked against Node
-        # on random programs and on the shipped counter and scanner modules.
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCore.olean" "$2/proof/JsCore.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreText.olean" "$2/proof/JsCoreText.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreParse.olean" "$2/proof/JsCoreParse.lean"
-        mkdir -p "$1/JsCore"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCore/Reflect.olean" "$2/proof/JsCore/Reflect.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreRun.olean" "$2/proof/JsCoreRun.lean"
-        check lean -j1 -DwarningAsError=true --root="$2/tools/fixtures" "$2/tools/fixtures/JsCoreScopeProbe.lean"
-        # The symbolic executor for emitted exports and its soundness proof.
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreMono.olean" "$2/proof/JsCoreMono.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/TextParse.olean" "$2/proof/TextParse.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreScalar.olean" "$2/proof/JsCoreScalar.lean"
-        # `$parse_decimal` and `$parsed_or`, proved once against JsCore.
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreParseHelper.olean" "$2/proof/JsCoreParseHelper.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSym.olean" "$2/proof/JsCoreSym.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymMaps.olean" "$2/proof/JsCoreSymMaps.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreSymSound.olean" "$2/proof/JsCoreSymSound.lean"
-        check lean -j1 -DwarningAsError=true --root="$2/proof" "$2/proof/JsCoreDenseTests.lean"
+        bash "$2/tools/lean_startup.sh" "$1" "$2"
         # The historical modules are differential inputs only.
         check node "$2/tools/js_core_fuzz.mjs" --cases 0 --seed 1 --scalar "$1/dist/scalar.mjs" \
             --counter "$1/dist/counter.mjs" --scanner "$1/dist/scanner.mjs" --scalar-add "$1/dist/scalar-add.mjs" \
@@ -1096,7 +1000,6 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasNominal.olean" "$2/proof/AeneasNominal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSourceTarget.olean" "$2/proof/AeneasSourceTarget.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasBorrowedText.olean" "$2/proof/AeneasBorrowedText.lean"
-        check lean -DwarningAsError=true --root="$2/proof" -o "$1/CoreStringPatterns.olean" "$2/proof/CoreStringPatterns.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextPrimitives.olean" "$2/proof/AeneasTextPrimitives.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextMap.olean" "$2/proof/AeneasTextMap.lean"
@@ -1218,16 +1121,24 @@ time (
             check python3 "$2/tools/test_counter_validation.py" core "$installed/dist" "$2/proof/ValidateCounterJsMain.lean"
             check python3 "$2/tools/test_counter_validation.py" aeneas "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
         fi
+        # Compile the generator once in this fresh stage. Counter and scanner
+        # certificates and their mutations still get separate kernel checks.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/ValidateAeneasJsMain.olean" \
+            "$2/proof/ValidateAeneasJsMain.lean"
+        if [[ ! -s "$1/ValidateAeneasJsMain.olean" ]]; then
+            echo "Missing compiled certificate generator in the fresh stage." >&2
+            exit 1
+        fi
         # The generic driver certifies every export of an Aeneas unit that the proved
         # reading covers, with no proof specific to the program.
-        check lean -DwarningAsError=true --run "$2/proof/ValidateAeneasJsMain.lean" GenericAeneasCounter \
+        check lean -DwarningAsError=true --run "$2/proof/RunValidateAeneasJs.lean" GenericAeneasCounter \
             "$1/proof/generated/GenericAeneasCounter.lean" AeneasScalarArtifact \
             "$1/proof/generated/AeneasScalarArtifact.lean" "$1/dist/counter-aeneas.json" \
             "$2/aeneas-counter-unit.json" counter-aeneas.mjs \
             counter-aeneas.mjs "$1/dist/counter-aeneas.mjs" ../../dist/counter-aeneas.mjs
         check lean -DwarningAsError=true --root="$1/proof/generated" "$1/proof/generated/GenericAeneasCounter.lean"
         if on_certs; then
-            check python3 "$2/tools/test_aeneas_generic.py" "$1/dist" "$2/proof/ValidateAeneasJsMain.lean" \
+            check python3 "$2/tools/test_aeneas_generic.py" "$1/dist" "$2/proof/RunValidateAeneasJs.lean" \
                 "$1/proof/generated/AeneasScalarArtifact.lean" "$1/dist/counter-aeneas.json" "$2/aeneas-counter-unit.json"
             check python3 "$2/tools/test_counter_validation.py" shared-llbc "$1/dist" "$2/proof/ValidateCounterJsMain.lean"
         fi
@@ -1254,7 +1165,7 @@ time (
             --source-target64 "$1/scanner-generic/source-target.json" "$1/scanner.llbc" "$1/Scanner.lean"
         check lean -j1 -M6144 -DElab.async=false -DwarningAsError=true --root="$1/scanner-generic" \
             -o "$1/ScannerAeneasArtifact.olean" "$1/scanner-generic/ScannerAeneasArtifact.lean"
-        check lean -DwarningAsError=true --run "$2/proof/ValidateAeneasJsMain.lean" GenericAeneasScanner \
+        check lean -DwarningAsError=true --run "$2/proof/RunValidateAeneasJs.lean" GenericAeneasScanner \
             "$1/scanner-generic/GenericAeneasScanner.lean" ScannerAeneasArtifact \
             "$1/scanner-generic/ScannerAeneasArtifact.lean" "$1/scanner-generic/unit.json" \
             "$2/scanner-scalar-unit.json" scanner.mjs \
@@ -1266,7 +1177,7 @@ time (
         check lean -DwarningAsError=true --root="$1/scanner-generic" "$1/scanner-generic/GenericAeneasScanner.lean"
         # The certificate claims heading-count overflow throws: an unchecked add must be refused.
         if on_certs; then
-            check python3 "$2/tools/test_scanner_overflow_claim.py" "$1/shared" "$2/proof/ValidateAeneasJsMain.lean" \
+            check python3 "$2/tools/test_scanner_overflow_claim.py" "$1/shared" "$2/proof/RunValidateAeneasJs.lean" \
                 ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" "$1/scanner-generic/unit.json" \
                 "$2/scanner-scalar-unit.json"
         fi
@@ -1277,7 +1188,7 @@ time (
             "$1/scanner-generic/compact-manifest.json"
         check "$2/target/compact-scanner/debug/scalar-unit-emit" aeneas "$1/scanner-generic/unit.json" \
             "$1/scanner-generic/compact-manifest.json" "$1/scanner-generic/scanner-compact.mjs"
-        check lean -DwarningAsError=true --run "$2/proof/ValidateAeneasJsMain.lean" GenericCompactScanner \
+        check lean -DwarningAsError=true --run "$2/proof/RunValidateAeneasJs.lean" GenericCompactScanner \
             "$1/scanner-generic/GenericCompactScanner.lean" ScannerAeneasArtifact \
             "$1/scanner-generic/ScannerAeneasArtifact.lean" "$1/scanner-generic/unit.json" \
             "$1/scanner-generic/compact-manifest.json" scanner.mjs \
@@ -1289,7 +1200,7 @@ time (
         check lean -DwarningAsError=true --root="$1/scanner-generic" "$1/scanner-generic/GenericCompactScanner.lean"
         if on_certs; then
             check python3 "$2/tools/test_compact_scanner_certificate.py" "$1/scanner-generic/scanner-compact.mjs" \
-                "$2/proof/ValidateAeneasJsMain.lean" ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" \
+                "$2/proof/RunValidateAeneasJs.lean" ScannerAeneasArtifact "$1/scanner-generic/ScannerAeneasArtifact.lean" \
                 "$1/scanner-generic/unit.json" "$1/scanner-generic/compact-manifest.json"
         fi
         if on_main; then
@@ -1316,6 +1227,7 @@ time (
             check node "$2/tools/aeneas_todo_constructor.mjs" "$1" "$2" "$3" "$2/target/emitter/debug/scalar-unit-emit" "$2/target/emitter/debug/scalar-unit-check"
             check node "$2/tools/aeneas_byte_matches.mjs" "$1" "$2" "$3"
             check node "$2/tools/export_names.mjs" "$1" "$2"
+            check python3 "$2/tools/archive_browser_fixtures.py"
             check node "$2/tools/aeneas_records.mjs" "$1" "$2" "$3"
             check node "$2/tools/aeneas_owned_literals.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-owned-literals" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_finite_vector_check.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-finite-vector" "$1/dist/scalar.mjs"

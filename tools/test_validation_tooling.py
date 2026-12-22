@@ -10,12 +10,14 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
 import certify_aeneas_units as units
 import certify_crate
 import ci_areas
+import lean_models
 import test_browser_guards_mutants as guards
 import test_counter_validation as counter
 import validate
@@ -214,11 +216,17 @@ class CrateExportTests(unittest.TestCase):
                 self.assertEqual(source.read_text(), f"CrateModel.{ns[1:]}")
                 self.assertEqual(json.loads(unit.read_text())["functions"][0]["name"], source.read_text())
                 path = "../other.mjs" if fault == "wrong_module" else command[14]
-                text = f"theorem bytes_match0 : javascript0 = include_str {json.dumps(path)} := by rfl\n"
-                text += "theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n"
+                artifact = "Artifactother" if fault == "wrong_import" else module
+                text = "import JsCore.Reflect\nimport JsCoreParse\nimport AeneasJsCoreCheck\n"
+                text += f"import {artifact}\n\nset_option maxRecDepth 100000\n\nnamespace {ns}\nopen JsCore\n\n-- Source.\n"
+                text += 'def javascript0 : String := ""\n\ndef characters0 : List Char := []\n\n'
+                text += "theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl\n\n"
+                text += "-- Independently read the browser artifact during elaboration.\n"
+                text += f"theorem bytes_match0 : javascript0 = include_str {json.dumps(path)} := by rfl\n\n"
                 spec = json.dumps(output.name)
-                text += f"def modules : List (String × List Char) := [({spec}, characters0)]\n"
-                text += f"def program : Program := [({spec}, jsCoreModule! javascript0)]\n"
+                text += f"def modules : List (String × List Char) := [({spec}, characters0)]\n\n"
+                text += "/-- The program the shared JsCore parser reads from those bytes. -/\n"
+                text += f"def program : Program := [({spec}, jsCoreModule! javascript0)]\n\n"
                 text += "theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n"
                 text += f"#print axioms {ns}.parses\n"
                 if fault == "wrong_program":
@@ -286,7 +294,7 @@ class CrateExportTests(unittest.TestCase):
                       "driver_extra", "driver_failed", "missing_agrees", "missing_rejects", "missing_generated_rejects",
                       "wrong_alias", "kernel_silent", "kernel_sorry", "kernel_stderr", "kernel_failed", "unsupported",
                       "wrong_program", "wrong_parse", "missing_parse", "bad_parse_axiom",
-                      "changed_bytes", "wrong_module", "wrong_source"]:
+                      "changed_bytes", "wrong_module", "wrong_source", "wrong_import"]:
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as folder, \
                     patch("lean_checker.build_checker") as build, patch.dict(os.environ, LEAN_PATH=""), \
                     redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
@@ -512,7 +520,7 @@ class AeneasUnitTests(unittest.TestCase):
                 self.assertFalse(check)
                 if "--run" in cmd:
                     self.assertEqual(cmd[:5], ["lean", "-DwarningAsError=true", "--run",
-                                               out / "proof/ValidateAeneasJsMain.lean", "--direct-kernel"])
+                                               out / "proof/RunValidateAeneasJs.lean", "--direct-kernel"])
                     spec, edited, include, scalar, copy, scalar_include = cmd[-6:]
                     self.assertEqual((spec, include, scalar, scalar_include),
                                      ("flip.mjs", "flip.mjs", "./scalar.mjs", "scalar.mjs"))
@@ -602,6 +610,7 @@ class AeneasUnitTests(unittest.TestCase):
             check(computes + checks)
             check(computes.replace("canon\n            ", "canon "))
             for bad in (computes.replace("symExport", "symExportOther"),
+                        computes.replace('"difference"', '"other"'),
                         computes.replace("Tree.canon", "Tree.other"),
                         computes.replace("canon\n", "canon\nunexpected\n"),
                         computes.replace(":3:2:", ":6:2:"), computes + "out of memory\n"):
@@ -632,6 +641,14 @@ class AeneasUnitTests(unittest.TestCase):
             ]:
                 with self.subTest(code=code, message=message), self.assertRaises(AssertionError):
                     check(code, message)
+
+            # Lean treats U+2028 and lone CR within a comment as part of the line.
+            original = cert.read_text()
+            for separator in ("\u2028", "\r"):
+                cert.write_text(f"-- JS separator{separator}in one line\n" + original)
+                check(1, error.replace(":3:2:", ":4:2:"))
+                with self.assertRaises(AssertionError):
+                    check(1, error.replace(":3:2:", ":5:2:"))
 
     def test_only_the_selected_record_claim_can_reject_a_mutation(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -714,6 +731,60 @@ class GuardMutationTests(unittest.TestCase):
             with self.subTest(status=status, out=out, err=err), self.assertRaisesRegex(
                     SystemExit, "guard comparison failed for mutant"):
                 guards.caught(result([], status, out, err), "mutant")
+
+
+class ReflectedCertificateTests(unittest.TestCase):
+    def certificate(self, build):
+        config = counter.BUILDS[build]
+        ns, entry = config["namespace"], config["modules"][0][1]
+        return ns, entry, (Path(__file__).resolve().parents[1] / f"proof/generated/{ns}.lean").read_text()
+
+    def test_output_filenames_use_lean_string_literals(self):
+        self.assertEqual(certify_crate.lean_string("part\rname.mjs"), r'"part\x0dname.mjs"')
+        self.assertEqual(certify_crate.lean_string('part "quote" é.mjs'), r'"part \"quote\" é.mjs"')
+        self.assertEqual(certify_crate.lean_string("a\\b\tc\nd.mjs"), r'"a\\b\tc\nd.mjs"')
+
+    def test_public_artifacts_prove_the_parser_matches_the_quoted_program(self):
+        for build in counter.BUILDS:
+            with self.subTest(build=build):
+                ns, entry, proof = self.certificate(build)
+                self.assertTrue(certify_crate.reflected_binding(proof, ns, entry, f"../../dist/{entry}"))
+
+    def test_a_commented_binding_cannot_hide_a_sibling_include(self):
+        ns, entry, proof = self.certificate("scanner")
+        include = f"../../dist/{entry}"
+        line = f'theorem bytes_match0 : javascript0 = include_str "{include}" := by rfl'
+        other = line.replace(include, "../sibling/" + entry)
+        prefix, bindings = proof.split("theorem characters_match0", 1)
+        bindings = "theorem characters_match0" + bindings
+        for changed in (proof.replace(line, other + "\n/-\n" + line + "\n-/"),
+                        prefix + "/-\n" + bindings + "\n-/\n" + bindings.replace(line, other),
+                        proof.replace("import JsCore.Reflect", "import Other")):
+            self.assertFalse(certify_crate.reflected_binding(changed, ns, entry, include))
+
+    def test_refusal_requires_a_successful_parser_proof_and_the_right_kernel_failure(self):
+        ns, entry, proof = self.certificate("scanner")
+
+        def error(name):
+            line = next(i for i, text in enumerate(proof.splitlines(), 1) if text.startswith(f"theorem {name} "))
+            return f"{ns}.lean:{line}:0: error: (kernel) application type mismatch\n  decide (Computes program)\n"
+
+        checked = f"'{ns}.parses' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+        failed = error("scan_computes")
+
+        def check(output, text=proof, label="index-guard"):
+            return counter.check_refusal(subprocess.CompletedProcess([], 1, output, ""), text, ns, entry, label)
+
+        self.assertEqual(check(failed + checked), "kernel")
+        self.assertEqual(check(error("bytes_match0") + checked, label="stale-bytes"), "bytes")
+        for output in (failed, failed + checked.replace("propext", "sorryAx"),
+                       failed + checked + error("parses"), error("bytes_match0") + checked):
+            with self.subTest(output=output), self.assertRaises(AssertionError):
+                check(output)
+        with self.assertRaises(AssertionError):
+            check(failed + checked, proof.replace("jsCoreModule! javascript0", "jsCoreModule! other"))
+        with self.assertRaises(AssertionError):
+            check(failed + checked, label="stale-bytes")
 
 
 class CounterSchedulingTests(unittest.TestCase):
@@ -904,6 +975,95 @@ class TimingTests(unittest.TestCase):
         self.assertEqual(timing.records[0]["status"], "failed")
 
 
+class LeanStartupTests(unittest.TestCase):
+    tools = Path(__file__).resolve().parent
+
+    def startup(self, *, workers="2", shard="all", fail="", retire=True):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            app, stage = root / "app path", root / "proof stage"
+            (app / "tools").mkdir(parents=True)
+            stage.mkdir()
+            for ext in ("mjs", "d.mts"):
+                (stage / f"scanner-unit-llbc.{ext}").write_text(ext)
+            env = dict(os.environ, VETCH_LEAN_BUILD_WORKERS=workers, VETCH_BUILD_SHARD=shard,
+                       LLBC_RETIREMENT_INPUTS=str(root) if retire else "", FAIL=fail)
+            # Replace the timing wrapper. Each first command requires the
+            # other to have started when both branches should be running.
+            fake = root / "python3"
+            env["PATH"] = str(root) + os.pathsep + env["PATH"]
+            fake.write_text(r"""#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == */tools/validation_timing.py && $2 == -- ]]
+if [[ $3 == lean ]]; then file=${!#}; else file=$4; fi
+name=${file##*/}
+name=${name%.*}
+echo "$name" >> calls
+if [[ $name == historical_scanner ]]; then
+    [[ $(< scanner-unit-llbc.d.mts) == d.mts && $(< scanner-unit-llbc.mjs) == mjs ]]
+fi
+if [[ $VETCH_LEAN_BUILD_WORKERS == 2 && $VETCH_BUILD_SHARD != certs ]]; then
+    case $name in
+        JsCore) other=test_shared_scanner ;;
+        test_shared_scanner) other=JsCore ;;
+        *) other= ;;
+    esac
+    if [[ -n $other ]]; then
+        : > "$name"
+        for i in {1..500}; do [[ -f $other ]] && break; sleep 0.01; done
+        [[ -f $other ]]
+    fi
+fi
+if [[ ,$FAIL, == *,"$name",* ]]; then
+    echo "failed $name" >&2
+    if [[ $3 == lean ]]; then exit 17; else exit 19; fi
+fi
+""")
+            fake.chmod(0o700)
+            result = subprocess.run(["bash", self.tools / "lean_startup.sh", stage, app],
+                                    cwd=root, env=env, text=True, capture_output=True, timeout=20)
+            return result, (root / "calls").read_text().splitlines()
+
+    def test_both_branches_join_and_propagate_failures(self):
+        for failure, status in [("test_shared_scanner", 19), ("historical_scanner", 19),
+                                ("JsCore", 17), ("test_shared_scanner,JsCore", 19)]:
+            with self.subTest(failure=failure):
+                result, calls = self.startup(fail=failure)
+                self.assertEqual(result.returncode, status, result.stderr)
+                for name in failure.split(","):
+                    self.assertIn("failed " + name, result.stderr)
+                self.assertEqual("historical_scanner" in calls, "test_shared_scanner" not in failure)
+                self.assertEqual("JsCoreDenseTests" in calls, "JsCore" not in failure)
+                if "JsCore" in failure:
+                    self.assertNotIn("JsCoreText", calls)
+
+    def test_serial_parallel_and_certs_shards(self):
+        result, serial = self.startup(workers="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(serial[:3], ["test_shared_scanner", "historical_scanner", "JsCore"])
+        self.assertEqual(serial[-1], "JsCoreDenseTests")
+        for shard, expected in [("main", serial), ("certs", serial[2:])]:
+            result, calls = self.startup(shard=shard)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertCountEqual(calls, expected)
+        result, calls = self.startup(retire=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertCountEqual(calls, [serial[0], *serial[2:]])
+
+    def test_build_worker_setting(self):
+        for workers in ("1", "2"):
+            with patch.dict(os.environ, VETCH_LEAN_BUILD_WORKERS=workers), \
+                    patch.object(lean_models, "schedule") as schedule:
+                lean_models.build("core", Path("."))
+                self.assertEqual(schedule.call_args.args[1], int(workers))
+        for invalid in ("", "0", "3", "01", "bad"):
+            result = subprocess.run(["bash", self.tools / "build.sh"], capture_output=True, text=True,
+                                    env=dict(os.environ, VETCH_LEAN_BUILD_WORKERS=invalid), timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "VETCH_LEAN_BUILD_WORKERS must be 1 or 2\n")
+
+
 class FocusedTests(unittest.TestCase):
     def run_suite(self, argv):
         with patch.object(validate.TIMINGS, "run") as run, redirect_stdout(io.StringIO()):
@@ -921,8 +1081,8 @@ class FocusedTests(unittest.TestCase):
     def test_default_rust_runs_all_four_crates(self):
         self.assertEqual(self.run_suite(["rust"]).call_count, 4)
 
-    def test_models_compile_in_dependency_order_and_fresh_directory(self):
-        run = self.run_suite(["lean-models"])
+    def test_serial_models_compile_in_dependency_order_and_fresh_directory(self):
+        run = self.run_suite(["lean-models", "--jobs", "1"])
         calls = run.call_args_list
         self.assertEqual([Path(c.args[0][-1]).stem for c in calls], list(validate.MODELS))
         self.assertTrue(all("-DwarningAsError=true" in c.args[0] for c in calls))
@@ -936,8 +1096,112 @@ class FocusedTests(unittest.TestCase):
         self.assertLess(validate.MODELS.index("CoreAddJs"), validate.MODELS.index("CoreScalarJs"))
         self.assertFalse(Path(calls[0].kwargs["env"]["LEAN_PATH"]).exists())
 
+    def test_parallel_models_see_fresh_completed_imports_and_cover_serial_inventory(self):
+        first_two = threading.Barrier(2)
+        seen = []
+        lock = threading.Lock()
+
+        def compile_model(command, *, cwd, check, env):
+            source, output = command[-1], command[-2]
+            model = source.stem
+            self.assertTrue(check)
+            self.assertIn("-DwarningAsError=true", command)
+            self.assertEqual(source, validate.ROOT / "proof" / f"{model}.lean")
+            self.assertEqual(output, Path(env["LEAN_PATH"]) / f"{model}.olean")
+            with lock:
+                seen.append(output)
+                index = len(seen)
+            if index <= 2:
+                first_two.wait(timeout=5)
+            for dep in validate.MODEL_IMPORTS[model]:
+                self.assertTrue(output.with_name(f"{dep}.olean").is_file())
+            output.touch(exist_ok=False)
+
+        with patch.object(validate.TIMINGS, "run", side_effect=compile_model), redirect_stdout(io.StringIO()):
+            validate.main(["lean-models"])
+        self.assertCountEqual([path.stem for path in seen], validate.MODELS)
+        self.assertEqual(len({path.parent for path in seen}), 1)
+        self.assertFalse(seen[0].parent.exists())
+
+    def test_selected_models_build_transitive_and_shared_imports_once(self):
+        for jobs in ("1", "2"):
+            with self.subTest(jobs=jobs):
+                run = self.run_suite(["lean-models", "--jobs", jobs, "--model", "ScalarWrapping",
+                                      "--model", "CoreByteBoundsReuse", "--model", "ScalarWrapping"])
+                self.assertCountEqual([c.args[0][-1].stem for c in run.call_args_list],
+                                      ["CoreScalar", "CoreByteSlices", "ScalarBitOps",
+                                       "CoreByteBoundsReuse", "ScalarWrapping"])
+
+    def test_parallel_model_failure_stops_dependents_and_writes_failed_report(self):
+        def fail_import(command, **kwargs):
+            if command[-1].stem == "CoreByteSlices":
+                raise subprocess.CalledProcessError(1, command)
+
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()), \
+                patch.object(validate.TIMINGS, "run", side_effect=fail_import) as run:
+            report = Path(folder) / "report.json"
+            with self.assertRaises(subprocess.CalledProcessError):
+                validate.main(["lean-models", "--model", "CoreByteBoundsReuse", "--timings-json", str(report)])
+            self.assertCountEqual([c.args[0][-1].stem for c in run.call_args_list], ["CoreScalar", "CoreByteSlices"])
+            self.assertFalse(Path(run.call_args.kwargs["env"]["LEAN_PATH"]).exists())
+            record = json.loads(report.read_text())["records"][-1]
+            self.assertEqual(record["status"], "failed")
+            self.assertIn("CoreByteBoundsReuse", record["name"])
+
+    def test_static_batches_publish_imports_and_preserve_flags(self):
+        with tempfile.TemporaryDirectory() as folder:
+            seen = {}
+
+            def compile_model(command, *, env, check):
+                model = Path(command[-1]).stem
+                self.assertTrue(check)
+                self.assertEqual(env["LEAN_PATH"], folder)
+                self.assertIn("-DwarningAsError=true", command)
+                self.assertIn("--root=proof", command)
+                for dep in lean_models.IMPORTS.get(model, ()):
+                    self.assertTrue(Path(folder, f"{dep}.olean").is_file(), model)
+                if "-o" in command:
+                    self.assertEqual(command[-2], Path(folder, f"{model}.olean"))
+                    command[-2].touch(exist_ok=False)
+                seen[model] = command
+
+            with patch.object(lean_models.subprocess, "run", side_effect=compile_model) as run:
+                for batch in lean_models.BATCHES:
+                    lean_models.build(batch, Path(folder))
+            names = [name for rows in lean_models.BATCHES.values() for name, _, _ in rows]
+            self.assertEqual(run.call_count, len(names))
+            self.assertCountEqual(names, seen.keys())
+            self.assertEqual(seen["LiveWordFields"][1:4], ["-j1", "-M2048", "-DElab.async=false"])
+            self.assertEqual(seen["LlbcFixedArray"][1], "-j1")
+            self.assertNotIn("-o", seen["CoreScalarJs"])
+
+    def test_ready_import_does_not_wait_for_unrelated_proof(self):
+        started = threading.Event()
+
+        def check(name):
+            if name == "ScalarBitOps":
+                started.set()
+            if name == "CoreByteSlices":
+                self.assertTrue(started.wait(timeout=5))
+
+        lean_models.schedule(["CoreScalar", "CoreByteSlices", "ScalarBitOps"], 2, check)
+
+    def test_static_batch_propagates_leaf_failure(self):
+        def fail_leaf(command, **kwargs):
+            if command[-1] == "proof/ScalarWrapping.lean":
+                raise subprocess.CalledProcessError(17, command)
+
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(lean_models.subprocess, "run", side_effect=fail_leaf):
+            with self.assertRaises(subprocess.CalledProcessError) as raised:
+                lean_models.build("core", Path(folder))
+            self.assertEqual(raised.exception.returncode, 17)
+
     def test_invalid_combinations_fail_before_work(self):
-        for argv in (["records"], ["lean-models", "--crate", "core"], ["unknown"]):
+        for argv in (["records"], ["lean-models", "--crate", "core"], ["unknown"],
+                     ["rust", "--model", "CoreScalar"], ["rust", "--jobs", "1"],
+                     ["lean-models", "--model", "CoreScalar", "--model", "unknown"],
+                     ["lean-models", "--jobs", "0"], ["lean-models", "--jobs", "3"]):
             with self.subTest(argv=argv), patch.object(validate, "execute") as execute:
                 with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
                     validate.main(argv)
@@ -1474,6 +1738,46 @@ class ProofAreaTests(unittest.TestCase):
     def tracked(self):
         return subprocess.run(["git", "ls-files", "-z"], cwd=ci_areas.ROOT, check=True,
                               capture_output=True).stdout.decode().split("\0")
+
+    def test_quick_model_dependencies_match_lean_headers_and_serial_order(self):
+        seen = set()
+        for model in validate.MODELS:
+            local = {name for name in validate.MODELS
+                     if f"proof/{model}.lean" in self.importers.get(name, ())}
+            self.assertCountEqual(validate.MODEL_IMPORTS[model], local, model)
+            self.assertTrue(local <= seen, model)
+            seen.add(model)
+
+    def test_focused_aeneas_exporter_stages_local_imports_in_order(self):
+        script = ci_areas.ROOT / "tools/cli_equivalence/aeneas_features/check.sh"
+        steps = script.read_text().split("for name in ", 1)[1].split("; do", 1)[0]
+        modules = steps.replace("\\", " ").split()
+        self.assertEqual(modules[-1], "ExportAeneasScalar")
+        files = {path.stem for path in (ci_areas.ROOT / "proof").glob("*.lean")}
+        staged = set()
+        for name in modules:
+            self.assertIn(name, files)
+            self.assertNotIn(name, staged)
+            missing = {dep for dep in files - staged
+                       if f"proof/{name}.lean" in self.importers.get(dep, ())}
+            self.assertFalse(missing, f"{name} needs {sorted(missing)} before it")
+            staged.add(name)
+
+    def test_static_batches_match_headers_and_emit_local_imports(self):
+        files = {path.stem for path in (ci_areas.ROOT / "proof").glob("*.lean")}
+        emitted, seen = set(), set()
+        for rows in lean_models.BATCHES.values():
+            for name, _, emit in rows:
+                self.assertNotIn(name, seen)
+                self.assertIn(name, files)
+                local = {dep for dep in files if f"proof/{name}.lean" in self.importers.get(dep, ())}
+                self.assertCountEqual(lean_models.IMPORTS.get(name, ()), local, name)
+                self.assertTrue(local <= emitted, name)
+                if emit:
+                    emitted.add(name)
+                seen.add(name)
+        self.assertTrue(set(lean_models.IMPORTS) <= seen)
+        self.assertTrue(set(validate.MODELS) <= seen)
 
     def test_area_files_exist_and_lean_dependents_stay_inside(self):
         for name, area in ci_areas.AREAS.items():
