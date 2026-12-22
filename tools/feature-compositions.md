@@ -128,7 +128,9 @@ directly. SIMD and unchecked word loads remain outside this coverage.
 The shared emitter receives composed Rust expressions. These comparisons
 do not add package exports to the fixed survey. The checks also cover
 TypeScript signatures, early exit with observable reads, subarrays, empty
-inputs, malformed JavaScript inputs and 75 corrupted LLBC witnesses.
+inputs, malformed JavaScript inputs and 76 corrupted LLBC witnesses. The copied
+iterator check changes just the outlives tag and requires the compiler to
+reject the spelling from the other Charon revision.
 The reduced extraction also compiles four needle-first searches, a sum,
 a collection, both copied consumers and two other text searches in isolation.
 This catches routing errors that the full module’s other exports can mask.
