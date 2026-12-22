@@ -1,0 +1,17 @@
+theorem checked_wrapping_shl_i32 (x : I32) (y : U32) :
+    WordAgreement (SignedModel.wrapping_shl_i32 x y) signed Actual.program
+      "wrapping_shl_i32" [.num x.val, .num y.val] := by
+  refine checkedWord accepts_wrapping_shl_i32 (validIU x y) ?_
+  refine .inl ⟨_, rfl, ?_⟩
+  change body Actual.program "wrapping_shl_i32" [.i32,.u32] [.num x.val, .num y.val] =
+    .ok (.num (x.bv.shiftLeft (y.val % 32)).toInt, [])
+  have result : ofInt32Bits ((toUint32 x.val <<< (y.val % 32)) % 4294967296) =
+      (x.bv.shiftLeft (y.val % 32)).toInt := by
+    rw [bits, BitVec.shiftLeft_eq]
+    have h := signedBits (x.bv <<< (y.val % 32))
+    rw [BitVec.toNat_shiftLeft] at h
+    change ofInt32Bits (((x.bv.toNat <<< (y.val % 32)) % 4294967296) % 4294967296) = _ at h
+    rw [Nat.mod_mod] at h
+    exact h
+  rw [← result]
+  wrapping_shift y
