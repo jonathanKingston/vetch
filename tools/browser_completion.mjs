@@ -65,6 +65,15 @@ export function classifySnapshot(state, { nonce, url, pending, expected }) {
       throw Error("Unexpected success element");
     return "passed";
   }
+  // The HTML parser can publish the opening tag before its first text
+  // node. A blank status after pending, or after parsing, is still a failure.
+  if (
+    state.readyState === "loading" &&
+    state.sawPending === false &&
+    state.text === "" &&
+    state.outer === '<p id="result"></p>'
+  )
+    return "waiting";
   if (state.text !== null && state.text !== pending)
     throw Error("Document failed: " + state.text);
   return "waiting";
@@ -207,7 +216,7 @@ export async function waitForCompletion({
         const p = document.querySelector('#result');
         return {
           nonce: ${JSON.stringify(nonce)}, href: location.href, sawPending, errors,
-          text: p?.textContent ?? null, outer: p?.outerHTML ?? null
+          readyState: document.readyState, text: p?.textContent ?? null, outer: p?.outerHTML ?? null
         };
       }
     });
