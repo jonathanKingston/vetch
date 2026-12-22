@@ -1,5 +1,6 @@
-//! A complete guarded operation, never a general u128 value. The false
-//! branch must return false without effects. The true branch must read a
+//! A complete guarded operation, never a general u128 value. A standalone
+//! mask must return false without effects on non-ASCII input. The shared
+//! ASCII branch of both this mask and the table predicate must read a
 //! local named literal, shift one by the same char, mask and compare to zero.
 use super::*;
 use c::{Block, BlockId, Comparison, Edge, Instruction, Operation as Op, Terminator, WordOp};
@@ -13,13 +14,13 @@ fn constant(n: u128) -> Value {
 }
 
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     blocks: BTreeSet<usize>,
     statements: BTreeSet<usize>,
 }
 
 impl Seen {
-    fn kinds<'a>(&mut self, block: &'a Value, length: usize) -> Result<Vec<&'a Value>> {
+    pub(super) fn kinds<'a>(&mut self, block: &'a Value, length: usize) -> Result<Vec<&'a Value>> {
         let stmts = block["statements"].as_array().ok_or(BAD)?;
         check(stmts.len() == length && self.blocks.insert(id(&block["id"])?))?;
         stmts
@@ -32,7 +33,7 @@ impl Seen {
     }
 }
 
-fn literal(source: &l::Source, index: usize) -> Result<u128> {
+pub(super) fn literal(source: &l::Source, index: usize) -> Result<u128> {
     let t = &source.translated;
     let g = t
         .global_decls
@@ -173,7 +174,7 @@ pub(super) fn validate(pass: &mut Erase<'_>, block: &Value) -> Result<u128> {
 
 // The ASCII guard dominates the array access and both checked shifts.
 // The four limbs are ordered from low bits to high bits. See AsciiScalar.Bitmap.guarded.
-pub(super) fn lower(mask: u128) -> c::Function {
+pub(super) fn lower(mask: u128, tables: Option<tables::Tables>) -> c::Function {
     let number = |value: u32| {
         Op::Literal(c::Value::UInt {
             ty: UInt::U32,
@@ -205,7 +206,11 @@ pub(super) fn lower(mask: u128) -> c::Function {
             },
             no: Edge {
                 target: BlockId(2),
-                arguments: vec![],
+                arguments: if tables.is_some() {
+                    vec![Id(0)]
+                } else {
+                    vec![]
+                },
             },
         },
     };
@@ -244,17 +249,22 @@ pub(super) fn lower(mask: u128) -> c::Function {
         instructions,
         terminator: Terminator::Return(result),
     };
-    let no = Block {
-        parameters: vec![],
-        instructions: vec![instruction(
-            result.0 + 1,
-            Op::Literal(c::Value::Bool(false)),
-        )],
-        terminator: Terminator::Return(Id(result.0 + 1)),
-    };
+    let mut blocks = vec![entry, yes];
+    if let Some(tables) = tables {
+        lookup::append(&mut blocks, result.0 + 1, tables);
+    } else {
+        blocks.push(Block {
+            parameters: vec![],
+            instructions: vec![instruction(
+                result.0 + 1,
+                Op::Literal(c::Value::Bool(false)),
+            )],
+            terminator: Terminator::Return(Id(result.0 + 1)),
+        });
+    }
     c::Function {
         parameters: vec![WORD],
         result: Type::Bool,
-        blocks: vec![entry, yes, no],
+        blocks,
     }
 }

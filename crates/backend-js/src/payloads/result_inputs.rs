@@ -137,6 +137,7 @@ fn packed_call(
         .map(|_| m.symbol("kernel"))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let tables = ScalarTables {
+        static_bytes: &Default::default(),
         decimal_parser: None,
         records: unit.records(),
         enums: unit.enums(),

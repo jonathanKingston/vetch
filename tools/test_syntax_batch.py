@@ -130,7 +130,7 @@ class SyntaxBatchTests(unittest.TestCase):
 
         oracle = dependencies("tools/crate-parity/Cargo.lock")
         self.assertTrue({"nom", "oxc_data_structures", "minimal-lexical", "phf_shared",
-                         "bytecount", "vsimd", "percent-encoding"}
+                         "bytecount", "vsimd", "percent-encoding", "unicode-ident"}
                         <= {p[0] for p in oracle})
         self.assertTrue(oracle <= dependencies("emitter/Cargo.lock"))
 
@@ -224,17 +224,21 @@ class CertificateBatchTests(unittest.TestCase):
         driver = {"ValidateAeneasJsMain"}
         records = common | {"JsCoreRecordEntry", "JsCoreRecordChoice"}
         maps, text = {"AeneasJsCoreMaps"}, {"JsCoreText"}
+        checked, wrapping = {"AeneasCheckedNeg"}, {"AeneasWrappingNeg"}
         proofs = common | {"AeneasEncoding", "AeneasFunctionalLoops", "AeneasPrivateDecoders",
                            "AeneasFrontRemoval", "JsCoreDecide", "JsCore.Reflect", "AeneasJsCoreFields", "AeneasJsCorePaths"}
         cases = [
             ("certificates", ["CheckedAdd"], maps | text | proofs),
+            ("certificates", ["WordNegation"], maps | text | proofs | checked | wrapping),
+            ("certificate-preflight", ["WordNegation.checked_neg_i32"], checked),
+            ("certificate-preflight", ["WordNegation.wrapping_neg_u32"], wrapping),
             ("certificate-preflight", ["Moves.plus", "Fields.plus", "Stores.plus", "Paths.plus"], set()),
             ("certificate-preflight", ["Moves.keep"], text),
             ("certificate-preflight", ["TextMaps"], maps),
             ("certificate-preflight", ["Paths.choose"], records),
             ("certificate-preflight", ["Sections", "TextMaps.replace", "Moves.keep", "Moves.keep"], records | maps | text),
             ("certificate-preflight", ["DefaultLoops.nested"], set()),
-            ("certificate-preflight", [], records | maps | text),
+            ("certificate-preflight", [], records | maps | text | checked | wrapping),
         ]
         projects = set()
         for suite, names, extra in cases:
@@ -464,8 +468,11 @@ class RegistryExtractionTests(unittest.TestCase):
         self.guarded = self.enterContext(patch.object(crate_parity, "_verify_ptrhash"))
         self.emitted = []
 
-    def replay(self, corrupt=None):
+    def replay(self, corrupt=None, *, mismatch=None):
         def run(command, **kwargs):
+            if command[:2] == ["cargo", "metadata"]:
+                package = {"name": "bytecount", "source": "registry+test", "id": "bytecount-id"}
+                return subprocess.CompletedProcess(command, 0, json.dumps({"packages": [package]}))
             if command[0] == self.temp / "charon":
                 package = command[command.index("-p") + 1]
                 crate = package.replace("-", "_")
@@ -479,6 +486,8 @@ class RegistryExtractionTests(unittest.TestCase):
                         roots = ["oxc_data_structures::str::const_str_eq", *hints]
                 elif package == "percent-encoding":
                     self.assertEqual(roots, ["percent_encoding::percent_encode_byte"])
+                elif package == "unicode-ident":
+                    self.assertEqual(roots, ["unicode_ident::is_xid_start", "unicode_ident::is_xid_continue"])
                 elif package == "vsimd":
                     self.assertEqual(roots, ["vsimd::hex::unhex"])
                 elif package == "bytecount":
@@ -504,6 +513,21 @@ class RegistryExtractionTests(unittest.TestCase):
                 Path(output).write_text(json.dumps(data))
             elif command[0] == self.emitter:
                 self.emitted.append(command[1].stem)
+                if command[1].stem == "bytecount":
+                    command[2].write_bytes(b"javascript")
+                    command[2].with_suffix(".d.mts").write_bytes(b"declarations")
+                if "--cargo-roots" in command:
+                    report = self.temp / "public-bytecount-arities.json"
+                    names = {"naive_count": 2, "naive_count_32": 2, "naive_num_chars": 1}
+                    self.assertEqual(command[3:], [
+                        self.temp / "bytecount.json", "--cargo-roots", self.temp / "charon",
+                        "bytecount-id", "--locked", "--offline", "--export-arities", report,
+                        *(f"crate::{name}" for name in names),
+                    ])
+                    report.write_text(json.dumps(names))
+                    for suffix in (".llbc", ".mjs", ".d.mts"):
+                        original = (self.temp / f"bytecount{suffix}").read_bytes()
+                        command[1].with_suffix(suffix).write_bytes(b"changed" if mismatch == suffix else original)
             return subprocess.CompletedProcess(command, 0, b"")
 
         with (patch.object(TIMINGS, "run", side_effect=run),
@@ -533,7 +557,8 @@ class RegistryExtractionTests(unittest.TestCase):
     def test_full_oxc_and_selected_registry_roots(self):
         self.replay()
         self.assertEqual(self.emitted, ["nom", "oxc_data_structures", "oxc-hints", "minimal-lexical",
-                                        "phf_shared", "bytecount", "vsimd", "percent-encoding"])
+                                        "phf_shared", "bytecount", "public-bytecount", "unicode-ident", "vsimd",
+                                        "percent-encoding"])
         self.assertEqual(sum(map(len, probe_crates.SAMPLES.values())), 26)
 
     def test_misidentified_oxc_hint_is_not_flattened(self):
@@ -543,6 +568,14 @@ class RegistryExtractionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Expected one error-free local definition"):
             self.replay(corrupt)
         self.assertNotIn("oxc_data_structures", self.emitted)
+
+    def test_public_bytecount_paths_match_each_definition_artifact(self):
+        for suffix in (".llbc", ".mjs", ".d.mts"):
+            folder = self.temp / suffix
+            folder.mkdir()
+            with (self.subTest(suffix=suffix), patch.object(self, "temp", folder),
+                  self.assertRaisesRegex(ValueError, "paths disagree")):
+                self.replay(mismatch=suffix)
 
     def test_mixed_bytecount_arities_are_checked(self):
         def corrupt(_doc, source, functions):

@@ -16,6 +16,8 @@ use syn::{
 
 #[path = "cargo_roots.rs"]
 mod cargo_roots;
+#[path = "reexport_roots.rs"]
+mod reexport_roots;
 pub use cargo_roots::from_cargo;
 
 type Features = BTreeSet<String>;

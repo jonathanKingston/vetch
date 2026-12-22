@@ -1,0 +1,20 @@
+/-- Number subtraction is exact on these operands. The >>> 0 cast
+    implements negation in the ring of 32-bit words, including zero. -/
+theorem negWordBits (v : BitVec 32) : toUint32 (-(v.toNat : Int)) = (-v).toNat := by
+  rw [BitVec.toNat_neg]
+  have hv : v.toNat < 4294967296 := v.isLt
+  change (-(v.toNat : Int) % 4294967296).toNat = (4294967296 - v.toNat) % 4294967296
+  omega
+
+theorem negAsSigned (v : BitVec 32) : bitwise Nat.lor v.toNat 0 = .num v.toInt := by
+  have hv : v.toNat < 4294967296 := v.isLt
+  have ht : toUint32 v.toNat = v.toNat := by unfold toUint32; omega
+  change JsCore.Value.num (ofInt32Bits ((toUint32 v.toNat ||| 0) % 4294967296)) = _
+  rw [ht, Nat.or_zero, signedBits]
+
+macro "wrapping_neg" : tactic => `(tactic| (
+  conv => lhs; whnf
+  resolve_frame
+  simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup,
+    Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, finish, *]
+))

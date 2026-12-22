@@ -18,6 +18,39 @@ validation and the linked `Destruct` companion. Only pinned model LLBC reaches
 the shared emitter and pinned Aeneas. The checker shares compiled Lean
 libraries across all three cases and runs one worker.
 
+## Independent rustc observation
+
+On Linux with the pinned nightly and its existing `rustc-dev` component,
+run this optional comparison from the repository root.
+
+```sh
+python3 -B examples/async-proof-spike/raw-coroutine/check_mir.py \
+  "$AENEAS_DIR" --upstream "$CHARON_343_DIR"
+```
+
+[The probe](mir.rs) reads typed MIR directly through rustc on the same
+source snapshot used by the shared compiler and Charon. It asks rustc
+for the constructor, generated resume and drop bodies, saved slot type
+and variants, and any local child poll. Rustc exposes the destructor
+here without a companion crate, so the comparison also checks the
+association between the companion and the original destructor.
+
+[The comparison](check_mir.py) follows each normal switch arm and
+checks the resulting sequence against the structured operations that
+[project.py](project.py) serializes for Lean. It checks 10 paths for
+Ready and 12 each for PendingOnce and WakeOnce, including failed
+re-polls and branches that a compliant child may never take. It allows
+one consistent renumbering of temporaries per function. It accounts
+for folded discriminant reads, the explicit pin read, the capture and
+saved slot encodings, and unused unit locals. Eight changed LLBC inputs
+must disagree. The ninth changes a Charon storage annotation, which the
+Lean interpreter checks separately.
+
+This diagnostic comparison trusts the pinned rustc APIs and both
+projections. It omits unwind edges, storage annotations, no-ops and
+physical byte layout. It runs without Lean, grants no new compiler or
+proof admission, and leaves the pinned Charon and Aeneas unchanged.
+
 ## What the kernel checks
 
 [project.py](project.py) serializes the upstream constructor, generated

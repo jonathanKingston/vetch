@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Measure async extraction independently of Vetch's source lowering.
 
-Each bundle runs 80 Charon probes over one ordinary control and seven async
-Rust programs, five MIR choices, and structured LLBC plus unstructured ULLBC.
+By default each bundle runs 80 Charon probes over one ordinary control and
+seven async Rust programs, five MIR choices, and structured LLBC plus ULLBC.
 Each optional upstream bundle adds another 80 probes. Each fixture also goes
 directly to the matching Aeneas Lean backend using its optimized LLBC.
 
@@ -11,7 +11,8 @@ output with exit status zero. Aeneas can write Lean despite reporting errors.
 Neither counts as success. Exit status 1 means a tool failed unexpectedly or
 the observed support boundary changed. No Lean kernel runs, toolchain installs
 or permanent build products are needed. All bundles must use the installed
-nightly-2026-11-25 Rust toolchain.
+nightly-2026-11-25 Rust toolchain. Use --context-only to isolate a separate
+Aeneas failure on a mutable task context with no coroutine present.
 
 Run from the repository root with AENEAS_DIR set to the pinned bundle.
   python3 examples/async-proof-spike/check-extraction.py
@@ -32,7 +33,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "tools"))
-from validate_async_llbc import INDEXED, REVISIONS, declarations
+from validate_async_llbc import INDEXED, REVISIONS, declarations, read
 
 RUST = "nightly-2026-11-25"
 ENV = dict(os.environ, RUSTUP_TOOLCHAIN=RUST, RUSTUP_AUTO_INSTALL="0")
@@ -95,6 +96,47 @@ def translate(work, bundle, llbc, name, partial):
         if result.returncode <= 0 or not any(blocker in e for e in errors):
             raise ValueError(f"{llbc.name} expected Aeneas rejection for {blocker}\n{log[-1000:]}")
     return {"exit": result.returncode, "errors": errors, "lean_files": len(files)}
+
+
+def context_probe(work, role, bundle, mode):
+    """No coroutine, Pin, Future, executor, unsafe code or source lowering."""
+    folder = work / role / mode
+    folder.mkdir(parents=True)
+    ref = "&mut " if mode == "Mut" else "&"
+    source = f"use std::task::Context;\npub fn nop(_cx: {ref}Context<'_>) {{}}\n"
+    (folder / "probe.rs").write_text(source)
+    flags = [*RUST_FLAGS, "-Funsafe-code", "probe.rs"]
+    run(folder, ["rustc", "--emit=metadata", *flags])
+    run(folder, [bundle / "charon", "rustc", "--preset=aeneas", "--mir=optimized", "--sysroot=default",
+                 "--no-dedup-serialized-ast", "--dest-file=probe.llbc", "--", *flags])
+    doc = read(folder / "probe.llbc")
+    table = doc["translated"]
+    if (doc["has_errors"] is not False or doc["charon_version"] != BUNDLES[role][0]
+            or table["crate_name"] != "probe" or table["preset"] != "Aeneas"
+            or table["files"][0]["contents"] != source):
+        raise ValueError(f"{role} incomplete or unexpected Context extraction")
+    fun, = [f for f in declarations(doc)["fun_decls"] if f and f["item_meta"]["is_local"]]
+    arg, = fun["signature"]["inputs"]
+    _, _, kind = arg["Untagged"]["Ref"]
+    if (fun["item_meta"]["has_errors"] is not False or kind != mode
+            or not fun["body"]["Structured"]["body"]["statements"]):
+        raise ValueError(f"{role} missing {mode} Context body")
+    result = run(folder, [bundle / "aeneas", "-backend", "lean", "probe.llbc", "-dest", ".",
+                          "-abort-on-error", "-checks", "-no-progress-bar", "-sequential"], allow_failure=True)
+    log = re.sub(r"\x1b\[[0-9;]*m", "", result.stdout)
+    files = list(folder.glob("*.lean"))
+    if mode == "Mut":
+        expected = ("[Error] Unreachable\nSource: 'probe.rs', lines 2:0-2:36\n"
+                    "Compiler source: symbolic/SymbolicToPureValues.ml, line 888")
+        if result.returncode != 2 or log.count("[Error]") != 1 or expected not in log or files:
+            raise ValueError(f"{role} unexpected mutable Context result\n{log[:1000]}")
+    else:
+        expected = "def nop (_cx : core.task.wake.Context) : Result Unit := do\n  ok ()\n"
+        if (result.returncode or "[Error]" in log or files != [folder / "Probe.lean"]
+                or expected not in files[0].read_text()):
+            raise ValueError(f"{role} failed shared Context control\n{log[:1000]}")
+    return {"reference": mode, "has_errors": False, "aeneas_exit": result.returncode,
+            "matched": expected.strip()}
 
 
 def probe(work, role, bundle, inputs, name, stage, fmt):
@@ -166,6 +208,8 @@ def main():
     parser.add_argument("--upstream", action="append", type=Path, default=[],
                         help="also check the 2026-12-14 or 2026-12-21 bundle (repeatable)")
     parser.add_argument("--json", action="store_true", help="print per-probe results as JSON on stdout")
+    parser.add_argument("--context-only", action="store_true",
+                        help="only compare empty functions taking mutable and shared task contexts")
     args = parser.parse_args()
     if not args.aeneas_dir:
         parser.error("pass --aeneas-dir or set AENEAS_DIR")
@@ -183,10 +227,13 @@ def main():
                 bundles[role] = bundle
             for role, bundle in bundles.items():
                 check_bundle(work, role, bundle)
-            inputs = typecheck(work)
+            inputs = None if args.context_only else typecheck(work)
             for role, bundle in bundles.items():
-                rows = [probe(work, role, bundle, inputs, name, stage, fmt)
-                        for name, stage, fmt in product(FIXTURES, STAGES, FORMATS)]
+                if args.context_only:
+                    rows = [context_probe(work, role, bundle, mode) for mode in ("Mut", "Shared")]
+                else:
+                    rows = [probe(work, role, bundle, inputs, name, stage, fmt)
+                            for name, stage, fmt in product(FIXTURES, STAGES, FORMATS)]
                 version, commit, release = BUNDLES[role]
                 report[role] = {"charon": version, "revision": commit, "aeneas": release, "cases": rows}
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
@@ -194,6 +241,11 @@ def main():
         return 1
     if args.json:
         print(json.dumps({"rust": RUST, "bundles": report}, indent=2))
+    elif args.context_only:
+        for role, result in report.items():
+            print(f"{role} Charon {result['charon']} extracted both Context inputs. "
+                  f"Aeneas {result['aeneas']} rejected &mut at SymbolicToPureValues.ml:888 "
+                  "and translated the shared reference.")
     else:
         print(f"Rust {RUST} type-checked all {len(inputs)} fixtures")
         print(f"{sum(len(result['cases']) for result in report.values())} Charon probes checked")

@@ -1,15 +1,19 @@
-"""Direct shared 32-bit arithmetic, comparison and captured FnOnce certificates."""
+"""Direct shared 32-bit arithmetic, selection, comparison and captured FnOnce certificates."""
 
 from dataclasses import dataclass
 import re
 
 import certify_direct
 
-GROUPS = {"SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions", "CheckedUnsigned"}
-UNARY = {"neg_i32", "offset", "sign"}
-UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
-OPTIONS = UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
-ORDER = {"less_i32", "at_most_i32", "sign"}
+GROUPS = {"ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision", "SignedPick",
+          "ClosureOnce", "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
+NEGATIONS = {"checked_neg_i32", "wrapping_neg_i32", "wrapping_neg_u32"}
+UNARY = {"shifted", "masked", "neg_i32", "offset", "sign"} | NEGATIONS
+CHECKED_UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
+UNSIGNED = CHECKED_UNSIGNED | {"masked", "wrapping_neg_u32"}
+OPTIONS = CHECKED_UNSIGNED | {"checked_add_i32", "checked_sub_i32", "checked_neg_i32"}
+SELECTION = {"less_i32", "at_most_i32", "sign", "pick_i32"}
+WRAPPING_SHIFTS = {"wrapping_shl_i32", "wrapping_shr_i32"}
 
 # The pinned matcher cannot compile the negative BitVec pattern. The positive
 # spelling is the *same* I32 constructor (proved by sign_literal in the kernel).
@@ -39,7 +43,7 @@ class Control:
     label: str
     pattern: str
     replacement: str
-    args: tuple[int, ...]
+    args: tuple[int | bool, ...]
     overflow: bool = False
 
 
@@ -51,7 +55,16 @@ LOWER = ("lower", "lower overflow admitted", r" < -0x80000000", " < -2147483649"
 OFFSET = r"( = \$\w+ %s \$\w+;\n\tif \(\$\w+ < )-0x80000000"
 CAPTURES = r" = (\$\w+_kernel)\((\$\w+), (\$\w+)\);"
 QUOTIENT = r"\((\$\w+) - \1 % (\$\w+)\) / \2 \| 0;"
+PICK = r" = (\$\w+_kernel)\((\$\w+), (\$\w+), (\$\w+)\);"
 CONTROLS = {
+    "pick_i32": [
+        Control("left", "left argument lost", PICK, r" = \1(\2, \4, \4);", (True, MIN, MAX)),
+        Control("right", "right argument lost", PICK, r" = \1(\2, \3, \3);", (False, MIN, MAX)),
+    ],
+    "shifted": [Control("wrong", "OFFSET changed", " = -7;", " = -6;", (0,)),
+                Control(*LOWER, (MIN + 6,), True)],
+    "masked": [Control("width", "MASK shift changed", " = 4;", " = 5;", (16,)),
+               Control("wrong", "mask made union", " & ", " | ", (2**31,))],
     "div_i32": [
         Control("floor", "negative dividend rounded down", QUOTIENT, r"\1 >> 1;", (-7, 2)),
         Control("sign", "negative divisor replaced by remainder", QUOTIENT, r"\1 % \2 | 0;", (7, -3)),
@@ -94,6 +107,26 @@ CONTROLS = {
         Control("large", "rounded overflow produces one", r" > 0xffffffff \? null :",
                 ' > 0xffffffff ? { ["value"]: 1 } :', (2**32 - 1, 2**32 - 1)),
     ],
+    "checked_neg_i32": [
+        Control(*UPPER, (MIN,)),
+        Control("reject", "maximum result rejected", " > 0x7fffffff", " > 0x7ffffffe", (MIN + 1,)),
+    ],
+    "wrapping_neg_i32": [
+        Control("wrong", "subtraction made addition", " - ", " + ", (-3,)),
+        Control("bit", "signed result made odd", r" \| 0;", " | 1;", (MIN,)),
+    ],
+    "wrapping_neg_u32": [
+        Control("wrong", "subtraction made addition", " - ", " + ", (2**32 - 1,)),
+        Control("start", "start at one", " = 0;", " = 1;", (0,)),
+    ],
+    "wrapping_shl_i32": [
+        Control("wrong", "left shift made logical right", " << ", " >>> ", (-3, 33)),
+        Control("mask", "count masked to four bits", " = 31;", " = 15;", (1, 2**32 - 1)),
+    ],
+    "wrapping_shr_i32": [
+        Control("wrong", "arithmetic shift made logical", " >> ", " >>> ", (-3, 33)),
+        Control("mask", "count masked to four bits", " = 31;", " = 15;", (MIN, 2**32 - 1)),
+    ],
     "once": [Control("swapped", "captures swapped", CAPTURES, r" = \1(\3, \2);", (5, 2)),
              Control("repeated", "second capture lost", CAPTURES, r" = \1(\2, \2);", (MAX, -1), True)],
 }
@@ -104,13 +137,25 @@ def edits(fn, text):
     return certify_direct.edit_export(fn, text, targets)
 
 
+def input_types(fn):
+    if fn == "pick_i32":
+        return ("bool", "i32", "i32")
+    if fn in WRAPPING_SHIFTS:
+        return ("i32", "u32")
+    ty = "u32" if fn in UNSIGNED else "i32"
+    return (ty,) if fn in UNARY else (ty, ty)
+
+
 def sample(fn, case, control):
-    inputs = ", ".join(f".num ({x})" for x in control.args)
-    mk = "U32.ofNatCore" if fn in UNSIGNED else "I32.ofIntCore"
-    args = " ".join(f"({mk} ({x}) (by decide))" for x in control.args)
+    args_by_type = [(ty, str(x).lower()) for ty, x in zip(input_types(fn), control.args, strict=True)]
+    inputs = ", ".join(f".bool {x}" if ty == "bool" else f".num ({x})" for ty, x in args_by_type)
+    mk = {"u32": "U32.ofNatCore", "i32": "I32.ofIntCore"}
+    args = " ".join(x if ty == "bool" else f"({mk[ty]} ({x}) (by decide))" for ty, x in args_by_type)
     rust = f"(SignedModel.{fn} {args})"
     if control.overflow:
-        if fn == "offset":
+        if fn == "shifted":
+            proof = "(by unfold SignedModel.shifted SignedModel.OFFSET; rfl)"
+        elif fn == "offset":
             proof = "(by rw [offset_source]; rfl)"
         elif fn == "div_i32":
             proof = "(by simp [SignedModel.div_i32, HDiv.hDiv, IScalar.div, I32.min_eq])"
@@ -122,7 +167,7 @@ def sample(fn, case, control):
         expected = f"overflow {rust} {proof}"
     elif fn == "div_i32" and control.name == "zero":
         expected = f"zeroDivisor {rust} rfl"
-    elif fn in {"less_i32", "at_most_i32", "checked_sub_i32"}:
+    elif fn in {"less_i32", "at_most_i32", "checked_sub_i32", "checked_neg_i32"}:
         expected = f"boolean {rust}"
     else:
         ty = "U32" if fn == "sign" or fn in UNSIGNED else "I32"
@@ -147,12 +192,16 @@ open Aeneas Aeneas.Std JsCore"""]
     else:
         pieces = ["import Lean\nimport JsCore.Reflect\nimport JsCoreDecide",
                   read("Checked"), read("CheckedBits")]
-        if set(exports) - ORDER:
+        if set(exports) - SELECTION:
             pieces.append(read("Arithmetic"))
         if "div_i32" in exports:
             pieces.append(read("Division"))
         if OPTIONS.intersection(exports):
             pieces.append(read("CheckedOptions"))
+        if WRAPPING_SHIFTS.intersection(exports):
+            pieces.append(read("WrappingShifts"))
+        if NEGATIONS.intersection(exports) - {"checked_neg_i32"}:
+            pieces.append(read("WrappingNeg"))
     pieces.append(read("Samples"))
     if "offset" in exports:
         pieces.append(read("OffsetSource"))
@@ -172,8 +221,7 @@ open Aeneas Aeneas.Std JsCore"""]
     pieces.append(read("Quote"))
     bind("Actual", "actual.mjs")
     for fn in exports:
-        ty = ".u32" if fn in UNSIGNED else ".i32"
-        tys = f"[{ty}]" if fn in UNARY else f"[{ty}, {ty}]"
+        tys = "[" + ", ".join(f".{ty}" for ty in input_types(fn)) + "]"
         pieces.append(f"""theorem accepts_{fn} : (entry Actual.program "{fn}" {tys}).isSome = true := by
   decide_closed_kernel
 {read(fn)}
@@ -186,12 +234,17 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
     for fn, case, control in tests:
         bind("Wrong_" + case, f"{case}.mjs")
         reduce = f"  unfold {case}\n  rw [offset_source]\n" if fn == "offset" and not control.overflow else ""
+        if fn == "masked":
+            reduce = f"  unfold {case}\n  rw [masked_source]\n"
         if fn == "div_i32" and not control.overflow and control.name != "zero":
             # IScalar.min is irreducible. Expose its proved i32 value before
             # kernel reduction of the success witness and both JS programs.
             reduce = (f"  unfold {case}\n  simp only [SignedModel.div_i32, HDiv.hDiv, IScalar.div,\n"
                       "    IScalar.min_IScalarTy_I32_eq, I32.min_eq]\n")
-        if fn in OPTIONS:
+        if fn == "checked_neg_i32":
+            reduce = (f"  unfold {case}\n  simp only [SignedModel.checked_neg_i32, "
+                      "SignedModel.core.num.I32.checked_neg, AeneasCheckedNeg.checkedWord, Aeneas.Std.lift, bind_ok]\n")
+        elif fn in OPTIONS:
             # Unfold the extracted lift/bind with Aeneas's bind_ok theorem
             # before evaluating the concrete public-result comparison.
             reduce = f"  unfold {case}\n  simp only [SignedModel.{fn}, Aeneas.Std.lift, bind_ok]\n"
@@ -206,6 +259,12 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
 
 
 def check(root, bundle, out, emitter, rust_env, fixture, run, kernel, *, preflight):
+    def linked(text, exports):
+        if fixture[0] == "WordNegation":
+            text = run(["node", root / "tools/signed_words/bind_negation.mjs", out / "SignedSource.lean",
+                        out / "SignedSource.llbc", *exports], rust_env).stdout
+        return link_model(text, exports)
+
     return certify_direct.check(root, bundle, out, emitter, rust_env, fixture, run, kernel,
                                 preflight=preflight, prefix="Signed", folder="signed_words",
-                                edits=edits, certificate=certificate, link_model=link_model)
+                                edits=edits, certificate=certificate, link_model=linked)

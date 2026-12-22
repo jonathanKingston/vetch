@@ -1,6 +1,6 @@
 //! Explicit public root selection. All selected inputs must have a closed
 //! scalar vector schedule. No imports or ambient host mappings participate.
-use super::{BoundarySpec, checked_llbc, checked_manifest};
+use super::{BoundarySpec, checked_manifest};
 use crate::{
     llbc as l,
     scalar_core::{dispatch_prefix::nominals, vectors::Intrinsics},
@@ -22,25 +22,32 @@ fn selected(d: &l::Declaration, name: &str) -> bool {
 }
 
 pub fn compile(input: &[u8], spec: &[u8]) -> Result<Option<Unit>, String> {
+    super::LlbcInput::new(input).word_vectors(spec)
+}
+
+pub(in crate::compilation) fn compile_input(
+    decoded: &super::LlbcInput<'_>,
+    spec: &[u8],
+) -> Result<Option<Unit>, String> {
     let manifest = checked_manifest(spec)?;
     if !matches!(manifest.boundary, BoundarySpec::Scalars) {
         return Ok(None);
     }
-    let (source, profile) = checked_llbc(input, &manifest)?;
+    let (source, profile) = decoded.checked(&manifest)?;
     let t = &source.translated;
-    let types = Intrinsics::type_metadata(&source)?;
-    let option = l::option_schema::identify(&source)?;
+    let types = Intrinsics::type_metadata(source)?;
+    let option = l::option_schema::identify(source)?;
     if !t.fun_decls.iter().flatten().any(|d| {
         (types.word_element(d).is_some()
             || types.nested_element(d).is_some()
-            || types.row_candidate(&source, d)
-            || types.vector_field(&source, d).is_some()
+            || types.row_candidate(source, d)
+            || types.vector_field(source, d).is_some()
             || types.optional_element(d, option).is_some())
             && manifest.roots.iter().any(|r| selected(d, r))
     }) {
         return Ok(None);
     }
-    let actions = root_actions(&source, &manifest.roots, option)?;
+    let actions = root_actions(source, &manifest.roots, option)?;
     let mut entries = vec![];
     let mut seen = BTreeSet::new();
     for e in manifest.exports {

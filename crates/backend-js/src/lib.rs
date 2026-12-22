@@ -267,6 +267,7 @@ pub fn lower_scalar_private(
         &mut decls,
         None,
         ScalarTables {
+            static_bytes: &Default::default(),
             records: &[],
             enums: &[],
             host_symbols: &host_imports::Targets {
@@ -295,6 +296,7 @@ struct FunctionLinks<'a> {
 }
 #[derive(Clone, Copy)]
 struct ScalarTables<'a> {
+    static_bytes: &'a BTreeMap<&'a [u8], Symbol>,
     decimal_parser: Option<&'a [Symbol; 2]>,
     live_checks: &'a [(OptionPayload, Symbol)],
     byte_reads: ByteReads,
@@ -329,6 +331,7 @@ fn scoped_kernel(
         body,
         None,
         ScalarTables {
+            static_bytes: &Default::default(),
             records: &[],
             enums: &[],
             record_objects: &[],
@@ -398,6 +401,7 @@ fn scalar_into(
     tables: ScalarTables<'_>,
 ) -> Result<js_tooling::Symbol, LoweringError> {
     let ScalarTables {
+        static_bytes,
         decimal_parser,
         live_checks,
         byte_reads,
@@ -490,6 +494,8 @@ fn scalar_into(
                 return Err(LoweringError::UnsupportedOperation(i.result));
             }
             match i.operation {
+                Operation::StaticByte { ref bytes, .. }
+                    if static_bytes.contains_key(bytes.as_ref()) => {}
                 Operation::Array { .. } => {}
                 Operation::ArrayLength(array)
                 | Operation::ArrayGet { array, .. }
@@ -962,6 +968,15 @@ fn scalar_into(
                 )?,
                 Operation::Array { ref values, .. } => {
                     Expr::record(values.iter().map(|v| Expr::local(&vars[v])).collect())
+                }
+                Operation::StaticByte { ref bytes, index } => {
+                    let token = m.numeric_index("index")?;
+                    body.push(Stmt::checked_index(
+                        &token,
+                        Expr::local(&vars[&index]),
+                        u32::try_from(bytes.len()).expect("validated static byte length"),
+                    ));
+                    Expr::indexed_read(&static_bytes[bytes.as_ref()], &token)
                 }
                 Operation::ArrayLength(array) => Expr::number(u64::from(array_length(array)))?,
                 Operation::ArrayGet { array, index } => {
@@ -2375,7 +2390,11 @@ fn unit_section(
             || has_operation(|op| matches!(op, Operation::FormatDisplay(_)))))
     .then(|| text::argument_guard(&mut m, &mut decls))
     .transpose()?;
+    // Constants must precede a recursive group, which admits functions only.
+    let mut body = vec![];
+    let static_bytes = arrays::static_bytes(&mut m, unit, &host_symbols, &mut body)?;
     let tables = ScalarTables {
+        static_bytes: &static_bytes,
         decimal_parser: decimal_parser.as_ref(),
         live_checks: &live_checks,
         records: unit.records(),
@@ -2699,11 +2718,11 @@ fn unit_section(
         decls.push(Stmt::function(&entry, params, body));
         exports.push((export.name.clone(), entry));
     }
-    let body = if has_calls || !unit.records().is_empty() {
-        vec![Stmt::function_group(decls)]
+    if has_calls || !unit.records().is_empty() {
+        body.push(Stmt::function_group(decls));
     } else {
-        decls
-    };
+        body.extend(decls);
+    }
     Ok(Section {
         builder: m,
         body,

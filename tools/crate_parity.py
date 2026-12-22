@@ -110,6 +110,20 @@ def _verify_ptrhash(run, bundle, emitter, temp):
         raise ValueError("Unexpected detached ptrhash admission result")
 
 
+def _verify_bytecount_reexports(run, bundle, emitter, temp, bindings, expected):
+    """The public Rust spellings must select the exact native-tested program."""
+    output = temp / "public-bytecount"
+    report = temp / "public-bytecount-arities.json"
+    result = emit_registry_roots(run, emitter, bundle / "charon", "bytecount", tuple(expected),
+                                 output.with_suffix(".llbc"), output.with_suffix(".mjs"), bindings, report)
+    if result.returncode or result.stdout or result.stderr:
+        raise ValueError(f"Bytecount public path selection failed: {result}")
+    check_arity_report(report, expected, list(expected))
+    for suffix in (".llbc", ".mjs", ".d.mts"):
+        if output.with_suffix(suffix).read_bytes() != (temp / f"bytecount{suffix}").read_bytes():
+            raise ValueError(f"Bytecount public and definition paths disagree on {suffix}")
+
+
 def _hint_subset(run, bundle, emitter, temp):
     """Keep the hint proof independent of the unrelated text implementation."""
     roots = [f"oxc_data_structures::branch_hints::{fn}" for fn in ("likely", "unlikely")]
@@ -191,6 +205,7 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
         ("minimal-lexical", "minimal_lexical::mask", dict.fromkeys(MASKS, 1)),
         ("phf_shared", "phf_shared", {"displace": 4}),
         ("bytecount", "bytecount::naive", {"naive_count": 2, "naive_count_32": 2, "naive_num_chars": 1}),
+        ("unicode-ident", "unicode_ident", {"is_xid_start": 1, "is_xid_continue": 1}),
         ("vsimd", "vsimd::hex", {"unhex": 1}),
         ("percent-encoding", "percent_encoding", {"percent_encode_byte": 1}),
     ):
@@ -217,6 +232,7 @@ def verify(root, bundle, rust_env, temp, *, emitter=None):
         if package == "vsimd":
             verify_byte_tables(root, bundle, env, temp, emitter, extraction_arities)
         if package == "bytecount":
+            _verify_bytecount_reexports(run, bundle, emitter, temp, bindings, expected)
             verify_byte_folds(root, env, temp / "byte-folds", llbc, bindings, emitter)
         if package == "phf_shared":
             folder = temp / "wrapping-mutations"
