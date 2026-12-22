@@ -192,6 +192,11 @@ def _mutations(document):
     impl = table["trait_impls"][impl_id]
     ty = impl["impl_trait"]["generics"]["types"]
     yield name, "copied-item", dispatch, ty, 1, ty[0]
+    # Change only the outlives tag between Charon schemas, preserving the type and region.
+    bound = impl["generics"]["outlives"][0]["skip_binder"]
+    tag, = bound[0]
+    other = {"Lub": "Llo", "Llo": "Lub"}[tag]
+    yield name, "copied-outlives-tag", dispatch, bound, 0, {other: bound[0][tag]}
     slot = functions[end["kind"]["Fun"]]["src"]["TraitDefault"]["item_id"]
     params = impl["methods"][slot]["params"]
     yield name, "copied-binder", dispatch, params, "trait_clauses", params["trait_clauses"][:-1]
