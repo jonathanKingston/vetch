@@ -1,0 +1,17 @@
+theorem checked_wrapping_neg_u32 (x : U32) :
+    WordAgreement (SignedModel.wrapping_neg_u32 x) unsigned Actual.program "wrapping_neg_u32" [.num x.val] := by
+  have typed : valid [.u32] [.num x.val] = true := by
+    change allOk [] [.num x.val] [.u32] = true
+    simp only [allOk, u32Ok, Bool.true_and]
+  refine checkedWord accepts_wrapping_neg_u32 typed ?_
+  change Matches (AeneasWrappingNeg.unsignedWord x) unsigned _
+  rw [AeneasWrappingNeg.unsigned_bits]
+  refine .inl ⟨_, rfl, ?_⟩
+  change body Actual.program "wrapping_neg_u32" [.u32] [.num x.val] =
+    .ok (.num (-x.bv).toNat, [])
+  have bound : x.val < 4294967296 := x.hmax
+  have zero : toUint32 0 = 0 := rfl
+  have ex := exact_word (-(x.val : Int)) (by omega)
+  have wrapped := negWordBits x.bv
+  change toUint32 (-(x.val : Int)) = (-x.bv).toNat at wrapped
+  wrapping_neg

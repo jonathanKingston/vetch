@@ -1,4 +1,7 @@
 //! Handbuilt Core backend conformance; these are not extracted Rust programs.
+#[path = "arrays/static_bytes.rs"]
+mod static_bytes;
+
 use core_ir::*;
 use std::{
     fs,

@@ -1,5 +1,5 @@
 {
-  "certified_percent": 74.4,
+  "certified_percent": 76.3,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -45,9 +45,7 @@
       "without_spaces"
     ],
     "tools/const_items.rs": [
-      "masked",
-      "scaled",
-      "shifted"
+      "scaled"
     ],
     "tools/generics.rs": [
       "make_pair",
@@ -122,12 +120,7 @@
       "checked_div_i32",
       "checked_div_u32",
       "checked_mul_i32",
-      "checked_neg_i32",
-      "checked_rem_i32",
-      "wrapping_neg_i32",
-      "wrapping_neg_u32",
-      "wrapping_shl_i32",
-      "wrapping_shr_i32"
+      "checked_rem_i32"
     ]
   }
 }

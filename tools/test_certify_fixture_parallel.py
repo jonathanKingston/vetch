@@ -15,6 +15,7 @@ import unittest
 from unittest.mock import patch
 
 import certify_aeneas_units as harness
+import check_signed_remainder
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -745,6 +746,7 @@ class RegistryFixtureTests(unittest.TestCase):
     def setUp(self):
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.replay = self.enterContext(patch.object(harness.crate_parity, "verify"))
+        self.bounds = self.enterContext(patch.object(harness, "check_bounds"))
         self.prepare = self.enterContext(patch.object(harness, "prepare_llbc", return_value=(None, {})))
         self.enterContext(patch.object(harness, "generate_reflected", fixture_proofs))
         self.certify = self.enterContext(patch.object(harness, "certify"))
@@ -768,6 +770,9 @@ class RegistryFixtureTests(unittest.TestCase):
         self.replay.side_effect = replay
         result = self.exercise(selector)
         self.replay.assert_called_once()
+        chars = out / "char-predicates"
+        self.bounds.assert_called_once_with(ROOT, chars / "unicode_ident.llbc",
+                                            chars / "unicode_ident-wasm.llbc", {})
         llbc = out / "MinimalLexical.llbc"
         self.prepare.assert_called_once_with(ROOT, "bundle", {}, "driver", llbc, None, "Masks.mask", names)
         self.assertEqual(llbc.read_bytes(), b"original LLBC\n")
@@ -903,6 +908,7 @@ class RegistryFixtureTests(unittest.TestCase):
         harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {}, "driver", fixture,
                                 probe=group)
         self.assertTrue(self.prepare.call_args.kwargs["preflight"])
+        self.bounds.assert_not_called()
         self.assertEqual([m.export for m in group.models], ["fast_reduct32", "hash_pilot"])
         self.assertEqual([len(m.cases) for m in group.models], [4, 5])
         for model in group.models:
@@ -929,6 +935,9 @@ class RegistryFixtureTests(unittest.TestCase):
                                             "VETCH_AENEAS_FIXTURE_MANIFEST": str(manifest)}):
                 harness.main()
             self.replay.assert_called_once()
+            chars = self.replay.call_args.args[3] / "char-predicates"
+            self.bounds.assert_called_once_with(ROOT, chars / "unicode_ident.llbc",
+                                                chars / "unicode_ident-wasm.llbc", self.replay.call_args.args[2])
             self.assertFalse(self.replay.call_args.args[3].exists())
             results = json.loads(manifest.read_text())
             self.assertEqual([(r["fixture"], r["exports"]) for r in results],
@@ -947,25 +956,41 @@ class RegistryFixtureTests(unittest.TestCase):
                 if call.args[4] == "hash_pilot":
                     self.assertEqual(call.args[6], self.ptrhash)
                     self.assertEqual(call.kwargs["require_translation"], call.args[3] != "pilot xor changed to or")
-            for mock in (self.replay, self.prepare, self.certify, self.refute):
+            for mock in (self.replay, self.bounds, self.prepare, self.certify, self.refute):
                 mock.reset_mock()
 
-    def test_shared_parity_failure_cannot_publish_or_retry_partial_inputs(self):
-        self.replay.side_effect = ValueError("native mismatch")
+    def check_shared_failure(self, message):
         replay = harness.registry_batch(ROOT, "bundle", {}, "default", self.out)
         for fixture in harness.REGISTRY_FIXTURES:
-            with self.assertRaisesRegex(RuntimeError, "native mismatch"):
+            with self.assertRaisesRegex(RuntimeError, message):
                 harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {},
                                         "driver", fixture, registry=replay)
         self.replay.assert_called_once()
         for step in (self.prepare, self.certify, self.refute):
             step.assert_not_called()
 
+    def test_shared_parity_failure_cannot_publish_or_retry_partial_inputs(self):
+        self.replay.side_effect = ValueError("native mismatch")
+        self.check_shared_failure("native mismatch")
+        self.bounds.assert_not_called()
+
+    def test_registry_preflight_runs_parity_once_without_kernel_replay(self):
+        self.replay.side_effect = None
+        replay = harness.registry_batch(ROOT, "bundle", {}, "default", self.out, preflight=True)
+        self.assertEqual(replay(), replay())
+        self.replay.assert_called_once()
+        self.bounds.assert_not_called()
+
+    def test_shared_trie_failure_stops_all_registry_certificates(self):
+        self.bounds.side_effect = ValueError("unsafe lookup")
+        self.check_shared_failure("unsafe lookup")
+        self.bounds.assert_called_once()
+
     def test_parity_failure_stops_certification(self):
         self.replay.side_effect = RuntimeError("native mismatch")
         with self.assertRaisesRegex(RuntimeError, "native mismatch"):
             self.exercise("MinimalLexical")
-        for step in (self.prepare, self.certify, self.refute):
+        for step in (self.bounds, self.prepare, self.certify, self.refute):
             step.assert_not_called()
 
     def test_mutation_targets_must_be_unique(self):
@@ -1117,6 +1142,28 @@ class CollectionPopTests(unittest.TestCase):
             self.assertIn(f"'PopCheck.refused_{case}' {direct.certify_direct.AXIOMS}", reports)
 
 
+class SignedRemainderGapTests(unittest.TestCase):
+    def test_separate_witnesses_for_panic_and_option_fallback(self):
+        folder = ROOT / "tools/signed_words"
+        for fn, name, outcome in (
+            ("rem_i32", "remainder_disagrees", ".error .thrown"),
+            ("checked_rem_i32", "checked_remainder_disagrees", ".ok (.num 7, [])"),
+        ):
+            with self.subTest(fn=fn):
+                script, expected = check_signed_remainder.disagreement(folder, [fn], False)
+                self.assertIn('include_str "actual.mjs"', script)
+                self.assertIn(f'SignedModel.{fn} (I32.ofIntCore (-2147483648)', script)
+                self.assertIn(f'"{fn}" [.num (-2147483648), .num (-1)] =\n      {outcome}', script)
+                self.assertEqual([r.split("'")[1] for r in expected], ["Emitted.parsed", name])
+                with self.assertRaises(ValueError):
+                    check_signed_remainder.disagreement(folder, [fn], True)
+
+    def test_ambiguous_or_unrelated_counterexample_is_rejected(self):
+        for exports in ([], ["div_i32"], ["rem_i32", "checked_rem_i32"]):
+            with self.subTest(exports=exports), self.assertRaises(ValueError):
+                check_signed_remainder.disagreement(ROOT / "tools/signed_words", exports, False)
+
+
 class SignedArithmeticTests(unittest.TestCase):
     def test_dispatch_uses_shared_module_for_groups_and_exports(self):
         direct = harness.certify_signed_arithmetic
@@ -1134,6 +1181,19 @@ class SignedArithmeticTests(unittest.TestCase):
                                                 selected, probe=probe)
                         check.assert_called_once_with(ROOT, ROOT, ROOT / name, "shared", {}, selected,
                                                       harness.run, harness.kernel, preflight=probe is not None)
+
+    def test_negation_models_are_selected_for_both_checker_modes(self):
+        from verify_certificates import checker_roots
+        checked, wrapped = "AeneasCheckedNeg", "AeneasWrappingNeg"
+        for preflight in (True, False):
+            for selector, expected in [
+                ("WordNegation", {checked, wrapped}),
+                ("WordNegation.checked_neg_i32", {checked}),
+                ("WordNegation.wrapping_neg_i32", {wrapped}),
+                ("WordNegation.wrapping_neg_u32", {wrapped}),
+                ("SignedArithmetic.neg_i32", set()),
+            ]:
+                self.assertEqual(set(checker_roots([selector], preflight)) & {checked, wrapped}, expected)
 
     def test_only_the_pinned_sign_pattern_is_normalized(self):
         direct = harness.certify_signed_arithmetic
@@ -1166,6 +1226,12 @@ class SignedArithmeticTests(unittest.TestCase):
 
         sub = "\tconst $a = $x - $y;\n\tif ($a < -0x80000000) {}\n"
         add = "\tconst $b = $a + $n;\n\tif ($b < -0x80000000) {}\n"
+        changed = edits("shifted", "\tconst $n = -7;\n" + add)
+        self.assertIn("$n = -6;", changed["wrong_shifted"])
+        self.assertIn("$b < -2147483649", changed["lower_shifted"])
+        changed = edits("masked", "\tconst $width = 4;\n\tconst $v = ($x & $mask) >>> 0;\n")
+        self.assertIn("$width = 5;", changed["width_masked"])
+        self.assertIn("$x | $mask", changed["wrong_masked"])
         changed = edits("offset", sub + "\tconst $n = -7;\n" + add)
         self.assertIn("$a < -2147483649", changed["first_offset"])
         self.assertIn("$b < -2147483656", changed["second_offset"])
@@ -1187,6 +1253,19 @@ class SignedArithmeticTests(unittest.TestCase):
         changed = edits("checked_rem_u32", rem)
         self.assertIn("$y % $x", changed["swap_checked_rem_u32"])
         self.assertIn('$y === 0 ? { ["value"]: 1 }', changed["zero_checked_rem_u32"])
+        shift = "\tconst $n = 31;\n\tconst $s = ($y & $n) >>> 0;\n\tconst $v = $x << $s;\n"
+        for fn, body in [("wrapping_shl_i32", shift), ("wrapping_shr_i32", shift.replace(" << ", " >> "))]:
+            changed = edits(fn, body)
+            self.assertIn("$v = $x >>> $s;", changed[f"wrong_{fn}"])
+            self.assertIn("$n = 15;", changed[f"mask_{fn}"])
+        checked = edits("checked_neg_i32", "\tconst $x = $v > 0x7fffffff ? null : $v;\n")
+        self.assertIn("$v > 0x80000000", checked["upper_checked_neg_i32"])
+        self.assertIn("$v > 0x7ffffffe", checked["reject_checked_neg_i32"])
+        neg = "\tconst $z = 0;\n\tconst $v = $z - $x >>> 0;\n"
+        changed = edits("wrapping_neg_u32", neg)
+        self.assertIn("$z = 1;", changed["start_wrapping_neg_u32"])
+        changed = edits("wrapping_neg_i32", neg + "\tconst $r = $v | 0;\n")
+        self.assertIn("$r = $v | 1;", changed["bit_wrapping_neg_i32"])
 
     def test_unsigned_product_controls_cover_maximum_and_rounded_overflow(self):
         controls = harness.certify_signed_arithmetic.CONTROLS["checked_mul_u32"]
@@ -1222,8 +1301,9 @@ class SignedArithmeticTests(unittest.TestCase):
     def test_preflight_and_strict_proof_cover_the_same_witnesses(self):
         direct = harness.certify_signed_arithmetic
         folder = ROOT / "tools/signed_words"
-        for name, count in [("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
-                            ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5)]:
+        for name, count in [("ConstArithmetic", 4), ("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
+                            ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5),
+                            ("WrappingShifts", 4), ("WordNegation", 6)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)
@@ -1232,6 +1312,23 @@ class SignedArithmeticTests(unittest.TestCase):
             self.assertEqual(selected, [fn for fn in exports for _ in direct.CONTROLS[fn]])
             self.assertNotIn("Actual.program", diagnostic)
             for fn in exports:
+                if name == "ConstArithmetic":
+                    ty = "i32" if fn == "shifted" else "u32"
+                    self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}]', proof)
+                    self.assertIn(f"WordAgreement (SignedModel.{fn} x)", proof)
+                    self.assertNotIn("OptionAgreement", proof)
+                if name == "WordNegation":
+                    ty = "u32" if fn.endswith("_u32") else "i32"
+                    self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}]', proof)
+                    if fn == "checked_neg_i32":
+                        self.assertIn("AeneasCheckedNeg.checked_value x", proof)
+                        self.assertIn("OptionAgreement (SignedModel.checked_neg_i32 x)", proof)
+                    else:
+                        self.assertIn(f"WordAgreement (SignedModel.{fn} x)", proof)
+                if name == "WrappingShifts":
+                    self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.i32, .u32]', proof)
+                    self.assertIn(f"WordAgreement (SignedModel.{fn} x y)", proof)
+                    self.assertIn("U32.ofNatCore (4294967295)", diagnostic)
                 if name in {"CheckedOptions", "CheckedUnsigned"}:
                     ty = "u32" if fn.endswith("_u32") else "i32"
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}, .{ty}]', proof)

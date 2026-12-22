@@ -26,10 +26,13 @@ Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
 CollectionPop proves the extracted Vec::pop loop against its shared module,
 including both checked arithmetic operations and their overflow paths.
-SignedArithmetic, SignedOrder, SignedDivision and ClosureOnce check their guarded
+ConstArithmetic, SignedArithmetic, SignedOrder, SignedDivision and ClosureOnce check their guarded
 entries and prove exact results, overflow or division by zero directly in JsCore.
 CheckedOptions and CheckedUnsigned also prove the private Option cell and public
 scalar result, including unsigned products beyond exact binary64 integers.
+WrappingShifts checks signed results for every unsigned shift count after masking.
+WordNegation binds the three opaque negation methods to the checked and wrapping
+subtraction models, with LLBC identity checks before any proof is generated.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -69,6 +72,7 @@ import certify_collection_text
 import certify_vsimd
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
+from check_trie_bounds import check_bounds
 from test_validation import require_rejection
 from validation_timing import TIMINGS
 
@@ -191,6 +195,9 @@ FIXTURES = [
     ("CheckedBits", "tools/bit_ops.rs", "bit_ops", "SignedModel", ["not_i32", "shl_i32", "shr_i32", "shr_by_i32"]),
     ("SignedCasts", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["equal_i32", "i32_to_u32", "u32_to_i32"]),
+    # Aeneas rejects the unrelated f64 constant in the whole source file.
+    # Keep the original integer globals and their initializers in the proof.
+    ("ConstArithmetic", "tools/const_items.rs", "const_items", "SignedModel", ["shifted", "masked"]),
     ("SignedArithmetic", "tools/signed_float.rs", "signed_float", "SignedModel",
      ["add_i32", "sub_i32", "neg_i32", "offset"]),
     ("SignedDivision", "tools/signed_float.rs", "signed_float", "SignedModel", ["div_i32"]),
@@ -201,6 +208,10 @@ FIXTURES = [
      ["checked_add_i32", "checked_sub_i32", "checked_add_u32", "checked_sub_u32"]),
     ("CheckedUnsigned", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
      ["checked_rem_u32", "checked_mul_u32"]),
+    ("WrappingShifts", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
+     ["wrapping_shl_i32", "wrapping_shr_i32"]),
+    ("WordNegation", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
+     ["checked_neg_i32", "wrapping_neg_i32", "wrapping_neg_u32"]),
     ("SignedWrapping", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
      ["wrapping_add_i32", "wrapping_sub_i32", "wrapping_mul_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
@@ -226,7 +237,8 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
                    "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop",
-                   "SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions", "CheckedUnsigned"}
+                   "ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce",
+                   "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
@@ -1689,7 +1701,18 @@ DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_signed_ar
                   for group in driver.GROUPS}
 
 
-def registry_batch(root, bundle, rust_env, emitter, driver_dir):
+def _replay_registry(root, bundle, rust_env, folder, emitter, *, preflight):
+    """Check both trie bounds on the exact native parity inputs, once per replay."""
+    crate_parity.verify(root, bundle, rust_env, folder, emitter=emitter)
+    if preflight:
+        # Diagnostic preflight checks the native observations only.
+        return
+    chars = folder / "char-predicates"
+    with TIMINGS.stage("unicode-ident trie bounds"):
+        check_bounds(root, chars / "unicode_ident.llbc", chars / "unicode_ident-wasm.llbc", rust_env)
+
+
+def registry_batch(root, bundle, rust_env, emitter, driver_dir, *, preflight=False):
     """One private Cargo replay per run, including when two workers request it."""
     folder = Path(driver_dir) / "registry"
     lock = Lock()
@@ -1701,7 +1724,7 @@ def registry_batch(root, bundle, rust_env, emitter, driver_dir):
             if result is None:
                 try:
                     folder.mkdir()
-                    crate_parity.verify(root, bundle, rust_env, folder, emitter=emitter)
+                    _replay_registry(root, bundle, rust_env, folder, emitter, preflight=preflight)
                 except Exception as exc:
                     result = exc
                 else:
@@ -1719,7 +1742,7 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
     out = out_root / name
     out.mkdir(parents=True)
     if registry is None:
-        crate_parity.verify(root, bundle, rust_env, out, emitter=emitter)
+        _replay_registry(root, bundle, rust_env, out, emitter, preflight=probe is not None)
     else:
         # Keep the native comparison inputs immutable. Each kernel checks an
         # exact private copy, including when one fixture selects a single root.
@@ -1944,7 +1967,7 @@ def main():
             found = next((path for path in files if path.is_file()), None)
             if found is None or found.resolve() != lake_driver.resolve():
                 raise SystemExit(f"expected preflight driver {lake_driver} on LEAN_PATH, found {found}")
-        registry = registry_batch(root, bundle, rust_env, default_emitter, driver_dir)
+        registry = registry_batch(root, bundle, rust_env, default_emitter, driver_dir, preflight=preflight)
 
         def check(fixture):
             name = fixture[0]

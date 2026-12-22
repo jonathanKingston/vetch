@@ -1,4 +1,4 @@
-"""Reproduce the pinned i32::MIN % -1 discrepancy without issuing a certificate."""
+"""Reproduce the pinned i32::MIN % -1 discrepancies without issuing certificates."""
 import argparse
 from pathlib import Path
 import tempfile
@@ -13,8 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def disagreement(proofs, exports, preflight):
-    if preflight or exports != ["rem_i32"]:
-        raise ValueError("expected the single remainder counterexample")
+    if preflight or exports not in (["rem_i32"], ["checked_rem_i32"]):
+        raise ValueError("expected one of the two signed remainder counterexamples")
     parsed = certify_direct.template(proofs, "Parsed", "Emitted")
     script = """import SignedSource
 import JsCore.Reflect
@@ -26,16 +26,32 @@ open Aeneas Aeneas.Std JsCore
 """
     script += certify_direct.template(proofs, "Quote", "Emitted")
     script += parsed.replace("@module@", "Emitted").replace("@filename@", "actual.mjs")
-    script += """
+    if exports == ["rem_i32"]:
+        theorem = "remainder_disagrees"
+        script += """
 theorem remainder_disagrees :
     SignedModel.rem_i32 (I32.ofIntCore (-2147483648) (by decide)) (I32.ofIntCore (-1) (by decide))
       = .ok (I32.ofIntCore 0 (by decide)) ∧
     callExport 100 Emitted.program "fixture" "rem_i32" [.num (-2147483648), .num (-1)] =
       .error .thrown := by
   exact ⟨rfl, rfl⟩
-#print axioms remainder_disagrees
 """
-    return script, [f"'{name}' {certify_direct.AXIOMS}" for name in ("Emitted.parsed", "remainder_disagrees")]
+    else:
+        theorem = "checked_remainder_disagrees"
+        script += """
+theorem checked_remainder_disagrees :
+    I32.checked_rem (I32.ofIntCore (-2147483648) (by decide)) (I32.ofIntCore (-1) (by decide))
+      = some (I32.ofIntCore 0 (by decide)) ∧
+    SignedModel.checked_rem_i32 (I32.ofIntCore (-2147483648) (by decide)) (I32.ofIntCore (-1) (by decide))
+      = .ok (I32.ofIntCore 0 (by decide)) ∧
+    callExport 100 Emitted.program "fixture" "checked_rem_i32" [.num (-2147483648), .num (-1)] =
+      .ok (.num 7, []) := by
+  refine ⟨rfl, ?_, rfl⟩
+  simp only [SignedModel.checked_rem_i32, Aeneas.Std.lift, bind_ok]
+  rfl
+"""
+    script += f"#print axioms {theorem}\n"
+    return script, [f"'{name}' {certify_direct.AXIOMS}" for name in ("Emitted.parsed", theorem)]
 
 
 def main():
@@ -49,14 +65,20 @@ def main():
          "--target-dir", target, "--features", "backend-js/compact-control", "--bin", "llbc-emit-js"], env)
 
     # Use the same extraction, native vectors, exact JS parser and kernel as
-    # positive checks. Never register this counterexample in the proof ledger.
-    fixture = ("RemainderGap", "tools/signed_float.rs", "signed_float", "SignedModel", ["rem_i32"])
+    # positive checks. Keep both counterexamples out of the proof ledger.
+    fixtures = (
+        ("RemainderGap", "tools/signed_float.rs", "signed_float", "SignedModel", ["rem_i32"]),
+        ("CheckedRemainderGap", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel", ["checked_rem_i32"]),
+    )
     with checker_environment(ROOT, bundle, env) as checker, tempfile.TemporaryDirectory() as folder:
-        certify_direct.check(ROOT, bundle, Path(folder) / "check", target / "debug/llbc-emit-js",
-                             checker, fixture, run, kernel, preflight=False,
-                             prefix="Signed", folder="signed_words",
-                             edits=lambda fn, text: (), certificate=disagreement)
+        for fixture in fixtures:
+            certify_direct.check(ROOT, bundle, Path(folder) / fixture[0], target / "debug/llbc-emit-js",
+                                 checker, fixture, run, kernel, preflight=False,
+                                 prefix="Signed", folder="signed_words",
+                                 edits=lambda fn, text: (), certificate=disagreement)
     print("Confirmed i32::MIN % -1 disagreement. Rust and shared JS panic. The Aeneas model returns 0.")
+    print("Confirmed i32::MIN.checked_rem(-1) disagreement. Rust and shared JS use the None fallback 7. "
+          "The Aeneas model uses Some(0).")
 
 
 if __name__ == "__main__":

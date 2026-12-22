@@ -547,6 +547,12 @@ pub enum Operation {
     /// Immutable UTF-8 bytes of a validated string view.
     StrAsBytes(ValueId),
     ByteSliceLength(ValueId),
+    /// Read one byte from an immutable table embedded in the operation.
+    /// Both pointer profiles use a u32 index and trap on every miss.
+    StaticByte {
+        bytes: Arc<[u8]>,
+        index: ValueId,
+    },
     ByteSliceGet {
         slice: ValueId,
         index: ValueId,
@@ -1282,6 +1288,13 @@ fn operation_type(
         Operation::ByteSliceLength(slice) => {
             expect(local, slice, Type::ByteSlice)?;
             Type::UInt(UInt::Usize)
+        }
+        Operation::StaticByte { ref bytes, index } => {
+            if u32::try_from(bytes.len()).is_err() {
+                return Err(ValidationError::ArrayLengthOutOfRange(bytes.len() as u64));
+            }
+            expect(local, index, Type::UInt(UInt::U32))?;
+            Type::UInt(UInt::U8)
         }
         Operation::ByteSliceGet { slice, index } => {
             expect(local, slice, Type::ByteSlice)?;
@@ -2328,6 +2341,15 @@ fn evaluate(
             Value::UInt {
                 ty: UInt::Usize,
                 value: bytes.len() as u64,
+            }
+        }
+        Operation::StaticByte { ref bytes, index } => {
+            let index =
+                usize::try_from(integer(&values[&index])).map_err(|_| Trap::IndexOutOfBounds)?;
+            let byte = bytes.get(index).ok_or(Trap::IndexOutOfBounds)?;
+            Value::UInt {
+                ty: UInt::U8,
+                value: u64::from(*byte),
             }
         }
         Operation::ByteSliceGet { slice, index } => {

@@ -1,6 +1,48 @@
 //! Private flat immutable arrays; no public admission or unchecked dynamic keys.
-use core_ir::Type;
+use core_ir::{Boundary, CompilationUnit, Operation, Type};
 use js_tooling::{Binary, BuildError, Expr, ModuleBuilder, Stmt, Symbol};
+use std::collections::{BTreeMap, btree_map::Entry};
+
+/// A dense array is bound once per distinct byte sequence in a closed unit.
+/// Only indexed reads reference these private symbols. No array reaches Core
+/// values, host calls or exports, so no caller can mutate the backing store.
+pub(super) fn static_bytes<'a>(
+    m: &mut ModuleBuilder,
+    unit: &'a CompilationUnit,
+    targets: &super::host_imports::Targets,
+    body: &mut Vec<Stmt>,
+) -> Result<BTreeMap<&'a [u8], Symbol>, super::LoweringError> {
+    let mut tables = BTreeMap::new();
+    for step in unit
+        .functions()
+        .iter()
+        .flat_map(|f| &f.ir().blocks)
+        .flat_map(|b| &b.instructions)
+    {
+        let Operation::StaticByte { bytes, .. } = &step.operation else {
+            continue;
+        };
+        if !matches!(
+            unit.boundary(),
+            Boundary::CheckedRustScalars | Boundary::CheckedRustStrings
+        ) || !unit.host_capabilities().is_empty()
+            || targets.external
+            || targets.wire
+        {
+            return Err(super::LoweringError::UnsupportedOperation(step.result));
+        }
+        if let Entry::Vacant(slot) = tables.entry(bytes.as_ref()) {
+            let table = m.symbol("staticBytes")?;
+            let values = bytes
+                .iter()
+                .map(|&b| Expr::number(b.into()))
+                .collect::<Result<_, _>>()?;
+            body.push(Stmt::constant(&table, Expr::record(values)));
+            slot.insert(table);
+        }
+    }
+    Ok(tables)
+}
 
 pub(crate) fn accepted(ty: Type) -> bool {
     matches!(ty, Type::Array { length, .. } if u32::try_from(length).is_ok())
@@ -55,7 +97,7 @@ pub(crate) fn copy_helper(
 /// cannot change its Number representation. Do not erase any other uses,
 /// reorder array slots, or skip an intervening instruction (even a trap).
 pub(crate) fn byte_lookup(function: &core_ir::ValidatedFunction) -> Option<Vec<u8>> {
-    use core_ir::{Operation, Terminator, UInt, Value};
+    use core_ir::{Terminator, UInt, Value};
     let ir = function.ir();
     let [block] = ir.blocks.as_slice() else {
         return None;

@@ -317,6 +317,7 @@ pub(super) fn section(
         codecs.bind_views(views, &mut m, &mut decls, &mut hosts, products)?;
     }
     let tables = ScalarTables {
+        static_bytes: &Default::default(),
         decimal_parser: None,
         records: unit.records(),
         enums: unit.enums(),
