@@ -10,7 +10,8 @@ use std::{
 enum End<'a> {
     Missing,
     Return,
-    ExplicitPanic,
+    ExplicitPanic(&'a l::Panic),
+    Assert(&'a l::AssertStatement, usize),
     Jump(usize),
     Switch(&'a l::Switch, Vec<usize>),
     MatchOptional {
@@ -70,6 +71,7 @@ impl<'a> Graph<'a> {
                     | l::StatementKind::Break(_)
                     | l::StatementKind::Continue(_)
                     | l::StatementKind::Return
+                    | l::StatementKind::Assert(_)
                     | l::StatementKind::Panic(_)
             )
         });
@@ -79,14 +81,11 @@ impl<'a> Graph<'a> {
         let actions = statements[..position].iter().collect();
         let end = match &statements[position].kind {
             l::StatementKind::Return => End::Return,
-            l::StatementKind::Panic(site) => {
-                // The adjacent literal constructor and its two single-use
-                // temporaries cannot reach a continuation or a back edge.
-                if !lower.records.literal_panic.panic(site) || position + 1 != statements.len() {
-                    return Err("loop panic requires a witnessed terminal literal".into());
-                }
-                End::ExplicitPanic
+            l::StatementKind::Assert(site) => {
+                let next = self.sequence(&statements[position + 1..], after, loops, lower)?;
+                End::Assert(site, next)
             }
+            l::StatementKind::Panic(site) => End::ExplicitPanic(site),
             l::StatementKind::Break(level) | l::StatementKind::Continue(level) => {
                 let &(header, exit) = loops
                     .iter()
@@ -164,7 +163,8 @@ impl<'a> Graph<'a> {
 // retires the moved option. Other successors keep their ordinary state.
 fn targets(end: &End<'_>) -> Vec<(usize, EdgeTransfer)> {
     match end {
-        End::Jump(target) => vec![(*target, EdgeTransfer::default())],
+        // The failure edge terminates immediately and carries no local state.
+        End::Assert(_, target) | End::Jump(target) => vec![(*target, EdgeTransfer::default())],
         End::Switch(_, targets) => targets
             .iter()
             .map(|target| (*target, EdgeTransfer::default()))
@@ -175,7 +175,7 @@ fn targets(end: &End<'_>) -> Vec<(usize, EdgeTransfer)> {
             transfer,
             ..
         } => vec![(*none, EdgeTransfer::default()), (*some, *transfer)],
-        End::Missing | End::Return | End::ExplicitPanic => vec![],
+        End::Missing | End::Return | End::ExplicitPanic(_) => vec![],
     }
 }
 pub(super) fn contains_loop(block: &l::Block) -> bool {
@@ -448,7 +448,16 @@ pub(super) fn lower(
         };
         let terminator = match &node.end {
             End::Missing => return Err("scalar Core path has no return".into()),
-            End::ExplicitPanic => c::Terminator::Trap(c::Trap::Explicit),
+            End::Assert(site, next) => lower.assertion_branch(
+                site,
+                &env,
+                &mut instructions,
+                edge(*next, EdgeTransfer::default())?,
+            )?,
+            End::ExplicitPanic(site) => {
+                lower.panic_inputs(site, &env)?;
+                c::Terminator::Trap(c::Trap::Explicit)
+            }
             End::Return => {
                 c::Terminator::Return(env.get(&0).ok_or("uninitialized return local")?.0)
             }

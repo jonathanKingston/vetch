@@ -20,7 +20,7 @@ const shared = join(pkg,'llbc-emit-js-shared');
 const profile = load(join(pkg,'package.json'));
 assert.equal(hash(shared),profile.sha256);
 const report = {reference:'3769bd9cf01e5d05ab036a0cef144ded7c1ea92b',legacy:hash(reference),
-  runtimeDifferences:[],package:profile,strict:hash(join(strict,'report.json')),cases:{},gaps:[],invalidLegacy:[],refusals:[]};
+  runtimeDifferences:[],package:profile,strict:hash(join(strict,'report.json')),cases:{},gaps:[],invalidLegacy:[],refusals:[],sharedOnly:[]};
 const types = new Contracts(dir);
 const files = {};
 const output = (side,id)=>{
@@ -93,6 +93,27 @@ function direct(row,before,after,table,variant) {
   matchPair(after,js);
 }
 
+// The original compiler rejected Result::unwrap. Exercise the newly
+// admitted scalar extraction and challenge the required Debug evidence.
+async function checkUnwrap(source,bindings,output) {
+  types.compare('{force:(value:number)=>number}',await types.surface(output,['force']),{force:'force'});
+  const {force}=await moduleAt(output);
+  for (const value of [1,17,0xffffffff]) assert.equal(force(value),value);
+  assert.throws(()=>force(0),/^Error: Rust panic$/);
+  for (const value of [-1,0x100000000,1.5]) assert.throws(()=>force(value),RangeError);
+  const malformed=load(source);
+  const functions=malformed.translated.fun_decls;
+  const method=functions.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='unwrap');
+  const caller=functions.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='force');
+  const target=caller.body.Structured.body.statements
+    .map(s=>s.kind.Call?.call.func.Regular).find(p=>p?.kind.Fun===method.def_id);
+  assert.equal(target.generics.trait_refs.length,1);
+  target.generics.trait_refs=[];
+  const bad=save(join(dir,'requests/unwrap-without-debug.llbc'),malformed);
+  const js=join(dir,'shared/dist/unwrap-without-debug.mjs');
+  invoke(shared,[bad,js,bindings],js,'Result::unwrap without Debug','invalid standard Option or Result extraction');
+}
+
 function display(file) {
   if (file.startsWith('--')) return file;
   return file.startsWith(root)?'repo/'+relative(root,file):'run/'+relative(work,file);
@@ -114,8 +135,12 @@ for (const row of matrix({inputs,strict,extra,dir,work})) {
   assert.equal(hash(source),row.input);
   assert.equal(hash(bindings),row.table);
   if (row.legacy) {
-    assert(row.reason);
     report.refusals.push(id);
+    if (!row.reason) {
+      assert.equal(id,'result_unwrap');
+      await checkUnwrap(source,bindings,after);
+      report.sharedOnly.push(id);
+    }
     continue;
   }
   files[id]={before,after};
@@ -154,7 +179,8 @@ report.packages=await checkPackages(context);
 report.native=verifyNative(context);
 const rows=Object.values(report.cases);
 report.summary={commands:rows.length,legacySuccess:rows.filter(r=>r.reference.artifacts).length,
-  sharedPairs:rows.filter(r=>r.shared.artifacts).length,positiveGaps:report.gaps.length,
+  sharedPairs:rows.filter(r=>r.reference.artifacts&&r.shared.artifacts).length,positiveGaps:report.gaps.length,
+  sharedOnly:report.sharedOnly.length,
   invalidLegacy:report.invalidLegacy.length,refusals:report.refusals.length};
 report.summary.validSuccess=report.summary.legacySuccess-report.summary.invalidLegacy;
 report.summary.validPairs=report.summary.validSuccess-report.summary.positiveGaps;
@@ -166,6 +192,7 @@ assert.equal(report.summary.sharedPairs+report.summary.positiveGaps+report.inval
 assert.deepEqual(report.gaps,[]);
 assert.equal(report.summary.validPairs,101);
 assert.equal(report.summary.refusals,46);
+assert.deepEqual(report.sharedOnly,['result_unwrap']);
 assert.deepEqual(report.invalidLegacy.map(r=>r.id).sort(),['keywords','partial']);
 save(join(dir,'report.json'),report);
 console.log(report.summary,report.gaps.map(r=>r.id),report.invalidLegacy);

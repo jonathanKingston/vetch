@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {falseClaim, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -115,7 +116,7 @@ async function exercise(out, crate, control) {
     const bindings = save(file('bindings.json'), {owned_collections: true, export_only: names});
     copyFileSync(runtime, file('scalar.mjs'));
     const legacy = file('legacy.mjs');
-    f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+    f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
     f.receipt.result = check(api, rows);
     assert.deepEqual(check(await moduleAt(legacy), rows), f.receipt.result);
   }

@@ -17,6 +17,8 @@ const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const option = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1]; };
 
+// Target the getField clause without changing the identical Map-method guard.
+const fieldEnd = '\n  | _ => .error .stuck\n\ndef setFieldIn';
 const MUTANTS = [
   ['<= behaves as <', '| .le, .num x, .num y => .ok (.bool (decide (x ≤ y)))', '| .le, .num x, .num y => .ok (.bool (decide (x < y)))'],
   ['!== behaves as ===', '| .strictNe, x, y => .ok (.bool (decide (x ≠ y)))', '| .strictNe, x, y => .ok (.bool (decide (x = y)))'],
@@ -45,7 +47,8 @@ const MUTANTS = [
   ['falling off a function returns null', '| .next => return (.undef, h)', '| .next => return (.null, h)'],
   ['+= ignores the old value', '| .add, old, v => binary .add old v', '| .add, old, v => binary .add v v'],
   ['field writes are lost', '| some (.record fields) => .ok (h.set a (.record (setFieldIn fields key value)))', '| some (.record fields) => .ok h'],
-  ['reading a property of undefined returns undefined', '| .undef | .null => .error .thrown', '| .undef | .null => .ok .undef'],
+  ['reading a property of undefined returns undefined',
+    '| .undef | .null => .error .thrown' + fieldEnd, '| .undef | .null => .ok .undef' + fieldEnd],
 ];
 
 const cases = Number(option('cases') ?? 3000);

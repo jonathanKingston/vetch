@@ -109,6 +109,18 @@ test(
           await readFile(join(outputDir, "result.json"), "utf8"),
         );
         assert.equal(receipt.valid, mode === "success");
+        assert(receipt.launchArgs.includes("--disable-background-networking"));
+        if (mode === "success") {
+          const commands = receipt.protocol.filter((event) => event.id);
+          assert.equal(
+            commands.filter((event) => event.method === "Target.attachToTarget").length,
+            1,
+          );
+          assert.deepEqual(
+            commands.slice(-3).map((event) => event.method),
+            ["Runtime.evaluate", "Runtime.evaluate", "Browser.close"],
+          );
+        }
         assert.equal(receipt.activatePage, false);
         assert(
           !receipt.protocol.some((entry) => entry.method === "Page.bringToFront"),

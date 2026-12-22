@@ -1,6 +1,7 @@
 // This deliberately synthetic compiler test uses the original kind-only
 // assignments for the readable CLI. Only the Aeneas copy gets statement
 // metadata. No deserializer or public source admission changes here.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -51,7 +52,7 @@ export async function checkTemporary({f,out,bin,compact,runtime,scanner,types,in
   const file = name => join(out,name);
   for (const name of ['scalar.mjs','scalar-add.mjs']) copyFileSync(join(runtime,name),file(name));
   const bindings = save(file('readable.json'), {readable_locals:true});
-  f.run('original','python3',[join(root,'tools/test_readable_order.py'),join(bin,'llbc-emit-js'),
+  f.run('original','python3',[join(root,'tools/test_readable_order.py'),legacyReference(bin),
     scanner, bindings, out]);
   const input = file('guard-body-use.llbc');
   const legacy = file('guard-body-use.mjs');

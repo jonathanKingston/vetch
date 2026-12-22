@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
-import {absent,artifacts,load,moduleAt,pair,refusal,root,run,save,success} from '../cli_parity/checks.mjs';
+import {absent,artifacts,load,matchPair,moduleAt,pair,refusal,root,run,save,success} from '../cli_parity/checks.mjs';
 
 export async function publicRoots({shared,dir,work,inputs,files}) {
   const folder=join(dir,'public-roots');
@@ -44,9 +44,23 @@ export async function publicRoots({shared,dir,work,inputs,files}) {
   const inline=load(input);
   const twice=t=>t.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='twice');
   const edit=(t,from,to)=>{ t.files[0].contents=t.files[0].contents.replace(from,to); };
+  // This use follows both definitions, so changing its path preserves their spans.
+  for (const [label,path] of [['self','self::operations::twice'],['crate','crate::operations::{twice}']]) {
+    const changed=structuredClone(inline);
+    edit(changed.translated,'pub use operations::twice;',`pub use ${path};`);
+    assert.notDeepEqual(changed,inline,label);
+    const f=save(join(folder,label+'.llbc'),JSON.stringify(changed));
+    const out=join(folder,label+'.mjs');
+    assert.equal(success(compile(f,out),label),'');
+    matchPair(out,js);
+  }
   for (const [label,mutate] of [
     ['hidden',t=>edit(t,'pub use operations::twice;','')],
     ['renamed',t=>edit(t,'pub use operations::twice;','pub use operations::twice as other;')],
+    ['self-renamed',t=>edit(t,'pub use operations::twice;','pub use self::operations::twice as other;')],
+    ['crate-glob',t=>edit(t,'pub use operations::twice;','pub use crate::operations::*;')],
+    ['crate-conditional',t=>edit(t,'pub use operations::','#[cfg(any())] pub use crate::operations::')],
+    ['double-prefix',t=>edit(t,'pub use operations::','pub use self::crate::operations::')],
     ['conditional',t=>edit(t,'pub use','#[cfg(any())] pub use')],
     ['comment',t=>edit(t,'pub use','// pub use')],
     ['not-exported',t=>{ twice(t).item_meta.attr_info.exported=false; }],

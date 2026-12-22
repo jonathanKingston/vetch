@@ -25,7 +25,7 @@ const arities=[3,2,1,2,2,2,2];
 run(join(bundle,'charon'),['rustc','--preset=aeneas','--sysroot=default','--no-dedup-serialized-ast',`--dest-file=${llbc}`,'--','--crate-name=loop_source','--crate-type=lib','--edition=2024','-C','overflow-checks=on','tools/loop_fixture.rs']);
 writeFileSync(manifest,JSON.stringify({roots,exports:roots.map((name,functionId)=>({name,function:functionId})),boundary:'checked_rust_scalars'}));
 run(emit,['llbc',llbc,manifest,output]);
-run(join(root,'target/emitter/debug/llbc-emit-js'),[llbc,legacy,join(root,'bindings.json')]);
+run(join(root,'target/emitter/debug/llbc-emit-js-legacy-reference'),[llbc,legacy,join(root,'bindings.json')]);
 run('rustc',['--edition=2024','-C','overflow-checks=on','tools/loop_native.rs','-o',native]);
 const requests=[];
 for(let id=0;id<arities.length;id++)for(const n of [0,1,2,3,7,16])for(const a of [0,1,7,2147483648,4294967294,4294967295])requests.push({id,n,a,b:9});

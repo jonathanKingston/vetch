@@ -8,11 +8,12 @@ use std::collections::BTreeSet;
 
 pub mod aeneas_live;
 mod bounded_bytes;
+pub mod dom;
 pub use bounded_bytes::compile_bounded_bytes;
 mod fixed_decisions;
 pub use fixed_decisions::{compile_byte_controls, compile_fixed_decisions32, wasm32_target};
 mod mixed;
-pub use mixed::emit_mixed;
+pub use mixed::{emit_mixed, private_storage_mixture};
 pub mod functional_browser;
 pub mod named_callbacks;
 mod offsets;
@@ -23,8 +24,12 @@ pub mod record_module;
 pub mod record_options;
 mod returned_text;
 mod string_arguments;
+mod string_builders;
+pub mod text_maps;
+mod text_values;
 pub mod word_vectors;
 pub use returned_text::compile_returned_text;
+pub use string_arguments::char_predicates::candidate as char_predicate;
 pub use string_arguments::results::compile_aeneas_text_results;
 pub(crate) use string_arguments::results::{ErrorInput as TextResultError, Plan as TextResultPlan};
 pub use string_arguments::{compile_string_arguments, results::compile_string_results};
@@ -143,6 +148,26 @@ pub struct Program {
     pub records: Vec<core_ir::RecordLayout>,
     pub enums: Vec<core_ir::EnumLayout>,
 }
+
+fn byte_consumers(
+    source: &llbc::Source,
+    roots: &[String],
+) -> Result<Option<(Program, Boundary)>, String> {
+    let Some((functions, boundary)) =
+        crate::scalar_core::slice_iterators::bytes::lower(source, roots)?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((
+        Program {
+            functions,
+            records: vec![],
+            enums: vec![],
+        },
+        boundary,
+    )))
+}
+
 /// Select a boundary before lowering. This never authorizes a body. The
 /// ordinary LLBC decoder, nominal declaration and Core validators still
 /// check the complete selected program, including all argument identities.
@@ -182,8 +207,53 @@ pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<Compilat
             manifest.source_artifacts.as_ref(),
         )?,
         "llbc" => {
-            let (source, profile) = checked_llbc(input, &manifest)?;
-            let source = crate::llbc_specialization::prepare(source, input, &manifest.roots)?;
+            let (mut source, profile) = checked_llbc(input, &manifest)?;
+            if matches!(manifest.boundary, BoundarySpec::Scalars)
+                && let Some(program) =
+                    string_arguments::char_predicates::lower(&mut source, &manifest.roots, profile)?
+            {
+                return close_at_boundary(
+                    program,
+                    profile,
+                    manifest,
+                    vec![],
+                    None,
+                    Boundary::CheckedRustStrings,
+                );
+            }
+            if let Some(unit) = mixed::fields::selected(&source, profile, &manifest)? {
+                return Ok(unit);
+            }
+            if matches!(manifest.boundary, BoundarySpec::Scalars)
+                && let Some((program, boundary)) = byte_consumers(&source, &manifest.roots)?
+            {
+                return close_at_boundary(program, profile, manifest, vec![], None, boundary);
+            }
+            if let Some(program) = word_vectors::fresh_loops(&source, &manifest)? {
+                return close_program(program, profile, manifest, vec![], None);
+            }
+            if matches!(manifest.boundary, BoundarySpec::Scalars)
+                && let Some(program) = text_values::with_closures(&source, input, &manifest.roots)?
+            {
+                return close_at_boundary(
+                    program,
+                    profile,
+                    manifest,
+                    vec![],
+                    None,
+                    Boundary::CheckedRustStrings,
+                );
+            }
+            let mut source = crate::llbc_specialization::prepare(source, input, &manifest.roots)?;
+            crate::llbc_specialization::local_loans::lower(&mut source, input, &manifest.roots)?;
+            crate::scalar_core::ranges::desugar(&mut source, &manifest.roots)?;
+            crate::scalar_core::slice_iterators::desugar(&mut source, &manifest.roots)?;
+            if matches!(manifest.boundary, BoundarySpec::Scalars)
+                && let Some((program, boundary)) =
+                    lower_text_calls(&source, profile, &manifest.roots)?
+            {
+                return close_at_boundary(program, profile, manifest, vec![], None, boundary);
+            }
             (
                 if matches!(manifest.boundary, BoundarySpec::Options) {
                     llbc_unit::lower_options(&source, &manifest.roots, profile, &[])?.0
@@ -199,6 +269,41 @@ pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<Compilat
         return close_aeneas_results(program, profile, manifest);
     }
     close_program(program, profile, manifest, vec![], None)
+}
+
+fn lower_text_calls(
+    source: &llbc::Source,
+    profile: core_ir::PointerWidth,
+    roots: &[String],
+) -> Result<Option<(Program, Boundary)>, String> {
+    if string_builders::selected(source, roots) {
+        return Ok(Some((
+            string_builders::lower(source, profile, roots)?,
+            Boundary::CheckedRustText,
+        )));
+    }
+    if text_values::selected(source, roots) {
+        let program = text_values::lower(source, roots)?;
+        // Keep integer-only formatting on the scalar boundary. Borrowed
+        // inputs use the checked string boundary.
+        let boundary = if program
+            .functions
+            .iter()
+            .any(|f| f.parameters.contains(&core_ir::Type::Str))
+        {
+            Boundary::CheckedRustStrings
+        } else {
+            Boundary::CheckedRustScalars
+        };
+        return Ok(Some((program, boundary)));
+    }
+    if llbc_unit::uses_byte_views(source, roots)? {
+        return Ok(Some((
+            llbc_unit::lower_unit(source, roots, profile)?,
+            Boundary::CheckedRustText,
+        )));
+    }
+    Ok(None)
 }
 
 /// A functional Aeneas export that returns a private `Result` is exported

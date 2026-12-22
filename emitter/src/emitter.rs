@@ -3425,6 +3425,9 @@ impl<'a> FunctionEmitter<'a> {
             }
             let rest = &statements[position + 1..];
             match &statement.kind {
+                // Shared-only LLBC node. Keep the differential reference's
+                // historical refusal rather than lowering it here.
+                StatementKind::Assert(_) => return Err("unsupported assertion".into()),
                 StatementKind::StorageLive(_)
                 | StatementKind::PlaceMention(_)
                 | StatementKind::StorageDead(_)

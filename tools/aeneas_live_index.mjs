@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {absent,hash,load,matchPair,moduleAt,pair,read,root,run,save,success} from './cli_parity/checks.mjs';
 import {requireLeanRejection} from './lean_rejection.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -12,7 +13,7 @@ import {wrappingControls} from './aeneas_wrapping_store_controls.mjs';
 import {arrayCases} from './aeneas_fixed_array_checks.mjs';
 import {groups,selection} from './aeneas_live_vector_cases.mjs';
 const [bundle,bin,out]=process.argv.slice(2).map(x=>resolve(x));
-const emit=join(bin,'scalar-unit-emit'),cli=join(bin,'llbc-emit-js');
+const emit=join(bin,'scalar-unit-emit'),reference=legacyReference(bin);
 const args=['-j1','-M4096','-DElab.async=false','-DwarningAsError=true'];
 const driver=join(root,'proof/RunAeneasScalar.lean');
 const opts=['--edition=2024','-C','overflow-checks=on'];
@@ -181,7 +182,7 @@ async function group(key) {
  for(const label of ['legacy','aeneas','repeat']){
   const js=file(label+'.mjs');
   absent(pair(js));
-  if(label==='legacy')ok(label,cli,[input,js,config],{PATH:''});
+  if(label==='legacy')ok(label,reference,[input,js,config],{PATH:''});
   else ok(label,emit,['aeneas',doc,manifest,js,...flags],{PATH:''});
   record[label]=pair(js).map(hash);
  }

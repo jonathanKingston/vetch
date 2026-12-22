@@ -41,7 +41,7 @@ const INVALID: LoweringError = LoweringError::InvalidExternalTargets;
 
 // Delegate arithmetic and panic order to the normal checked Core backend.
 // No state or function identity ever crosses the private scalar boundary.
-fn increment(
+pub(super) fn increment(
     m: &mut ModuleBuilder,
     decls: &mut Vec<Stmt>,
     profile: core_ir::PointerWidth,
@@ -73,6 +73,7 @@ fn increment(
         decls,
         None,
         ScalarTables {
+            decimal_parser: None,
             records: &[],
             enums: &[],
             record_objects: &[],

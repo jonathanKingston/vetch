@@ -122,9 +122,9 @@ inductive SExpr where
   | toU32 (value : SExpr)
   /-- JavaScript `left + right` or `left - right` on 32-bit integers (exact). -/
   | sum (op : Op) (left right : SExpr)
-  /-- JavaScript `left << right` (a signed 32-bit result). -/
+  /-- `left << right` on numbers, or the low 64 bits of a BigInt shift. -/
   | shl (left right : SExpr)
-  /-- JavaScript `left >>> right` for a count that may be non-zero. -/
+  /-- `left >>> right` on numbers, or `left >> right` on non-negative BigInts. -/
   | shr (left right : SExpr)
   /-- A string literal (a payload enum's `$tag` in a returned object). -/
   | str (value : String)
@@ -311,9 +311,13 @@ def evalE (params : Ctx) (locals : List Value) : SExpr → Option Value
     | _, _ => none
   | .shl a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => some (.num (ofInt32Bits ((toUint32 x <<< (toUint32 y % 32)) % 4294967296)))
+    | some (.big x), some (.big y) =>
+      if 0 ≤ x ∧ 0 ≤ y ∧ y < 64 then some (.big ((x.toNat <<< y.toNat) % 18446744073709551616 : Nat)) else none
     | _, _ => none
   | .shr a b => match evalE params locals a, evalE params locals b with
     | some (.num x), some (.num y) => some (.num (toUint32 x >>> (toUint32 y % 32)))
+    | some (.big x), some (.big y) =>
+      if 0 ≤ x ∧ 0 ≤ y ∧ y < 64 then some (.big (x.toNat >>> y.toNat : Nat)) else none
     | _, _ => none
   | .str s => some (.str s)
   | .pfield i k => fieldOf params i k

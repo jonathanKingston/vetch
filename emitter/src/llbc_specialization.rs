@@ -1,6 +1,9 @@
 //! Specialize closed, host-free local generic calls before shared Core
 //! discovery. The ordinary decoder still validates the original envelope,
 //! and only the checked monomorphic result reaches the existing lowerer.
+mod closures;
+pub(crate) use closures::check_text_option;
+pub(crate) mod local_loans;
 #[path = "monomorphise.rs"]
 mod monomorphise;
 mod readonly;
@@ -10,6 +13,40 @@ use monomorphise::{Arguments, empty_generics, generic, local, mentions, substitu
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
+
+/// A closure's RustCall argument pack is not a user payload tuple. Only
+/// route an actual call to a local closure body here. Conversion still
+/// checks the full state, impl, signature, capture and argument evidence.
+pub(crate) fn closure_argument(t: &llbc::Translated, d: &llbc::Declaration, id: usize) -> bool {
+    let Some(statements) = d.body["Structured"]["body"]["statements"].as_array() else {
+        return false;
+    };
+    statements.iter().any(|s| {
+        let call = &s["kind"]["Call"]["call"];
+        if call["args"][1]["Move"]["kind"]["Local"] != id {
+            return false;
+        }
+        let Ok(target) = index(&call["func"]["Regular"]["kind"]["Fun"]) else {
+            return false;
+        };
+        let Some(Some(method)) = t.fun_decls.get(target) else {
+            return false;
+        };
+        let receiver = &method.src["TraitImpl"]["trait_ref"]["generics"]["types"][0];
+        let Ok(state) = index(&receiver["Untagged"]["Adt"]["id"]) else {
+            return false;
+        };
+        method.item_meta.is_local
+            && method.signature["abi"] == "RustCall"
+            && t.type_decls
+                .get(state)
+                .and_then(Option::as_ref)
+                .is_some_and(|def| {
+                    def.item_meta.is_local
+                        && def.src["Closure"]["info"]["closure_body"]["id"] == target
+                })
+    })
+}
 
 fn index(value: &Value) -> Result<usize> {
     value
@@ -48,7 +85,7 @@ fn checked_item(decl: &Value) -> Result<()> {
 
 // The presence of an unrelated generic declaration must not redirect a
 // nongeneric root to this narrower source admission path.
-fn needs_specialization(source: &llbc::Source, roots: &[String]) -> bool {
+fn targets(source: &llbc::Source, roots: &[String]) -> (bool, BTreeSet<usize>) {
     fn direct_calls(node: &Value, pending: &mut Vec<usize>) {
         if let Some(f) = node.get("func")
             && let Ok(id) = index(&f["Regular"]["kind"]["Fun"])
@@ -74,8 +111,17 @@ fn needs_specialization(source: &llbc::Source, roots: &[String]) -> bool {
             .iter()
             .any(|k| d.generics.get(*k).is_some_and(|v| !v.is_empty()))
     };
-    if !local.values().any(|d| polymorphic(d)) {
-        return false;
+    let states: BTreeSet<_> = source
+        .translated
+        .type_decls
+        .iter()
+        .flatten()
+        .filter(|d| d.src.get("Closure").is_some())
+        .map(|d| d.def_id)
+        .collect();
+    let mut closures = BTreeSet::new();
+    if states.is_empty() && !local.values().any(|d| polymorphic(d)) {
+        return (false, closures);
     }
     let mut pending: Vec<_> = local
         .values()
@@ -90,17 +136,29 @@ fn needs_specialization(source: &llbc::Source, roots: &[String]) -> bool {
         .map(|d| d.def_id)
         .collect();
     let mut visited = BTreeSet::new();
+    let mut generic = false;
     while let Some(id) = pending.pop() {
         if visited.insert(id)
             && let Some(decl) = local.get(&id)
         {
-            if polymorphic(decl) {
-                return true;
+            generic |= polymorphic(decl);
+            if !states.is_empty()
+                && decl.src == "Normal"
+                && decl.body["Structured"]["locals"]["locals"]
+                    .as_array()
+                    .is_some_and(|locals| {
+                        locals.iter().any(|l| {
+                            index(&l["ty"]["Untagged"]["Adt"]["id"])
+                                .is_ok_and(|state| states.contains(&state))
+                        })
+                    })
+            {
+                closures.insert(id);
             }
             direct_calls(&decl.body, &mut pending);
         }
     }
-    false
+    (generic, closures)
 }
 
 pub(super) fn prepare(
@@ -110,7 +168,8 @@ pub(super) fn prepare(
 ) -> Result<llbc::Source> {
     // Do not reinterpret ordinary nongeneric crates, host intrinsics or
     // methods merely because they carry lifetime arguments.
-    if !needs_specialization(&source, roots) {
+    let (generic_calls, owners) = targets(&source, roots);
+    if !generic_calls && owners.is_empty() {
         return Ok(source);
     }
     let mut doc: Value = serde_json::from_slice(input).map_err(|e| e.to_string())?;
@@ -145,8 +204,18 @@ pub(super) fn prepare(
         }
         public.insert(index(&decl["def_id"])?);
     }
-    traits::validate(t)?;
-    monomorphise::run(t)?;
-    readonly::lower(t, &public)?;
+    if !owners.is_empty() {
+        closures::lower(t, &owners)?;
+        let converted = serde_json::from_value(doc).map_err(|e| format!("converted LLBC: {e}"))?;
+        if generic_calls && targets(&converted, roots).0 {
+            return Err("unresolved generic call in closure unit".into());
+        }
+        return Ok(converted);
+    }
+    if generic_calls {
+        traits::validate(t)?;
+        monomorphise::run(t)?;
+        readonly::lower(t, &public)?;
+    }
     serde_json::from_value(doc).map_err(|err| format!("specialized LLBC: {err}"))
 }

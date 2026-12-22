@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {checkEffects, prepareEffects} from './aeneas_static_text_effects.mjs';
@@ -144,7 +145,7 @@ prepareEffects(controls);
 let expected;
 for (const name of ['legacy','llbc','ordinary','compact']) {
   const js=file('dist/'+name+'.mjs');
-  if (name==='legacy') f.run(name,join(bin,'llbc-emit-js'),[llbc,js,join(root,'bindings.json')]);
+  if (name==='legacy') f.run(name,legacyReference(bin),[llbc,js,join(root,'bindings.json')]);
   else if (name==='llbc') f.run(name,emit,['llbc',llbc,llbcSpec,js,'--host-bindings',policy]);
   else {
     const again=file('dist/'+name+'-repeat.mjs');

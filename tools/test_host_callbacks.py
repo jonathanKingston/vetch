@@ -2,6 +2,8 @@
 import json
 import subprocess
 
+from test_validation import require_rejection
+
 EVENT = "fn(&mut state,{raw:u32})"
 TIMER = "fn(&mut state)"
 
@@ -54,23 +56,24 @@ assert.deepEqual([app.clicks, app.ticks], [2, 1]);
     for compact in (False, True):
         data.update(readable_locals=compact, compact_locals=compact)
         bindings.write_text(json.dumps(data))
-        module = temp / "host-callbacks.mjs"
+        module = temp / f"host-callbacks-{compact}.mjs"
         subprocess.run([emitter, llbc, module, bindings], check=True)
         subprocess.run(["node", "--input-type=module", "-e", source, module], check=True)
 
-    def reject(change, diagnostic):
+    def reject(label, change):
         wrong = json.loads(json.dumps(data))
         change(wrong)
         bindings.write_text(json.dumps(wrong))
-        output = temp / "wrong-callbacks.mjs"
+        output = temp / f"wrong-callbacks-{label}.mjs"
         result = subprocess.run([emitter, llbc, output, bindings], text=True, capture_output=True)
-        if not result.returncode or output.exists() or diagnostic not in result.stderr:
-            raise SystemExit(f"Expected {diagnostic!r}:\n{result.stderr}")
+        require_rejection(result, label, diagnostic="no reviewed host authority for these bindings")
+        if output.exists() or output.with_suffix(".d.mts").exists():
+            raise SystemExit(f"{label} published a mismatched callback binding")
 
-    reject(lambda d: d.pop("callback_state"), "function pointers need a checked callback state")
-    reject(lambda d: d.update(callback_state="handle"), "must return a record")
-    reject(lambda d: d.update(callback_state="missing"), "must resolve uniquely")
-    reject(lambda d: d["host_signatures"].update(host_timer_function=[[EVENT], "{raw:u32}"]),
-           "host signature disagrees")
+    reject("state-absent", lambda d: d.pop("callback_state"))
+    reject("state-scalar", lambda d: d.update(callback_state="handle"))
+    reject("state-missing", lambda d: d.update(callback_state="missing"))
+    reject("wrong-timer", lambda d: d["host_signatures"].update(host_timer_function=[[EVENT], "{raw:u32}"]))
+    reject("missing-import", lambda d: d["imports"].pop("host_timer_function"))
     print("Named Rust callbacks reached the host as checked functions in both emit modes. "
           "The emitter rejected callbacks without a record state or with a mismatched contract.")

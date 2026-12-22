@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireCheckerMismatch} from './aeneas_checker_mismatch.mjs';
@@ -145,7 +146,7 @@ const bindings = save(file('bindings.json'), {export_only: names});
 const legacy = file('legacy.mjs');
 copyFileSync(runtime, file('scalar.mjs'));
 assert.equal(hash(runtime), hash(file('scalar.mjs')));
-f.run('legacy', join(bin, 'llbc-emit-js'), [file('Generics.llbc'), legacy, bindings]);
+f.run('legacy', legacyReference(bin), [file('Generics.llbc'), legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-Dwarnings', '-C', 'overflow-checks=on',
   join(root, 'tools/aeneas_copy_projections_native.rs'), '-o', native]);

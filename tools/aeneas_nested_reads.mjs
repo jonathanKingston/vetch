@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
@@ -133,7 +134,7 @@ const bindings = save(file('bindings.json'), {owned_collections: false, export_o
 copyFileSync(runtime, file('scalar.mjs'));
 assert.equal(hash(runtime), hash(file('scalar.mjs')));
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on',
   join(root, 'tools/payload_enum_native.rs'), '-o', native]);

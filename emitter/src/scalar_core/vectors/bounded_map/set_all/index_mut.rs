@@ -83,7 +83,7 @@ pub(in crate::scalar_core::vectors::bounded_map) fn check(
     )
 }
 
-fn check_declaration(
+pub(crate) fn check_declaration(
     source: &l::Source,
     base: &l::Declaration,
     mutation: &l::Declaration,

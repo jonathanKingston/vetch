@@ -58,7 +58,8 @@ partial def exprOk : Json → Bool
   | .arr #[.str "byte_slice_len", .arr #[.str "param", _]] => true
   | .arr #[.str "field", _, _, b] => placeOk b
   | .arr #[.str t, a, b] =>
-    ["less", "greater", "less_equal", "greater_equal", "equal", "different", "bit_and", "bit_or", "bit_xor", "wrapping_add", "wrapping_sub", "wrapping_shl", "wrapping_shr",
+    ["less", "greater", "less_equal", "greater_equal", "equal", "different", "bit_and", "bit_or", "bit_xor",
+      "wrapping_add", "wrapping_sub", "wrapping_mul", "wrapping_shl", "wrapping_shr",
       "u64_less", "u64_greater", "u64_less_equal", "u64_greater_equal"].contains t &&
       exprOk a && exprOk b
   | _ => false
@@ -89,6 +90,7 @@ partial def stepOk : Json → Bool
 /-- Tags of the bound values `chkB` reads. -/
 partial def boundOk : Json → Bool
   | .arr #[.str "ret", e] => valueOk e
+  | .arr #[.str "assert_fail"] => true
   | .arr #[.str "add", a, b] | .arr #[.str "sub", a, b] | .arr #[.str "div", a, b] | .arr #[.str "rem", a, b]
   | .arr #[.str "mul", a, b] =>
     exprOk a && exprOk b
@@ -96,7 +98,8 @@ partial def boundOk : Json → Bool
   | .arr #[.str "shl", a, b] | .arr #[.str "shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "u8_add", a, b] | .arr #[.str "u8_sub", a, b] | .arr #[.str "u8_mul", a, b]
   | .arr #[.str "u8_div", a, b] | .arr #[.str "u8_rem", a, b] => exprOk a && exprOk b
-  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b] => exprOk a && exprOk b
+  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b]
+  | .arr #[.str "u64_shl", a, b] | .arr #[.str "u64_shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "loop", _, _, .arr init, body] => init.all exprOk && stepOk body
   | .arr #[.str "call", .str _, .arr args] => args.all exprOk
   | .arr #[.str "branch", c, y, n] => exprOk c && boundOk y && boundOk n
@@ -120,7 +123,8 @@ partial def treeOk : Json → Bool
   | .arr #[.str "shl", a, b] | .arr #[.str "shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "u8_add", a, b] | .arr #[.str "u8_sub", a, b] | .arr #[.str "u8_mul", a, b]
   | .arr #[.str "u8_div", a, b] | .arr #[.str "u8_rem", a, b] => exprOk a && exprOk b
-  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b] => exprOk a && exprOk b
+  | .arr #[.str "u64_add", a, b] | .arr #[.str "u64_sub", a, b]
+  | .arr #[.str "u64_shl", a, b] | .arr #[.str "u64_shr", a, b] => exprOk a && exprOk b
   | .arr #[.str "u32_to_string", a] => exprOk a
   | .arr #[.str "i32_to_string", .arr #[.str "param", .num _]] => true
   -- `text.parse().unwrap_or(fallback)` of two parameters.
@@ -593,7 +597,8 @@ def recordFor? (art entry exported callee : String) (index : Nat) (unit : Json)
   return (proof ++ aliasProof,claims ++ [s!"{id}_shared"])
 
 def certificateFor (art : String) (multi : Bool) (depth : Nat) (entry exported callee : String) (index : Nat)
-    (params : List Param) (enc : String) (direct : Bool) : String :=
+    (params : List Param) (enc : String) (direct : Bool) (preflight : Bool := false)
+    (bound : Option Nat := none) : String :=
   let decision := if direct then "decide_closed_kernel" else "decide +kernel"
   let e := reprStr entry
   let x := reprStr exported
@@ -649,6 +654,11 @@ def certificateFor (art : String) (multi : Bool) (depth : Nat) (entry exported c
       s!"    (bad : allOk (allocateAll [] inputs).2 (pad {params.length} (allocateAll [] inputs).1) [{tys}] = false) :\n" ++
       s!"    ∃ fuel, callExport fuel program {e} {x} inputs = .error .thrown :=\n" ++
       s!"  rejects_of {id}_computes inputs bad\n\n"
+  if preflight then
+    s!"def probe : Preflight.Check := fun program offset =>\n" ++
+    s!"  Preflight.scalar program {e} {x} [{tys}]\n" ++
+    s!"    (fun t => {checked} {program} t) ({reprStr bound}) offset\n"
+  else
   s!"/-- The tree the symbolic executor reads from the export `{exported}`. -/\n" ++
   s!"def {id}_tree : Tree := ((symExport 1000 program {e} {x} [{tys}]).map Tree.canon).getD Tree.panic\n\n" ++
   s!"theorem {id}_computes :\n    (symExport 1000 program {e} {x} [{tys}]).map Tree.canon = some {id}_tree.canon := by\n" ++
@@ -721,14 +731,17 @@ def mapParam? (R W : Nat) (i : Nat) : Json → Option MapParam
 `(r, map)`), or `BTreeMap::new()`: the map checker's certificate on the
 instantiated program, whose `$maps` record is at `R` and `WeakMap` at `W`. -/
 def mapCertFor? (art entry exported callee : String) (index : Nat) (R W : Nat)
-    (ps : Array Json) (result : Json) (direct : Bool) : Option (String × List String) := do
+    (ps : Array Json) (result : Json) (direct : Bool) (preflight : Bool := false) : Option (String × List String) := do
   let decision := if direct then "decide_closed_kernel" else "decide +kernel"
   let e := reprStr entry
   let x := reprStr exported
   let id := ident index exported
   let program := s!"{art}.program{index}"
   let source := s!"{art}.source_eq{index}"
+  let probe := s!"def probe : Preflight.Check := fun program _ =>\n  Preflight.maps program {R} {W} fun iprog =>\n    "
   if ps.isEmpty && result == .str "text_map" then
+    if preflight then
+      return (probe ++ s!"if AeneasJsCoreMaps.newMapShape iprog {e} {x} {R} then \"ok\" else \"mismatch\"\n", [])
     let model := s!"_root_.{callee}"
     return (s!"/-- The export is `BTreeMap::new()`'s shape: a fresh token mapped to a fresh `Map`. -/\n" ++
       s!"theorem {id}_checks : AeneasJsCoreMaps.newMapShape iprog\n    {e} {x} {R} = true := by\n" ++
@@ -758,6 +771,9 @@ def mapCertFor? (art entry exported callee : String) (index : Nat) (R W : Nat)
   let tys := ", ".intercalate (params.map (·.ty))
   let penv := ", ".intercalate (params.map (·.ent))
   let jsargs := ", ".intercalate (params.map (·.js))
+  if preflight then
+    return (probe ++ s!"Preflight.scalar iprog {e} {x} [{tys}]\n" ++
+            s!"      (fun t => AeneasJsCoreMaps.chk {W} {I} [{penv}] [] 0 {program} t) none false\n", [])
   let ctx := s!"(⟨[{jsargs}], h0, 0⟩ : Ctx)"
   let binders := " ".intercalate ((params.zip names).map fun (p, nm) => s!"({nm} : {p.lean})") ++
     String.join (params.filterMap fun p => if p.extra.isEmpty then none else some s!"\n    {p.extra}")
@@ -854,13 +870,24 @@ def byteBoundsFor (art : String) (multi : Bool) (entry exported id : String) (in
   s!"    ∃ fuel, callExport fuel program {reprStr entry} {reprStr exported} [.bytes xs] = .error .thrown :=\n" ++
   s!"  AeneasJsCoreCheck.export_short_slice {id}_computes {id}_guard (by decide +kernel) xs short\n\n"
 
-def main (args : List String) : IO UInt32 := do
+/-- Reuse the generated record layouts and validator definition verbatim. Give
+the validator the parsed program as an argument, omitting all theorems. -/
+private def recordProbe (id proof : String) : IO String := do
+  let [defs, _] := proof.splitOn s!"theorem {id}_record :"
+    | throw (IO.userError "unexpected record check layout")
+  unless defs.contains s!"def {id}_valid : Bool :=" do
+    throw (IO.userError "missing record validation expression")
+  return "section\nvariable (program : Program)\n" ++ defs ++ "end\n" ++
+    s!"def probe : Preflight.Check := fun program _ => if {id}_valid program then \"ok\" else \"record\"\n"
+
+private def generate (args : List String) (preflight : Bool) : IO UInt32 := do
   let lax := args.head? == some "--lax"
   let args := if lax then args.drop 1 else args
-  let direct := args.head? == some "--direct-kernel"
+  let reflected := args.head? == some "--reflected-kernel"
+  let direct := reflected || args.head? == some "--direct-kernel"
   let args := if direct then args.drop 1 else args
   let ns :: output :: artModule :: artFile :: unitFile :: manifestFile :: entry :: rest := args
-    | throw (IO.userError "usage: ValidateAeneasJsMain.lean [--lax] [--direct-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+")
+    | throw (IO.userError "usage: ValidateAeneasJsMain.lean [--lax] [--direct-kernel|--reflected-kernel] NAMESPACE CERTIFICATE.lean ARTIFACT_MODULE ARTIFACT.lean UNIT.json MANIFEST.json ENTRY (SPECIFIER FILE INCLUDE_PATH)+")
   let some modules := triples rest
     | throw (IO.userError "modules are given as SPECIFIER FILE INCLUDE_PATH triples")
   let artText ← IO.FS.readFile artFile
@@ -870,6 +897,11 @@ def main (args : List String) : IO UInt32 := do
   let manifest ← IO.ofExcept (Json.parse (← IO.FS.readFile manifestFile))
   let functions ← IO.ofExcept (unit.getObjValAs? (Array Json) "functions")
   let exports ← IO.ofExcept (manifest.getObjValAs? (Array Json) "exports")
+  if reflected && (lax || preflight || !multi || exports.size != 1 ||
+      modules.length != 1 || modules.head?.map Prod.fst != some entry) then
+    throw (IO.userError "reflection requires one strict closed-call export and one standalone module")
+  if preflight && (!multi || exports.size != 1 || modules.length != 1) then
+    throw (IO.userError "preflight requires one closed-call fixture export and one standalone module")
   let typed : List (String × List (String × String)) := match unit.getObjValAs? (Array Json) "records" with
     | .ok rs => rs.toList.map fun r =>
       ((r.getObjValAs? String "name").toOption.getD "", match r.getObjValAs? (Array Json) "fields" with
@@ -944,7 +976,9 @@ def main (args : List String) : IO UInt32 := do
     if multi && ps == #[.str "string"] && result == .str "string" &&
         tree == Json.arr #[.str "ret", .arr #[.str "param", toJson (0 : Nat)]] then
       needsText := true
-      body := body ++ textMoveFor art entry exported callee index
+      body := body ++ (if preflight then
+        s!"def probe : Preflight.Check := fun program _ =>\n  if (JsCore.TextMove.check program {reprStr entry} {reprStr exported}).isSome then \"ok\" else \"move\"\n"
+        else textMoveFor art entry exported callee index)
       certified := certified ++ [exported]
       let id := ident index exported
       axioms := axioms ++ [s!"{id}_agrees", s!"{id}_rejects"]
@@ -952,24 +986,24 @@ def main (args : List String) : IO UInt32 := do
         storesFor? art entry exported callee index unit manifest ps result tree direct else none) then
       needsStore := true
       needsRecord := true
-      body := body ++ storeProof
+      body := body ++ (← if preflight then recordProbe (ident index exported) storeProof else pure storeProof)
       certified := certified ++ [exported]
       axioms := axioms ++ claims
     else if let some (pathProof,claims) := (if multi && views.isEmpty then
         pathProof? parsed art entry exported callee index unit ps result tree direct else none) then
       needsPaths := true
-      body := body ++ pathProof
+      body := body ++ (← if preflight then recordProbe (ident index exported) pathProof else pure pathProof)
       certified := certified ++ [exported]
       axioms := axioms ++ claims
     else if let some (recordProof,claims) := (if multi && views.isEmpty then
         recordFor? art entry exported callee index unit ps result tree direct else none) then
       needsRecord := true
-      body := body ++ recordProof
+      body := body ++ (← if preflight then recordProbe (ident index exported) recordProof else pure recordProof)
       certified := certified ++ [exported]
       axioms := axioms ++ claims
     else if let some (mapProof, claims) := (if multi then store.bind fun (_, _, r, w) =>
-        (mapCertFor? art entry exported callee index r w ps result direct).map fun (pr, cl) =>
-          (if needsMaps then pr else
+        (mapCertFor? art entry exported callee index r w ps result direct preflight).map fun (pr, cl) =>
+          (if needsMaps || preflight then pr else
             "/-- The program after loading: module constants such as `$maps` are evaluated. -/\n" ++
             "def iprog : Program := ((instantiate 1000 program).toOption.map (·.1)).getD []\n\n" ++
             "def iheap : Heap := ((instantiate 1000 program).toOption.map (·.2)).getD []\n\n" ++
@@ -989,15 +1023,29 @@ def main (args : List String) : IO UInt32 := do
         skipped := skipped ++ [s!"{exported}: the tree uses something the checker does not cover yet"]
       else
         body := body ++ certificateFor art multi depth entry exported callee index params enc direct
+          preflight (firstByteIndex? ps tree)
         certified := certified ++ [exported]
         let id := ident index exported
         axioms := axioms ++ [s!"{id}_agrees"] ++
           (if params.any (fun p => p.record.isSome || p.pay.isSome || p.signed || p.text) then [] else [s!"{id}_rejects"])
         if let some n := firstByteIndex? ps tree then
-          body := body ++ byteBoundsFor art multi entry exported id index n
+          unless preflight do
+            body := body ++ byteBoundsFor art multi entry exported id index n
           axioms := axioms ++ [s!"{id}_short"]
     else
       skipped := skipped ++ [s!"{exported}: the result is not u32, u8, u64, bool, unit, a record, a field-less enum, an option of u32 or bool or a result of u32, u8 or bool"]
+  let table := tableFor art multi records (callees.map fun (f, i, _) => (f, i)) lax views defaults
+  if preflight then
+    unless certified.length == 1 && skipped.isEmpty do
+      throw (IO.userError s!"{entry}: unsupported preflight input: {skipped}")
+    -- Keep the exporter's printed trees, including call names and literal
+    -- widths. No source equations, proofs or byte certificates go in this file.
+    let trees := (artText.splitOn "\n").filter (·.startsWith "def program")
+    unless trees.length == depth && trees.zipIdx.all (fun (t, i) => t.startsWith s!"def program{i} : Tree := ") do
+      throw (IO.userError "incomplete preflight source trees")
+    IO.FS.writeFile output (s!"namespace {ns}\nnamespace {art}\nopen AeneasScalar\n" ++
+      "\n".intercalate trees ++ s!"\nend {art}\n" ++ table ++ body ++ s!"end {ns}\n")
+    return 0
   let mut sources := ""
   let mut keyed : List String := []
   let mut k := 0
@@ -1011,10 +1059,10 @@ def main (args : List String) : IO UInt32 := do
     keyed := keyed ++ [s!"({reprStr spec}, characters{k})"]
     k := k + 1
   let skippedText := String.join (skipped.map fun s => s!"-- Not certified: {s}\n")
-  let table := tableFor art multi records (callees.map fun (f, i, _) => (f, i)) lax views defaults
   let fnsOk := if multi && certified.length > mapCount then fnsOkFor art callees (fun i => (artText.splitOn s!"theorem call_ok{i} ").length > 1) else ""
   let certificate :=
     (if direct then "import JsCoreDecide\n" else "") ++
+    (if reflected then "import JsCore.Reflect\n" else "") ++
     (if needsStore then "import JsCoreRecordReturn\n" else "") ++
     (if needsPaths then "import AeneasJsCorePaths\n" else "") ++
     (if needsRecord then "import AeneasJsCoreFields\nimport JsCoreFlagged\n" else "") ++
@@ -1032,14 +1080,36 @@ def main (args : List String) : IO UInt32 := do
     sources ++
     "def modules : List (String × List Char) := [" ++ ", ".intercalate keyed ++ "]\n\n" ++
     "/-- The program the shared JsCore parser reads from those bytes. -/\n" ++
-    "def program : Program := (parseProgramChars modules).getD []\n\n" ++
+    (if reflected then s!"def program : Program := [({reprStr entry}, jsCoreModule! javascript0)]\n\n"
+     else "def program : Program := (parseProgramChars modules).getD []\n\n") ++
     "theorem parses : parseProgramChars modules = some program :=\n" ++
-    "  eq_some_getD (by decide +kernel)\n\n" ++
+    (if reflected then "  by check_js_parse\n\n" else "  eq_some_getD (by decide +kernel)\n\n") ++
     skippedText ++ (if skipped.isEmpty then "" else "\n") ++
     table ++ fnsOk ++
     body ++
-    s!"end {ns}\n" ++ String.join (axioms.map fun t => s!"#print axioms {ns}.{t}\n")
+    s!"end {ns}\n" ++ (if reflected then s!"#print axioms {ns}.parses\n" else "") ++
+    String.join (axioms.map fun t => s!"#print axioms {ns}.{t}\n")
   IO.FS.writeFile output certificate
   IO.println s!"Aeneas exports certified: {certified.length} ({", ".intercalate certified}); not certified: {skipped.length}."
   for s in skipped do IO.println s!"  not certified: {s}"
   return 0
+
+/-- Share generation work only. Each reflected request still has a separate
+certificate and kernel invocation. Diagnostic preflight never emits certificates. -/
+def main (args : List String) : IO UInt32 := do
+  let preflight := args.head? == some "--preflight"
+  if preflight || args.head? == some "--batch" then
+    let kind := if preflight then "preflight" else "batch"
+    let [_, manifest] := args | throw (IO.userError s!"expected a {kind} manifest")
+    let data ← IO.ofExcept (Json.parse (← IO.FS.readFile manifest))
+    let rows ← IO.ofExcept (fromJson? (α := Array (List String)) data)
+    if rows.isEmpty then throw (IO.userError s!"empty {kind} manifest")
+    for row in rows do
+      unless preflight do
+        let "--reflected-kernel" :: _ :: output :: _ := row
+          | throw (IO.userError "expected a reflected request")
+        if (← System.FilePath.pathExists output) then
+          throw (IO.userError s!"certificate already exists: {output}")
+      if (← generate row preflight) != 0 then return 1
+    return 0
+  generate args false

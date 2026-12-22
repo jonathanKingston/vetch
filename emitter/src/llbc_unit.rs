@@ -72,6 +72,55 @@ fn calls_wire_producer(block: &l::Block, producers: &BTreeSet<l::Id>) -> bool {
     })
 }
 
+/// Only text operations directly called by a selected root can select the
+/// scalar text boundary. The actual lowering checks declarations and borrows.
+pub(crate) fn byte_view_root(source: &l::Source, d: &l::Declaration) -> bool {
+    use owned_text::view::method::Method;
+    let Ok(signature) = serde_json::from_value::<l::Signature>(d.signature.clone()) else {
+        return false;
+    };
+    if !signature
+        .inputs
+        .iter()
+        .any(|ty| crate::scalar_core::promoted_str::shared_ref(ty.get()))
+    {
+        return false;
+    }
+    let Ok(l::Body::Structured(body)) = serde_json::from_value(d.body.clone()) else {
+        return false;
+    };
+    let mut sites = Vec::new();
+    call_sites(&body.body, &mut sites);
+    sites.into_iter().any(|site| {
+        source
+            .translated
+            .fun_decls
+            .get(byte_slices::function_id(site))
+            .and_then(Option::as_ref)
+            .is_some_and(|method| {
+                byte_slices::text_view_candidate(method)
+                    || owned_text::prefix::search::classify(method).is_some()
+                    || matches!(Method::classify(method), Some(Method::Len))
+                    || (signature.inputs.len() > 1
+                        && matches!(Method::classify(method), Some(Method::IsEmpty)))
+            })
+    })
+}
+
+pub(crate) fn uses_byte_views(source: &l::Source, roots: &[String]) -> Result<bool> {
+    Ok(source.translated.fun_decls.iter().flatten().any(|d| {
+        d.item_meta.is_local
+            && !d.item_meta.is_extern
+            && d.src == "Normal"
+            && d.item_meta
+                .name
+                .last()
+                .and_then(l::PathPart::ident)
+                .is_some_and(|name| roots.iter().any(|root| name == root))
+            && byte_view_root(source, d)
+    }))
+}
+
 fn host_input_shapes<'a>(
     signature: &'a l::Signature,
     witness: &ResolvedCapability,
@@ -1047,9 +1096,14 @@ fn lower_selected<'source>(
     let mut wire_users = shared_inputs.clone();
     let mut literal_panic_plans = BTreeMap::new();
     let mut array_lookups = BTreeMap::new();
+    let mut vector_literals = BTreeMap::new();
     let mut pattern_locals = BTreeMap::new();
     let mut strip_receivers = BTreeMap::new();
     let mut needs_pair = false;
+    let mut ord_methods = crate::scalar_core::ord_methods::Methods::default();
+    let mut wrapping = crate::scalar_core::wrapping::Methods::default();
+    let private_words = mode == InputMode::Primitive && witnesses.is_empty();
+    let mut extractions = crate::scalar_core::sum_methods::Methods::default();
     let mut index = 0;
     while index < order.len() {
         if order.len() > 256 {
@@ -1095,11 +1149,36 @@ fn lower_selected<'source>(
         {
             return Err("scalar Core requires local normal callees".into());
         }
-        let l::Body::Structured(body) = serde_json::from_value(declaration.body.clone())
-            .map_err(|e| format!("LLBC dependency body: {e}"))?
+        let l::Body::Structured(body) =
+            serde_json::from_value(declaration.body.clone()).map_err(|e| {
+                // The scalar decoder has no representation for trait objects.
+                // Distinguish a real dynamic receiver from malformed LLBC.
+                if declaration.body["Structured"]["locals"]["locals"]
+                    .as_array()
+                    .is_some_and(|locals| {
+                        locals.iter().any(|local| {
+                            local["ty"]["Untagged"]["Ref"][1]["Untagged"]["DynTrait"]["binder"]
+                                .is_object()
+                        })
+                    })
+                {
+                    "dyn Trait dispatch is outside scalar Core".to_owned()
+                } else {
+                    format!("LLBC dependency body: {e}")
+                }
+            })?
         else {
             return Err("scalar Core requires structured body".into());
         };
+        if mode == InputMode::Primitive
+            && hosts.is_empty()
+            && index < roots.len()
+            && let Some(function) = records.vectors.constructor(source, declaration, &records)?
+        {
+            vector_literals.insert(declaration.def_id, function);
+            index += 1;
+            continue;
+        }
         if fixed_array::candidate(&body) {
             let lookup = fixed_array::check(source, declaration, &records.byte_intrinsics)?;
             array_lookups.insert(declaration.def_id, lookup);
@@ -1141,7 +1220,6 @@ fn lower_selected<'source>(
             )?
         };
         needs_pair |= option_drops.patterns.split();
-        pattern_locals.insert(declaration.def_id, option_drops.patterns.locals());
         strip_receivers.insert(declaration.def_id, option_drops.strip_receivers().clone());
         option_drops.bind_private_observations(&private_vectors);
         option_drops.bind_fresh_record(&fresh_records);
@@ -1160,7 +1238,10 @@ fn lower_selected<'source>(
             appends.bind_direct(site)?;
         }
         let option_captures =
-            readonly_option::Captures::bind(&body.body, &declaration.body, storage)?;
+            readonly_option::Captures::bind(&body, &declaration.body, storage, &records)?;
+        let mut markers = option_drops.patterns.locals();
+        markers.extend(option_captures.marker_locals());
+        pattern_locals.insert(declaration.def_id, markers);
         let planned = storage.is_some();
         let wire_index = if private_vectors.input.is_some() || private_vectors.owned_input.is_some()
         {
@@ -1187,6 +1268,44 @@ fn lower_selected<'source>(
             )?);
             records.hosted_text.insert(declaration.def_id, contract);
         }
+        let mut sites = vec![];
+        call_sites(&body.body, &mut sites);
+        if mode == InputMode::Primitive && hosts.is_empty() {
+            if byte_view_root(source, declaration)
+                && let Some(callee) = crate::scalar_core::text_calls::describe(declaration)
+            {
+                for local in body.locals.locals.iter().filter(|local| {
+                    (1..=body.locals.arg_count).contains(&local.index)
+                        && crate::scalar_core::promoted_str::shared_ref(local.ty.get())
+                }) {
+                    if let l::Type::Ref(_, inner, _) = local.ty.get()
+                        && let l::Type::Adt(view) = inner.get()
+                    {
+                        records.owned_text.standalone_text(source, view.id)?;
+                    }
+                }
+                records.text_callees.insert(declaration.def_id, callee);
+            }
+            for site in &sites {
+                let l::Function::Regular(reference) = &site.call.func;
+                let l::FunctionKind::Fun(id) = reference.kind;
+                if !records.text_callees.contains_key(&id)
+                    && let Some(target) = declarations.get(&id)
+                    && let Some(callee) = crate::scalar_core::text_calls::describe_bytes(target)
+                {
+                    records.text_callees.insert(id, callee);
+                }
+            }
+        }
+        let search = sites
+            .iter()
+            .any(|site| owned_text::prefix::search::candidate(&records, site).is_some());
+        if search {
+            if mode != InputMode::Primitive || !hosts.is_empty() {
+                return Err("str searches require an unhosted scalar root".into());
+            }
+            owned_text::prefix::search::check_copies(source, declaration)?;
+        }
         scan_with_sites(
             &body.body,
             &records,
@@ -1200,10 +1319,22 @@ fn lower_selected<'source>(
             },
             Some(&wire_index),
         )?;
-        let mut sites = vec![];
-        call_sites(&body.body, &mut sites);
         for call in sites {
+            if search
+                && owned_text::prefix::search::checked(
+                    &records,
+                    call,
+                    declaration.body["Structured"]["bound_body_regions"]
+                        .as_u64()
+                        .ok_or("missing str search regions")?,
+                )?
+                .is_some()
+            {
+                continue;
+            }
             if records.literal_panic.constructor(call)
+                || option_drops.byte_view(call)
+                || option_captures.predicate(call).is_some()
                 || option_drops.traversal_clone(call)
                 || option_drops.patterns.method(call).is_some()
             {
@@ -1222,7 +1353,10 @@ fn lower_selected<'source>(
                 used_hosts.insert(id);
                 continue;
             }
-            if records.word_method(call)?.is_some()
+            if ord_methods.discover(&source.translated, call)?
+                || (private_words && wrapping.discover(&source.translated, call)?)
+                || extractions.discover(&records, call)?
+                || records.word_method(call)?.is_some()
                 || appends.field(call).is_some()
                 || records.vectors.validate_len_call(call)?
                 || records.vectors.validate_wire_index(call)?
@@ -1239,7 +1373,8 @@ fn lower_selected<'source>(
                     .owned_text
                     .validate_str_method(call, option_drops.call_has_elidable_cleanup(call))?
                     .is_some()
-                || byte_slices::intrinsic(call, &records.byte_intrinsics)?.is_some()
+                || byte_slices::validate_call(call, &records.byte_intrinsics, &option_drops)?
+                    .is_some()
             {
                 continue;
             }
@@ -1387,7 +1522,10 @@ fn lower_selected<'source>(
         {
             collect_type(t.get(), &types, &mut records, &mut pending)?;
         }
-        if records.readonly_host_leaves.contains_key(id) || array_lookups.contains_key(id) {
+        if records.readonly_host_leaves.contains_key(id)
+            || array_lookups.contains_key(id)
+            || vector_literals.contains_key(id)
+        {
             // The exact leaf witness already checked every local and original effect.
             continue;
         }
@@ -1467,6 +1605,9 @@ fn lower_selected<'source>(
             {
                 continue;
             }
+            if private_words && wrapping.select_local(&source.translated, local.ty.get())? {
+                continue;
+            }
             collect_type(local.ty.get(), &types, &mut records, &mut pending)?;
         }
     }
@@ -1501,11 +1642,19 @@ fn lower_selected<'source>(
         }
         let l::RecordKind::Struct(fields) = serde_json::from_value(declaration.kind.clone())
             .map_err(|e| format!("record shape: {e}"))?;
+        // Private Core products use numeric slots. Only the unhosted scalar
+        // output codec may expose this spelling as a computed data property.
+        if fields.iter().any(|f| f.name == "__proto__")
+            && (mode != InputMode::Primitive
+                || !witnesses.is_empty()
+                || fields
+                    .iter()
+                    .any(|f| !matches!(f.ty.get(), l::Type::Scalar(_))))
+        {
+            return Err("unsupported record field __proto__".into());
+        }
         let mut layout = vec![];
         for field in fields {
-            if field.name == "__proto__" {
-                return Err("unsupported record field __proto__".into());
-            }
             // Field labels follow the legacy Rust-property spelling policy,
             // not the stricter binding/export policy: `type` is valid data.
             let mut characters = field.name.chars();
@@ -1540,8 +1689,9 @@ fn lower_selected<'source>(
                 .into(),
         });
     }
+    wrapping.install(&mut records)?;
     check_record_traits(source, &records, declarations.values().copied())?;
-    let calls = order
+    let mut calls = order
         .iter()
         .map(|id| {
             select_storage_scope(&mut records, *id, &wire_users, &wire_writers)?;
@@ -1578,6 +1728,29 @@ fn lower_selected<'source>(
             ))
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
+    // The scalar output codec writes a computed own property. Its check
+    // does not extend to nested products or private record layouts.
+    for (index, layout) in records.layouts.iter().enumerate() {
+        if !layout.fields.iter().any(|field| field.name == "__proto__") {
+            continue;
+        }
+        let ty = c::Type::Record(c::RecordId(index));
+        if !order
+            .iter()
+            .take(roots.len())
+            .any(|id| calls[id].result == ty)
+            || records
+                .layouts
+                .iter()
+                .flat_map(|record| &record.fields)
+                .any(|field| field.ty == ty)
+        {
+            return Err("unsupported record field __proto__".into());
+        }
+    }
+    let mut method_helpers = ord_methods.link(order.len(), &mut calls)?;
+    method_helpers.extend(extractions.link(order.len() + method_helpers.len())?);
+    records.extractions = extractions;
     let mut capabilities = vec![];
     let mut targets = HostTargets::default();
     for id in used_hosts {
@@ -1670,7 +1843,7 @@ fn lower_selected<'source>(
             capabilities: vec![],
         });
     }
-    let functions = order
+    let mut functions = order
         .iter()
         .map(|id| {
             select_storage_scope(&mut records, *id, &wire_users, &wire_writers)?;
@@ -1709,6 +1882,9 @@ fn lower_selected<'source>(
                     targets.external.as_mut().expect("planned external ABI"),
                 );
             }
+            if let Some(function) = vector_literals.remove(id) {
+                return Ok(function);
+            }
             if let Some(lookup) = array_lookups.remove(id) {
                 return match lookup {
                     fixed_array::Lookup::Inline(values) => Ok(fixed_array::lower(values)),
@@ -1734,6 +1910,7 @@ fn lower_selected<'source>(
             lower_raw(declarations[id], &calls, &records)
         })
         .collect::<Result<Vec<_>>>()?;
+    functions.extend(method_helpers);
     records.owned_reader = false;
     records.owned_traversal = None;
     let mut lowered = LoweredLlbc {

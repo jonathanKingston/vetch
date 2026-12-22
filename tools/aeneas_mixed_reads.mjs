@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {checkOffsetClaim} from './aeneas_offset_claim.mjs';
@@ -98,7 +99,7 @@ copyFileSync(runtime, file('scalar.mjs'));
 assert.equal(hash(runtime), hash(file('scalar.mjs')));
 assert.doesNotMatch(read(js), /\bimport\b/);
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on',
   '--cfg', 'mixed_reads_oracle', join(root, 'tools/cli_equivalence/mixed_reads.rs'), '-o', native]);

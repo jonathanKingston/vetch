@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync,copyFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {checkFreshRecord} from './aeneas_fresh_record_checks.mjs';
@@ -135,7 +136,7 @@ for (const name of ['legacy','selected','llbc','ordinary','compact']) {
   if (name==='legacy'||name==='selected') {
     const config={owned_collections:true};
     if (name==='selected') config.export_only=['select'];
-    f.run('emit-'+name,join(bin,'llbc-emit-js'),[llbc,js,save(file(name+'-bindings.json'),config)]);
+    f.run('emit-'+name,legacyReference(bin),[llbc,js,save(file(name+'-bindings.json'),config)]);
   } else if (name==='llbc') f.run('emit-llbc',emit,['llbc',llbc,plain,js]);
   else {
     const repeat=file(name+'-repeat.mjs');

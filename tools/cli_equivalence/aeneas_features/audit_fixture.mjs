@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {Contracts, artifacts, hash, load, moduleAt, read, root, run, success}
   from '../../cli_parity/checks.mjs';
 import {functionalFixture} from '../../aeneas_functional_fixture.mjs';
+import {legacyReference} from '../../aeneas_legacy_reference.mjs';
 
 export function fixture(id, bundle, build, work, out) {
   const stage = join(build, 'stage');
@@ -48,7 +49,8 @@ export function fixture(id, bundle, build, work, out) {
     assert.equal(hash(dest), pins.get(dest));
   }
   install(scalar, file('scalar.mjs'));
-  install(oracle, join(bin, 'llbc-emit-js'));
+  // Only the differential calls can resolve the archived compiler.
+  install(oracle, legacyReference(bin));
   install(emitter, join(bin, 'scalar-unit-emit'));
 
   const types = new Contracts(out);

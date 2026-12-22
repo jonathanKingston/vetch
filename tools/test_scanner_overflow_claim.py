@@ -2,8 +2,9 @@
 
 usage: test_scanner_overflow_claim.py DIST DRIVER ARTIFACT_MODULE ARTIFACT UNIT MANIFEST
 
-Replaces the checked `$add(headings, 1)` in the shipped scanner with a plain
-`headings += 1` (and drops the then unused import). Nothing bounds `headings`,
+Replaces only the checked heading increment in the installed compact scanner
+with a plain `headings += 1`. The offset still uses the checked helper.
+Nothing bounds `headings` below the maximum,
 so by default the proved checker must refuse it (the kernel refutes `_checks`).
 With `--lax` the same module is accepted, and its certificate then claims
 nothing about overflow: the default is what makes the overflow claim. Run with
@@ -21,15 +22,14 @@ CHECKS_REJECTION = re.compile(
     r"|\(kernel\) application type mismatch.*?decide\s*\(AeneasJsCoreCheck\.chkT"
     # A refuted check stops the elaborator at `kernelOnly` (see AeneasJsCoreCheck.kernelOnly).
     r"|failed to reduce\s+@decide\s*\(AeneasJsCoreCheck\.kernelOnly\s*\(AeneasJsCoreCheck\.chkT", re.S)
-CHECKED = "headings = ($add(headings, 1));"
+CHECKED = "const $y = $f($p, 1);\n\t\t$o = 2;\n\t\t$p = $y;"
 
 
 def main():
     dist, driver, module, artifact, unit, manifest = map(Path, sys.argv[1:7])
     source = (dist / "scanner.mjs").read_text()
-    assert CHECKED in source, "the scanner no longer adds headings with $add"
-    mutated = source.replace(CHECKED, "headings += 1;", 1)
-    mutated = "\n".join(line for line in mutated.split("\n") if not line.startswith("import "))
+    assert source.count(CHECKED) == 1, "the scanner heading increment changed"
+    mutated = source.replace(CHECKED, "$p += 1;\n\t\t$o = 2;", 1)
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         (root / "scanner.mjs").write_text(mutated)

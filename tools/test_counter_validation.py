@@ -1,8 +1,8 @@
 """Mutation tests for the counter and scanner builds and their JsCore certificates.
 
 usage: test_counter_validation.py BUILD DIST DRIVER
-  BUILD   llbc (counter.mjs + scalar.mjs), core (counter-core.mjs), aeneas (counter-aeneas.mjs),
-          shared-llbc (counter-shared-llbc.mjs) or scanner (scanner.mjs + scalar-add.mjs)
+  BUILD   llbc (counter.mjs), core (counter-core.mjs), aeneas (counter-aeneas.mjs),
+          shared-llbc (counter-shared-llbc.mjs) or scanner (scanner.mjs)
   DIST    folder holding the shipped modules
   DRIVER  proof/ValidateCounterJsMain.lean, or proof/ValidateScannerJsMain.lean for the scanner
 
@@ -21,6 +21,8 @@ import sys
 import tempfile
 from test_validation import require_rejection
 
+LLBC = "counter.mjs"
+CORE = "counter-core.mjs"
 SHARED = "counter-shared-llbc.mjs"
 
 BUILDS = {
@@ -44,43 +46,47 @@ BUILDS = {
     },
     "llbc": {
         "namespace": "CounterArtifact",
-        "modules": [("counter.mjs", "counter.mjs"), ("./scalar.mjs", "scalar.mjs")],
+        "modules": [(LLBC, LLBC)],
         "changes": {
-            "arithmetic": ("counter.mjs", "$add(v6, 1)", "$sub(v6, 1)"),
-            "comparison": ("counter.mjs", "$lt(v5, 10)", "$gt(v5, 10)"),
-            "bound": ("counter.mjs", "$lt(v5, 10)", "$lt(v5, 11)"),
-            "branch": ("counter.mjs", "if (v4) {", "if (v2) {"),
-            "record-write": ("counter.mjs", "v1.count = v3;", "v1.count = v4;"),
-            "record-alias": ("counter.mjs", "v6 = v3;", "v6 = { count: v4 };"),
-            "callee": ("counter.mjs", "$f27(v6, v7)", "$f20(v6, v7)"),
-            "guard": ("counter.mjs", "value > 0xffffffff", "value > 10"),
-            "import": ("counter.mjs", 'from "./scalar.mjs"', 'from "./other.mjs"'),
-            "helper-bound": ("scalar.mjs", "value > 4294967295", "value > 10"),
-            "helper-swap": ("scalar.mjs", "return y < x;", "return x < y;"),
-            "return-newline": ("counter.mjs", "return v0;", "return\nv0;"),
-            "literal-leading-zero": ("counter.mjs", "$lt(v5, 10)", "$lt(v5, 010)"),
-            "extra-statement": ("counter.mjs", "v3 = v2;", "v3 = v2; v1 = 0;"),
+            "arithmetic": (LLBC, "$s15_checkedSubU32($s49_value, $s50_value)",
+                           "$s11_checkedAddU32($s49_value, $s50_value)"),
+            "comparison": (LLBC, "$s40_value < $s41_value", "$s40_value > $s41_value"),
+            "bound": (LLBC, "$s41_value = 10", "$s41_value = 11"),
+            "branch": (LLBC, "if ($s42_value)", "if ($s39_argument)"),
+            "record-write": (LLBC, "$s79_argument[0] = $s85_value;", "$s79_argument[0] = $s82_value;"),
+            "record-alias": (LLBC, "$s77_value = $s74_value[0]", "$s77_value = $s73_value[0]"),
+            "callee": (LLBC, "$s10_kernel($s74_value, $s75_value)", "$s6_recordCopy($s74_value)"),
+            "guard": (LLBC, "$s1_value > 0xffffffff", "$s1_value > 10"),
+            # The shared module is self-contained. Inject an unresolved import
+            # and mutate the checked arithmetic and comparison in the module.
+            "import": (LLBC, "function $s0_checkU32",
+                       'import { addU32 as $add } from "./other.mjs";\nfunction $s0_checkU32'),
+            "helper-bound": (LLBC, "$s14_sum > 0xffffffff", "$s14_sum > 10"),
+            "helper-swap": (LLBC, "$s64_value > $s65_value", "$s65_value > $s64_value"),
+            "return-newline": (LLBC, "return $s78_value;", "return\n$s78_value;"),
+            "literal-leading-zero": (LLBC, "$s41_value = 10;", "$s41_value = 010;"),
+            "extra-statement": (LLBC, "$s79_argument[0] = $s85_value;",
+                                "$s79_argument[0] = $s85_value; $s79_argument[0] = 0;"),
         },
     },
     "core": {
         "namespace": "CoreCounterArtifact",
-        "modules": [("counter-core.mjs", "counter-core.mjs")],
+        "modules": [(CORE, CORE)],
         "changes": {
-            "add-to-sub": ("counter-core.mjs", "$s0_checkedAddU32($s14_value, $s15_value)",
-                           "$s4_checkedSubU32($s14_value, $s15_value)"),
-            "comparison": ("counter-core.mjs", "$s29_value < $s30_value", "$s29_value > $s30_value"),
-            "bound": ("counter-core.mjs", "$s30_value = 10", "$s30_value = 11"),
-            "branch": ("counter-core.mjs", "if ($s59_value)", "if (!$s59_value)"),
-            "transfer": ("counter-core.mjs", "$s25_block($s57_argument, $s58_argument",
-                         "$s25_block($s58_argument, $s57_argument"),
-            "helper-bound": ("counter-core.mjs", "$s3_sum > 0xffffffff", "$s3_sum > 10"),
-            "record-write": ("counter-core.mjs", "v1.count = v3;", "v1.count = v4;"),
-            "guard": ("counter-core.mjs", "value > 0xffffffff", "value > 10"),
-            "return-newline": ("counter-core.mjs", "return $s17_value;", "return\n$s17_value;"),
-            "legacy-name-alias": ("counter-core.mjs", "const $s14_value = $s9_argument",
-                                  "const $s14_value = v1009"),
-            "extra-statement": ("counter-core.mjs", "const $s14_value = $s9_argument;",
-                                "const $s14_value = $s9_argument; globalThis.bad = 1;"),
+            "add-to-sub": (CORE, "$s11_checkedAddU32($s25_value, $s26_value)",
+                           "$s15_checkedSubU32($s25_value, $s26_value)"),
+            "comparison": (CORE, "$s64_value > $s65_value", "$s64_value < $s65_value"),
+            "bound": (CORE, "$s65_value = 0", "$s65_value = 1"),
+            "branch": (CORE, "if ($s69_value)", "if (!$s69_value)"),
+            "transfer": (CORE, "$s36_block($s67_argument, $s68_argument",
+                         "$s36_block($s68_argument, $s67_argument"),
+            "helper-bound": (CORE, "$s18_sum < 0", "$s18_sum < 1"),
+            "record-write": (CORE, "$s79_argument[0] = $s85_value;", "$s79_argument[0] = $s83_value;"),
+            "guard": (CORE, "$s1_value < 0", "$s1_value < 1"),
+            "return-newline": (CORE, "return $s28_value;", "return\n$s28_value;"),
+            "legacy-name-alias": (CORE, "const $s25_value = $s20_argument", "const $s25_value = v1020"),
+            "extra-statement": (CORE, "const $s25_value = $s20_argument;",
+                                "const $s25_value = $s20_argument; globalThis.bad = 1;"),
         },
     },
     "aeneas": {
@@ -106,34 +112,48 @@ BUILDS = {
     },
     "scanner": {
         "namespace": "ScannerArtifact",
-        "modules": [("scanner.mjs", "scanner.mjs"), ("./scalar-add.mjs", "scalar-add.mjs")],
+        "modules": [("scanner.mjs", "scanner.mjs")],
         "changes": {
-            "loop-bound": ("scanner.mjs", "offset < chunk.length", "offset <= chunk.length"),
-            "loop-label": ("scanner.mjs", "$loop0: while", "$loop1: while"),
-            "index": ("scanner.mjs", "byte = chunk[offset];", "byte = chunk[phase];"),
-            "increment": ("scanner.mjs", "offset += 1;", "offset += 2;"),
-            "start": ("scanner.mjs", "offset = 0;", "offset = 1;"),
-            "case-label": ("scanner.mjs", "case 35:", "case 36:"),
-            "newline-continue": ("scanner.mjs", "phase = 0;\n        continue $loop0;", "phase = 0;"),
-            "fall-through": ("scanner.mjs", "continue $loop0;\n        }\n        break;", "continue $loop0;\n        }"),
-            "loose-equality": ("scanner.mjs", "phase === 1", "phase == 1"),
-            "unchecked-add": ("scanner.mjs", "($add(headings, 1))", "(headings + 1)"),
-            "phase-reset": ("scanner.mjs", "phase = 2;", "phase = 1;"),
-            "byte-guard": ("scanner.mjs", "value.length > 0xffffffff", "value.length > 0xfffffffe"),
-            "guard-missing": ("scanner.mjs", "  $u32(headings);\n", ""),
-            "import": ("scanner.mjs", 'from "./scalar-add.mjs"', 'from "./scalar.mjs"'),
+            "loop-bound": ("scanner.mjs", "$q < $r", "$q <= $r"),
+            "loop-label": ("scanner.mjs", "continue;", "continue $missing;"),
+            "index": ("scanner.mjs", "$n[$t]", "$n[$o]"),
+            "increment": ("scanner.mjs", "$f($q, 1)", "$f($q, 2)"),
+            "start": ("scanner.mjs", "let $q = 0;", "let $q = 1;"),
+            "case-label": ("scanner.mjs", "$u === 35", "$u === 36"),
+            "newline-continue": ("scanner.mjs", "$o = 0;\n\t\t\t$q = $v;\n\t\t\tcontinue;", "$o = 0;"),
+            "fall-through": ("scanner.mjs", "$o = 1;\n\t\t\t\t$q = $v;\n\t\t\t\tcontinue;", "$o = 1;"),
+            "loose-equality": ("scanner.mjs", "$o === 1", "$o == 1"),
+            "unchecked-add": ("scanner.mjs", "$f($p, 1)", "$p + 1"),
+            "phase-reset": ("scanner.mjs", "$o = 2;", "$o = 1;"),
+            "byte-guard": ("scanner.mjs", "$A.length > 0xffffffff", "$A.length > 0xfffffffe"),
+            "guard-missing": ("scanner.mjs", "\t$a($C);\n", ""),
+            "import": ("scanner.mjs", "function $f($g, $h) {",
+                       'import { addU32 as $f } from "./scalar-add.mjs";\nfunction $unused($g, $h) {'),
             "export": ("scanner.mjs", "as scan }", "as scanner }"),
-            "return-record": ("scanner.mjs", "headings: headings", "headings: phase"),
+            "return-record": ("scanner.mjs", '["headings"]: $e[1]', '["headings"]: $e[0]'),
             "return-newline": ("scanner.mjs", "return {", "return\n{"),
-            "literal-leading-zero": ("scanner.mjs", "case 10:", "case 010:"),
-            "undeclared-local": ("scanner.mjs", "let v0, offset, byte;", "let v0, offset;"),
-            "extra-statement": ("scanner.mjs", "phase = 2;", "phase = 2; headings = 0;"),
-            "helper-bound": ("scalar-add.mjs", "value > 4294967295", "value > 10"),
+            "literal-leading-zero": ("scanner.mjs", "$u === 10", "$u === 010"),
+            "undeclared-local": ("scanner.mjs", "let $q = 0;", "$q = 0;"),
+            "extra-statement": ("scanner.mjs", "$o = 2;", "$o = 2; $p = 0;"),
+            "helper-bound": ("scanner.mjs", "$i > 0xffffffff", "$i > 10"),
+            "index-guard": ("scanner.mjs", "$t >= 0xffffffff", "$t >= 0xfffffffe"),
+            "result-order": ("scanner.mjs", "return [$o, $p];", "return [$p, $o];"),
+            "unchecked-offset": ("scanner.mjs", "$f($q, 1)", "$q + 1"),
         },
     },
 }
 # Exporting `update` as `update_mut` (or the reverse) is not a mutation: both
 # exports implement the same Aeneas tree, so the executor rightly accepts it.
+
+# These modules are standalone shared outputs. Check the precise rejection
+# layer for each edit, including a separate exact-byte failure after parsing.
+PARSER_CASES = {
+    "llbc": {"import", "literal-leading-zero", "return-newline", "trailing", "duplicate"},
+    "core": {"extra-statement", "return-newline", "trailing", "duplicate"},
+    "shared-llbc": {"hole", "effectful-void", "reserved-key", "trailing", "duplicate"},
+    "scanner": {"import", "literal-leading-zero", "loop-label", "loose-equality",
+                "return-newline", "trailing", "duplicate"},
+}
 
 PARSE_REJECTION = "translation validation rejected"
 # A false `Computes` claim is refused either by `decide` itself or, when the
@@ -172,11 +192,13 @@ def main():
     mutations = {}
     for label, (name, old, new) in config["changes"].items():
         assert old in sources[name], f"{build} mutation {label} no longer matches {name}"
+        if build in ("llbc", "core") and sources[name].count(old) != 1:
+            raise AssertionError(f"{build} mutation {label} no longer has a unique site")
         mutations[label] = {**sources, name: sources[name].replace(old, new, 1)}
     mutations["trailing"] = {**sources, entry: sources[entry] + "globalThis.bad = 1;\n"}
     mutations["duplicate"] = {**sources, entry: sources[entry] + sources[entry]}
 
-    if build == "shared-llbc":
+    if build in PARSER_CASES:
         mutations["stale-bytes"] = sources
 
     def check(folder, label, files):
@@ -188,7 +210,7 @@ def main():
         for specifier, name in config["modules"]:
             (root / "dist" / name).write_text(files[name])
             args += [specifier, root / "dist" / name, f"../../dist/{name}"]
-        flags = ["-j1", "-M8192", "-DElab.async=false"] if build == "shared-llbc" else []
+        flags = ["-j1", "-M8192", "-DElab.async=false"] if build in PARSER_CASES else []
         result = subprocess.run(["lean", *flags, "-DwarningAsError=true", "--run", driver, *args],
                                 capture_output=True, text=True, timeout=90)
         if result.returncode != 0:
@@ -220,8 +242,8 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
         outcomes = run_mutations(build, mutations, lambda label, files: check(folder, label, files))
-    if build == "shared-llbc":
-        parser_cases = {"hole", "effectful-void", "reserved-key", "trailing", "duplicate"}
+    if build in PARSER_CASES:
+        parser_cases = PARSER_CASES[build]
         for label, how in outcomes.items():
             expected = "bytes" if label == "stale-bytes" else "parser" if label in parser_cases else "kernel"
             if how != expected:

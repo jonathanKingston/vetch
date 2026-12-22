@@ -4,6 +4,7 @@ import {replaySelection} from './aeneas_selection_replay.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {checkRemainder,expected,inputs} from './aeneas_guarded_rem_checks.mjs';
@@ -251,7 +252,7 @@ for (const name of ['legacy','owned','llbc','ordinary','compact']) {
   const js=file(name+'.mjs');
   if (name==='legacy'||name==='owned') {
     const config={owned_collections:name==='owned',export_only:[symbol]};
-    f.run('emit-'+name,join(bin,'llbc-emit-js'),[llbc,js,save(file(name+'-bindings.json'),config)]);
+    f.run('emit-'+name,legacyReference(bin),[llbc,js,save(file(name+'-bindings.json'),config)]);
   } else if (name==='llbc') f.run('emit-llbc',emit,['llbc',llbc,plain,js]);
   else {
     const repeat=file(name+'-repeat.mjs');

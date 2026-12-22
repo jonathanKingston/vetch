@@ -6,8 +6,8 @@ const answer = n => ({ value: { t: 'num', v: n } });
 const completed = (status, stdout = '') => ({ status, stdout, stderr: '', signal: null });
 const comparison = (edit = () => {}, status = 1) => {
   const report = {
-    seed: 11, rejected: 63,
-    tally: { dense: { 'agree-value': 18 }, shipped: { 'agree-throw': 400 },
+    seed: 11, rejected: 88,
+    tally: { dense: { 'agree-value': 80 }, shipped: { 'agree-value': 336, 'agree-throw': 67 },
       generated: { 'agree-value': 2979, stuck: 20, mismatch: 1 } },
     first: { batch: 'generated', index: 12, spec: answer(3), node: answer(4) },
   };
@@ -15,6 +15,29 @@ const comparison = (edit = () => {}, status = 1) => {
   return completed(status, JSON.stringify(report));
 };
 const read = run => checkComparison(run, 3000, 400);
+
+test('each module selection must include all three map controls', () => {
+  for (const optional of [0, 200, 400]) {
+    const run = comparison(r => { r.tally.shipped = { 'agree-value': optional, 'agree-throw': 3 }; });
+    assert.equal(checkComparison(run, 3000, optional).mismatches, 1);
+    const partial = comparison(r => { r.tally.shipped = { 'agree-value': optional, 'agree-throw': 2 }; });
+    assert.throws(() => checkComparison(partial, 3000, optional), /shipped: incomplete comparison/);
+  }
+  assert.throws(() => checkComparison(comparison(), 3000, 403), /optional module/);
+});
+
+test('historical and truncated corpora cannot supply current mutation evidence', () => {
+  const historical = comparison(r => {
+    r.rejected = 63;
+    r.tally.dense = { 'agree-value': 18 };
+    r.tally.shipped = { 'agree-throw': 400 };
+  });
+  assert.throws(() => read(historical), /syntax refusal set incomplete/);
+  for (const n of [18, 74, 79, 81]) {
+    const old = comparison(r => { r.tally.dense = { 'agree-value': n }; });
+    assert.throws(() => read(old), /dense: incomplete comparison/);
+  }
+});
 
 test('completed value and throw discrepancies carry a concrete witness', () => {
   assert.equal(read(comparison()).mismatches, 1);

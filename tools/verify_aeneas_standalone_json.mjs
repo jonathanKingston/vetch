@@ -1,5 +1,6 @@
 // Check the unchanged standalone model and JSON input, independently of
 // the browser host graph. Only the constructor is a public functional unit.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {dirname,join,resolve} from 'node:path';
@@ -99,7 +100,7 @@ for(const path of [js,repeat]){
   f.run(path===js?'emit':'again',join(bin,'scalar-unit-emit'),['aeneas',unit,manifest,path]);
 }
 matchPair(js,repeat);
-f.run('legacy',join(bin,'llbc-emit-js'),[full,legacy,bindings]);
+f.run('legacy',legacyReference(bin),[full,legacy,bindings]);
 for(const path of [js,legacy])assert.deepEqual(check(await moduleAt(path),rows),expected);
 assert.equal(read(unit),json);
 assert.equal(read(cert),proof);

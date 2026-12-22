@@ -252,6 +252,11 @@ impl Analyzer<'_, '_> {
                 {
                     self.loan(&block.statements, index, dest, borrow)?;
                 }
+                l::StatementKind::Assign(dest, l::Rvalue::Ref(borrow))
+                    if self.records.owned_text.canonical_str(borrow.place.ty.get()) =>
+                {
+                    self.argument_measure(&block.statements, index, dest, borrow)?;
+                }
                 l::StatementKind::Switch(choice) => {
                     for branch in &choice.branches {
                         self.walk(branch)?;
@@ -260,6 +265,50 @@ impl Analyzer<'_, '_> {
                 l::StatementKind::Loop(child) => self.walk(child)?,
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    /// A read from a borrowed text parameter uses one fresh, nonescaping
+    /// reborrow. Locally owned and projected strings keep their own plans.
+    fn argument_measure(
+        &mut self,
+        statements: &[l::Statement],
+        index: usize,
+        dest: &l::Place,
+        borrow: &l::Borrow,
+    ) -> Result<()> {
+        let l::PlaceKind::Projection(base, l::Projection::Deref) = &borrow.place.kind else {
+            return Ok(());
+        };
+        if !matches!(base.kind, l::PlaceKind::Local(id) if (1..=self.body.locals.arg_count).contains(&id))
+        {
+            return Ok(());
+        }
+        let Some(l::StatementKind::Call(call)) = statements.get(index + 1).map(|s| &s.kind) else {
+            return Ok(());
+        };
+        if !matches!(
+            self.records.owned_text.validate_str_method(call, true)?,
+            Some(method::Method::IsEmpty | method::Method::Len)
+        ) {
+            return Ok(());
+        }
+        promoted_str::reborrow(borrow)?;
+        let id = self.fresh_ref(dest, &statements[..index])?;
+        let l::Function::Regular(method) = &call.call.func;
+        let l::PlaceKind::Local(result) = call.dest.kind else {
+            return Err("text observation requires a local result".into());
+        };
+        if !matches!(call.call.args.as_slice(), [l::Operand::Move(place)]
+            if matches!(place.kind,l::PlaceKind::Local(i) if i == id)
+                && same_ref(place.ty.get(), dest.ty.get()))
+            || !wire_views::body_region(&method.generics["regions"][0], self.bound)
+            || !scoped(base.ty.get(), self.bound)
+            || local_place_occurrences(self.raw, id) != 2
+            || !self.plan.methods.insert((id, result))
+        {
+            return Err("text observation requires one scoped shared receiver".into());
         }
         Ok(())
     }

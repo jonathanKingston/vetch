@@ -1,3 +1,4 @@
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -98,7 +99,7 @@ async function replay(out,whole) {
   f.receipt.prefix=observeCycle(read(js));
   const bindings=save(file('bindings.json'),whole?{}:{export_only:cycles});
   copyFileSync(runtime,file('scalar.mjs'));
-  f.run('legacy',join(bin,'llbc-emit-js'),[full,file('legacy.mjs'),bindings]);
+  f.run('legacy',legacyReference(bin),[full,file('legacy.mjs'),bindings]);
   if(whole) {
     const driver=join(root,'tools/loop_native.rs'), native=file('native');
     f.run('rustc','rustc',['--edition=2024','-Dwarnings','-C','overflow-checks=on',driver,'-o',native]);

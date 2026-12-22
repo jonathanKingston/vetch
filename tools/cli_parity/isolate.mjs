@@ -23,7 +23,8 @@ for (const name of links) {
   for (const file of files) flags.push('--extern',name+'='+file);
 }
 mkdirSync(dir);
-for (const [name,src] of [['llbc-emit-js','main.rs'],['scalar-unit-emit','bin/scalar-unit-emit.rs'],
+for (const [name,src] of [['llbc-emit-js','main.rs'],
+  ['llbc-emit-js-legacy-reference','legacy_reference.rs'],['scalar-unit-emit','bin/scalar-unit-emit.rs'],
   ['webidl-dom-bindgen','bin/webidl-dom-bindgen/main.rs']]) {
   const bins = artifacts.filter(a=>a.target.name===name && a.executable);
   assert.equal(bins.length,1,name);

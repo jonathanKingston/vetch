@@ -62,7 +62,7 @@ pub(crate) fn project(source: &l::Source, selected: &[l::Id]) -> Result<Value> {
             Method::Suffix => "suffix",
             Method::Split => "split",
             Method::Replace => "replace",
-            Method::New | Method::Add => continue,
+            Method::New | Method::Add | Method::Search(_) => continue,
         };
         if roles.insert(role, id).is_some() {
             return Err(REFUSE.into());

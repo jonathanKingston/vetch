@@ -4,7 +4,9 @@ import json
 import subprocess
 import sys
 
-emitter, llbc, bindings_path, idl_path = map(Path, sys.argv[1:])
+from test_validation import require_rejection
+
+emitter, reference, llbc, bindings_path, idl_path = map(Path, sys.argv[1:])
 bindings = json.loads(bindings_path.read_text())
 idl = json.loads(idl_path.read_text())
 # Snapshot storage belongs to TodoMVC, and the callback constructors take the
@@ -24,8 +26,11 @@ print("Generated Web IDL signatures match the checked DOM host contract.")
 bindings["host_signatures"]["dom_hash"][1] = "bool"
 bad_bindings = bindings_path.with_name("bad-dom-bindings.json")
 bad_bindings.write_text(json.dumps(bindings))
-output = bindings_path.with_name("bad-dom.mjs")
-run = subprocess.run([emitter, llbc, output, bad_bindings], text=True, capture_output=True)
-if not run.returncode or output.exists() or "host signature disagrees" not in run.stderr:
-    raise SystemExit(f"Emitter accepted a DOM host signature mismatch:\n{run.stderr}")
-print("Emitter rejected changing a checked DOM text result to bool.")
+for compiler, message in [(emitter, "no reviewed host authority for these bindings"),
+                          (reference, "host signature disagrees")]:
+    output = bindings_path.with_name(f"bad-dom-{compiler.name}.mjs")
+    result = subprocess.run([compiler, llbc, output, bad_bindings], text=True, capture_output=True)
+    require_rejection(result, compiler.name, diagnostic=message)
+    if output.exists() or output.with_suffix(".d.mts").exists():
+        raise SystemExit(f"{compiler.name} published a mismatched DOM host signature")
+print("Both compilers rejected changing a checked DOM text result to bool.")

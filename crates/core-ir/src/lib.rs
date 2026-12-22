@@ -4,6 +4,7 @@
 
 mod numeric;
 pub mod record_options;
+pub mod text_maps;
 pub mod word_vectors;
 pub use numeric::Numeric;
 pub mod result_inputs;
@@ -26,6 +27,7 @@ pub enum PointerWidth {
 pub enum UInt {
     U8,
     U32,
+    U64,
     Usize,
 }
 impl UInt {
@@ -33,6 +35,7 @@ impl UInt {
         match self {
             Self::U8 => 8,
             Self::U32 => 32,
+            Self::U64 => 64,
             Self::Usize => match profile {
                 PointerWidth::Bits32 => 32,
                 PointerWidth::Bits64 => 64,
@@ -317,6 +320,12 @@ pub enum Overflow {
     Wrapping,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextSearch {
+    Contains,
+    StartsWith,
+    EndsWith,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comparison {
     Equal,
     NotEqual,
@@ -328,6 +337,7 @@ pub enum Comparison {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trap {
     IndexOutOfBounds,
+    InvalidCharacter,
     Overflow,
     VectorCapacity,
     Underflow,
@@ -346,6 +356,31 @@ pub enum WordOp {
     Shr,
 }
 
+/// A checked fixed-width shift. Counts retain all 64 bits until validation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ShiftDirection {
+    Left,
+    Right,
+}
+
+/// A decoded plain `format!` template. Each argument refers to an already
+/// evaluated primitive with an unambiguous standard Display implementation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DisplayPart {
+    Text(String),
+    Argument(ValueId),
+}
+
+/// Projections of one Unicode scalar step. Empty input has empty text
+/// pieces and a zero CodePoint. Only enforces a single scalar at the ABI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CharPart {
+    CodePoint,
+    Only,
+    First,
+    Rest,
+}
+
 #[derive(Debug, Clone)]
 pub enum Operation {
     /// Rust u32::checked_* returns a private Option, unlike overflow-checking
@@ -356,6 +391,11 @@ pub enum Operation {
         right: ValueId,
     },
     Numeric(Numeric),
+    Shift64 {
+        direction: ShiftDirection,
+        left: ValueId,
+        right: ValueId,
+    },
     Word32 {
         op: WordOp,
         left: ValueId,
@@ -367,6 +407,18 @@ pub enum Operation {
     },
     EnumDiscriminant(ValueId),
     VectorEmpty(VectorElement),
+    /// A fresh vector of captured unsigned values, in source order.
+    VectorLiteral {
+        element: UInt,
+        values: Vec<ValueId>,
+    },
+    /// Repeat an already evaluated primitive. The count is an unsigned word
+    /// before Rust widens it to usize, so it fits both target profiles.
+    VectorRepeat {
+        element: UInt,
+        value: ValueId,
+        count: ValueId,
+    },
     /// Number of elements of an already validated owned vector.
     VectorLength(ValueId),
     /// Bounds-checked value read of an owned immutable vector.
@@ -407,6 +459,16 @@ pub enum Operation {
         layout: ResultType,
         arm: ResultArm,
         payload: ValueId,
+    },
+    /// Decimal display for an i32 or u32, with no flags or padding.
+    IntegerToString(ValueId),
+    /// Plain `{}` for i32, u32, bool and borrowed UTF-8 text.
+    FormatDisplay(Vec<DisplayPart>),
+    /// Parse a str as the type of the already evaluated i32/u32 fallback.
+    /// No Result or parse error escapes this operation.
+    ParseIntegerOr {
+        text: ValueId,
+        fallback: ValueId,
     },
     StringFromStr(ValueId),
     StringAsStr(ValueId),
@@ -455,8 +517,20 @@ pub enum Operation {
         owned: ValueId,
         view: ValueId,
     },
+    /// A literal &str pattern. Never a regular expression or host callback.
+    StrSearch {
+        kind: TextSearch,
+        text: ValueId,
+        needle: ValueId,
+    },
     /// Check whether the borrowed UTF-8 contents are empty.
     StrIsEmpty(ValueId),
+    StrChar {
+        view: ValueId,
+        part: CharPart,
+    },
+    /// Immutable UTF-8 bytes of a validated string view.
+    StrAsBytes(ValueId),
     ByteSliceLength(ValueId),
     ByteSliceGet {
         slice: ValueId,
@@ -619,6 +693,8 @@ pub enum ValidationError {
     ExpectedWireVector(ValueId),
     ExpectedOptionalRecord(ValueId),
     ExpectedResult(ValueId),
+    ExpectedDecimalInteger(ValueId),
+    ExpectedDisplayArgument(ValueId),
     /// The operand's type cannot be an `Option` payload.
     OptionPayload(ValueId),
     OptionalPayloadType {
@@ -889,6 +965,12 @@ fn expect(
     }
     Ok(())
 }
+fn decimal_type(local: &BTreeMap<ValueId, Type>, value: ValueId) -> Result<Type, ValidationError> {
+    match lookup(local, value)? {
+        ty @ (Type::I32 | Type::UInt(UInt::U32)) => Ok(ty),
+        _ => Err(ValidationError::ExpectedDecimalInteger(value)),
+    }
+}
 fn array_type(
     local: &BTreeMap<ValueId, Type>,
     value: ValueId,
@@ -950,6 +1032,27 @@ fn operation_type(
                 return Err(ValidationError::ExpectedEnum(value));
             }
             Type::UInt(UInt::U32)
+        }
+        Operation::VectorLiteral {
+            element,
+            ref values,
+        } => {
+            if values.len() > VECTOR_APPEND_MAX_LENGTH as usize {
+                return Err(ValidationError::ArrayLengthOutOfRange(values.len() as u64));
+            }
+            for value in values {
+                expect(local, *value, Type::UInt(element))?;
+            }
+            Type::Vector(VectorElement::UInt(element))
+        }
+        Operation::VectorRepeat {
+            element,
+            value,
+            count,
+        } => {
+            expect(local, value, Type::UInt(element))?;
+            expect(local, count, Type::UInt(UInt::U32))?;
+            Type::Vector(VectorElement::UInt(element))
         }
         Operation::VectorEmpty(element) => {
             if let VectorElement::Record(id) = element {
@@ -1026,6 +1129,27 @@ fn operation_type(
                 return Err(ValidationError::ExpectedRecord(value));
             };
             Type::OptionalRecord(record)
+        }
+        Operation::IntegerToString(value) => {
+            decimal_type(local, value)?;
+            Type::String
+        }
+        Operation::FormatDisplay(ref parts) => {
+            for part in parts {
+                if let DisplayPart::Argument(id) = part
+                    && !matches!(
+                        lookup(local, *id)?,
+                        Type::Str | Type::Bool | Type::I32 | Type::UInt(UInt::U32)
+                    )
+                {
+                    return Err(ValidationError::ExpectedDisplayArgument(*id));
+                }
+            }
+            Type::String
+        }
+        Operation::ParseIntegerOr { text, fallback } => {
+            expect(local, text, Type::Str)?;
+            decimal_type(local, fallback)?
         }
         Operation::StringFromStr(view) => {
             expect(local, view, Type::Str)?;
@@ -1114,9 +1238,25 @@ fn operation_type(
             expect(local, view, Type::Str)?;
             Type::Str
         }
+        Operation::StrSearch { text, needle, .. } => {
+            expect(local, text, Type::Str)?;
+            expect(local, needle, Type::Str)?;
+            Type::Bool
+        }
         Operation::StrIsEmpty(view) => {
             expect(local, view, Type::Str)?;
             Type::Bool
+        }
+        Operation::StrChar { view, part } => {
+            expect(local, view, Type::Str)?;
+            match part {
+                CharPart::CodePoint | CharPart::Only => Type::UInt(UInt::U32),
+                CharPart::First | CharPart::Rest => Type::Str,
+            }
+        }
+        Operation::StrAsBytes(view) => {
+            expect(local, view, Type::Str)?;
+            Type::ByteSlice
         }
         Operation::ByteSliceLength(slice) => {
             expect(local, slice, Type::ByteSlice)?;
@@ -1315,6 +1455,11 @@ fn operation_type(
             Type::Option(OptionPayload::UInt(UInt::U32))
         }
         Operation::Numeric(op) => op.validate(local)?,
+        Operation::Shift64 { left, right, .. } => {
+            expect(local, left, Type::UInt(UInt::U64))?;
+            expect(local, right, Type::UInt(UInt::U64))?;
+            Type::UInt(UInt::U64)
+        }
         Operation::Word32 { left, right, .. } => {
             expect(local, left, Type::UInt(UInt::U32))?;
             expect(local, right, Type::UInt(UInt::U32))?;
@@ -1362,7 +1507,12 @@ fn operation_type(
             Type::Bool
         }
         Operation::Cast { value, target } => {
-            if !matches!(lookup(local, value)?, Type::UInt(_)) {
+            if target == UInt::U64
+                || !matches!(
+                    lookup(local, value)?,
+                    Type::UInt(UInt::U8 | UInt::U32 | UInt::Usize)
+                )
+            {
                 return Err(ValidationError::InvalidCast);
             }
             Type::UInt(target)
@@ -1429,7 +1579,8 @@ impl ValidatedFunction {
     pub fn execute(&self, arguments: &[Value]) -> Result<Value, ExecutionError> {
         self.execute_in(arguments, None, None, None, None)
     }
-    /// Bounded reference execution, including cyclic control. A step is one instruction or terminator.
+    /// Bounded reference execution, including cyclic control. Charge one step
+    /// per instruction or terminator and per dynamically repeated element.
     pub fn execute_with_fuel(
         &self,
         arguments: &[Value],
@@ -1457,6 +1608,14 @@ impl ValidatedFunction {
             let block = &frame.function.function.blocks[frame.block.0];
             if let Some(instruction) = block.instructions.get(frame.instruction) {
                 frame.instruction += 1;
+                // Reject an unaffordable repetition before allocating its storage.
+                if let Operation::VectorRepeat { count, .. } = instruction.operation
+                    && let Some(remaining) = &mut fuel
+                {
+                    *remaining = remaining
+                        .checked_sub(integer(&frame.values[&count]) as usize)
+                        .ok_or(ExecutionError::StepLimit)?;
+                }
                 if let Operation::Call {
                     function,
                     arguments,
@@ -1876,6 +2035,21 @@ fn evaluate(
             unreachable!("ordered host observations and calls use the dispatcher")
         }
         Operation::VectorEmpty(element) => Value::vector(element, vec![]),
+        Operation::VectorLiteral {
+            element,
+            values: ref items,
+        } => Value::vector(
+            VectorElement::UInt(element),
+            items.iter().map(|id| values[id].clone()).collect(),
+        ),
+        Operation::VectorRepeat {
+            element,
+            value,
+            count,
+        } => Value::vector(
+            VectorElement::UInt(element),
+            vec![values[&value].clone(); integer(&values[&count]) as usize],
+        ),
         Operation::VectorLength(vector) => {
             let Value::Vector { elements, .. } = &values[&vector] else {
                 unreachable!("validated vector operand");
@@ -1964,6 +2138,52 @@ fn evaluate(
                 value: discriminant.into(),
             }
         }
+        Operation::IntegerToString(value) => Value::String(
+            match values[&value] {
+                Value::I32(n) => n.to_string(),
+                Value::UInt {
+                    ty: UInt::U32,
+                    value,
+                } => value.to_string(),
+                _ => unreachable!("validated decimal integer"),
+            }
+            .into(),
+        ),
+        Operation::FormatDisplay(ref parts) => {
+            let mut out = String::new();
+            for part in parts {
+                match part {
+                    DisplayPart::Text(text) => out.push_str(text),
+                    DisplayPart::Argument(id) => match &values[id] {
+                        Value::Str(text) => out.push_str(text),
+                        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+                        Value::I32(n) => out.push_str(&n.to_string()),
+                        Value::UInt {
+                            ty: UInt::U32,
+                            value,
+                        } => out.push_str(&value.to_string()),
+                        _ => unreachable!("validated Display argument"),
+                    },
+                }
+            }
+            Value::String(out.into())
+        }
+        Operation::ParseIntegerOr { text, fallback } => {
+            let Value::Str(text) = &values[&text] else {
+                unreachable!("validated UTF-8 view")
+            };
+            match values[&fallback] {
+                Value::I32(n) => Value::I32(text.parse::<i32>().unwrap_or(n)),
+                Value::UInt {
+                    ty: UInt::U32,
+                    value,
+                } => Value::UInt {
+                    ty: UInt::U32,
+                    value: text.parse::<u32>().map(u64::from).unwrap_or(value),
+                },
+                _ => unreachable!("validated decimal fallback"),
+            }
+        }
         Operation::StringFromStr(view) => {
             let Value::Str(contents) = &values[&view] else {
                 unreachable!("validated UTF-8 view");
@@ -2041,11 +2261,45 @@ fn evaluate(
             };
             Value::Str(contents.trim().into())
         }
+        Operation::StrSearch { kind, text, needle } => {
+            let (Value::Str(text), Value::Str(needle)) = (&values[&text], &values[&needle]) else {
+                unreachable!("validated string pattern")
+            };
+            Value::Bool(match kind {
+                TextSearch::Contains => text.contains(needle.as_ref()),
+                TextSearch::StartsWith => text.starts_with(needle.as_ref()),
+                TextSearch::EndsWith => text.ends_with(needle.as_ref()),
+            })
+        }
         Operation::StrIsEmpty(view) => {
             let Value::Str(contents) = &values[&view] else {
                 unreachable!("validated UTF-8 view");
             };
             Value::Bool(contents.is_empty())
+        }
+        Operation::StrChar { view, part } => {
+            let Value::Str(text) = &values[&view] else {
+                unreachable!("validated UTF-8 view");
+            };
+            let first = text.chars().next();
+            let width = first.map_or(0, char::len_utf8);
+            if part == CharPart::Only && (width == 0 || width != text.len()) {
+                return Err(Trap::InvalidCharacter);
+            }
+            match part {
+                CharPart::CodePoint | CharPart::Only => Value::UInt {
+                    ty: UInt::U32,
+                    value: first.map_or(0, u64::from),
+                },
+                CharPart::First => Value::Str(text[..width].into()),
+                CharPart::Rest => Value::Str(text[width..].into()),
+            }
+        }
+        Operation::StrAsBytes(view) => {
+            let Value::Str(contents) = &values[&view] else {
+                unreachable!("validated UTF-8 view");
+            };
+            Value::ByteSlice(Arc::from(contents.as_bytes()))
         }
         Operation::ByteSliceLength(slice) => {
             let Value::ByteSlice(bytes) = &values[&slice] else {
@@ -2098,6 +2352,24 @@ fn evaluate(
             }
         }
         Operation::Numeric(op) => op.evaluate(values)?,
+        Operation::Shift64 {
+            direction,
+            left,
+            right,
+        } => {
+            let x = integer(&values[&left]) as u64;
+            // A truncating cast could turn e.g. 2^32 into a valid zero count.
+            let count = u32::try_from(integer(&values[&right])).map_err(|_| Trap::Overflow)?;
+            let value = match direction {
+                ShiftDirection::Left => x.checked_shl(count),
+                ShiftDirection::Right => x.checked_shr(count),
+            }
+            .ok_or(Trap::Overflow)?;
+            Value::UInt {
+                ty: UInt::U64,
+                value,
+            }
+        }
         Operation::Word32 { op, left, right } => {
             // The validator establishes the width of both operands.
             let a = integer(&values[&left]) as u32;

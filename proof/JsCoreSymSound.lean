@@ -715,6 +715,55 @@ theorem helper?_spec {fn : Function} {op : Op} (h : helper? fn = some op) :
     · cases h
   · cases h
 
+def shift64Body (l r : Name) (yes : Stmt) (no : Option Stmt) (shl : Bool) : List Stmt :=
+  [.branch (.bin .le (.lit (.big 64)) (.var r)) yes no,
+   .ret (some (if shl then .bin .rem (.bin .shl (.var l) (.var r)) (.lit (.big 18446744073709551616))
+               else .bin .shr (.var l) (.var r)))]
+
+theorem shift64?_spec {fn : Function} {shl : Bool} (h : shift64? fn = some shl) :
+    ∃ l r yes no, fn.params = [l, r] ∧ l ≠ r ∧ isThrow yes = true ∧ isEmptyElse no = true ∧
+      fn.body = shift64Body l r yes no shl := by
+  unfold shift64? at h
+  split at h
+  · rename_i l r r' yes no e hp hb
+    split at h
+    · rename_i hc
+      obtain ⟨rfl, hlr, hy, hn⟩ := hc
+      split at h <;> try cases h
+      all_goals
+        split at h
+        · rename_i hk
+          obtain ⟨rfl, rfl⟩ := hk
+          cases h
+          exact ⟨_, _, _, _, hp, hlr, hy, hn, hb⟩
+        · cases h
+    · cases h
+  · cases h
+
+def shift64Val (shl : Bool) (x y : Nat) : Nat :=
+  if shl then (x <<< y) % 18446744073709551616 else x >>> y
+
+theorem shift64_call {p : Program} {path path' : String} {g : Name} {fn : Function}
+    (hr : resolve p (p.length + 1) path g = some (path', fn)) {shl : Bool} (hs : shift64? fn = some shl)
+    {x y : Int} (hx : 0 ≤ x) (hy : 0 ≤ y) (h : Heap) :
+    callFunction 30 p path g [.big x, .big y] h =
+      if 64 ≤ y then .error .thrown else .ok (.big (shift64Val shl x.toNat y.toNat), h) := by
+  obtain ⟨l, r, yes, no, hp, hlr, hy', hn, hb⟩ := shift64?_spec hs
+  have hrl : (r == l) = false := by simpa using Ne.symm hlr
+  have hlr' : (l == r) = false := by simpa using hlr
+  have ht : ∀ ls f, 10 ≤ f → execStmt f p path' ls h yes = .error .thrown :=
+    fun ls f hf => execStmt_lift (throw_exec hy' ls h) thrown_ne_fuel hf
+  simp only [callFunction.eq_2, hr, hp, hb, bindParams]
+  by_cases hc : 64 ≤ y
+  · simp [shift64Body, execList.eq_3, execList.eq_2, execStmt.eq_7, evalExpr.eq_16, evalExpr.eq_6, evalExpr.eq_2,
+      lookup, List.find?, hrl, hlr', binary, Lit.value, bind, Except.bind, pure, Except.pure, hc, ht]
+  · have hy' : y < 64 := by omega
+    have hnn : 0 ≤ (max x 0 <<< y.toNat : Int) := by simpa using Int.ofNat_nonneg (x.toNat <<< y.toNat)
+    rcases isEmptyElse_cases hn with rfl | rfl <;> cases shl <;>
+      simp [shift64Body, shift64Val, execList.eq_3, execList.eq_2, execStmt.eq_2, execStmt.eq_6, execStmt.eq_7, execStmt.eq_13,
+        evalExpr.eq_16, evalExpr.eq_6, evalExpr.eq_2, lookup, List.find?, hrl, hlr', binary, Lit.value,
+        bind, Except.bind, pure, Except.pure, List.take, hc, hy', hx, hy, hnn, Int.natCast_emod]
+
 def helper64Body (l r s : Name) (yes : Stmt) (no : Option Stmt) : Op → List Stmt
   | .sub => [.decl true [(s, some (.bin .sub (.var l) (.var r)))],
       .branch (.bin .lt (.var s) (.lit (.big 0))) yes no, .ret (some (.var s))]
@@ -1947,6 +1996,82 @@ theorem concat_den {lv : List Value} {sa sb : SExpr} {ta tb : Ty} {wa wb : Value
     rename_i b y
     exact ⟨toString b ++ y, rfl, by simp [evalE, ea, eb, binary]⟩
 
+/-- A half-word times an unsigned word fits in 48 bits. JavaScript's
+floating-point multiplication is exact here, including when either is zero. -/
+private theorem halfProduct {x y : Int} (hx : 0 ≤ x ∧ x < 65536) (hy : 0 ≤ y ∧ y ≤ u32Max) :
+    binary .mul (.num x) (.num y) = .ok (.num (x * y)) ∧ 0 ≤ x * y ∧ x * y < 2 ^ 48 := by
+  unfold u32Max at hy
+  have ht := Int.mul_le_mul (show x ≤ 65535 by omega) hy.2 hy.1 (by decide)
+  have hz := Int.mul_nonneg hx.1 hy.1
+  refine ⟨?_, hz, by omega⟩
+  simp only [binary, if_pos (by omega : x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 ∧
+    ¬ (x * y = 0 ∧ (x < 0 ∨ y < 0))), roundDouble_small hz (by omega)]
+
+private theorem halves {x : Int} (hx : 0 ≤ x ∧ x ≤ u32Max) :
+    binary .band (.num x) (.num 65535) = .ok (.num (x % 65536)) ∧
+    binary .ushr (.num x) (.num 16) = .ok (.num (x / 65536)) := by
+  unfold u32Max at hx
+  have hu : toUint32 x = x.toNat := by unfold toUint32; omega
+  have ha : Nat.land x.toNat 65535 = x.toNat % 65536 := Nat.and_two_pow_sub_one_eq_mod _ 16
+  constructor
+  · simp only [binary, bitwise, hu, show toUint32 65535 = 65535 by decide, ha,
+      ofInt32Bits, Value.num.injEq, Except.ok.injEq]
+    split <;> omega
+  · simp only [binary, hu, show toUint32 16 % 32 = 16 by decide,
+      Nat.shiftRight_eq_div_pow, Value.num.injEq, Except.ok.injEq]
+    omega
+
+private theorem joinHalves (x y : Int) :
+    binary .ushr (.num (x % 65536 * y +
+      ofInt32Bits ((toUint32 (x / 65536 * y) <<< 16) % 4294967296))) (.num 0) =
+      .ok (.num (toUint32 (x * y))) := by
+  have h : x % 65536 * y + 65536 * (x / 65536 * y) = x * y := by
+    rw [← Int.mul_assoc, ← Int.add_mul, Int.emod_add_mul_ediv]
+  rw [ushr_zero]
+  simp only [toUint32, ofInt32Bits, Nat.shiftLeft_eq, show (2 : Nat) ^ 16 = 65536 by decide, Value.num.injEq, Except.ok.injEq]
+  simp only [Int.natCast_emod, Int.natCast_mul,
+    show ((65536 : Nat) : Int) = 65536 from rfl,
+    show ((4294967296 : Nat) : Int) = 4294967296 from rfl,
+    Int.toNat_of_nonneg (Int.emod_nonneg _ (by decide : (4294967296 : Int) ≠ 0))]
+  split <;> omega
+
+private theorem wrappingMul_sound {ps : Ctx} {base : Nat} {lv : List Value}
+    {env : SEnv} {ls : Locals} {h : Heap} (he : EnvDen ps base lv env ls)
+    (p : Program) (path : String) (e : Expr) (v : SVal) (hv : wrappingMul env e = some v) :
+    ∃ w, SVal.Den ps base lv v w ∧ ∃ f, evalExpr f p path ls h e = .ok (w, h) := by
+  unfold wrappingMul at hv
+  split at hv
+  · rename_i a b a' b'
+    split at hv
+    · rename_i same
+      obtain ⟨rfl, rfl⟩ := same
+      split at hv
+      · rename_i s t hs ht
+        simp only [Option.some.injEq] at hv; subst hv
+        obtain ⟨w, hw, dw⟩ := lookupS_sound he hs
+        obtain ⟨z, hz, dz⟩ := lookupS_sound he ht
+        obtain ⟨x, rfl, hx, hx'⟩ := den_u32 dw
+        obtain ⟨y, rfl, hy, hy'⟩ := den_u32 dz
+        refine ⟨.num (toUint32 (x * y)), ⟨by simp [evalE, hx, hy], toUint32_le _⟩, 6, ?_⟩
+        obtain ⟨lo, hi⟩ := halves hx'
+        unfold u32Max at hx'
+        obtain ⟨pl, pl'⟩ := halfProduct (x := x % 65536) (by omega) hy'
+        obtain ⟨ph, -⟩ := halfProduct (x := x / 65536) (by omega) hy'
+        let top := ofInt32Bits ((toUint32 (x / 65536 * y) <<< 16) % 4294967296)
+        have shift : binary .shl (.num (x / 65536 * y)) (.num 16) = .ok (.num top) := rfl
+        have add : binary .add (.num (x % 65536 * y)) (.num top) = .ok (.num (x % 65536 * y + top)) := by
+          simp only [binary, exact]
+          rw [if_pos]
+          unfold top ofInt32Bits exactLimit
+          split <;> omega
+        have final : binary .ushr (.num (x % 65536 * y + top)) (.num 0) =
+            .ok (.num (toUint32 (x * y))) := joinHalves x y
+        simp only [evalExpr, hw, hz, Lit.value, lo, hi, pl, ph, shift, add, final,
+          bind, Except.bind, pure, Except.pure]
+      · cases hv
+    · cases hv
+  · cases hv
+
 theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h : Heap}
     (he : EnvDen ps base lv env ls) (hh : HeapDen ps base lv sh h) (p : Program) (path : String) :
     ∀ (e : Expr) (v : SVal), pureE env sh e = some v →
@@ -2251,6 +2376,8 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
           · cases hv
         | -- mul: not read here
           simp at hv
+        | -- shr: only recognised inside a checked BigInt helper
+          simp at hv
     · rename_i sa sb tb ha hb
       obtain ⟨wa, hwa, fa, hfa⟩ := pureE_sound he hh p path a _ ha
       obtain ⟨wb, hwb, fb, hfb⟩ := pureE_sound he hh p path b _ hb
@@ -2296,7 +2423,7 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
           cases c <;> simp_all [binary]
         · refine ⟨.bool !c, ⟨by simp [evalE], by simp [hasTy]⟩, _, run _ ?_⟩
           cases c <;> simp_all [binary]
-    · cases hv
+    · exact wrappingMul_sound he p path _ v hv
   | .null, v, hv => by
     simp only [pureE, Option.some.injEq] at hv; subst hv
     exact ⟨.null, rfl, 1, by simp [evalExpr]⟩
@@ -3301,6 +3428,33 @@ theorem call_good : ∀ path sh n g vs T, symCall (k + 1) p path sh n g vs = som
         refine ⟨by simp [evalE, ← hn], by simpa [hasTy] using hok⟩
       · simp only [hok, ↓reduceIte] at hc ⊢
         exact ⟨30, hc⟩
+    · -- A checked `u64` shift.
+      rename_i shl a b hop _
+      simp only [Option.some.injEq] at hs; subst hs
+      rcases hvs with _ | ⟨hwa, hrest⟩
+      rcases hrest with _ | ⟨hwb, hnil⟩
+      rcases hnil with _ | _
+      obtain ⟨x, rfl, hx, hx0, hx1⟩ := den_u64 hwa
+      obtain ⟨y, rfl, hy, hy0, hy1⟩ := den_u64 hwb
+      have hc := shift64_call hr hop hx0 hy0 h
+      unfold Sim
+      by_cases hbad : 64 ≤ y
+      · simp [STree.run, evalE, hy, compareNum, hbad]
+        exact ⟨30, by simpa [hbad] using hc⟩
+      · have hgood : y < 64 := by omega
+        have bound : (shift64Val shl x.toNat y.toNat : Int) ≤ u64Max := by
+          unfold shift64Val; unfold u64Max at hx1 ⊢
+          split
+          · have hm := Nat.mod_lt (x.toNat <<< y.toNat) (by decide : 0 < 18446744073709551616)
+            omega
+          · rw [Nat.shiftRight_eq_div_pow]
+            have hd := Nat.div_le_self x.toNat (2 ^ y.toNat)
+            omega
+        simp only [ite_eq_right hbad] at hc
+        simp [STree.run, evalE, hy, compareNum, hbad, hgood]
+        refine ⟨30, _, _, hc, ⟨?_, ?_⟩, hh, hn⟩
+        · cases shl <;> simp [evalE, hx, hy, hx0, hy0, hgood, shift64Val]
+        · exact ⟨by simp, bound⟩
     · -- the map insert helper
       rename_i _ _ s i key val
       split at hs
@@ -3314,7 +3468,7 @@ theorem call_good : ∀ path sh n g vs T, symCall (k + 1) p path sh n g vs = som
       · cases hs
     · split at hs
       · -- `$parse_decimal`: its local is defined exactly when the text is short enough
-        rename_i t sg hg _ _ _
+        rename_i t sg hg _ _ _ _
         simp only [Option.some.injEq] at hs; subst hs
         rcases hvs with _ | ⟨hw1, hrest⟩
         rcases hrest with _ | ⟨hw2, hnil⟩
@@ -3338,7 +3492,7 @@ theorem call_good : ∀ path sh n g vs T, symCall (k + 1) p path sh n g vs = som
           exact ⟨_, _, hc, ⟨str, evalE_append ps lv [v0] t _ ht1, hL, rfl⟩, heapDen_append _ hh, by simp [hn]⟩
         · simp [STree.run, evalE, ht1, hL]
       · -- `$parsed_or`
-        rename_i sg t f ty hg _ _ _
+        rename_i sg t f ty hg _ _ _ _
         by_cases hty : ty = (if sg then .i32 else .u32)
         · rw [if_pos hty] at hs
           simp only [Option.some.injEq] at hs; subst hs
@@ -3396,7 +3550,7 @@ theorem call_good : ∀ path sh n g vs T, symCall (k + 1) p path sh n g vs = som
             exact ⟨30, _, hc, rfl, hh, hn⟩
           · cases hs
         · -- any other function is inlined
-          rename_i vs _ _ _ _ _ _ _ _
+          rename_i vs _ _ _ _ _ _ _ _ _
           split at hs
           · rename_i hlen
             simp only [bind, Option.bind] at hs

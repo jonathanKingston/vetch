@@ -543,13 +543,40 @@ test('combined Option captures bind current model and positive source bytes',()=
  for(const model of Object.keys(vec.models))if(!['AeneasScalar','AeneasEncoding'].includes(model))
   assert.deepEqual(vec.models[model],parse.models[model],model);
  for(const model of ['AeneasScalar','AeneasEncoding'])assert.match(vec.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+ // The u64-shift replay checked both current adapters. The live result
+ // decoder includes the text-map arm, so use its precise failure locations.
+ const shifted=JSON.parse(readCapture('u64-shift-loop-replay'));
+ const vecLink=hash(readCapture('vec-macro-loop-replay'));
+ const textMapLink=hash(readCapture('text-map-values-loop-result-adapter-refusals'));
+ assert.equal(vecLink,'56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70');
+ assert.equal(textMapLink,'710ae5b8581bca619e09d76f2f534109122c08e2d640a28f2da1a57f95dc8c77');
+ const shiftRefusals={...vec.refusals};
+ for(const [kind,row] of Object.entries(textMapValues.cases)){
+  shiftRefusals[kind]={inputSha256:hash(row.mutatedSource),status:row.status,
+   stdoutSha256:hash(row.rawStreams.stdout.replaceAll(row.argv.at(-1),'/fresh/Negative.lean')),
+   stderrSha256:hash(row.rawStreams.stderr)};
+ }
+ assert.deepEqual(shifted,{
+  sourceBase:'01248866a9eff8652f2a344a23981e32b2af0ae7',previousSha256:vecLink,textMapValuesSha256:textMapLink,
+  kernelFlags:vec.kernelFlags,actualSourceSha256:vec.actualSourceSha256,models:shifted.models,
+  positives:{...vec.positives,AeneasLoopResultTests:{...vec.positives.AeneasLoopResultTests,
+   sourceSha256:textMapValues.positiveSourceSha256}},refusals:shiftRefusals,
+ });
+ assert.deepEqual(Object.keys(shifted.models).sort(),Object.keys(vec.models).sort());
  const vecReplay=JSON.parse(readCapture('decisions-vec-loop-replay'));
- assert.equal(hash(readCapture('vec-macro-loop-replay')),'56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70');
  assert.equal(hash(readCapture('decisions-vec-loop-replay')),'3c9a09dfe603a7cdedb0274e2f4b327452ee325bc85ace7d384a5c7de14c9623');
  assert.deepEqual(vecReplay,{...parseReplay,sourceBase:'4562758d2b6fd0eca489d91b9bb77a2b95574d44',otherParent:'b8caf482f1ea56a115bf38b5547b67f8e09ef129',
   previousSha256:hash(readCapture('decisions-parse-loop-replay')),mainSha256:hash(readCapture('vec-macro-loop-replay')),
   models:vecReplay.models});
  assert.deepEqual(Object.keys(vecReplay.models).sort(),Object.keys(parseReplay.models).sort());
+ // Replay both adapters with the merged source-target and scalar models.
+ const shiftLink=hash(readCapture('u64-shift-loop-replay'));
+ assert.equal(shiftLink,'d9eca8374590b71477b6e1de7683fb00b32b2745467017e75ce97230a7efb66d');
+ const mergedLoop=JSON.parse(readCapture('decisions-u64-shift-loop-replay'));
+ assert.deepEqual(mergedLoop,{...shifted,
+  sourceBase:'d063e3d2693b6c1571ff1d9c4d0ac4256f63dac3',otherParent:'8ace853f4b125c4fac2fa5a8c9941bd43520d747',
+  previousSha256:shiftLink,mainSha256:hash(readCapture('decisions-vec-loop-replay')),models:mergedLoop.models});
+ assert.deepEqual(Object.keys(mergedLoop.models).sort(),Object.keys(shifted.models).sort());
  for(const [model,row] of Object.entries(replay.models)){
   const active=joined64.models[model].sourceSha256;
   const mapSource=combinedReplay.models[model].sourceSha256;
@@ -557,9 +584,15 @@ test('combined Option captures bind current model and positive source bytes',()=
   const latestSource=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
   const parseSource=parse.models[model].sourceSha256;
   const vecSource=vec.models[model].sourceSha256;
-  assert.equal(vecReplay.models[model].sourceSha256,latestSource,model);
+  const shiftedSource=shifted.models[model].sourceSha256;
+  assert.match(shifted.models[model].compiledSha256,/^[0-9a-f]{64}$/);
+  if(model==='AeneasScalar')assert.notEqual(shiftedSource,vecSource,model);
+  else assert.equal(shiftedSource,vecSource,model);
   assert.match(vecReplay.models[model].compiledSha256,/^[0-9a-f]{64}$/);
-  assert.equal(latestSource,model==='AeneasSourceTarget'?mapSource:vecSource,model);
+  assert.equal(vecReplay.models[model].sourceSha256,model==='AeneasSourceTarget'?mapSource:vecSource,model);
+  assert.equal(latestSource,model==='AeneasSourceTarget'?mapSource:shiftedSource,model);
+  assert.equal(mergedLoop.models[model].sourceSha256,latestSource,model);
+  assert.match(mergedLoop.models[model].compiledSha256,/^[0-9a-f]{64}$/);
   if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(vecSource,parseSource,model);
   else assert.equal(vecSource,parseSource,model);
   assert.match(parseReplay.models[model].compiledSha256,/^[0-9a-f]{64}$/);

@@ -1,5 +1,6 @@
 // Fresh Rust → LLBC → Aeneas extraction. The certificate authenticates the
 // source/callee trees and document bytes. JS agreement is checked separately.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -48,7 +49,8 @@ for (const [from, to] of [['add','sub'], ['mul','div'], ['div','rem'], ['rem','m
 
 const llbc = file('U8Ops.llbc');
 copyFileSync(runtime, file('scalar.mjs'));
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, file('legacy.mjs'), join(root, 'bindings.json')]);
+f.run('default', join(bin, 'llbc-emit-js'), [llbc, file('default.mjs'), join(root, 'bindings.json')]);
+f.run('legacy', legacyReference(bin), [llbc, file('legacy.mjs'), join(root, 'bindings.json')]);
 const emit = join(bin, 'scalar-unit-emit');
 for (const [frontend, input, selected] of [['llbc', llbc, names], ['aeneas', file('unit.json'), roots]]) {
   const manifest = save(file(frontend + '.json'), {
@@ -105,7 +107,7 @@ for (const op of ['Add','Mul','Div','Rem']) {
   reject('wrong-arity-' + name,'aeneas',doc,'unsupported Aeneas result/effect node');
 }
 f.receipt.hashes = Object.fromEntries(['unit.lean', 'unit.json', 'llbc.mjs', 'aeneas.mjs',
-  'llbc.d.mts', 'aeneas.d.mts', 'legacy.mjs', 'legacy.d.mts', 'scalar.mjs'].map(k => [k, hash(file(k))]));
+  'llbc.d.mts', 'aeneas.d.mts', 'default.mjs', 'default.d.mts', 'legacy.mjs', 'legacy.d.mts', 'scalar.mjs'].map(k => [k, hash(file(k))]));
 f.receipt.complete = true;
 f.save();
 console.log('Checked byte arithmetic, thirteen source/callee pairs, exact document, stale and forged controls.');

@@ -67,10 +67,12 @@ inductive BinOp where
   | rem
   /-- `&`, `|`, `^` and `>>>` on integers, through ToInt32 / ToUint32. -/
   | band | bor | bxor | ushr
-  /-- `<<`: the left operand through ToInt32, shifted by the masked count. -/
+  /-- `<<`: masked on numbers and exact on non-negative BigInts. -/
   | shl
   /-- `*` of safe integers, rounded to a double. -/
   | mul
+  /-- `>>` on non-negative BigInts. -/
+  | shr
   deriving DecidableEq, Repr
 
 /-- A dense literal has own data properties "0", "1", ... . We only model
@@ -415,6 +417,13 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .add, .big x, .big y => .ok (.big (x + y))
   | .sub, .big x, .big y => .ok (.big (x - y))
   | .mul, .big x, .big y => .ok (.big (x * y))
+  | .rem, .big x, .big y => if 0 ≤ x ∧ 0 < y then .ok (.big (x % y)) else .error .stuck
+  -- This subset only needs non-negative BigInts and counts below 64.
+  -- Unlike a Number shift, the BigInt shift itself never truncates to a word.
+  | .shl, .big x, .big y =>
+    if 0 ≤ x ∧ 0 ≤ y ∧ y < 64 then .ok (.big (x.toNat <<< y.toNat : Nat)) else .error .stuck
+  | .shr, .big x, .big y =>
+    if 0 ≤ x ∧ 0 ≤ y ∧ y < 64 then .ok (.big (x.toNat >>> y.toNat : Nat)) else .error .stuck
   | .lt, .big x, .big y => .ok (.bool (decide (x < y)))
   | .gt, .big x, .big y => .ok (.bool (decide (x > y)))
   | .le, .big x, .big y => .ok (.bool (decide (x ≤ y)))

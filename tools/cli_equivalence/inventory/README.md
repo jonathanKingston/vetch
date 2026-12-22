@@ -135,8 +135,14 @@ assumes the state actions agree with their implementations.
   declaration checks. Vectors include NaN, signed zero, overflow, empty
   arrays, payload variants, Unicode and mutable arguments. Observations
   include state on failure and whether the result aliases a direct input.
-* The two isolated sets still have six and two additional admissions. The
-  three selected-root differences with an unsupported sibling remain.
+* The reviewed package now emits 11 isolated commands, six extra commands
+  and four module commands that the reference refuses. The [regression
+  checks](admissions.mjs) exercise ten changes since the earlier inventory.
+  These cover both byte-sum bindings, two mutable vector writes, five
+  text functions and both exports of `bad_unknown`. The checks include
+  bounds failures, mutation state, UTF-8 lengths and integer overflow.
+  These ten commands have no reference output and stay outside the
+  paired totals. The three selected-root differences remain.
   Outputs for the two invalid CLI references stay separate. See the
   [binding and late-read restrictions](../README.md) before evaluating a
   switch. Generated examples cannot decide arbitrary getter behavior,

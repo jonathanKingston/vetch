@@ -127,7 +127,7 @@ impl Intrinsics {
             .clone()
     }
 
-    pub(super) fn check_drop(
+    pub(crate) fn check_drop(
         &self,
         function: &Value,
         kind: &Value,
@@ -464,6 +464,9 @@ impl Plan {
     pub(crate) fn strip_receivers(&self) -> &BTreeSet<l::Id> {
         self.strings.strip_receivers()
     }
+    pub(crate) fn byte_view(&self, call: &l::CallStatement) -> bool {
+        self.strings.byte_view == Some(ptr::from_ref(call))
+    }
     pub(crate) fn bind_returned(&mut self, appends: &super::vector_appends::Sites<'_>) {
         self.calls.extend(appends.returned_cleanup.iter().copied());
         self.drops.extend(appends.vacated.iter().copied());
@@ -515,7 +518,7 @@ impl Plan {
                         && witness.local_type(id, adt)
                     {
                         witness.records.optional_payload(adt)?;
-                        let (none, some) = optional_records::optional_arms(switch, adt)?;
+                        let (none, some) = witness.records.option_arms(switch, adt)?;
                         matched = Some((none, some, id, adt));
                         empty.remove(&id);
                     }
@@ -578,7 +581,9 @@ impl Plan {
                     kind,
                     on_unwind,
                 } => {
-                    if self.patterns.has_fields() && self.strings.drop_site(statement) {
+                    if (self.patterns.has_fields() || self.strings.byte_view.is_some())
+                        && self.strings.drop_site(statement)
+                    {
                         // This product stack includes live, partially moved records.
                         // It was checked in full, including every exceptional edge.
                         if let l::PlaceKind::Local(id) = place.kind {

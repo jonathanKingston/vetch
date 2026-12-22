@@ -841,7 +841,7 @@ fn private_failed_call_keeps_prior_writes_and_live_readonly_alias() {
             let max = match (kind, profile) {
                 (UInt::U8, _) => u8::MAX.into(),
                 (UInt::U32, _) | (UInt::Usize, PointerWidth::Bits32) => u32::MAX.into(),
-                (UInt::Usize, PointerWidth::Bits64) => u64::MAX,
+                (UInt::U64, _) | (UInt::Usize, PointerWidth::Bits64) => u64::MAX,
             };
             let [initial, caller_write, callee_write, skipped] =
                 [max - 4, max - 3, max - 2, max - 1];

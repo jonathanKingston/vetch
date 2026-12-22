@@ -77,6 +77,7 @@ private structure ExportState where
   payloadBases : List Nat := []
   usesWordArray : Bool := false
   usesLiteralIndex : Bool := false
+  usesByteEmpty : Bool := false
   /-- Generic source functions and trait instances inlined at closed type and
   instance arguments; their definitions join every source proof's simp set. -/
   inlined : List Name := []
@@ -945,6 +946,17 @@ private partial def expression (ctx : List (Option (ScalarExpr × Scalar))) (fue
         pure Scalar.usize
       else throwError "unsupported fixed unsigned cast target"
     return .cast target (← expression ctx (fuel-1) args[2]!)
+  -- Aeneas uses reducible library definitions for these Rust constants.
+  -- The source certificate checks the literal against the original definition.
+  if e == mkConst ``Aeneas.Std.core.num.U8.MAX then return .byteLiteral ⟨255, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U8.MIN then return .byteLiteral ⟨0, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U8.BITS then return .literal ⟨8, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U64.MAX then return .longLiteral ⟨18446744073709551615, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U64.MIN then return .longLiteral ⟨0, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U64.BITS then return .literal ⟨64, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U32.MAX then return .literal ⟨4294967295, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U32.MIN then return .literal ⟨0, by decide⟩
+  if e == mkConst ``Aeneas.Std.core.num.U32.BITS then return .literal ⟨32, by decide⟩
   if head e ``Aeneas.Std.U32.ofNat 2 then
     let n := e.getAppArgs[0]!
     let n := if head n ``OfNat.ofNat 3 then n.getAppArgs[1]! else n
@@ -1016,6 +1028,7 @@ private partial def expression (ctx : List (Option (ScalarExpr × Scalar))) (fue
         throwError "bitwise operand type mismatch"
       return .word op left right
     if head e ``Aeneas.Std.core.num.U32.wrapping_add 2 || head e ``Aeneas.Std.core.num.U32.wrapping_sub 2 ||
+        head e ``Aeneas.Std.core.num.U32.wrapping_mul 2 ||
         head e ``Aeneas.Std.core.num.U32.wrapping_shl 2 || head e ``Aeneas.Std.core.num.U32.wrapping_shr 2 then
       unless expected.all (· == .u32) do throwError "wrapping result type mismatch"
       let left ← expression ctx (fuel-1) a[0]! (some .u32)
@@ -1024,6 +1037,7 @@ private partial def expression (ctx : List (Option (ScalarExpr × Scalar))) (fue
         throwError "wrapping operand type mismatch"
       let op := if head e ``Aeneas.Std.core.num.U32.wrapping_add 2 then WrapOp.add
         else if head e ``Aeneas.Std.core.num.U32.wrapping_sub 2 then .sub
+        else if head e ``Aeneas.Std.core.num.U32.wrapping_mul 2 then .mul
         else if head e ``Aeneas.Std.core.num.U32.wrapping_shl 2 then .shl else .shr
       return .wrap op left right
     if head e ``Complement.complement 3 then
@@ -1554,6 +1568,15 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
     unless (← operandType ctx index) == .usize do throwError "expected a usize array index"
     modify (fun s => {s with usesWordArray := true})
     return .wordArrayGet values.toList index
+  -- Reuse the checked usize comparison, including the bound target width.
+  if head e ``Aeneas.Std.core.slice.Slice.is_empty 2 then
+    unless (← read).sourceTarget.isSome && (← scalar a[0]!) == .u8 do
+      throwError "expected Slice U8 emptiness test on a bound target"
+    let slice ← expression ctx (fuel-1) a[1]! (some .bytes)
+    unless (← operandType ctx slice) == .bytes && expected.all (· == .bool) do
+      throwError "slice emptiness operand or result type mismatch"
+    modify (fun s => {s with usesByteEmpty := true})
+    return .ret (.equal (.byteSliceLength slice) (.cast .usize (.literal ⟨0, by decide⟩)))
   if head e ``Aeneas.Std.Slice.index_usize 3 then
     unless (← scalar a[0]!) == .u8 do throwError "expected Slice U8 index element"
     let slice ← expression ctx (fuel-1) a[1]! (some .bytes)
@@ -1945,6 +1968,32 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
   if (← read).signedRem && returning && head e ``Aeneas.Std.I32.checked_rem 2 then
     unless expected == some (.option .i32) do throwError "expected a signed remainder option"
     return .trySignedRem (← expression ctx fuel a[0]! (some .i32)) (← expression ctx fuel a[1]! (some .i32))
+  -- Aeneas defines these pure predicates by testing the Option tag.
+  -- Reuse the ordinary match tree and its kernel-checked source equation.
+  let isSome := head e ``Aeneas.Std.core.option.Option.is_some 2
+  if returning && (isSome || head e ``Aeneas.Std.core.option.Option.is_none 2) then
+    let ty ← scalar (mkApp (mkConst ``Option [.zero]) a[0]!)
+    unless expected == some .bool && (ty matches .option _) do
+      throwError "expected a Boolean predicate on a scalar Option"
+    let subject ← expression ctx fuel a[1]! (some ty)
+    unless (← operandType ctx subject) == ty do throwError "option predicate subject type mismatch"
+    return .matchOption subject (.ret (.boolean (!isSome))) (.ret (.boolean isSome))
+  -- Option::unwrap / expect panic on None. In unwrap_or, the fallback
+  -- operand is already evaluated in the caller and None binds no payload.
+  let unwrapOr := returning && head e ``Aeneas.Std.core.option.Option.unwrap_or 3
+  if unwrapOr || head e ``Aeneas.Std.core.option.Option.unwrap 2 ||
+      head e ``Aeneas.Std.core.option.Option.expect 3 then
+    let ty ← scalar (mkApp (mkConst ``Option [.zero]) a[0]!)
+    let .option payload := ty | throwError "expected a scalar Option"
+    unless expected.all (· == payload) do throwError "option unwrap result type mismatch"
+    let subject ← expression ctx fuel a[1]! (some ty)
+    unless (← operandType ctx subject) == ty do throwError "option unwrap subject type mismatch"
+    let no ← if unwrapOr then do
+      let fallback ← expression ctx fuel a[2]! (some payload)
+      unless (← operandType ctx fallback) == payload do throwError "option fallback type mismatch"
+      pure (Tree.ret fallback)
+    else pure Tree.panic
+    return .matchOption subject no (.ret (.local locals))
   -- `r.unwrap()` / `r.expect(..)` in tail position, and `Ok(r.unwrap_or(d))`.
   if let some (okT, errT, r) := resultUnwrapSubject? e then
     let resTy ← scalar (mkApp2 (mkConst ``Aeneas.Std.core.result.Result [.zero,.zero]) okT errT)
@@ -2208,8 +2257,36 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
   if !(← read).wordBits then
     -- `x << y` and `x >> y` on `u32` by a `u32` count: they fail for a count of 32 or more.
     if head e ``HShiftLeft.hShiftLeft 6 || head e ``HShiftRight.hShiftRight 6 then
+      if ← isDefEq a[0]! (mkConst ``Aeneas.Std.U64) then
+        let width := mkConst ``Aeneas.Std.UScalarTy.U64
+        let shl := head e ``HShiftLeft.hShiftLeft 6
+        let signed := (← isDefEq a[1]! (mkConst ``Aeneas.Std.I32))
+        let rhs := if signed then mkConst ``Aeneas.Std.IScalarTy.I32 else width
+        let inst := match shl, signed with
+          | true, false => ``Aeneas.Std.instHShiftLeftUScalarResult
+          | false, false => ``Aeneas.Std.instHShiftRightUScalarResult
+          | true, true => ``Aeneas.Std.instHShiftLeftUScalarIScalarResult
+          | false, true => ``Aeneas.Std.instHShiftRightUScalarIScalarResult
+        unless expected == some .u64 && (signed || (← isDefEq a[1]! (mkConst ``Aeneas.Std.U64))) &&
+            a[2]! == mkApp (mkConst ``Aeneas.Std.Result [.zero]) (mkApp (mkConst ``Aeneas.Std.UScalar) width) &&
+            a[3]! == mkApp2 (mkConst inst) width rhs do
+          throwError "expected a checked u64 shift by a u64 count or i32 literal"
+        let left ← expression ctx fuel a[4]! (some .u64)
+        -- A defaulted nonnegative literal shifts by the same count as a u64.
+        -- The generated source equality checks this normalization by reduction.
+        let right ← if signed then do
+          unless head a[5]! ``Aeneas.Std.I32.ofInt 2 do
+            throwError "expected a non-negative i32 shift count literal"
+          let n := a[5]!.getAppArgs[0]!
+          let n := if head n ``OfNat.ofNat 3 then n.getAppArgs[1]! else n
+          let .lit (.natVal n) := n | throwError "expected a non-negative i32 shift count literal"
+          if h : n < 64 then pure (.longLiteral ⟨n, by omega⟩) else throwError "i32 shift count literal out of range"
+        else expression ctx fuel a[5]! (some .u64)
+        unless (← operandType ctx left) == .u64 && (← operandType ctx right) == .u64 do
+          throwError "wrong checked u64 shift operand type"
+        return .longArith (.shift (if shl then .shl else .shr)) left right
       unless ← isDefEq a[0]! (mkConst ``Aeneas.Std.U32) do
-        throwError "shifts are currently limited to u32"
+        throwError "shifts are currently limited to u32 and u64"
       let left ← expression ctx fuel a[4]!
       -- A count is a `u32`, or a non-negative `i32` literal (`x << 16` is `x <<< 16#i32`).
       let right ← if ← isDefEq a[1]! (mkConst ``Aeneas.Std.U32) then expression ctx fuel a[5]!
@@ -2590,7 +2667,11 @@ private def term : Tree → String
   | .byteArith op a b =>
     s!"(.byteArith .{match op with | .add => "add" | .sub => "sub" | .mul => "mul" | .div => "div" | .rem => "rem"} {termExpr a} {termExpr b})"
   | .longArith op a b =>
-    s!"(.longArith .{match op with | .add => "add" | .sub => "sub"} {termExpr a} {termExpr b})"
+    let operation := match op with
+      | .add => ".add"
+      | .sub => ".sub"
+      | .shift d => s!"(.shift .{d.tag})"
+    s!"(.longArith {operation} {termExpr a} {termExpr b})"
   | .mapContains m k => s!"(.mapContains {termExpr m} {termExpr k})"
   | .mapLen m => s!"(.mapLen {termExpr m})"
   | .mapInsert product m k v => s!"(.mapInsert {product} {termExpr m} {termExpr k} {termExpr v})"
@@ -5117,7 +5198,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
     (payloadPairs := false) (payloadRecords := false) (nestedPayloads := false) (copyProjections := false) (signedCopyRecords := false)
     (enumHelpers := false) (taggedResults := false) (boundScalarResults := false)
     (closedInstances := false) (genericModule := false) (literalReplace := false) (decimalText := false) (textMaps := false) (formatText := false) (parseText := false) (vecMacro := false)
-    (fixedDecisions32 := false) (byteControls := false) : IO UInt32 := do
+    (fixedDecisions32 := false) (byteControls := false) (normalizedRoot := false) : IO UInt32 := do
   let methodGroup := wordBits && checkedWords && signedRem
   if hostWireRecords && requestedHosts.isEmpty then
     throw (IO.userError "host wire record lowering requires authorized host declarations")
@@ -5189,6 +5270,23 @@ private def exportClosed (moduleText rootsText output certificate reference : St
       let some eqn ← getUnfoldEqnFor? callee (nonRec := true) |
         if privateOptionalRecord then throwError "source has no unfolding theorem: {callee}"
         else throwError "source has no unfolding theorem"
+      -- For a first-order view of a higher-order borrow, require a
+      -- kernel-checked equation in the same module. equationBody checks
+      -- the left side against the original callee and every argument.
+      -- The generated source proof rewrites by this very theorem.
+      let eqn ← if normalizedRoot && index < roots.length then do
+          let lemmaName := callee ++ `vetch_normalized
+          let some here := environment.getModuleIdxFor? lemmaName
+            | throwError "missing checked source normalization"
+          unless here == owner do throwError "source normalization from another module"
+          let .thmInfo normalizer ← getConstInfo lemmaName
+            | throwError "source normalization must be a theorem"
+          unless normalizer.levelParams.isEmpty do throwError "polymorphic source normalization"
+          let axioms ← Lean.collectAxioms lemmaName
+          unless axioms.all (fun a => [``propext, ``Classical.choice, ``Quot.sound].contains a) do
+            throwError "source normalization contains an unsupported axiom"
+          pure lemmaName
+        else pure eqn
       let theoremInfo ← getConstInfo eqn
       let (body, signatureType) ← if let some slot := instanceSlot then do
         unless info.levelParams.length == 1 && theoremInfo.levelParams.length == 1 do
@@ -5268,6 +5366,8 @@ private def exportClosed (moduleText rootsText output certificate reference : St
         -- Unfolded by the source proof like a text alias.
         if (← literalConst? used).isSome && validName used.toString then textCalls := textCalls ++ [used]
         if ordNames.contains used then textCalls := textCalls ++ [used]
+        if [``Aeneas.Std.core.option.Option.unwrap, ``Aeneas.Std.core.option.Option.expect,
+            ``Aeneas.Std.core.option.Option.unwrap_or].contains used then textCalls := textCalls ++ [used]
         if ← decimalLink used then textCalls := textCalls ++ [used] ++ decimalRules
         if textMaps then textCalls := textCalls ++ (← mapRules used)
         if formatText && formatNames.contains used then textCalls := textCalls ++ [used]
@@ -5993,6 +6093,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
        | .bind .. => if wordBits && !wrappingStores then ["evalArithmetic", "evalNegate"] else []
        | _ => []) ++
       codecNames ++ observationRules ++
+      (if state.usesByteEmpty then ["AeneasPredicate.byte_slice_empty"] else []) ++
       (if textCalls.isEmpty then [] else "evalText" :: textAliases) ++
       privateRoundtrip ++ mappedVectorRules ++
       (if hosted.isEmpty then [] else decodedVectors.map (fun element => vectorDecoderName element ++ "_empty")) ++
@@ -6628,6 +6729,8 @@ private def exportOne (args : List String) (sourceEnv : Option Environment := no
       (privateVectorLength := privateVectorLength) (privateEnumResult := privateEnumResult) (privateEnumMatch := privateEnumMatch)
       (privateStrLiterals := privateStrLiterals) (privateOptionalRecord := privateOptionalRecord)
       (privateOptionalU32Match := privateOptionalU32Match)
+  if let [moduleText, roots, output, certificate, reference, "--closed-calls", "--normalized-root"] := args then
+    return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (normalizedRoot := true)
   if let [moduleText, roots, output, certificate, reference, "--closed-calls"] := args then
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (privateProductResults := privateProductResults) (privateVectors := privateVectors) (privateEnums := privateEnums || scalarEnumMatch) (privateOptionalU32 := privateOptionalU32)
       (privateVectorLength := privateVectorLength) (privateEnumResult := privateEnumResult)

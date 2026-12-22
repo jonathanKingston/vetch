@@ -19,7 +19,9 @@ use std::collections::BTreeMap;
 pub(crate) mod aeneas;
 mod lower;
 mod method;
+pub(crate) use method::check_add;
 mod owners;
+pub(crate) mod search;
 pub(crate) use owners::Owners;
 mod plan;
 pub(crate) use plan::Plan;
@@ -30,6 +32,7 @@ const FLOW: &str = "expected a scoped, immediately matched optional text view";
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum Method {
+    Search(core_ir::TextSearch),
     Prefix,
     Suffix,
     Split,
@@ -180,7 +183,7 @@ fn check(
         trait_id: copy.def_id,
         implementation: copy_impl,
     };
-    method_target(source, d, kind, string, owned, unit, copy)
+    method_target(source, d, kind, string, Some(owned), unit, copy)
 }
 
 /// The caller has checked an adjacent move-only pattern and replacement.
@@ -199,7 +202,8 @@ pub(crate) fn direct_replace(
     if id != d.def_id {
         return Err(DECL.into());
     }
-    method_target(source, d, Method::Replace, string, owned, None, ())?.check_args(target, limit)
+    method_target(source, d, Method::Replace, string, Some(owned), None, ())?
+        .check_args(target, limit)
 }
 
 fn method_target<C>(
@@ -207,7 +211,7 @@ fn method_target<C>(
     d: &l::Declaration,
     kind: Method,
     string: l::Id,
-    owned: l::Id,
+    owned: Option<l::Id>,
     unit: Option<l::Id>,
     copy: C,
 ) -> Result<Target<C>> {

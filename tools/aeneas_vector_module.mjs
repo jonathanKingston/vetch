@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {bindFrontRemoval} from './aeneas_front_removal.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
@@ -138,7 +139,7 @@ for (const [name, change, message] of controls) {
 }
 const bindings = save(file('bindings.json'), {owned_collections: true});
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 copyFileSync(join(root, 'tools/aeneas_vector_module_native.rs'), file('native.rs'));
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on',

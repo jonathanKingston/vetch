@@ -48,7 +48,7 @@ class AeneasFixtureSchedulerTests(unittest.TestCase):
             out = Path(directory)
             manifest = out / "manifest.json"
 
-            def fixture(root, bundle, target, emitter, default_emitter, scalar, env, case):
+            def fixture(root, bundle, target, emitter, default_emitter, env, case):
                 nonlocal counter
                 name, _, _, _, exports, *_ = case
                 (target / name).mkdir()
@@ -63,7 +63,7 @@ class AeneasFixtureSchedulerTests(unittest.TestCase):
                 return {"fixture": name, "exports": exports[:-1] if missing else exports,
                         "mutations": [[fn, "test refusal"] for fn in exports]}
 
-            args = ["scheduler", str(ROOT), directory, directory, "compact", "default", "scalar"]
+            args = ["scheduler", str(ROOT), directory, directory, "compact", "default"]
             if selection:
                 args.extend(["--only", ",".join(selection)])
             with patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": str(workers),

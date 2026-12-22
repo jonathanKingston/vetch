@@ -1,0 +1,222 @@
+//! A short-circuit chain borrows its fresh Iter exactly once. A captured
+//! scalar is immutable, and no reference crosses the end of this call.
+use super::*;
+use crate::scalar_core::byte_slices;
+
+mod ascii;
+const TEST: &str = "byte iterator requires an immutable comparison predicate";
+
+pub(in crate::scalar_core::slice_iterators::bytes) fn as_bytes(
+    source: &l::Source,
+    view: &Value,
+) -> Result<usize> {
+    let n = id(&view["kind"]["Fun"]).ok_or(BAD)?;
+    nominals::function(source, n)?;
+    match byte_slices::identify(source)?.remove(&n).ok_or(BAD)?? {
+        byte_slices::Intrinsic::AsBytes(index) => Ok(index),
+        _ => Err(BAD.into()),
+    }
+}
+
+fn reborrow(dest: Value, from: Value, ty: &Value) -> Value {
+    let metadata = project(from.clone(), json!("PtrMetadata"), &usize_type());
+    set(
+        dest,
+        json!({"Ref":{"place":deref(from,ty),"kind":"Shared","ptr_metadata":{"Read":metadata}}}),
+    )
+}
+
+impl Plan<'_> {
+    pub(in crate::scalar_core::slice_iterators::bytes) fn short_root(
+        &self,
+        d: &l::Declaration,
+        text_call: Option<&Value>,
+        start: &Value,
+        apply: &Value,
+    ) -> Result<()> {
+        let (iter_call, apply_call) = self.calls(d, start, apply)?;
+        let bytes = slice(&byte());
+        let input = shared(&region(), &self.input_type());
+        let mut types = vec![boolean(), input.clone()];
+        if let Some(capture) = self.capture.ty() {
+            types.push(capture);
+        }
+        let receiver = types.len();
+        let it = receiver + 1;
+        let view = it + 1;
+        let iterator = iter(self.iter, &region(), &byte());
+        types.extend([
+            borrow(&region(), &iterator, "Mut"),
+            iterator,
+            shared(&region(), &bytes),
+        ]);
+        if text_call.is_some() {
+            types.extend([shared(&region(), &bytes), input]);
+        }
+        let state = types.len();
+        let owner = closure(self.env, &vec![region(); self.region_count()]);
+        types.push(owner.clone());
+        if let Some(capture) = self.capture.ty() {
+            types.push(shared(&region(), &capture));
+        }
+        let l = |i| place(i, &types[i]);
+        let actual = self.steps(d, &types, receiver - 1).ok_or(BAD)?;
+        let mut steps = vec![live(0), live(receiver), live(it), live(view)];
+        if let Some(method) = text_call {
+            let n = id(&method["kind"]["Fun"]).ok_or(BAD)?;
+            let text = view + 2;
+            let result = view + 1;
+            let target = json!({"kind":{"Fun":n},"generics":lifetimes(&[region()])});
+            steps.extend([
+                live(result),
+                live(text),
+                reborrow(l(text), l(1), &self.input_type()),
+                call(l(result), &target, &[moved(l(text))]),
+                reborrow(l(view), l(result), &bytes),
+                dead(text),
+            ]);
+        } else {
+            steps.push(reborrow(l(view), l(1), &bytes));
+        }
+        let unit =
+            json!({"Const":{"Untagged":{"kind":{"Adt":[null,[]]},"ty":tuple(self.tuple,&[])}}});
+        steps.extend([
+            call(l(it), &iter_call, &[moved(l(view))]),
+            set(
+                l(receiver),
+                json!({"Ref":{"place":l(it),"kind":"TwoPhaseMut","ptr_metadata":unit}}),
+            ),
+            dead(view),
+            live(state),
+        ]);
+        let mut fields = Vec::new();
+        if self.capture != Capture::None {
+            steps.extend([
+                live(state + 1),
+                set(
+                    l(state + 1),
+                    json!({"Ref":{"place":l(2),"kind":"Shared","ptr_metadata":unit}}),
+                ),
+            ]);
+            fields.push(moved(l(state + 1)));
+        }
+        steps.push(set(
+            l(state),
+            json!({"Aggregate":[{"Adt":[owner["Untagged"]["Adt"],null,null]},fields]}),
+        ));
+        if !fields.is_empty() {
+            steps.push(dead(state + 1));
+        }
+        steps.extend([
+            call(l(0), &apply_call, &[moved(l(receiver)), moved(l(state))]),
+            dead(state),
+        ]);
+        if text_call.is_some() {
+            steps.push(dead(view + 1));
+        }
+        steps.extend((1..=it).rev().map(dead));
+        steps.push(json!("Return"));
+        if actual != steps {
+            return Err(BAD.into());
+        }
+        Ok(())
+    }
+
+    pub(in crate::scalar_core::slice_iterators::bytes) fn short_predicate(
+        &self,
+        d: &l::Declaration,
+    ) -> Result<Predicate> {
+        let env = closure(
+            self.env,
+            &(0..self.region_count()).map(free).collect::<Vec<_>>(),
+        );
+        let receiver = borrow(&region(), &env, "Mut");
+        let item = shared(&region(), &byte());
+        let mut types = vec![boolean(), receiver, self.bundle(&free(1)), item.clone()];
+        if d.body["Structured"]["body"]["statements"]
+            .as_array()
+            .ok_or(TEST)?
+            .iter()
+            .any(|s| s["kind"].get("Call").is_some())
+        {
+            return self.ascii(d, types);
+        }
+        types.push(byte());
+        let extra = match self.capture {
+            Capture::None => 0,
+            Capture::Byte => 1,
+            Capture::Word | Capture::Char => 2,
+        };
+        // |&b| b ... introduces one copy of the destructured byte.
+        // |b| *b ... reads the same argument directly.
+        let rows = d.body["Structured"]["locals"]["locals"]
+            .as_array()
+            .ok_or(TEST)?;
+        let destructured = rows.len() == types.len() + extra + 1;
+        if destructured {
+            types.push(byte());
+        }
+        let left = types.len() - 1;
+        if extra > 0 {
+            types.push(byte());
+        }
+        if extra == 2 {
+            types.push(self.capture.ty().ok_or(TEST)?);
+        }
+        let actual = self.steps(d, &types, 2).ok_or(TEST)?;
+        let l = |i| place(i, &types[i]);
+        let proof = readonly_host_leaf::copy_u8(self.source)?;
+        let mut steps = vec![
+            live(0),
+            live(3),
+            set(l(3), json!({"Use":[moved(field(l(2),0,&item)),"No"]})),
+            live(4),
+            read(l(4), copy(deref(l(3), &byte()), &proof)),
+        ];
+        if destructured {
+            steps.extend([live(5), read(l(5), copy(l(4), &proof))]);
+        }
+        let right = left + 1;
+        if let Some(captured) = self.capture.ty() {
+            let evidence = match self.capture {
+                Capture::Word => readonly_host_leaf::copy_u32(self.source)?,
+                Capture::Char => readonly_host_leaf::copy_char(self.source)?,
+                _ => proof,
+            };
+            let bound = shared(&region(), &captured);
+            let value = deref(field(deref(l(1), &env), 0, &bound), &captured);
+            steps.push(live(right));
+            if extra == 2 {
+                steps.push(live(right + 1));
+            }
+            steps.push(read(l(left + extra), copy(value, &evidence)));
+            if extra == 2 {
+                steps.extend([cast(l(right), l(right + 1), &byte()), dead(right + 1)]);
+            }
+        }
+        let op = &actual.get(steps.len()).ok_or(TEST)?["Assign"][1]["BinaryOp"];
+        let relation = comparison(&op[0]).ok_or(TEST)?;
+        let (operand, literal) = if self.capture == Capture::None {
+            let n = op[2]["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"][1]
+                .as_str()
+                .and_then(|s| s.parse::<u8>().ok())
+                .ok_or(TEST)?;
+            (json!({"Const":int("U8",usize::from(n))}), Some(n))
+        } else {
+            (moved(l(right)), None)
+        };
+        steps.push(set(
+            l(0),
+            json!({"BinaryOp":[op[0],moved(l(left)),operand]}),
+        ));
+        steps.extend((1..=left + usize::from(extra != 0)).rev().map(dead));
+        steps.push(json!("Return"));
+        if actual != steps {
+            return Err(TEST.into());
+        }
+        Ok(match literal {
+            Some(n) => Predicate::Literal(relation, n),
+            None => Predicate::Capture(relation),
+        })
+    }
+}

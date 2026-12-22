@@ -108,4 +108,23 @@ example : (parse (chars! "const Object = {}; return Object.hasOwn({}, \"x\");"))
 example : (parse (chars! "return Object.hasOwn({}, 0);")).isNone := by decide +kernel
 example : (parse (chars! "return Array.isArray([], []);")).isNone := by decide +kernel
 
+-- At the upper boundary, an ordinary Number product rounds off the low bit.
+private def limbProgram (expr : List Char) := parse
+  (chars! "const a = 4294967295; const b = 4294967295; return " ++ expr ++ chars! ";")
+
+private def limbTree (p : Program) := symExport 100 p "entry" "test" []
+
+private def exactProduct := limbProgram (chars! "((a & 65535) * b + ((a >>> 16) * b << 16)) >>> 0")
+private def roundedProduct := limbProgram (chars! "a * b >>> 0")
+
+example : exactProduct.bind result = some (.num 1) := by decide +kernel
+example : roundedProduct.bind result = some (.num 0) := by decide +kernel
+example : exactProduct.bind limbTree =
+    some (.ret (.toU32 (.sum .mul (.lit 4294967295) (.lit 4294967295)))) := by decide +kernel
+example : roundedProduct.bind limbTree = none := by decide +kernel
+example : (limbProgram (chars! "((a & 65534) * b + ((a >>> 16) * b << 16)) >>> 0")).bind limbTree =
+    none := by decide +kernel
+example : (limbProgram (chars! "((a & 65535) * b + ((a >>> 16) * a << 16)) >>> 0")).bind limbTree =
+    none := by decide +kernel
+
 end JsCore.DenseTests

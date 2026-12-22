@@ -1,31 +1,44 @@
 #!/usr/bin/env bash
-# Compile a Rust library crate to a JavaScript ES module with the default emitter.
+# Compile a Rust library crate with the shared LLBC → Core → Oxc backend.
 #
-#   bash tools/compile_crate.sh [--certify[=require]] AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs
+#   bash tools/compile_crate.sh [--certify[=require] | --start-from crate::NAME ...] \
+#       AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs
 #
-# Writes OUTPUT.mjs, OUTPUT.d.mts, the LLBC it was compiled from (OUTPUT.llbc)
-# and the Lean-generated scalar runtime (scalar.mjs) next to OUTPUT.mjs.
-# Needs rustup, `lean` 4.36.0 on PATH (elan picks it up from lean-toolchain)
-# and the pinned Aeneas release bundle, which contains Charon.
+# Repeat --start-from for each public library function to extract and export.
+# Charon keeps their dependencies. Rust still checks the entire library.
+# Pass a single package directory. Package selection needs Python 3. Use 3.11+ for certificates.
+# The default compiles the whole crate. Selection cannot be combined with --certify.
 #
-# --certify also runs the Lean translation-validation checker on every export
-# (tools/certify_crate.py). Certified exports are served from checked modules in
-# OUTPUT.certified/, the rest stay the default emitter's code and are reported
-# as unverified. Unverified exports are warnings; --certify=require makes them
-# errors. Needs the bundle's Lean library built (`lake build` or
-# `lake exe cache get` in AENEAS_BUNDLE/backends/lean).
-# See "Compile your own crate" in README.md.
+# Writes OUTPUT.mjs, OUTPUT.d.mts and the LLBC it was compiled from (OUTPUT.llbc).
+# The module is self-contained. Lean is needed only when requesting certificates.
+# --certify checks the actual delivered module against the Aeneas model of
+# the same LLBC, recording unsupported exports in OUTPUT.certified/report.json.
+# --certify=require fails on any unverified export. See README.md.
+
 set -euo pipefail
 
 certify=
+roots=()
+while [[ ${1:-} == --start-from ]]; do
+    if [[ ! ${2:-} =~ ^crate::([A-Za-z_][A-Za-z0-9_]*::)?[A-Za-z_][A-Za-z0-9_]*$ ||
+          $2 == *::_ || $2 == crate::_::* ]]; then
+        echo "--start-from expects crate::NAME or crate::MODULE::NAME" >&2
+        exit 2
+    fi
+    roots+=("$2")
+    shift 2
+done
 case ${1:-} in
-    --certify) certify=warn; shift ;;
-    --certify=warn) certify=warn; shift ;;
+    --certify|--certify=warn) certify=warn; shift ;;
     --certify=require) certify=require; shift ;;
     --certify=*) echo "--certify takes warn or require" >&2; exit 2 ;;
 esac
+if [[ -n $certify && ( ${#roots[@]} != 0 || ${1:-} == --start-from ) ]]; then
+    echo "--start-from cannot be combined with --certify" >&2
+    exit 2
+fi
 if [[ $# != 4 ]]; then
-    echo "usage: $0 [--certify[=require]] AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs" >&2
+    echo "usage: $0 [--certify[=require] | --start-from crate::NAME ...] AENEAS_BUNDLE CRATE_DIR BINDINGS.json OUTPUT.mjs" >&2
     exit 2
 fi
 app=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -39,12 +52,12 @@ if [[ $output != *.mjs ]]; then
     exit 2
 fi
 
-# The generated module imports this exact sibling. Never replace it with itself.
-case ${output##*/} in
-    [sS][cC][aA][lL][aA][rR].mjs)
-        echo "Choose another output name. scalar.mjs is reserved for the runtime." >&2
-        exit 2 ;;
-esac
+for dest in "$output" "${output%.mjs}.llbc" "${output%.mjs}.d.mts"; do
+    if [[ -d $dest || $dest -ef $bindings ]]; then
+        echo "An output path conflicts with a directory or the input bindings: $dest" >&2
+        exit 2
+    fi
+done
 
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$app/rust-toolchain.toml")
 if [[ $("$aeneas/charon" toolchain-version) != "$toolchain" ]]; then
@@ -52,44 +65,77 @@ if [[ $("$aeneas/charon" toolchain-version) != "$toolchain" ]]; then
     exit 1
 fi
 
-# 1. The emitter.
-RUSTUP_TOOLCHAIN="$toolchain" cargo build --quiet --locked \
-    --manifest-path "$app/emitter/Cargo.toml" --target-dir "$app/target/emitter"
-
-# 2. The scalar runtime the generated module imports, emitted by the verified Lean emitter.
-lean_out=$(mktemp -d)
-trap 'rm -rf -- "$lean_out"' EXIT
-(
-    cd "$app"
-    export LEAN_PATH="$lean_out${LEAN_PATH:+:$LEAN_PATH}"
-    for module in ScalarEmitter LlbcCheckedAdd ScalarBranching; do
-        lean --root=proof -o "$lean_out/$module.olean" "proof/$module.lean" > /dev/null
-    done
-    lean --run proof/ScalarEmitMain.lean > "$output_dir/scalar.mjs"
+# Multiple workspace members or binary targets can overwrite the same LLBC
+# file. Even the unfiltered build must target the package at this path,
+# including when its workspace has different default members.
+package=$(
+    cd "$crate"
+    RUSTUP_TOOLCHAIN="$toolchain" cargo metadata --no-deps --format-version=1 --manifest-path Cargo.toml |
+        python3 -I -c '
+import json, sys
+from pathlib import Path
+manifest = Path("Cargo.toml").resolve()
+metadata = sys.stdin.read()
+if not metadata:
+    sys.exit(1)
+matches = [p["id"] for p in json.loads(metadata)["packages"] if Path(p["manifest_path"]).resolve() == manifest]
+if len(matches) != 1:
+    sys.exit("Expected a single Cargo library package. Pass a member directory for a virtual workspace.")
+print(matches[0])'
 )
 
-# 3. Rust -> LLBC with Charon. Overflow checks make Rust arithmetic panics explicit.
-llbc="${output%.mjs}.llbc"
+# The same shared control-flow profile is used with and without certificates.
+# The default compiler has no dependency on the legacy reference printer.
+RUSTUP_TOOLCHAIN="$toolchain" cargo build --quiet --locked --bin llbc-emit-js \
+    --features backend-js/compact-control --manifest-path "$app/emitter/Cargo.toml" \
+    --target-dir "$app/target/compact-scanner"
+
+# Generate each artifact on a fresh path. A failed extraction or emission
+# must leave a previous successful compile intact.
+stage=$(mktemp -d "$output_dir/.vetch-build.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+module="$stage/${output##*/}"
+llbc="${module%.mjs}.llbc"
+extract=()
+emit_args=()
+if (( ${#roots[@]} )); then
+    for path in "${roots[@]}"; do extract+=("--start-from=$path"); done
+    # A public function can call another public function. Export only the
+    # requested roots, even when Charon has retained both in the same LLBC.
+    emit_args=(--selected-roots "${roots[@]}")
+fi
+extract+=(-- --lib --package "$package")
 (
     cd "$crate"
     RUSTUP_TOOLCHAIN="$toolchain" CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true \
         "$aeneas/charon" cargo --preset=aeneas --sysroot=default --no-dedup-serialized-ast \
-        --dest-file="$llbc"
+        --dest-file="$llbc" ${extract[@]+"${extract[@]}"}
 )
 
-# 4. LLBC -> JavaScript and TypeScript declarations.
-"$app/target/emitter/debug/llbc-emit-js" "$llbc" "$output" "$bindings"
-echo "Wrote $output, ${output%.mjs}.d.mts and $output_dir/scalar.mjs"
-
-# 5. Optional: certify each export with the Lean checker.
 if [[ -n $certify ]]; then
-    RUSTUP_TOOLCHAIN="$toolchain" cargo build --quiet --locked --manifest-path "$app/emitter/Cargo.toml" \
-        --features backend-js/compact-control --target-dir "$app/target/compact-scanner" --bin scalar-unit-emit
+    inventory="$stage/exports.json"
+    emit_args=(--export-inventory "$inventory")
+fi
+"$app/target/compact-scanner/debug/llbc-emit-js" "$llbc" "$module" "$bindings" ${emit_args[@]+"${emit_args[@]}"}
+# Do not present a previous run's certificates next to new bytes. A
+# missing or modified Vetch manifest leaves all previous files untouched.
+evidence="${output%.mjs}.certified"
+if [[ -e $evidence || -L $evidence ]]; then
+    python3 -B "$app/tools/certify_crate.py" --retire "$output" "$stage"
+fi
+mv -f -- "$llbc" "${output%.mjs}.llbc"
+mv -f -- "${module%.mjs}.d.mts" "${output%.mjs}.d.mts"
+mv -f -- "$module" "$output"
+echo "Wrote $output and ${output%.mjs}.d.mts with the shared emitter"
+
+# Verify the published module. Never substitute freshly emitted functions.
+if [[ -n $certify ]]; then
+    llbc="${output%.mjs}.llbc"
     require=()
     if [[ $certify == require ]]; then require=(--require); fi
     (
         cd "$aeneas/backends/lean"
         RUSTUP_TOOLCHAIN="$toolchain" lake env python3 "$app/tools/certify_crate.py" ${require[@]+"${require[@]}"} \
-            "$app" "$aeneas" "$llbc" "$bindings" "$output"
+            "$app" "$aeneas" "$llbc" "$bindings" "$output" "$inventory"
     )
 fi

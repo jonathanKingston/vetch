@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {requireKernelFalseClaim} from './lean_rejection.mjs';
 import {falseClaim, mutateCertificate, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
@@ -75,7 +76,7 @@ assert.equal(read(doc), text);
 
 const unit = join(bin, 'scalar-unit-emit'), legacy = file('legacy.mjs'), result = file('live.mjs');
 const bindings = save(file('bindings.json'), {owned_collections: true, export_only: names});
-success(run(join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]), 'legacy reference');
+success(run(legacyReference(bin), [llbc, legacy, bindings]), 'legacy reference');
 const spec = {roots, exports: names.map((name, i) => ({name, function: i})), boundary: 'checked_rust_scalars'};
 const manifest = save(file('selection.json'), spec);
 const emit = (input, selection, js, options) => run(unit, ['aeneas', input, selection, js, ...options], {PATH: ''});
@@ -134,7 +135,7 @@ const signedSpec = save(file('signed-selection.json'), {...spec, roots:signedRoo
   exports:selected.map((name, i) => ({name, function:i}))});
 const signed = file('signed.mjs'), oldSigned = file('old-signed.mjs');
 const signedBindings = save(file('signed-bindings.json'), {owned_collections:true, export_only:selected});
-success(run(join(bin, 'llbc-emit-js'), [llbc, oldSigned, signedBindings]), 'signed reference');
+success(run(legacyReference(bin), [llbc, oldSigned, signedBindings]), 'signed reference');
 for (const js of [signed, file('signed-repeat.mjs')]) {
   absent(pair(js));
   success(emit(signedDoc, signedSpec, js, live), 'signed products');
@@ -173,7 +174,7 @@ const castSpec = {...spec, roots:[castRoot], exports:[{name:'cast', function:0}]
 const castManifest = save(file('word-selection.json'), castSpec);
 const word = file('word.mjs'), originalWord = file('old-word.mjs');
 const castBindings = save(file('word-bindings.json'), {owned_collections:true,export_only:['cast']});
-success(run(join(bin,'llbc-emit-js'),[llbc,originalWord,castBindings]), 'cast reference');
+success(run(legacyReference(bin),[llbc,originalWord,castBindings]), 'cast reference');
 const castMode = ['--signed-casts'];
 reject('cast-ordinary', castDoc, castManifest, [],
   'Aeneas scalar JSON: data did not match any variant of untagged enum Scalar at line 1 column 75');

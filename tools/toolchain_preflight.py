@@ -12,6 +12,24 @@ import tomllib
 from upstream_toolchain_watch import ROOT, local_pins
 
 
+def extraction_env(bundle, *, aeneas=False):
+    """Check the extractors used for a focused run without a full Git/lock audit."""
+    pins = local_pins()
+    env = dict(os.environ, RUSTUP_TOOLCHAIN=pins["rust"])
+    probes = [
+        ("charon", "toolchain-version", pins["rust"]),
+        ("charon", "version", f"{pins['charon_version']} ({pins['charon_commit']})"),
+    ]
+    if aeneas:
+        probes.append(("aeneas", "-version", "aeneas " + pins["aeneas"]))
+    for tool, flag, expected in probes:
+        actual = subprocess.check_output([bundle / tool, flag], cwd=ROOT, env=env,
+                                         text=True, timeout=15).strip()
+        if actual != expected:
+            raise SystemExit(f"{tool.capitalize()} {flag}: expected {expected}, found {actual}")
+    return env
+
+
 def run(*args):
     return subprocess.check_output(
         args, cwd=ROOT, text=True, stderr=subprocess.PIPE, timeout=15,
