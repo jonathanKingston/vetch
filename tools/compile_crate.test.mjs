@@ -38,6 +38,13 @@ function fixture(t) {
     [[ $* == *"--bin llbc-emit-js"* && $* == *"--features backend-js/compact-control"* ]]
     [[ $* != *legacy* ]]`);
   stub('target/compact-scanner/debug/llbc-emit-js', `
+    if (( $# >= 7 )) && [[ $4 == --cargo-roots ]]; then
+        [[ $PWD == "$ROOT" && ! -e $1 && $RUSTUP_TOOLCHAIN == nightly ]]
+        [[ $5 == "$ROOT/bin/charon" && $6 == test-package ]]
+        printf '%s\\n' "\${@:4}" > "$ROOT/selection"
+        echo "$VERSION" > "$1"
+        if [[ $FAIL == extract ]]; then exit 5; fi
+    fi
     [[ -s $1 && ! -e $2 ]]
     echo "shared-$VERSION" > "$2"
     if [[ $FAIL == emit ]]; then exit 6; fi
@@ -78,6 +85,19 @@ test('repeated shared builds use no runtime or Lean and preserve previous output
   assert.equal(read('builds').trim().split('\n').length, 4);
 });
 
+test('failed Cargo root resolution cannot replace a published module or leave a partial LLBC', async t => {
+  const {root, build, read} = fixture(t);
+  const flags = ['--start-from', 'crate::twice'];
+  await build('out', {}, flags);
+  for (const [FAIL, code] of [['extract', 5], ['emit', 6]]) {
+    await assert.rejects(build('out', {FAIL, VERSION: 'v2'}, flags), {code});
+    assert.equal(read('out/crate.mjs'), 'shared-v1\n');
+    assert.equal(read('out/crate.d.mts'), 'types-v1\n');
+    assert.equal(read('out/crate.llbc'), 'v1\n');
+    assert.deepEqual(readdirSync(join(root, 'out')).sort(), ['crate.d.mts', 'crate.llbc', 'crate.mjs']);
+  }
+});
+
 test('certification uses the same module, without a second compiler invocation', async t => {
   const {build, read} = fixture(t);
   await build();
@@ -112,18 +132,29 @@ test('the certification inventory reaches Lake and is removed on success or fail
 });
 
 test('all modes pin the library package before extraction', async t => {
-  const {build, read, write} = fixture(t);
+  const {root, build, read, write} = fixture(t);
   const env = {};
-  const modes = [[], ['--start-from', 'crate::score'], ['--certify=require']];
+  const modes = [[], ['--start-from', 'crate::score'], ['--certify=require'],
+    ['--start-from', 'crate::twice', '--start-from', 'crate::math::sum']];
   for (const flags of modes) {
+    write('charon-args', '');
+    write('selection', '');
     await build('out', env, flags);
-    assert.match(read('charon-args'), / -- --lib --package test-package\s*$/);
+    if (flags[0] === '--start-from') {
+      assert.equal(read('charon-args'), '');
+      const roots = flags.filter((_, i) => i % 2);
+      assert.deepEqual(read('selection').trimEnd().split('\n'),
+        ['--cargo-roots', join(root, 'bin/charon'), 'test-package', ...roots]);
+    } else {
+      assert.equal(read('selection'), '');
+      assert.match(read('charon-args'), / -- --lib --package test-package\s*$/);
+    }
   }
   write('metadata.json', JSON.stringify({packages: [{manifest_path: 'member/Cargo.toml', id: 'member'}]}));
   for (const flags of modes) {
     await assert.rejects(build('out', env, flags), {code: 1, stderr: /single Cargo library package/});
   }
-  assert.equal(read('builds').trim().split('\n').length, 3);
+  assert.equal(read('builds').trim().split('\n').length, modes.length);
 });
 
 test('recompile retires only unmodified Vetch evidence after successful emission', async t => {

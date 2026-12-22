@@ -1239,6 +1239,14 @@ class SignedArithmeticTests(unittest.TestCase):
         changed = edits("once", "\tconst $v = $consume_kernel($x, $y);\n")
         self.assertIn("$consume_kernel($y, $x)", changed["swapped_once"])
         self.assertIn("$consume_kernel($x, $x)", changed["repeated_once"])
+        changed = edits("generic", "\tconst $a = $apply_kernel($y, $x);\n"
+                                   "\tconst $b = $twice_kernel($x);\n"
+                                   "\tconst $c = $sum_checkedAddU32($a, $b);\n")
+        self.assertIn("$apply_kernel($x, $x)", changed["capture_generic"])
+        self.assertIn("$b = 0;", changed["double_generic"])
+        self.assertIn("$b = $x * 2;", changed["once_generic"])
+        self.assertIn("$c = $a;", changed["sum_generic"])
+        self.assertIn("$apply_kernel($y, $y)", changed["maximum_generic"])
         body = ('\tconst $a = $x + $y;\n'
                 '\tconst $o = $a > 0xffffffff ? null : { ["value"]: $a + 0 };\n')
         changed = edits("checked_add_u32", body)
@@ -1303,7 +1311,7 @@ class SignedArithmeticTests(unittest.TestCase):
         folder = ROOT / "tools/signed_words"
         for name, count in [("ConstArithmetic", 4), ("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
                             ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5),
-                            ("WrappingShifts", 4), ("WordNegation", 6), ("SignedPick", 2)]:
+                            ("WrappingShifts", 4), ("WordNegation", 6), ("SignedPick", 2), ("GenericClosure", 5)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)
@@ -1312,6 +1320,12 @@ class SignedArithmeticTests(unittest.TestCase):
             self.assertEqual(selected, [fn for fn in exports for _ in direct.CONTROLS[fn]])
             self.assertNotIn("Actual.program", diagnostic)
             for fn in exports:
+                if name == "GenericClosure":
+                    self.assertIn('RejectsInvalid Actual.program "generic" [.u32, .u32]', proof)
+                    self.assertIn('symExport 100 Actual.program "fixture" "generic"', proof)
+                    self.assertIn('SignedModel.generic x k = .fail .integerOverflow', proof)
+                    self.assertEqual(diagnostic.count("overflow (SignedModel.generic "), 4)
+                    self.assertIn(".num (858993459), .num (0)", diagnostic)
                 if name == "SignedPick":
                     self.assertIn('RejectsInvalid Actual.program "pick_i32" [.bool, .i32, .i32]', proof)
                     self.assertIn("SignedModel.pick_i32 first x y = .ok", proof)
