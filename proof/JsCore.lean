@@ -127,6 +127,13 @@ inductive Expr where
   `len` copies of `value`, for a length that is an array index count
   (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
   | arrayFill (value len : Expr)
+  /-- `void Array.prototype.sort.call(array, (a, b) => a - b)`: sorts a dense
+  array of numbers in place, ascending, and gives `undefined`. ES2019 requires
+  a stable sort; for numbers a stable sort's result is the ascending order, and
+  the comparator's `a - b` has the sign of the comparison for every finite
+  number. Other contents (holes, non-numbers) are not modeled. With
+  `descending`, the comparator is `(a, b) => b - a`. -/
+  | sortNumbers (descending : Bool) (array : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -287,9 +294,13 @@ def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
   match v with
   | .str s => if key == "length" then .ok (.num (utf16 s).length) else .error .stuck
   | .ref a => match h[a]? with
-    | some (.record fields) | some (.dense fields) => match fields.lookup key with
+    | some (.record fields) => match fields.lookup key with
       | some v => .ok v
       | none => .error .stuck
+    -- A dense array's slots are `"0"`, `"1"`, ..., so its `length` is how many.
+    | some (.dense fields) => match fields.lookup key with
+      | some v => .ok v
+      | none => if key == "length" then .ok (.num fields.length) else .error .stuck
     | some (.bytes contents) =>
         if key == "length" then .ok (.num contents.length) else
         -- The parser represents a literal numeric subscript as its property
@@ -328,6 +339,10 @@ def getIndex (h : Heap) (v i : Value) : Except Fault Value :=
           | some x => .ok (.num x)
           | none => .ok .undef
         else .ok .undef
+    -- A dense array's slot `i`, `undefined` past its end (no hole and no
+    -- inherited index property is modeled).
+    | some (.dense fields) =>
+        if 0 ≤ i then .ok ((fields.lookup (toString i.toNat)).getD .undef) else .error .stuck
     | _ => .error .stuck
   | .undef, _ | .null, _ => .error .thrown
   | _, _ => .error .stuck
@@ -346,6 +361,28 @@ def isBytesValue (h : Heap) : Value → Bool
     | some (.bytes _) => true
     | _ => false
   | _ => false
+
+/-- Insert `x` after the elements not greater than it: a stable insertion. -/
+def insertNum (x : Int) : List Int → List Int
+  | [] => [x]
+  | y :: ys => if x < y then x :: y :: ys else y :: insertNum x ys
+
+/-- The ascending order of a list of numbers (insertion sort). -/
+def sortNums (l : List Int) : List Int := l.foldl (fun acc x => insertNum x acc) []
+
+/-- What sorting with `(a, b) => a - b` (or `b - a` when `descending`) leaves. -/
+def orderNums (descending : Bool) (ns : List Int) : List Int :=
+  if descending then (sortNums ns).reverse else sortNums ns
+
+/-- A dense array's slots `"0"`, `"1"`, ... holding these numbers. -/
+def numSlots (ns : List Int) : List (Name × Value) :=
+  ns.zipIdx.map fun (n, i) => (toString i, .num n)
+
+/-- The numbers a dense array's slots hold, when they are `"0"`, `"1"`, ...
+in order and each holds a number. -/
+def slotNums (fs : List (Name × Value)) : Option (List Int) := do
+  let ns ← fs.mapM fun (_, v) => match v with | .num n => some n | _ => none
+  if fs.map (·.1) = (List.range fs.length).map toString then some ns else none
 
 /-- Only ordinary arrays are arrays. Typed arrays are distinct. -/
 def arrayValue (h : Heap) : Value → Bool
@@ -615,6 +652,15 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
           if 0 ≤ k ∧ k < 4294967296 then
             .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
           else .error .stuck
+        | _ => .error .stuck
+    | .sortNumbers d a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .ref r => match h[r]? with
+          | some (.dense fs) => match slotNums fs with
+            | some ns => return (.undef, h.set r (.dense (numSlots (orderNums d ns))))
+            | none => .error .stuck
+          | _ => .error .stuck
         | _ => .error .stuck
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)

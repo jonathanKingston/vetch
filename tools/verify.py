@@ -634,6 +634,42 @@ def verify_integer_to_string(bundle, rust_env, temp):
     """, output], input=cases, text=True, check=True)
 
 
+@timed("stable numeric Vec sort")
+def verify_vec_sort(bundle, rust_env, temp):
+    output = emit_fixture("vec_sort", bundle, rust_env, temp)
+    native = temp / "vec-sort-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, text=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_sort_native.rs", "-o", native], env=rust_env)
+    cases = []
+    for name, lo, hi in [("sorted", 0, 2**32 - 1), ("sorted_signed", -(2**31), 2**31 - 1)]:
+        sample = [lo, 2, 10, hi]
+        cases.extend((name, values) for length in range(5) for values in product(sample, repeat=length))
+        cases.append((name, list(reversed(sample)) * 32))
+    lines = "".join(" ".join(map(str, [name, *values])) + "\n" for name, values in cases)
+    expected = run([native], input=lines, capture_output=True).stdout.splitlines()
+    if len(expected) != len(cases):
+        raise SystemExit("incomplete native Vec sort output")
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const js = await import(pathToFileURL(process.argv[1]));
+        for (const [name, values, expected] of JSON.parse(readFileSync(0, "utf8"))) {
+            assert.deepEqual(js[name](values), expected);
+            assert.deepEqual(values, expected);
+        }
+    """, output], input=json.dumps([[*case, json.loads(row)] for case, row in zip(cases, expected)]))
+    print(f"Rust and JavaScript agree on {len(cases)} Vec sort cases.")
+    for name, ty, method, refusal in [
+        ("sort_bool", "bool", "sort()", "mutable Vec dereference requires Vec<u32> or Vec<i32>"),
+        ("sort_custom", "u32", "sort_by(u32::cmp)", "custom slice sort comparators and keys are unsupported"),
+    ]:
+        source = temp / f"{name}.rs"
+        source.write_text(f"pub fn probe(mut xs: Vec<{ty}>) {{ xs.{method}; }}")
+        verify_rejection(name, refusal, bundle, rust_env, temp, source=source)
+
+
 @timed("closures and Option combinators")
 def verify_closures(bundle, rust_env, temp):
     output = emit_fixture("closures", bundle, rust_env, temp)
@@ -1251,6 +1287,7 @@ def verify_all(args):
         verify_collections(bundle, native_env, temp)
         verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)
+        verify_vec_sort(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
