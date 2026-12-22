@@ -1,5 +1,6 @@
 // Replay the production argv against the statically linked reviewed package.
 // Reuse only input identities and independently checked pairs and refusals.
+import {currentBytes} from './current_bytes.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,cpSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -14,7 +15,7 @@ const direct=load(join(standalone,'report.json'));
 assert.equal(hash(exe),profile.reviewed);
 assert.equal(direct.candidate,profile.standalone);
 assert.deepEqual(audit.package,profile);
-const result={candidate:profile.reviewed,paired:{},refused:{},controls:{},repeated:{}};
+const result={candidate:profile.reviewed,paired:{},refused:{},currentBytes:{},controls:{},repeated:{}};
 const types=new Contracts(out);
 const usage='usage: llbc-emit-js-reviewed INPUT.llbc OUTPUT.mjs BINDINGS.json';
 const unknown='no reviewed host authority for these bindings';
@@ -64,6 +65,16 @@ for(const [id,row] of Object.entries(audit.cases)) {
   const failed=direct.refused.includes(id);
   const expected=failed?(reasons[id]??direct.diagnostics[id]):null;
   assert.equal(Boolean(expected),Boolean(row.shared.refused),id);
+  if (id==='switch-host' || id==='switch-wasm32') {
+    // Keep the frozen reference and both historical shared profiles
+    // pinned to their diagnostics. Independently check current admission.
+    assert.equal(row.reference.refused,'boundary: unsupported owned value');
+    assert.equal(row.shared.refused,'unsupported shared public signature');
+    assert.equal(expected,row.shared.refused);
+    assert.deepEqual(row.reference.argv.slice(3),[]);
+    result.currentBytes[id]=await currentBytes(work,file(id),exe,id,src,cfg,types);
+    continue;
+  }
   const dest=['original','revised'].includes(id)?file(id+'/todo-dom.mjs'):join(dist,id+'.mjs');
   check(id,src,cfg,dest,expected,row.reference.argv.slice(3));
   if(failed) {
@@ -91,7 +102,8 @@ for(const [id,row] of Object.entries(audit.cases)) {
   }
 }
 assert.equal(Object.keys(result.paired).length,102);
-assert.equal(Object.keys(result.refused).length,47);
+assert.deepEqual(Object.keys(result.currentBytes).sort(),['switch-host','switch-wasm32']);
+assert.equal(Object.keys(result.refused).length,45);
 assert.equal(Object.keys(result.repeated).length,7);
 assert.deepEqual(audit.invalidLegacy.map(row=>row.id).sort(),['keywords','partial']);
 assert(result.paired.keywords && result.refused.partial);
@@ -136,4 +148,4 @@ deny('mode',input('original'),config('original'),usage,['--live-payloads']);
 deny('missing',input('host'),save(file('none.json'),{}),'standalone input cannot carry host authority');
 assert.equal(Object.keys(result.controls).length,23);
 save(file('report.json'),result);
-console.log('Reviewed CLI 101 valid pairs, repaired keyword pair, 47 refusals, 7 host repeats and 23 controls');
+console.log('Reviewed CLI 101 valid pairs, repaired keyword pair, 2 current byte modules, 45 refusals, 7 host repeats and 23 controls');

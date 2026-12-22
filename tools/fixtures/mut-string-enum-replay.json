@@ -1,8 +1,8 @@
 {
-  "sourceBase": "3420db13eb9321220e35fe62aa734a2021873a9c",
-  "previousSha256": "50cce82bfe2492883355a515643e9cff4c2e73b8a60ebdb66cc9fae2591f16e7",
+  "sourceBase": "f33942c111fa130179b75574b9862feb48db2e0a",
+  "previousSha256": "4af5dae3cf5e6089592b3b2bcf143918d58c1e35a06a62770f3f8f2ff39458d5",
   "generatedSourceSha256": "1e50b401a8da2ae2703f361cec23d67cd81221f91cd7bd530519788c68f65bbb",
-  "exporterSha256": "8920bf33abe04ed518c8707fd7ccbb76914312b41a71acfff0b1a098493b5258",
+  "exporterSha256": "2527e05bfcda31a781929ea42833eb277ff2a06c752a10273a5d17a5c71e885a",
   "cases": {
     "record_parameter": {
       "status": 1,
@@ -18,5 +18,7 @@
       "stdout": "payload_probe.lean:4:0: error: functional enum requires a closed U32 discriminant observer\n",
       "stderr": ""
     }
-  }
+  },
+  "otherParent": "b8caf482f1ea56a115bf38b5547b67f8e09ef129",
+  "mainSha256": "50cce82bfe2492883355a515643e9cff4c2e73b8a60ebdb66cc9fae2591f16e7"
 }

@@ -64,6 +64,8 @@ def verify_browser(chrome, no_sandbox, profile, retirement):
                 ("browser/core-events-test.html", "CORE EVENTS PASS", "Chromium passed stable private handler identity, live state, queued dispatch and stop with the checked DOM host."),
                 ("browser/core-cycles-test.html", "CORE CYCLES PASS", "Chromium passed stack-safe cyclic Core control, simultaneous transfers, private calls and boundary checks."),
                 ("browser/empty-records-test.html", "EMPTY RECORDS PASS", "Chromium passed nominal empty records, true Unit, nested values and preserved checks."),
+                ("browser/shared-u8-test.html", "SHARED BYTE ARITHMETIC PASS",
+                 "Chromium matched 5,916 byte values and guards across the default, LLBC, Aeneas and packaged routes."),
                 ("browser/aeneas-word-bits-test.html", "WORD BITS PASS AND LIVE COMPANIONS PASS AND MIXED READS PASS AND OPTION INPUTS PASS AND ENUM RESULTS PASS AND SCALAR RESULTS PASS AND PRODUCT SECTIONS PASS AND ENUM CONSTRUCTORS PASS AND TAGGED READS PASS AND OPTION SUMS PASS AND WORD METHODS PASS AND PAYLOAD MAPS PASS AND PAYLOAD PAIRS PASS AND COPY PROJECTIONS PASS AND ENUM HELPERS PASS AND MIXED RESULT READS PASS AND MIXED TEXT READS PASS AND BORROWED WRITES PASS AND PAYLOAD RECORDS PASS AND PAYLOAD OBSERVERS PASS AND SIGNED COPY RECORDS PASS AND SIGNED CLASSIFICATION PASS AND SIGNED OPERATIONS PASS AND WORD CASTS AND GUARDED REMAINDER PASS",
                  "Chromium checked signed literal matches, scalar Copy choices, word operations, signed and linked negation, independent checked offsets with vector reads, live Option matches, enum conversions, record reads and edits, scalar Result returns and propagation, wrapping, checked methods, chained Option handling, mixed Result, text and vector reads, borrowed pushes and field copies, construction and observation of records containing payload enums, and public Option results against native Rust, the frozen emitter, LLBC and Aeneas."),
                 ("browser/aeneas-records-test.html", "AENEAS RECORDS PASS AND FIELD PATHS AND OWNED DROPS PASS", "Chromium passed freshly extracted Aeneas records, original promoted UTF-8 choices and fresh owned strings, nested updates, private calls, signed casts, scalar Option results and live record updates."),
@@ -167,6 +169,19 @@ def verify_shared_todo_browser(chrome, no_sandbox, fixture, frontend="llbc"):
             thread.join()
     print(f"Chromium passed the original {frontend} TodoMVC browser replay and all 13 ABI comparisons "
           f"against the existing emitter. CDP evidence at {evidence}", flush=True)
+
+
+def check_revised_full_input(revised_todo, revised_aeneas, full_input):
+    # Both extractions must independently reproduce the same program.
+    # Only the full extraction shares its Charon document with LLBC.
+    full = json.loads((full_input / "receipt.json").read_text())
+    scoped = json.loads((revised_aeneas / "receipt.json").read_text())
+    llbc = json.loads((revised_todo / "build.json").read_text())
+    if (not full["declarationSelection"]["omitted"] or full["original"] != llbc["source"]
+            or full["bindings"] != llbc["bindings"] or full["hashes"] != scoped["hashes"]
+            or any(full["hashes"][name] != llbc["files"][f"dist/{name}"]
+                   for name in ("todo-dom.mjs", "todo-dom.d.mts"))):
+        raise SystemExit("Revised full-input Aeneas and LLBC programs disagree")
 
 
 @timed("revised TodoMVC browser")
@@ -377,6 +392,42 @@ def verify_quickstart(bundle, rust_env, temp):
     require_no_emitter_outputs(runtime, "Reserved runtime name")
     run([*compile_crate, quickstart], env=rust_env)
     run(["node", "examples/quickstart/check.mjs", quickstart])
+
+    # Exercise opt-in features through the documented entry point.
+    vectors = ROOT / "examples/byte-vectors"
+    module = temp / "bytes" / "bytes.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, vectors, vectors / "bindings.json", module],
+        env=rust_env)
+    run(["node", vectors / "check.mjs", module])
+
+    copies = ROOT / "examples/fixed-array-copies"
+    copy_module = temp / "copies" / "copy.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, copies, copies / "bindings.json", copy_module],
+        env=rust_env)
+    run(["node", copies / "check.mjs", copy_module])
+
+    for fixture in ["mono-bytes", "llbc-byte-builder"]:
+        crate = ROOT / "examples" / fixture
+        output = temp / fixture / "entry.mjs"
+        run(["bash", "tools/compile_crate.sh", bundle, crate, crate / "bindings.json", output],
+            env=rust_env)
+        run(["node", crate / "check.mjs", output])
+
+    example = ROOT / "examples/rustcrypto-sha256"
+    digest = temp / "crypto" / "sha256.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, example, example / "digest.json", digest],
+        env=rust_env)
+    for suffix in [".ll", ".blocks.mjs", ".blocks.llbc"]:
+        if digest.with_suffix(suffix).exists():
+            raise SystemExit(f"Unexpected hybrid artifact for LLBC digest: {suffix}")
+    run(["node", example / "check-llbc.mjs", digest])
+    run(["node", example / "check-digest.mjs", digest])
+
+    hybrid = digest.with_name("hybrid.mjs")
+    run(["bash", "tools/compile_crate.sh", bundle, example, example / "hybrid.json", hybrid],
+        env=rust_env)
+    run(["node", example / "check.mjs", hybrid.with_suffix(".blocks.mjs")], env=rust_env)
+    run(["node", example / "check-digest.mjs", hybrid, "--hybrid"])
 
 
 def verify_certify_crate(bundle, rust_env, temp):
@@ -1185,8 +1236,10 @@ def verify_all(args):
         aeneas_runs.mkdir(parents=True, exist_ok=True)
         aeneas_todo = Path(tempfile.mkdtemp(prefix="run-", dir=aeneas_runs))
         revised_aeneas = Path(tempfile.mkdtemp(prefix="revised-", dir=aeneas_runs))
+        full_input = Path(tempfile.mkdtemp(prefix="full-input-", dir=aeneas_runs))
         build_env.update(AENEAS_TODO_SHARED_BROWSER_OUTPUT=str(aeneas_todo / "browser"),
                          AENEAS_REVISED_BROWSER_OUTPUT=str(revised_aeneas),
+                         AENEAS_REVISED_FULL_OUTPUT=str(full_input),
                          AENEAS_TODO_PROOF_OUTPUT=str(aeneas_todo / "proof"))
     run(["bash", "tools/build.sh", args.aeneas_dir.resolve()], env=build_env)
     print("Lean checked scalar emission, LLBC checked addition, scalar branching, Rust model proofs, "
@@ -1291,6 +1344,13 @@ def verify_all(args):
         with TIMINGS.stage("packaged CLI, production reference and scanner certificates"):
             run(["bash", "tools/cli_equivalence/verify.sh", bundle, ROOT / "target/cli-package",
                  retirement / "cli", retirement / "compact/replay"])
+        with TIMINGS.stage("functional CLI refusal and byte control checks"):
+            run(["bash", "tools/cli_equivalence/aeneas_features/verify_admission.sh",
+                 bundle, retirement / "functional-stage", retirement / "cli/build", retirement / "cli",
+                 args.chrome, retirement / "functional-cli",
+                 *(["--chrome-no-sandbox"] if args.chrome_no_sandbox else [])])
+        run(["node", "tools/aeneas_u8_compare.mjs", call_fixtures / "aeneas-u8",
+             retirement / "cli/build/package", temp / "u8-ops-native"])
         run(["node", "tools/aeneas_word_bits_compare.mjs",
              call_fixtures / "aeneas-word-bits", retirement / "cli/build/package",
              retirement / "cli/target-reference/debug/llbc-emit-js"])
@@ -1330,6 +1390,9 @@ def verify_all(args):
         run(["node", "tools/aeneas_word_bits_compare.mjs",
              call_fixtures / "aeneas-checked-neg", retirement / "cli/build/package",
              retirement / "cli/target-reference/debug/llbc-emit-js", "--checked-neg"])
+        run(["node", "tools/aeneas_named_factory_compare.mjs",
+             call_fixtures / "aeneas-named-factories", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js"])
         run(["node", "tools/aeneas_fixed_operations_compare.mjs",
              call_fixtures, retirement / "cli/build/package",
              retirement / "cli/target-reference/debug/llbc-emit-js"])
@@ -1378,6 +1441,8 @@ def verify_all(args):
         if args.aeneas_todo:
             verify_shared_todo_browser(args.chrome, args.chrome_no_sandbox, aeneas_todo / "browser", "aeneas")
             verify_revised_todo_browser(args.chrome, args.chrome_no_sandbox, revised_aeneas, "aeneas")
+            check_revised_full_input(revised_todo, revised_aeneas, full_input)
+            verify_revised_todo_browser(args.chrome, args.chrome_no_sandbox, full_input, "aeneas")
 
 
 if __name__ == "__main__":

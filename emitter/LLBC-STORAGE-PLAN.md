@@ -79,7 +79,7 @@ and CoreStorageEffects models describe conditional alias/error semantics. Actual
 source lifetime/borrow planning, TypeFacts, native array ownership/prototypes,
 Oxc output and frontend-to-Core preservation remain open bridges. Passing native,
 Core and Node comparisons does not close these obligations. The unchanged
-CoreRecordStorage, CoreStorageEffects and LlbcOwnerLiveness models are reused;
+CoreRecordStorage and CoreStorageEffects models are reused;
 there is no new theorem connecting this source provenance checker to Core.
 
 ## Retained preparation provenance
@@ -166,8 +166,8 @@ retain the caller's lifetime contract rather than being confused with local
 owner IDs. Constructor positions are epochs only in this straight-line subset;
 reference loops and record-valued calls remain refused.
 
-The small LlbcOwnerLiveness model proves conditional marker/epoch facts, not
-Core heap deallocation or source/TypeFact/native/Oxc preservation. Core storage
+No Lean model covers owner liveness (an earlier standalone LlbcOwnerLiveness
+model was removed because it was not tied to the emitter). Core storage
 still retains its heap and all earlier writes after failure. The exact formerly
 accepted dead-owner mutant must refuse normally with no JS/declaration pair;
 all original fixture controls remain, with additional read/write/reborrow/call

@@ -1,25 +1,20 @@
 {
-  "sourceBase": "3420db13eb9321220e35fe62aa734a2021873a9c",
-  "previousSha256": "56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70",
-  "multiplySha256": "36c4f7510d65e961e56caa173c66f1896e6fe6b88afefc4d4c7e17b88640a080",
-  "byteSha256": "5b89b0a7feac6b4254e9f31540484363967657ea6d90271a12bd72dd5500d936",
-  "textSha256": "04238d3bb8d2ccab06dee488cde2d178507e1ed252f932f6a669f38cb0f78b67",
-  "resultValuesSha256": "d4bedb3ffd959b635c0df1506656ab3dda480b3b8e949c359609eb63306e1f1c",
+  "sourceBase": "f33942c111fa130179b75574b9862feb48db2e0a",
+  "otherParent": "b8caf482f1ea56a115bf38b5547b67f8e09ef129",
+  "previousSha256": "3c9a09dfe603a7cdedb0274e2f4b327452ee325bc85ace7d384a5c7de14c9623",
+  "mainSha256": "56bcea72e4e3b96ff23ef6e1a38e587e2623a3123266cd3eee5c863c83c30f70",
+  "textMapValuesSha256": "710ae5b8581bca619e09d76f2f534109122c08e2d640a28f2da1a57f95dc8c77",
+  "actualSourceSha256": "73317b664a5bcc1199a790d906f8132b3522df4b1c24dccb5756aa664c6fdcc4",
   "kernelFlags": [
     "-j1",
     "-M4096",
     "-DElab.async=false",
     "-DwarningAsError=true"
   ],
-  "actualSourceSha256": "73317b664a5bcc1199a790d906f8132b3522df4b1c24dccb5756aa664c6fdcc4",
   "models": {
     "AeneasSourceTarget": {
-      "sourceSha256": "3c6a9215ef30aa57bba206ba98a9c61e4137b2ca8b7b877d5815fa0e19ae9114",
-      "compiledSha256": "7400caedfc8b7e38e96a99a4752e6befaac9eac0fd4208881ba06a9dce81ee01"
-    },
-    "AeneasBorrowedText": {
-      "sourceSha256": "b984e9bb62a001149f32d1cd0dd1fa366a71a10ed3fd2cdbbb6a02f166580ff2",
-      "compiledSha256": "a1d5854ae2e1a89f8693f92122d4186d4b10c64fd7f85dd99676331f1248659f"
+      "sourceSha256": "aa35e713d79db74f563ffa8886b6ab85382b7468f12c129db97a76dd94b1334d",
+      "compiledSha256": "6a09cd1cd7148576f52cfc99d6314c0dd9c01b74fee013bd943c339fd508730c"
     },
     "AeneasScalar": {
       "sourceSha256": "367d7e2e73b6566e2ae7613f9ddd9aa8cd04546ad29dd5ee39f123c5019e230e",
@@ -40,52 +35,31 @@
     "AeneasLoopResult": {
       "sourceSha256": "46388e5b6bd8473eeb4f19e4365cbb04a6b408f70242de685b99302cbdc9fb02",
       "compiledSha256": "2a897a6c28e90c78c3dbd778858615672641f4d92f3a01e120e17c045609d5f3"
+    },
+    "AeneasBorrowedText": {
+      "sourceSha256": "b984e9bb62a001149f32d1cd0dd1fa366a71a10ed3fd2cdbbb6a02f166580ff2",
+      "compiledSha256": "29ea367ac4a51e0db1e10e16395f404ea986763b9d9c0cdce24c8a5880efc79a"
     }
   },
-  "positives": {
-    "AeneasLoopStateTests": {
-      "status": 0,
-      "requiredLedgers": 5,
-      "sourceSha256": "cc6be743b8ccf92b536d69e178d9b7a46c23d85a251489e724fd0a9b563f1057",
-      "stdoutSha256": "b2f5e1221fcab724b1360fc27737fe29e8283133be104e6a591d4af86e1c20c6"
-    },
-    "AeneasLoopResultTests": {
-      "status": 0,
-      "requiredLedgers": 4,
-      "sourceSha256": "6ef09a5bcaa447082bb19ebc646e9cc156748d8ab66faff0b87709e674ec1e73",
-      "stdoutSha256": "8fb10024c3f7583b831e826c42dd171cafc756d0da9deb64ee971b866bbe0d2a"
-    }
+  "positive": {
+    "sourceSha256": "40a7be5cf237ac48c23fad369275516139022371b29a7cc1561e13cde8e5f19c",
+    "stdoutSha256": "8fb10024c3f7583b831e826c42dd171cafc756d0da9deb64ee971b866bbe0d2a",
+    "compiledSha256": "ced887b2981753bf5b0ddc14247a7496b19d7c8754847272b69e381c96247db2",
+    "requiredLedgers": 4
   },
   "refusals": {
-    "swap": {
-      "inputSha256": "a91a9e6170f8c5c2fcaf14f73e2f009cb4d5291f4b772962fd402bb0b3a37659",
-      "status": 1,
-      "stdoutSha256": "52558a8e0e046f212ae9d19e8b520c7526fcb8ac17f73a9895d28641e103b848",
-      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    },
-    "unused-effect": {
-      "inputSha256": "f7a4ff42dc0943626263f7242e86f9e12e40f9d6b3acb9329ea97c02d28d7f78",
-      "status": 1,
-      "stdoutSha256": "a9629de01f45a0eb53269c083c7d441621cb9efcaafdad68cf27eb5bd476820f",
-      "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-    },
     "result": {
-      "inputSha256": "b9eebc651ab38c74497db52eaed3a98c282a5b35ac68bad77249ca3c11d266b6",
+      "inputSha256": "a7f4a8b22601eb797c95b9c087a1efdff52e8d8f0070af931e8bb9d808bf11bc",
       "status": 1,
-      "stdoutSha256": "d8662be98c3229a30651fc4af4a2d074f0837f5ab0608022d1fdfd1e47743cc4",
+      "stdoutSha256": "09f31d1e3b89e5712ca832757293cd018c3d305b9a1d0e127cf4532793d65f0d",
       "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     },
     "decoder": {
-      "inputSha256": "adddfae55cfad1eeff44eade3b2d212b57c5df4781c22fa09d05f69410924e5e",
+      "inputSha256": "037ed6525a38fc53398d04ccc6d7691163f033be71ac734b3138e4872aeb4f60",
       "status": 1,
       "stdoutSha256": "75bf4d8751e63e53b12b80eb7f2b5359c7c0ca242dad7830a3c29fa222e39a58",
       "stderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     }
   },
-  "u64ValuesSha256": "5c1cb3779cf331c45859938901dc047e166df0960334ac39507d7b43ed8f0125",
-  "decimalTextRefusalsMatch": "u64-values-loop-result-adapter-refusals",
-  "formatTextRefusalsMatch": "u64-values-loop-result-adapter-refusals",
-  "parseTextRefusalsMatch": "u64-values-loop-result-adapter-refusals",
-  "vecMacroRefusalsMatch": "u64-values-loop-result-adapter-refusals",
   "mutStringRefusalsMatch": "text-map-values-loop-result-adapter-refusals"
 }

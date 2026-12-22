@@ -2052,11 +2052,11 @@ impl Lower<'_> {
                 }
                 let (op, t) = match op {
                     l::BinaryOp::Add(l::Overflow::Panic) | l::BinaryOp::Sub(l::Overflow::Panic)
-                        if at == c::Type::UInt(c::UInt::U32) =>
+                        if let c::Type::UInt(ty @ (c::UInt::U32 | c::UInt::U8)) = at =>
                     {
                         (
                             c::Operation::Binary {
-                                ty: c::UInt::U32,
+                                ty,
                                 op: if matches!(op, l::BinaryOp::Add(_)) {
                                     c::Arithmetic::Add
                                 } else {
