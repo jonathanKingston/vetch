@@ -144,6 +144,22 @@ async function exercise(bytes, withSequence) {
   } finally {
     frame.remove();
   }
+  // Pre-abort must dispose the transferred upload without sending it.
+  const disposed = Promise.withResolvers();
+  let disposals = 0;
+  const upload = new Request("/never-sent", {
+    method: "POST", duplex: "half", signal: AbortSignal.abort(reason),
+    body: new ReadableStream({
+      cancel(cause) {
+        disposals++;
+        disposed.resolve(cause);
+        return new Promise(() => {});
+      },
+    }),
+  });
+  await rejected(fetchLength(kernel, upload), error => error === reason);
+  check(await disposed.promise === reason && disposals === 1, "incorrect upload disposal");
+
   const source = new AbortController();
   const request = new Request("/request/slow", { signal: source.signal });
   const reading = fetchLength(kernel, request);
