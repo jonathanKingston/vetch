@@ -5,10 +5,12 @@ import re
 
 import certify_direct
 
-GROUPS = {"SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions", "CheckedUnsigned"}
-UNARY = {"neg_i32", "offset", "sign"}
-UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
-OPTIONS = UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
+GROUPS = {"ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision",
+          "ClosureOnce", "CheckedOptions", "CheckedUnsigned"}
+UNARY = {"shifted", "masked", "neg_i32", "offset", "sign"}
+CHECKED_UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
+UNSIGNED = CHECKED_UNSIGNED | {"masked"}
+OPTIONS = CHECKED_UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
 ORDER = {"less_i32", "at_most_i32", "sign"}
 
 # The pinned matcher cannot compile the negative BitVec pattern. The positive
@@ -52,6 +54,10 @@ OFFSET = r"( = \$\w+ %s \$\w+;\n\tif \(\$\w+ < )-0x80000000"
 CAPTURES = r" = (\$\w+_kernel)\((\$\w+), (\$\w+)\);"
 QUOTIENT = r"\((\$\w+) - \1 % (\$\w+)\) / \2 \| 0;"
 CONTROLS = {
+    "shifted": [Control("wrong", "OFFSET changed", " = -7;", " = -6;", (0,)),
+                Control(*LOWER, (MIN + 6,), True)],
+    "masked": [Control("width", "MASK shift changed", " = 4;", " = 5;", (16,)),
+               Control("wrong", "mask made union", " & ", " | ", (2**31,))],
     "div_i32": [
         Control("floor", "negative dividend rounded down", QUOTIENT, r"\1 >> 1;", (-7, 2)),
         Control("sign", "negative divisor replaced by remainder", QUOTIENT, r"\1 % \2 | 0;", (7, -3)),
@@ -110,7 +116,9 @@ def sample(fn, case, control):
     args = " ".join(f"({mk} ({x}) (by decide))" for x in control.args)
     rust = f"(SignedModel.{fn} {args})"
     if control.overflow:
-        if fn == "offset":
+        if fn == "shifted":
+            proof = "(by unfold SignedModel.shifted SignedModel.OFFSET; rfl)"
+        elif fn == "offset":
             proof = "(by rw [offset_source]; rfl)"
         elif fn == "div_i32":
             proof = "(by simp [SignedModel.div_i32, HDiv.hDiv, IScalar.div, I32.min_eq])"
@@ -186,6 +194,8 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
     for fn, case, control in tests:
         bind("Wrong_" + case, f"{case}.mjs")
         reduce = f"  unfold {case}\n  rw [offset_source]\n" if fn == "offset" and not control.overflow else ""
+        if fn == "masked":
+            reduce = f"  unfold {case}\n  rw [masked_source]\n"
         if fn == "div_i32" and not control.overflow and control.name != "zero":
             # IScalar.min is irreducible. Expose its proved i32 value before
             # kernel reduction of the success witness and both JS programs.

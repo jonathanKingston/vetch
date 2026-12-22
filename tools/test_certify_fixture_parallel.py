@@ -1025,6 +1025,12 @@ class SignedArithmeticTests(unittest.TestCase):
 
         sub = "\tconst $a = $x - $y;\n\tif ($a < -0x80000000) {}\n"
         add = "\tconst $b = $a + $n;\n\tif ($b < -0x80000000) {}\n"
+        changed = edits("shifted", "\tconst $n = -7;\n" + add)
+        self.assertIn("$n = -6;", changed["wrong_shifted"])
+        self.assertIn("$b < -2147483649", changed["lower_shifted"])
+        changed = edits("masked", "\tconst $width = 4;\n\tconst $v = ($x & $mask) >>> 0;\n")
+        self.assertIn("$width = 5;", changed["width_masked"])
+        self.assertIn("$x | $mask", changed["wrong_masked"])
         changed = edits("offset", sub + "\tconst $n = -7;\n" + add)
         self.assertIn("$a < -2147483649", changed["first_offset"])
         self.assertIn("$b < -2147483656", changed["second_offset"])
@@ -1081,7 +1087,7 @@ class SignedArithmeticTests(unittest.TestCase):
     def test_preflight_and_strict_proof_cover_the_same_witnesses(self):
         direct = harness.certify_signed_arithmetic
         folder = ROOT / "tools/signed_words"
-        for name, count in [("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
+        for name, count in [("ConstArithmetic", 4), ("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
                             ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
@@ -1091,6 +1097,11 @@ class SignedArithmeticTests(unittest.TestCase):
             self.assertEqual(selected, [fn for fn in exports for _ in direct.CONTROLS[fn]])
             self.assertNotIn("Actual.program", diagnostic)
             for fn in exports:
+                if name == "ConstArithmetic":
+                    ty = "i32" if fn == "shifted" else "u32"
+                    self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}]', proof)
+                    self.assertIn(f"WordAgreement (SignedModel.{fn} x)", proof)
+                    self.assertNotIn("OptionAgreement", proof)
                 if name in {"CheckedOptions", "CheckedUnsigned"}:
                     ty = "u32" if fn.endswith("_u32") else "i32"
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}, .{ty}]', proof)
