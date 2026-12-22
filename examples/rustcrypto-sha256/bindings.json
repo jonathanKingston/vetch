@@ -1,0 +1,4 @@
+{
+  "fixed_arrays": true,
+  "dependency_root": "sha2::sha256::soft::compress"
+}

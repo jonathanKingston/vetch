@@ -1,13 +1,12 @@
 # Observations at the two opt-in boundaries
 
-The full gate runs the Lean file and observation replay on each fresh explicit unit comparison. For a focused repeat from the repository
+The full gate runs the observation replay on each fresh explicit unit comparison. For a focused repeat from the repository
 root, use the same comparison directory as `verify_explicit_units` in
 `tools/verify.py`. Run the trace check after both standalone and payload pairs
 have been compared to their independent re-emissions.
 
 ```sh
 node tools/verify_observable_views.mjs "$retirement/comparison" "$retirement/observations-repeat.json"
-lean -j1 -M2048 -DElab.async=false -DwarningAsError=true --root=proof proof/LlbcObservableViews.lean
 ```
 
 The Node driver imports `todo`, `todo_json_fixture` and `payload_enum` from the
@@ -137,11 +136,5 @@ It leaves this owned comparison and the standalone views in place.
 
 ## Evidence boundary
 
-`proof/LlbcObservableViews.lean` models stateful reads with explicit failure
-tokens, pure validation of the captured local, earlier writes, nonthrowing
-cleanup, and the projected Circle radius schedule. Silent stability suffices
-for the repeated and captured calculations to agree. Changing and throwing
-counterexamples show why this hypothesis matters. The file assumes the
-steps and models neither proxy mechanics nor LLBC lowering, generated
-JavaScript, engine execution or artifact correspondence. The finite trace
-checks are independent runtime evidence.
+A hand-written Lean model of these stateful reads (`proof/LlbcObservableViews.lean`)
+was removed in the December 2026 proof cleanup because it was not tied to the Rust source, LLBC or emitted JavaScript; it is in git history. The finite trace checks are the evidence here.

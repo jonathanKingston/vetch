@@ -3,6 +3,7 @@ mod enum_bindings;
 mod llbc;
 #[allow(dead_code)] // The legacy executable never activates planned source storage.
 mod llbc_storage_plan;
+mod mono_llbc;
 mod monomorphise;
 mod option_bindings;
 mod scalar_bindings;
@@ -35,11 +36,25 @@ fn run() -> Result<(), String> {
     let read = |path: &Path| fs::read(path).map_err(|err| format!("{}: {err}", path.display()));
     let mut source: serde_json::Value =
         serde_json::from_slice(&read(input)?).map_err(|err| format!("LLBC JSON: {err}"))?;
-    monomorphise::run(&mut source["translated"])?;
-    let source = serde_json::from_value(source).map_err(|err| format!("LLBC JSON: {err}"))?;
-    let bindings =
+    let config: serde_json::Value =
         serde_json::from_slice(&read(bindings)?).map_err(|err| format!("bindings JSON: {err}"))?;
-    let module = emitter::emit(source, bindings)?;
+    let module = if config.get("monomorphic").is_some() {
+        if arities.is_some() {
+            return Err("--export-arities is not supported for monomorphic bindings".into());
+        }
+        let (js, declarations) = mono_llbc::emit(&source, &config)?;
+        emitter::EmittedModule {
+            js,
+            declarations,
+            export_arities: Default::default(),
+        }
+    } else {
+        monomorphise::run(&mut source["translated"])?;
+        let source = serde_json::from_value(source).map_err(|err| format!("LLBC JSON: {err}"))?;
+        let bindings =
+            serde_json::from_value(config).map_err(|err| format!("bindings JSON: {err}"))?;
+        emitter::emit(source, bindings)?
+    };
     fs::write(output, module.js).map_err(|err| format!("{}: {err}", output.display()))?;
     let typings = output.with_extension("d.mts");
     fs::write(&typings, module.declarations)
