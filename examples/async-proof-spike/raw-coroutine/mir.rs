@@ -114,6 +114,15 @@ fn rhs<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, value: &Rvalue<'tcx>) -> Stri
     }
 }
 
+const RECEIVER: &str = "vetch_async_host::Receiver";
+
+fn receiver<'tcx>(tcx: TyCtxt<'tcx>, value: ty::Ty<'tcx>) -> bool {
+    let ty::Adt(def, args) = value.kind() else {
+        return false;
+    };
+    !def.did().is_local() && args.is_empty() && tcx.def_path_str(def.did()) == RECEIVER
+}
+
 fn child<'tcx>(tcx: TyCtxt<'tcx>, value: ty::Ty<'tcx>) -> String {
     let ty::Adt(def, args) = value.kind() else {
         panic!("expected awaited ADT");
@@ -121,6 +130,7 @@ fn child<'tcx>(tcx: TyCtxt<'tcx>, value: ty::Ty<'tcx>) -> String {
     let name = tcx.def_path_str(def.did());
     match name.as_str() {
         "std::future::Ready" => assert!(args.len() == 1 && args.type_at(0) == tcx.types.u32),
+        RECEIVER => assert!(receiver(tcx, value)),
         _ if def.did().is_local() && def.is_struct() && args.is_empty() => {
             let fields = &def.non_enum_variant().fields;
             assert_eq!(
@@ -143,6 +153,7 @@ fn method<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> &'static str {
         "std::future::ready" => ".ready",
         "std::future::Future::poll" => match child(tcx, args.type_at(0)).as_str() {
             "std::future::Ready" => ".pollReady",
+            RECEIVER => ".pollReceiver",
             _ => "(.poll childPoll)",
         },
         "std::pin::Pin::<Ptr>::new_unchecked" => ".newUnchecked",
@@ -195,6 +206,17 @@ fn emit<'tcx>(tcx: TyCtxt<'tcx>, name: &str, body: &Body<'tcx>) {
                 println!("assign {} (eval {op} [{operands}])", place(*destination));
                 println!("goto {}", next.index());
             }
+            TerminatorKind::Drop {
+                place: p,
+                target,
+                unwind: _,
+                replace: false,
+                drop: None,
+            } => {
+                assert!(receiver(tcx, p.ty(&body.local_decls, tcx).ty));
+                println!("dropAt {}", place(*p));
+                println!("goto {}", target.index());
+            }
             TerminatorKind::Goto { target, .. } => println!("goto {}", target.index()),
             TerminatorKind::SwitchInt { discr, targets } => {
                 let mut arms = targets
@@ -242,9 +264,13 @@ impl Callbacks for Probe {
             if let Some(layout) = body.coroutine_layout_raw() {
                 let parent = tcx.parent(id.to_def_id());
                 println!("task {}", tcx.def_path_str(parent));
-                assert_eq!(layout.field_tys.len(), 1);
-                let slot = layout.field_tys.iter().next().unwrap().ty;
-                println!("slot {}", child(tcx, slot));
+                for slot in &layout.field_tys {
+                    match slot.ty.kind() {
+                        ty::Bool => println!("slot bool"),
+                        ty::Uint(ty::UintTy::U32) => println!("slot u32"),
+                        _ => println!("slot {}", child(tcx, slot.ty)),
+                    }
+                }
                 for (v, slots) in layout.variant_fields.iter_enumerated() {
                     println!(
                         "variant {} {}",

@@ -6,24 +6,25 @@ import re
 import subprocess
 import tempfile
 
-from check_mir import ARITY, HERE, mir_blocks, tool
+from check_mir import ARITY, HERE, RECEIVER, mir_blocks, tool
 from check_async_bridge import execute, roots
-from compile_async import build, compile_task
+from compile_async import build, build_host, compile_task
+from mir_receivers import receiver_claim
 from project import Branch, nat, render
 from toolchain_preflight import extraction_env, local_pins
-from validate_async_llbc import CRATE, declarations, read, require
+from validate_async_llbc import CRATE, RECEIVERS, declarations, read, require
 from verify_async_proof import checked_claims, digest, exports
 
 LEAN = ["lean", "-j1", "-M1100", "-DElab.async=false", "-DwarningAsError=true"]
 
 
-def function(name, blocks):
+def function(blocks, arity):
     # MIR locals without storage markers are live for the entire call.
     # Only insert invocation boundaries for those. Retain every explicit marker.
     statements = [line for block in blocks.values() for line in block]
     used = {int(n) for line in statements for n in re.findall(r"\((\d+), \[", line)}
     explicit = {int(s.split()[1]) for s in statements if s.startswith(("live ", "dead "))}
-    args = set(range(1, ARITY[name] + 1))
+    args = set(range(1, arity + 1))
     implicit = sorted((used | args) - explicit)
     entry = tuple("live " + nat(i) for i in implicit if i not in args)
     exit_ = tuple("dead " + nat(i) for i in reversed(implicit) if i != 0)
@@ -67,7 +68,6 @@ def schedule(task, model):
     name, kind = task["name"], task["kind"]
     word, expr, saved = ("word", 0), ".input", ".input"
     for i, op in enumerate(task["ops"]):
-        require(op["op"] == "wrapping_add", "direct check requires wrapping additions")
         expr = f"(.add {expr} (.lit {nat(op['operand'])}))"
         word = ("wrapping_add", word, op["operand"])
         if i < task.get("await_after", 0):
@@ -118,6 +118,19 @@ def changed(output, kind):
     return other
 
 
+def direct_task(plan):
+    # The compiler accepts a wider grammar. Refuse before invoking the
+    # rustc-private observer if it cannot represent the task.
+    require(len(plan["tasks"]) == 1, "expected exactly one direct MIR task")
+    task, = plan["tasks"]
+    require(task["kind"] in ("ready", "pending_once", "wake_once") or task["kind"] in RECEIVERS,
+            "unsupported direct await")
+    require(task.get("combine", "wrapping_add") == "wrapping_add"
+            and all(op["op"] == "wrapping_add" for op in task["ops"]),
+            "direct MIR requires wrapping additions")
+    return task
+
+
 def evidence(index, source, plan, model, output):
     require(digest(source) == plan["source_sha256"], "source snapshot differs")
     table = model["translated"]
@@ -125,15 +138,20 @@ def evidence(index, source, plan, model, output):
             and table["crate_name"] == CRATE and table["preset"] == "Aeneas"
             and table["runtime_checks"]["overflow_checks"] is True
             and exports(plan) == set(roots(declarations(model))), "unexpected pinned model")
-    task, = plan["tasks"]
-    require(task["kind"] in ("ready", "pending_once", "wake_once"), "expected a unary await")
-    ready = task["kind"] == "ready"
+    task = direct_task(plan)
+    kind = task["kind"]
+    count = 2 if kind == "sequence" else 1
+    slot = RECEIVER if kind in RECEIVERS else "std::future::Ready" if kind == "ready" else None
 
     def program(text):
-        blocks = mir_blocks(text, task["name"], "std::future::Ready" if ready else None, storage=True)
-        require(set(blocks) == (set(ARITY) - {"child"} if ready else set(ARITY)), "unexpected MIR bodies")
-        return render({name: function(name, body) for name, body in blocks.items()})
+        blocks = mir_blocks(text, task["name"], slot, storage=True, captures=count)
+        expected = set(ARITY) - {"child"} if slot else set(ARITY)
+        require(set(blocks) == expected, "unexpected MIR bodies")
+        arities = {**ARITY, "ctor": count}
+        return render({name: function(body, arities[name]) for name, body in blocks.items()})
 
+    if kind in RECEIVERS:
+        return receiver_claim(index, task, model, output, program)
     logs = list(schedule(task, model))
     claims = [f"trace program {n} = some [{', '.join(log)}]" for n, log in enumerate(logs)]
     claims.append(f"trace program {len(claims)} = none")
@@ -158,7 +176,8 @@ end Case{index}
 def verify(bundle, work, env, inputs):
     require(inputs, "empty direct MIR batch")
     probe = tool(work / "mir", env)
-    script = ["import Raw\nopen Raw\nset_option maxHeartbeats 20000000\n"
+    host = None
+    script = ["open Raw\nset_option maxHeartbeats 20000000\n"
               "set_option maxRecDepth 100000\nnamespace AsyncProtocol\n"]
     claims = []
     for i, item in enumerate(inputs):
@@ -169,13 +188,20 @@ def verify(bundle, work, env, inputs):
         module = stage / "kernel.mjs"
         compile_task(bundle, source, module, env)
         plan, model = read(module.with_suffix(".async.json")), read(module.with_suffix(".llbc"))
-        script.append(evidence(i, source, plan, model, probe(source)))
+        extern = []
+        if direct_task(plan)["kind"] in RECEIVERS:
+            host = host or build_host(work, env)
+            extern = host
+        script.append(evidence(i, source, plan, model, probe(source, extern)))
         claims.append(f"Case{i}.agrees")
+    libraries = ["Raw", "ReceiverPaths"] if host else ["Raw"]
+    script.insert(0, f"import {libraries[-1]}\n")
     path = work / "PinnedMIR.lean"
     path.write_text("".join(script) + "\nend AsyncProtocol\n")
     lean = dict(env, LEAN_PATH=str(work), LEAN_NUM_THREADS="1", ELAN_TOOLCHAIN=local_pins()["lean"])
-    subprocess.run([*LEAN, f"--root={HERE}", "-o", work / "Raw.olean", HERE / "Raw.lean"],
-                   cwd=work, env=lean, check=True)
+    for lib in libraries:
+        subprocess.run([*LEAN, f"--root={HERE}", "-o", work / f"{lib}.olean", HERE / f"{lib}.lean"],
+                       cwd=work, env=lean, check=True)
     result = subprocess.run([*LEAN, path], cwd=work, env=lean, capture_output=True, text=True)
     require(checked_claims(result, claims), "missing direct MIR check\n" + result.stdout + result.stderr)
     print(result.stdout, end="")
@@ -184,7 +210,8 @@ def verify(bundle, work, env, inputs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="pinned Aeneas bundle")
-    parser.add_argument("--source", type=Path, action="append", help="check a single-task unary file (repeatable)")
+    parser.add_argument("--source", type=Path, action="append",
+                        help="check a single-task unary or receiver file (repeatable)")
     args = parser.parse_args()
     bundle = args.bundle.resolve()
     env = dict(extraction_env(bundle), RUSTUP_AUTO_INSTALL="0", PYTHONDONTWRITEBYTECODE="1")
