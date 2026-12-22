@@ -4,8 +4,10 @@ This opt-in experiment checks [ready](../ready.rs), [pending](../pending.rs)
 and [wake_once](../wake_once.rs) without editing the optimized coroutine LLBC.
 It grants no additional compiler or certificate admission.
 
-Start with the [pinned Lean checker dependencies](../../../CI.md) and a
-separate Charon 0.1.343 directory. The checker builds both shared compiler
+The [direct replay](#core-lean-replay-with-the-pinned-tools-alone) uses
+only the pinned tools. For the LLBC comparison, start with the [pinned
+Lean checker dependencies](../../../CI.md) and a separate Charon 0.1.343
+directory. The checker builds both shared compiler
 binaries for the current checkout. From the repository root, run
 
 ```sh
@@ -18,7 +20,45 @@ validation and the linked `Destruct` companion. Only pinned model LLBC reaches
 the shared emitter and pinned Aeneas. The checker shares compiled Lean
 libraries across all three cases and runs one worker.
 
-## Independent rustc observation
+## Core Lean replay with the pinned tools alone
+
+The optional [direct check](check_pinned_mir.py) works on Linux with
+the pinned nightly, its existing `rustc-dev` component and Lean.
+It requires no additional Charon or Aeneas release.
+
+```sh
+python3 -B examples/async-proof-spike/raw-coroutine/check_pinned_mir.py "$AENEAS_DIR"
+```
+
+It defaults to Ready, PendingOnce and WakeOnce. Repeat `--source PATH` to
+select files with one accepted unary task each. This replay supports
+these three child forms and wrapping additions with literal u32 operands.
+Names and operands can vary. The driver emits the shared kernel normally.
+It then reads the typed rustc constructor, resume body, destructor and
+local child poll directly from the original source snapshot.
+
+The check retains explicit MIR storage markers and adds invocation
+boundaries for locals that live throughout the call. It maps pin, capture
+and saved-slot paths to the logical representation in [Raw.lean](Raw.lean).
+Only fixed operation names and numeric operands enter the generated
+Lean bodies. Python checks the accepted plan against the pinned lowered
+LLBC at the reachable poll and cancellation events, including the symbolic
+continuation. These observations determine the expected effect sequences.
+Lean checks each list against execution of the projected MIR operations
+at every stopping point, including release before polling, cancellation
+while suspended, completion and rejection of an extra poll. Copying the
+context loan or the saved child must get stuck. Removing the wake call
+must preserve the first suspension and remove exactly the wake event.
+
+The pinned extraction matrix still has zero clean original coroutine
+extractions in 70 attempts. Charon 0.1.336 handles the synchronous model
+here. This diagnostic trusts the typed probe, its projection, Python
+model execution and standard future operations. It excludes unwind,
+pointer provenance, physical layout and user destructors. It grants no
+new compiler admission and does not translate the original coroutine in
+Aeneas. Run the [native and shared JS checks](../README.md) separately.
+
+## Independent rustc observation with Charon 0.1.343
 
 On Linux with the pinned nightly and its existing `rustc-dev` component,
 run this optional comparison from the repository root.

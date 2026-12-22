@@ -1,4 +1,5 @@
-// Pinned nightly only. Output is for text comparison, never sent to Lean.
+// Pinned nightly only. The body grammar uses only fixed tokens and numbers.
+// Source names appear in layout headers and never become Lean terms.
 #![feature(rustc_private)]
 #![forbid(unsafe_code)]
 extern crate rustc_driver;
@@ -96,7 +97,10 @@ fn rhs<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>, value: &Rvalue<'tcx>) -> Stri
                 AggregateKind::Adt(id, v, _, _, None) => match tcx.def_path_str(*id).as_str() {
                     "std::task::Poll" => format!("(.reply {})", v.index()),
                     "std::future::ResumeTy" => ".resume".to_owned(),
-                    "PendingOnce" | "WakeOnce" => ".child".to_owned(),
+                    _ if id.is_local() => {
+                        child(tcx, value.ty(&body.local_decls, tcx));
+                        ".child".to_owned()
+                    }
                     _ => panic!("unsupported ADT"),
                 },
                 _ => panic!("unsupported aggregate"),
@@ -117,7 +121,16 @@ fn child<'tcx>(tcx: TyCtxt<'tcx>, value: ty::Ty<'tcx>) -> String {
     let name = tcx.def_path_str(def.did());
     match name.as_str() {
         "std::future::Ready" => assert!(args.len() == 1 && args.type_at(0) == tcx.types.u32),
-        "PendingOnce" | "WakeOnce" => assert!(def.did().is_local() && args.is_empty()),
+        _ if def.did().is_local() && def.is_struct() && args.is_empty() => {
+            let fields = &def.non_enum_variant().fields;
+            assert_eq!(
+                fields
+                    .iter()
+                    .map(|field| field.ty(tcx, *args).skip_normalization())
+                    .collect::<Vec<_>>(),
+                [tcx.types.bool, tcx.types.u32]
+            );
+        }
         _ => panic!("unknown child"),
     }
     name
@@ -130,8 +143,7 @@ fn method<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> &'static str {
         "std::future::ready" => ".ready",
         "std::future::Future::poll" => match child(tcx, args.type_at(0)).as_str() {
             "std::future::Ready" => ".pollReady",
-            "PendingOnce" | "WakeOnce" => "(.poll childPoll)",
-            _ => panic!("unknown Future"),
+            _ => "(.poll childPoll)",
         },
         "std::pin::Pin::<Ptr>::new_unchecked" => ".newUnchecked",
         "std::ops::Deref::deref" => ".deref",
@@ -152,9 +164,9 @@ fn emit<'tcx>(tcx: TyCtxt<'tcx>, name: &str, body: &Body<'tcx>) {
         println!("bb {}", bb.index());
         for s in &data.statements {
             match &s.kind {
-                StatementKind::StorageLive(_)
-                | StatementKind::StorageDead(_)
-                | StatementKind::Nop => (),
+                StatementKind::StorageLive(n) => println!("live {}", n.index()),
+                StatementKind::StorageDead(n) => println!("dead {}", n.index()),
+                StatementKind::Nop => (),
                 StatementKind::Assign(a) => {
                     let (dst, x) = &**a;
                     println!("assign {} ({})", place(*dst), rhs(tcx, body, x));

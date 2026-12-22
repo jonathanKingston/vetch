@@ -182,7 +182,7 @@ def projected_bodies(original, companion, description):
     return bodies
 
 
-def project(original, companion, description):
+def render(bodies):
     def statement(s):
         if isinstance(s, str):
             return s
@@ -192,7 +192,10 @@ def project(original, companion, description):
     def block(b):
         return "block [" + ",\n    ".join(map(statement, b)) + "]"
 
-    bodies = projected_bodies(original, companion, description)
     prefix = "def childPoll : Code :=\n  " + block(bodies["child"]) + "\n" if "child" in bodies else ""
     main = ",\n    ".join(block(bodies[k]) for k in ("ctor", "resume", "drop"))
     return prefix + f"def program : Program :=\n  ⟨{main}⟩\n"
+
+
+def project(original, companion, description):
+    return render(projected_bodies(original, companion, description))
