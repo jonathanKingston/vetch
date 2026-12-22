@@ -6,11 +6,12 @@ import re
 import certify_direct
 
 GROUPS = {"ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision",
-          "ClosureOnce", "CheckedOptions", "CheckedUnsigned", "WrappingShifts"}
-UNARY = {"shifted", "masked", "neg_i32", "offset", "sign"}
+          "ClosureOnce", "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
+NEGATIONS = {"checked_neg_i32", "wrapping_neg_i32", "wrapping_neg_u32"}
+UNARY = {"shifted", "masked", "neg_i32", "offset", "sign"} | NEGATIONS
 CHECKED_UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
-UNSIGNED = CHECKED_UNSIGNED | {"masked"}
-OPTIONS = CHECKED_UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
+UNSIGNED = CHECKED_UNSIGNED | {"masked", "wrapping_neg_u32"}
+OPTIONS = CHECKED_UNSIGNED | {"checked_add_i32", "checked_sub_i32", "checked_neg_i32"}
 ORDER = {"less_i32", "at_most_i32", "sign"}
 WRAPPING_SHIFTS = {"wrapping_shl_i32", "wrapping_shr_i32"}
 
@@ -101,6 +102,18 @@ CONTROLS = {
         Control("large", "rounded overflow produces one", r" > 0xffffffff \? null :",
                 ' > 0xffffffff ? { ["value"]: 1 } :', (2**32 - 1, 2**32 - 1)),
     ],
+    "checked_neg_i32": [
+        Control(*UPPER, (MIN,)),
+        Control("reject", "maximum result rejected", " > 0x7fffffff", " > 0x7ffffffe", (MIN + 1,)),
+    ],
+    "wrapping_neg_i32": [
+        Control("wrong", "subtraction made addition", " - ", " + ", (-3,)),
+        Control("bit", "signed result made odd", r" \| 0;", " | 1;", (MIN,)),
+    ],
+    "wrapping_neg_u32": [
+        Control("wrong", "subtraction made addition", " - ", " + ", (2**32 - 1,)),
+        Control("start", "start at one", " = 0;", " = 1;", (0,)),
+    ],
     "wrapping_shl_i32": [
         Control("wrong", "left shift made logical right", " << ", " >>> ", (-3, 33)),
         Control("mask", "count masked to four bits", " = 31;", " = 15;", (1, 2**32 - 1)),
@@ -146,7 +159,7 @@ def sample(fn, case, control):
         expected = f"overflow {rust} {proof}"
     elif fn == "div_i32" and control.name == "zero":
         expected = f"zeroDivisor {rust} rfl"
-    elif fn in {"less_i32", "at_most_i32", "checked_sub_i32"}:
+    elif fn in {"less_i32", "at_most_i32", "checked_sub_i32", "checked_neg_i32"}:
         expected = f"boolean {rust}"
     else:
         ty = "U32" if fn == "sign" or fn in UNSIGNED else "I32"
@@ -179,6 +192,8 @@ open Aeneas Aeneas.Std JsCore"""]
             pieces.append(read("CheckedOptions"))
         if WRAPPING_SHIFTS.intersection(exports):
             pieces.append(read("WrappingShifts"))
+        if NEGATIONS.intersection(exports) - {"checked_neg_i32"}:
+            pieces.append(read("WrappingNeg"))
     pieces.append(read("Samples"))
     if "offset" in exports:
         pieces.append(read("OffsetSource"))
@@ -218,7 +233,10 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
             # kernel reduction of the success witness and both JS programs.
             reduce = (f"  unfold {case}\n  simp only [SignedModel.div_i32, HDiv.hDiv, IScalar.div,\n"
                       "    IScalar.min_IScalarTy_I32_eq, I32.min_eq]\n")
-        if fn in OPTIONS:
+        if fn == "checked_neg_i32":
+            reduce = (f"  unfold {case}\n  simp only [SignedModel.checked_neg_i32, "
+                      "SignedModel.core.num.I32.checked_neg, AeneasCheckedNeg.checkedWord, Aeneas.Std.lift, bind_ok]\n")
+        elif fn in OPTIONS:
             # Unfold the extracted lift/bind with Aeneas's bind_ok theorem
             # before evaluating the concrete public-result comparison.
             reduce = f"  unfold {case}\n  simp only [SignedModel.{fn}, Aeneas.Std.lift, bind_ok]\n"
@@ -233,6 +251,12 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
 
 
 def check(root, bundle, out, emitter, rust_env, fixture, run, kernel, *, preflight):
+    def linked(text, exports):
+        if fixture[0] == "WordNegation":
+            text = run(["node", root / "tools/signed_words/bind_negation.mjs", out / "SignedSource.lean",
+                        out / "SignedSource.llbc", *exports], rust_env).stdout
+        return link_model(text, exports)
+
     return certify_direct.check(root, bundle, out, emitter, rust_env, fixture, run, kernel,
                                 preflight=preflight, prefix="Signed", folder="signed_words",
-                                edits=edits, certificate=certificate, link_model=link_model)
+                                edits=edits, certificate=certificate, link_model=linked)

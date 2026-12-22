@@ -209,17 +209,21 @@ class CertificateBatchTests(unittest.TestCase):
         driver = {"ValidateAeneasJsMain"}
         records = common | {"JsCoreRecordEntry", "JsCoreRecordChoice"}
         maps, text = {"AeneasJsCoreMaps"}, {"JsCoreText"}
+        checked, wrapping = {"AeneasCheckedNeg"}, {"AeneasWrappingNeg"}
         proofs = common | {"AeneasEncoding", "AeneasFunctionalLoops", "AeneasPrivateDecoders",
                            "AeneasFrontRemoval", "JsCoreDecide", "JsCore.Reflect", "AeneasJsCoreFields", "AeneasJsCorePaths"}
         cases = [
             ("certificates", ["CheckedAdd"], maps | text | proofs),
+            ("certificates", ["WordNegation"], maps | text | proofs | checked | wrapping),
+            ("certificate-preflight", ["WordNegation.checked_neg_i32"], checked),
+            ("certificate-preflight", ["WordNegation.wrapping_neg_u32"], wrapping),
             ("certificate-preflight", ["Moves.plus", "Fields.plus", "Stores.plus", "Paths.plus"], set()),
             ("certificate-preflight", ["Moves.keep"], text),
             ("certificate-preflight", ["TextMaps"], maps),
             ("certificate-preflight", ["Paths.choose"], records),
             ("certificate-preflight", ["Sections", "TextMaps.replace", "Moves.keep", "Moves.keep"], records | maps | text),
             ("certificate-preflight", ["DefaultLoops.nested"], set()),
-            ("certificate-preflight", [], records | maps | text),
+            ("certificate-preflight", [], records | maps | text | checked | wrapping),
         ]
         projects = set()
         for suite, names, extra in cases:
