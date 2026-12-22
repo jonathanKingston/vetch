@@ -319,6 +319,8 @@ class RegistryExtractionTests(unittest.TestCase):
                         roots = ["oxc_data_structures::str::const_str_eq", *hints]
                 elif package == "percent-encoding":
                     self.assertEqual(roots, ["percent_encoding::percent_encode_byte"])
+                elif package == "unicode-ident":
+                    self.assertEqual(roots, ["unicode_ident::is_xid_start", "unicode_ident::is_xid_continue"])
                 elif package == "vsimd":
                     self.assertEqual(roots, ["vsimd::hex::unhex"])
                 elif package == "bytecount":
@@ -373,7 +375,7 @@ class RegistryExtractionTests(unittest.TestCase):
     def test_full_oxc_and_selected_registry_roots(self):
         self.replay()
         self.assertEqual(self.emitted, ["nom", "oxc_data_structures", "oxc-hints", "minimal-lexical",
-                                        "phf_shared", "bytecount", "vsimd", "percent-encoding"])
+                                        "phf_shared", "bytecount", "unicode-ident", "vsimd", "percent-encoding"])
         self.assertEqual(sum(map(len, probe_crates.SAMPLES.values())), 26)
 
     def test_misidentified_oxc_hint_is_not_flattened(self):

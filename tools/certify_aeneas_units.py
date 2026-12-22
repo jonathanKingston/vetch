@@ -1697,15 +1697,18 @@ DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_signed_ar
                   for group in driver.GROUPS}
 
 
-def _replay_registry(root, bundle, rust_env, folder, emitter):
+def _replay_registry(root, bundle, rust_env, folder, emitter, *, preflight):
     """Check both trie bounds on the exact native parity inputs, once per replay."""
     crate_parity.verify(root, bundle, rust_env, folder, emitter=emitter)
+    if preflight:
+        # Diagnostic preflight checks the native observations only.
+        return
     chars = folder / "char-predicates"
     with TIMINGS.stage("unicode-ident trie bounds"):
         check_bounds(root, chars / "unicode_ident.llbc", chars / "unicode_ident-wasm.llbc", rust_env)
 
 
-def registry_batch(root, bundle, rust_env, emitter, driver_dir):
+def registry_batch(root, bundle, rust_env, emitter, driver_dir, *, preflight=False):
     """One private Cargo replay per run, including when two workers request it."""
     folder = Path(driver_dir) / "registry"
     lock = Lock()
@@ -1717,7 +1720,7 @@ def registry_batch(root, bundle, rust_env, emitter, driver_dir):
             if result is None:
                 try:
                     folder.mkdir()
-                    _replay_registry(root, bundle, rust_env, folder, emitter)
+                    _replay_registry(root, bundle, rust_env, folder, emitter, preflight=preflight)
                 except Exception as exc:
                     result = exc
                 else:
@@ -1735,7 +1738,7 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
     out = out_root / name
     out.mkdir(parents=True)
     if registry is None:
-        _replay_registry(root, bundle, rust_env, out, emitter)
+        _replay_registry(root, bundle, rust_env, out, emitter, preflight=probe is not None)
     else:
         # Keep the native comparison inputs immutable. Each kernel checks an
         # exact private copy, including when one fixture selects a single root.
@@ -1960,7 +1963,7 @@ def main():
             found = next((path for path in files if path.is_file()), None)
             if found is None or found.resolve() != lake_driver.resolve():
                 raise SystemExit(f"expected preflight driver {lake_driver} on LEAN_PATH, found {found}")
-        registry = registry_batch(root, bundle, rust_env, default_emitter, driver_dir)
+        registry = registry_batch(root, bundle, rust_env, default_emitter, driver_dir, preflight=preflight)
 
         def check(fixture):
             name = fixture[0]

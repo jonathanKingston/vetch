@@ -907,6 +907,7 @@ class RegistryFixtureTests(unittest.TestCase):
         harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {}, "driver", fixture,
                                 probe=group)
         self.assertTrue(self.prepare.call_args.kwargs["preflight"])
+        self.bounds.assert_not_called()
         self.assertEqual([m.export for m in group.models], ["fast_reduct32", "hash_pilot"])
         self.assertEqual([len(m.cases) for m in group.models], [4, 5])
         for model in group.models:
@@ -970,6 +971,13 @@ class RegistryFixtureTests(unittest.TestCase):
     def test_shared_parity_failure_cannot_publish_or_retry_partial_inputs(self):
         self.replay.side_effect = ValueError("native mismatch")
         self.check_shared_failure("native mismatch")
+        self.bounds.assert_not_called()
+
+    def test_registry_preflight_runs_parity_once_without_kernel_replay(self):
+        self.replay.side_effect = None
+        replay = harness.registry_batch(ROOT, "bundle", {}, "default", self.out, preflight=True)
+        self.assertEqual(replay(), replay())
+        self.replay.assert_called_once()
         self.bounds.assert_not_called()
 
     def test_shared_trie_failure_stops_all_registry_certificates(self):
