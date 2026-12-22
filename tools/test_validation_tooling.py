@@ -1123,6 +1123,15 @@ class FocusedTests(unittest.TestCase):
     def test_default_rust_runs_all_four_crates(self):
         self.assertEqual(self.run_suite(["rust"]).call_count, 4)
 
+    def test_focused_async_rebuilds_and_checks_runtime_only(self):
+        with patch.object(validate.verify_async, "check") as check:
+            self.run_suite(["async", "--aeneas-dir", "/bundle"]).assert_not_called()
+        check.assert_called_once()
+        bundle, output = check.call_args.args
+        self.assertEqual(bundle, Path("/bundle"))
+        self.assertFalse(output.exists())
+        self.assertEqual(check.call_args.kwargs, {})
+
     def test_serial_models_compile_in_dependency_order_and_fresh_directory(self):
         run = self.run_suite(["lean-models", "--jobs", "1"])
         calls = run.call_args_list
@@ -1398,6 +1407,8 @@ class FocusedTests(unittest.TestCase):
         self.assertEqual(commands[6][:2], ["bash", "tools/build.sh"])
         self.assertEqual([c[-1] for c in commands if c[:2] == ["cargo", "test"] and "--features" in c
                           and "crates/backend-js/Cargo.toml" in c], ["compact-dispatch", "compact-control"])
+        [tasks] = [c for c in commands if "tools/verify_async.py" in c]
+        self.assertEqual(tasks[3:], [Path("/bundle"), "--both-profiles", "--proofs", "--mutations"])
         [audit] = [c for c in commands if c[:2] == ["node", "tools/verify_retirement.mjs"]]
         self.assertEqual(str(audit[3]), build_env["LLBC_RETIREMENT_INPUTS"])
         compact = stages["verify_compact_scanner"]
