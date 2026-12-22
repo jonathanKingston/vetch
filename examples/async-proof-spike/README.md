@@ -338,6 +338,15 @@ transition. It distinguishes a wake request from invocation of a host
 callback. The projection has no role in production emission. Raw coroutine
 translation in Aeneas remains blocked.
 
+For [one or two owned receivers](raw-coroutine/README.md#owned-receivers),
+`--receiver-paths` checks the original parent coroutine and observes wake
+and cancellation order in native Rust. `--receiver-exports` adds the exact
+shared module and the pinned Aeneas result for every possible delivered
+word or pair of words. Both rely on an explicit contract for the opaque
+receiver. The unary task proofs also connect the original input to the
+first or second poll result, cancellation and wake and drop counts across
+every finite event history under normal callbacks.
+
 ### Conditional first polls
 
 By default this [experiment](first-poll/check.py) accepts only the exact

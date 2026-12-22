@@ -98,6 +98,13 @@ questions.
    the serializer, standard Pin and context behavior, and a callback that
    cannot inspect an intermediate state. Raw wake requests precede tag
    publication. Host callbacks observe the updated phase.
+6. The [receiver checks](examples/async-proof-spike/raw-coroutine/README.md#owned-receivers)
+   follow one or two owned receivers through the original suspension and
+   drop paths. Run `--receiver-paths` for the native callback checks and
+   parent proof. Run `--receiver-exports` to include the pinned model and
+   exact shared exports. Both assume the external receiver implements its
+   poll and destruction contract. The host implementation and the timing
+   of browser callbacks remain outside the Lean model.
 
 ## Evidence behind the priorities
 
@@ -126,8 +133,8 @@ It also checks all 148 individually selected shared exports.
 
 ### Proof backlog
 
-The local ledger registers **270 of 367** public fixture functions (73.6%).
-It includes 150 shared LLBC entries and 130 shared Aeneas scalar-unit
+The local ledger registers **273 of 367** public fixture functions (74.4%).
+It includes 153 shared LLBC entries and 130 shared Aeneas scalar-unit
 entries with 10 overlaps. The historical labels `default` and `compact`
 describe frontend groups. Both use the shared compact-control backend for
 these certificates. All 19 functions in [bit_ops](tools/bit_ops.rs) have
@@ -142,9 +149,15 @@ with two integer captures. They bind the compact shared JS to the model.
 Four [checked add and subtract proofs](tools/signed_words/CheckedOptions.lean.in)
 cover the returned scalar and private `Option` storage, including the cases
 where `Some(0)` and `None` produce the same public result.
-Of the 97 unregistered functions, 63 fall into five groups. Start
-with the signed and floating-point fixture (20), collections (12), wrapping
-and checked methods (11), closures (11) and iterators (9). Prioritize
+[Signed division](tools/signed_words/Division.lean.in) checks the
+exact integer quotient, division by zero and overflow at `i32::MIN / -1`.
+The [unsigned product](tools/signed_words/checked_mul_u32.lean.in) and
+[remainder](tools/signed_words/checked_rem_u32.lean.in) proofs cover
+overflow and a zero divisor through the same `Option` convention.
+
+Of the 94 unregistered functions, 60 fall into five groups. Start
+with the signed and floating-point fixture (19), collections (12),
+closures (11), wrapping and checked methods (9) and iterators (9). Prioritize
 silent precision loss and missed panics within each group.
 
 One confirmed blocker is `i32::MIN % -1`. Native Rust and the shared
@@ -204,11 +217,13 @@ the original crate on all 128 ASCII inputs. The isolated programs return
 `false` for every non-ASCII scalar. The full predicates still need verified
 bounds for the table lookup and stay on the refusal list.
 
-The [iterator cases](tools/verify_byte_predicates.py) make 236,832
+The [iterator cases](tools/verify_byte_predicates.py) make 257,472
 comparisons per target and naming profile. They include 72,720 checks
-of `copied().any()` and `copied().all()`, 57,984 position searches, 12,528
-checked sums and 8,352 collections into fresh vectors. Twelve new searches
-cover byte comparisons on text and interval tests on text and slices.
+of `copied().any()` and `copied().all()`, 78,624 position searches, 12,528
+checked sums and 8,352 collections into fresh vectors. Eight two-needle
+forms account for 20,640 of the position results, split equally between
+`memchr2` and `memrchr2`. These compare byte offsets, including matches
+inside multibyte UTF-8 characters. Equal needles must preserve read order.
 A further 24 examples combine two searches and compare their results
 with the complete and streaming decimal parsers in `nom`.
 The [Lean model](proof/ScalarIterators.lean) proves the short-circuit result

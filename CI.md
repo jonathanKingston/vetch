@@ -478,6 +478,15 @@ to one worker. CI selects two on pull requests and pushes. Manual dispatch
 uses one unless `parallel_aeneas_fixtures` is enabled. Use `python3 tools/validate.py --help` for
 names. Omitting a selector runs all groups in that suite.
 
+The live index, record and TodoMVC preparation checks can also overlap
+independent groups when both worker settings allow two and there is at
+least 9 GiB of estimated available memory. Each group uses one Lean thread.
+The [memory check](tools/aeneas_parallel.mjs) can count up to half the
+clean, unmapped file cache on a supported Linux cgroup v2 host. It falls
+back to Node's memory estimate when counters are missing. On failure the
+driver stops scheduling groups and saves the outstanding results before
+it exits. Set either worker count to one to reproduce the serial order.
+
 - **`syntax`** checks the pinned toolchain and builds the shared emitter
   binaries needed for the selected cases once per batch. It compares native
   Rust and generated modules and checks boundaries, declarations,
@@ -516,7 +525,10 @@ names. Omitting a selector runs all groups in that suite.
   two integer captures. These checks run against the compact shared module.
   `--fixture CheckedOptions` checks all signed and unsigned 32-bit inputs to
   four consumers of `checked_add` and `checked_sub`, including their private
-  `Option` storage. `--fixture SignedWrapping` checks signed wrapping addition, subtraction
+  `Option` storage. `--fixture SignedDivision` checks the exact quotient and
+  both panic branches. `--fixture CheckedUnsigned` covers `checked_rem`
+  and `checked_mul`, including products beyond exact binary64 integers.
+  `--fixture SignedWrapping` checks signed wrapping addition, subtraction
   and multiplication. `--fixture CollectionText` checks four text functions
   with explicit models for the library operations. `--fixture CollectionPop`
   covers `pop_twice`, including checked multiplication and addition.
