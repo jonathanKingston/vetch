@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {isMainThread} from 'node:worker_threads';
-import {groupWorkers, runIndependentGroups} from './aeneas_parallel.mjs';
+import {groupMemory, groupWorkers, runIndependentGroups} from './aeneas_parallel.mjs';
 
 const entry = import.meta.url;
 const fixtures = 'VETCH_AENEAS_FIXTURE_WORKERS', lean = 'VETCH_LEAN_BUILD_WORKERS';
@@ -40,6 +40,63 @@ if (!isMainThread) {
     for (const name of [fixtures, lean]) for (const value of ['0', '3', '', '2.0']) {
       assert.throws(() => groupWorkers({[name]: value}, 0), new RegExp(name));
     }
+  });
+
+  const GiB = 1024 ** 3, raw = 7 * GiB;
+  const pages = {file: 6 * GiB, file_mapped: GiB, shmem: GiB / 4, file_dirty: GiB / 4,
+    file_writeback: GiB / 4, unevictable: GiB / 4};
+  function estimate({platform = 'linux', available = raw, constrained = 16 * GiB,
+      host = 14 * GiB, root = '0::/', counters = {}, files = {}} = {}) {
+    const snapshot = {
+      max: 16 * GiB, high: 'max', current: 9 * GiB,
+      stat: Object.entries({...pages, ...counters}).filter(([, v]) => v != null)
+        .map(([k, v]) => k + ' ' + v).join('\n'),
+      ...files,
+    };
+    const read = path => {
+      if (path === '/proc/self/cgroup') return root + '\n';
+      const key = path.replace('/sys/fs/cgroup/memory.', '');
+      if (snapshot[key] == null) throw new Error('unreadable ' + key);
+      return snapshot[key] + '\n';
+    };
+    return groupMemory({platform, availableMemory: () => available, constrainedMemory: () => constrained},
+      read, () => host);
+  }
+
+  test('only half the clean, unmapped file cache can reach the two-kernel threshold', () => {
+    assert.equal(estimate(), limit);
+    assert.equal(groupWorkers({[fixtures]: '2'}, estimate()), 2);
+    for (const [key, n] of Object.entries(pages)) {
+      const less = estimate({counters: {[key]: key === 'file' ? n - 1 : n + 1}});
+      assert.equal(less, limit - 1, key);
+      assert.equal(groupWorkers({[fixtures]: '2'}, less), 1);
+      assert.equal(estimate({counters: {[key]: null}}), raw, 'missing ' + key);
+    }
+    assert.equal(estimate({counters: {file_mapped: pages.file}}), raw);
+    assert.equal(estimate({available: raw - 1}), limit - 1);
+    assert.equal(estimate({files: {current: 9 * GiB + 1}}), limit - 1);
+    assert.equal(estimate({host: limit - 1}), limit - 1);
+  });
+
+  test('cache credit requires a root v2 limit matching Node and complete accounting', () => {
+    assert.equal(estimate({files: {max: 'max', high: 16 * GiB}}), limit);
+    assert.equal(estimate({files: {high: 17 * GiB}}), limit);
+    for (const options of [
+      {platform: 'darwin'}, {root: '0::/nested'}, {root: '3:memory:/'},
+      {files: {max: 'max'}}, {files: {high: 15 * GiB}}, {constrained: 0},
+      {files: {current: 5 * GiB}}, {files: {current: 16 * GiB}}, {host: NaN},
+      {counters: {file_dirty: -1}}, {counters: {shmem: '1\nshmem 2'}},
+      {counters: {file: '9007199254740992'}}, {files: {max: '0x400000000'}},
+      ...['max', 'high', 'current', 'stat'].map(key => ({files: {[key]: null}})),
+    ]) assert.equal(estimate(options), raw, JSON.stringify(options));
+    assert.equal(estimate({available: 0}), 0);
+    assert.equal(groupMemory({}), 0);
+  });
+
+  test('serial controls never probe memory or start a worker', t => {
+    t.mock.method(process, 'availableMemory', () => assert.fail('unexpected probe'));
+    for (const env of [{}, {[fixtures]: '1'}, {[fixtures]: '2', [lean]: '1'}])
+      assert.equal(groupWorkers(env), 1);
   });
 
   function fixture(t, keys) {
@@ -119,6 +176,20 @@ if (!isMainThread) {
     for (const key of keys) {
       assert.deepEqual(events.filter(([k]) => key === k), [[key, 'source'], [key, 'refusal']]);
     }
+  });
+
+  test('a worker error may precede the last queued checkpoint', async t => {
+    const {Worker} = await import('node:worker_threads');
+    const emit = Worker.prototype.emit;
+    t.mock.method(Worker.prototype, 'emit', function(event, ...args) {
+      if (event === 'message' && args[0].type === 'checkpoint' && args[0].data === 'refusal')
+        emit.call(this, 'error', new Error('worker interrupted'));
+      return emit.call(this, event, ...args);
+    });
+    const {options, finished, events} = fixture(t, ['first']);
+    await assert.rejects(runIndependentGroups(options), /worker interrupted/);
+    assert.deepEqual(finished, []);
+    assert.deepEqual(events, [['first', 'source'], ['first', 'refusal']]);
   });
 
   test('a checkpoint failure stops dispatch and drains the active peer', async t => {
