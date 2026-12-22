@@ -144,16 +144,16 @@ It also checks all 148 individually selected shared exports.
 
 <!-- begin proof inventory -->
 
-The local ledger registers **281 of 367** public fixture functions (76.6%).
-It includes 161 shared LLBC entries and 130 shared Aeneas scalar-unit
+The local ledger registers **282 of 367** public fixture functions (76.8%).
+It includes 162 shared LLBC entries and 130 shared Aeneas scalar-unit
 entries. The count excludes 10 duplicate registrations.
-The number of unregistered functions is **86**.
+The number of unregistered functions is **85**.
 
 | Largest gaps by source | Unregistered |
 | --- | ---: |
 | [`signed_float.rs`](tools/signed_float.rs) | 19 |
 | [`collections.rs`](tools/collections.rs) | 12 |
-| [`closures.rs`](tools/closures.rs) | 11 |
+| [`closures.rs`](tools/closures.rs) | 10 |
 | [`iterators.rs`](tools/iterators.rs) | 9 |
 | [`ranges.rs`](tools/ranges.rs) | 6 |
 
@@ -170,6 +170,11 @@ of both pops and both checked operations while modeling the vector contents.
 Eight [signed and closure proofs](tools/certify_signed_arithmetic.py)
 cover checked arithmetic, comparisons, a signed match and one `FnOnce`
 with two integer captures. They bind the compact shared JS to the model.
+The [generic closure](tools/signed_words/generic.lean.in) has a separate
+all-input proof. It checks the captured addition, two applications of the
+same doubling closure and the final addition. On success the value equals
+`5*x + k`. On overflow the JavaScript throws. This proof leaves the final
+heap unspecified.
 Four [checked add and subtract proofs](tools/signed_words/CheckedOptions.lean.in)
 cover the returned scalar and private `Option` storage, including the cases
 where `Some(0)` and `None` produce the same public result.
@@ -335,7 +340,13 @@ the JavaScript output. Its survey result remains a refusal.
 
 ### Why start with bounded indices and iterators?
 
-Both bytecount folds run through same-name re-exports. A bounded JS number
+The two bytecount folds and `naive_num_chars` have public re-exports.
+Use `--start-from crate::naive_count` with the Cargo build wrapper to
+select by public name. The test requires the same LLBC, JavaScript and
+declarations as the explicit path `crate::naive::naive_count`. A detached
+LLBC selection still needs the definition path.
+
+A bounded JS number
 needs proof that *every intermediate* is safe. A result bound alone misses
 programs such as `(len + 0xffff_ffffusize) - 0xffff_ffffusize`. At length
 one, the addition overflows on wasm32 but succeeds on the 64-bit host.
