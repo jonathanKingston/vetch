@@ -541,6 +541,20 @@ fn main() {
     inconsistent.write_text(json.dumps(raw))
     reject(["crate::score"], {}, "expected an exported function at the requested path", inconsistent)
 
+    # Charon retains the definition path. Only a live Cargo selection may
+    # discover and resolve the public spelling of an actual re-export.
+    reject(["crate::twice"], {}, "expected an exported function at the requested path")
+    alias = crate / "reexport.mjs"
+    run(["bash", "tools/compile_crate.sh", "--start-from", "crate::twice", bundle, crate, bindings, alias])
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["twice"]);
+        assert.equal(api.twice.length, 1);
+        assert.equal(api.twice(21), 42);
+        assert.throws(() => api.twice(2147483648), /^Error: Rust panic$/);
+    """, alias.as_uri()])
+
     # A macro can emit a private module with an alias at exactly the
     # same LLBC path and span as the feature-gated public definition.
     # Only the live compiler job may establish that this guard held.
