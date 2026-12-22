@@ -85,7 +85,7 @@ Rust values. An important exception is a borrowed `&[u8]`, which uses
   The two full `unicode-ident` predicates can also use a non-ASCII branch
   that looks up a bit in two immutable byte tables. Vetch checks both
   table definitions, the fallback index and every arithmetic bound. It
-  emits checked reads through shared Core. [Lean](proof/BoundedByteLookup.lean)
+  emits checked reads through shared Core. [Lean](tools/fixtures/BoundedByteLookup.lean)
   proves the index calculations safe under those bounds. The tests compare
   both predicates to native Rust on every Unicode scalar. This does not
   allow arbitrary `get_unchecked` calls.

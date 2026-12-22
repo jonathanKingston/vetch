@@ -105,6 +105,15 @@ questions.
    exact shared exports. Both assume the external receiver implements its
    poll and destruction contract. The host implementation and the timing
    of browser callbacks remain outside the Lean model.
+7. The [pinned MIR replay](examples/async-proof-spike/raw-coroutine/README.md#core-lean-replay-with-the-pinned-tools-alone)
+   reads the constructor, poll, storage and destructor operations from
+   rustc on the original `ready`, `pending` and `wake_once` examples.
+   Core Lean executes the projected operations at each stop and checks
+   the expected effects derived from the accepted plan and lowered LLBC.
+   Run `python3 -B examples/async-proof-spike/raw-coroutine/check_pinned_mir.py "$AENEAS_DIR"`
+   on Linux with the pinned `rustc-dev` component. The optional
+   `check_mir.py` compares against 0.1.343 over 34 structural paths.
+   These checks leave the ordinary coroutine admission rule unchanged.
 
 ## Evidence behind the priorities
 
@@ -249,7 +258,7 @@ leaf index before admitting this particular use of `get_unchecked`.
 Changing the table bytes, width and base together must change the results
 as predicted even for an odd width. Each root also has 39 rejection tests.
 
-[Lean](proof/BoundedByteLookup.lean) proves that checked reads agree
+[Lean](tools/fixtures/BoundedByteLookup.lean) proves that checked reads agree
 with reads at proved indices under these bounds. The [replay](tools/check_trie_bounds.py)
 checks the exact registry payloads and the host and wasm32 quotations.
 The highest indices are 5,215 and 8,063 for an 8,064-byte leaf. Two
