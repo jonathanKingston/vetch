@@ -1,4 +1,4 @@
-"""Direct shared 32-bit arithmetic, selection, comparison and captured FnOnce certificates."""
+"""Direct shared 32-bit arithmetic, selection, comparison and closure certificates."""
 
 from dataclasses import dataclass
 import re
@@ -6,11 +6,11 @@ import re
 import certify_direct
 
 GROUPS = {"ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision", "SignedPick",
-          "ClosureOnce", "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
+          "ClosureOnce", "GenericClosure", "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
 NEGATIONS = {"checked_neg_i32", "wrapping_neg_i32", "wrapping_neg_u32"}
 UNARY = {"shifted", "masked", "neg_i32", "offset", "sign"} | NEGATIONS
 CHECKED_UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
-UNSIGNED = CHECKED_UNSIGNED | {"masked", "wrapping_neg_u32"}
+UNSIGNED = CHECKED_UNSIGNED | {"generic", "masked", "wrapping_neg_u32"}
 OPTIONS = CHECKED_UNSIGNED | {"checked_add_i32", "checked_sub_i32", "checked_neg_i32"}
 SELECTION = {"less_i32", "at_most_i32", "sign", "pick_i32"}
 WRAPPING_SHIFTS = {"wrapping_shl_i32", "wrapping_shr_i32"}
@@ -56,7 +56,18 @@ OFFSET = r"( = \$\w+ %s \$\w+;\n\tif \(\$\w+ < )-0x80000000"
 CAPTURES = r" = (\$\w+_kernel)\((\$\w+), (\$\w+)\);"
 QUOTIENT = r"\((\$\w+) - \1 % (\$\w+)\) / \2 \| 0;"
 PICK = r" = (\$\w+_kernel)\((\$\w+), (\$\w+), (\$\w+)\);"
+TWICE = r" = \$\w+_kernel\((\$\w+)\);"
+FINAL_ADD = r" = \$\w+_checkedAddU32\((\$\w+), \$\w+\);"
 CONTROLS = {
+    # Overflow in the captured addition, the two doublings and the final
+    # addition must all throw. At x = u32::MAX / 5 the result is exact.
+    "generic": [
+        Control("capture", "capture replaced by input", CAPTURES, r" = \1(\3, \3);", (1, 2**32 - 1), True),
+        Control("double", "doublings dropped", TWICE, " = 0;", (2**31, 0), True),
+        Control("once", "second doubling dropped", TWICE, r" = \1 * 2;", (2**30, 0), True),
+        Control("sum", "final sum dropped", FINAL_ADD, r" = \1;", (858993460, 0), True),
+        Control("maximum", "input replaced by capture", CAPTURES, r" = \1(\2, \2);", (858993459, 0)),
+    ],
     "pick_i32": [
         Control("left", "left argument lost", PICK, r" = \1(\2, \4, \4);", (True, MIN, MAX)),
         Control("right", "right argument lost", PICK, r" = \1(\2, \3, \3);", (False, MIN, MAX)),
@@ -153,7 +164,9 @@ def sample(fn, case, control):
     args = " ".join(x if ty == "bool" else f"({mk[ty]} ({x}) (by decide))" for ty, x in args_by_type)
     rust = f"(SignedModel.{fn} {args})"
     if control.overflow:
-        if fn == "shifted":
+        if fn == "generic":
+            proof = "(by rw [generic_source, tryWord]; rfl)"
+        elif fn == "shifted":
             proof = "(by unfold SignedModel.shifted SignedModel.OFFSET; rfl)"
         elif fn == "offset":
             proof = "(by rw [offset_source]; rfl)"
@@ -192,7 +205,7 @@ open Aeneas Aeneas.Std JsCore"""]
     else:
         pieces = ["import Lean\nimport JsCore.Reflect\nimport JsCoreDecide",
                   read("Checked"), read("CheckedBits")]
-        if set(exports) - SELECTION:
+        if set(exports) - SELECTION - {"generic"}:
             pieces.append(read("Arithmetic"))
         if "div_i32" in exports:
             pieces.append(read("Division"))
@@ -202,6 +215,8 @@ open Aeneas Aeneas.Std JsCore"""]
             pieces.append(read("WrappingShifts"))
         if NEGATIONS.intersection(exports) - {"checked_neg_i32"}:
             pieces.append(read("WrappingNeg"))
+    if "generic" in exports:
+        pieces.append(read("GenericSource"))
     pieces.append(read("Samples"))
     if "offset" in exports:
         pieces.append(read("OffsetSource"))
@@ -234,6 +249,8 @@ theorem guards_{fn} : RejectsInvalid Actual.program "{fn}" {tys} :=
     for fn, case, control in tests:
         bind("Wrong_" + case, f"{case}.mjs")
         reduce = f"  unfold {case}\n  rw [offset_source]\n" if fn == "offset" and not control.overflow else ""
+        if fn == "generic" and not control.overflow:
+            reduce = f"  unfold {case}\n  rw [generic_source, tryWord]\n"
         if fn == "masked":
             reduce = f"  unfold {case}\n  rw [masked_source]\n"
         if fn == "div_i32" and not control.overflow and control.name != "zero":

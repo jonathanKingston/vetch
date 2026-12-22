@@ -25,6 +25,7 @@ ConstArithmetic, SignedArithmetic, SignedOrder, SignedDivision, SignedPick and C
 entries and prove exact results, overflow or division by zero directly in JsCore.
 CheckedOptions and CheckedUnsigned also prove the private Option cell and public
 scalar result, including unsigned products beyond exact binary64 integers.
+GenericClosure checks the captured sum, two doublings and final checked addition.
 WrappingShifts checks signed results for every unsigned shift count after masking.
 WordNegation binds the three opaque negation methods to the checked and wrapping
 subtraction models, with LLBC identity checks before any proof is generated.
@@ -193,6 +194,7 @@ FIXTURES = [
      ["less_i32", "at_most_i32", "sign"]),
     ("SignedPick", "tools/generics.rs", "generics", "SignedModel", ["pick_i32"]),
     ("ClosureOnce", "tools/closures.rs", "closures", "SignedModel", ["once"]),
+    ("GenericClosure", "tools/closures.rs", "closures", "SignedModel", ["generic"]),
     ("CheckedOptions", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
      ["checked_add_i32", "checked_sub_i32", "checked_add_u32", "checked_sub_u32"]),
     ("CheckedUnsigned", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
@@ -227,7 +229,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
                    "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop",
                    "ConstArithmetic", "SignedArithmetic", "SignedOrder", "SignedDivision", "SignedPick", "ClosureOnce",
-                   "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
+                   "GenericClosure", "CheckedOptions", "CheckedUnsigned", "WrappingShifts", "WordNegation"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
