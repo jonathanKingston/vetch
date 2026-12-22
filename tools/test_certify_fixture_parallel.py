@@ -1038,6 +1038,21 @@ class SignedArithmeticTests(unittest.TestCase):
         self.assertIn("$a = $x - $y;", changed["wrong_checked_add_u32"])
         self.assertIn('$a + 0', changed["wrong_checked_add_u32"])
         self.assertIn("$a > 0xfffffffe", changed["upper_checked_add_u32"])
+        changed = edits("checked_mul_u32", body.replace("$x + $y", "$x * $y"))
+        self.assertIn("$a = $x + $y;", changed["wrong_checked_mul_u32"])
+        self.assertIn("$a > 0xfffffffe", changed["upper_checked_mul_u32"])
+        self.assertIn('$a > 0xffffffff ? { ["value"]: 1 }', changed["large_checked_mul_u32"])
+        rem = '\tconst $o = $y === 0 ? null : { ["value"]: $x % $y };\n'
+        changed = edits("checked_rem_u32", rem)
+        self.assertIn("$y % $x", changed["swap_checked_rem_u32"])
+        self.assertIn('$y === 0 ? { ["value"]: 1 }', changed["zero_checked_rem_u32"])
+
+    def test_unsigned_product_controls_cover_maximum_and_rounded_overflow(self):
+        controls = harness.certify_signed_arithmetic.CONTROLS["checked_mul_u32"]
+        products = {c.name: c.args[0] * c.args[1] for c in controls}
+        self.assertEqual(products["upper"], 2**32 - 1)
+        self.assertGreater(products["large"], 2**53)
+        self.assertNotEqual(int(float(products["large"])), products["large"])
 
     def test_signed_division_controls_distinguish_truncation_and_both_panics(self):
         direct = harness.certify_signed_arithmetic
@@ -1067,7 +1082,7 @@ class SignedArithmeticTests(unittest.TestCase):
         direct = harness.certify_signed_arithmetic
         folder = ROOT / "tools/signed_words"
         for name, count in [("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
-                            ("SignedDivision", 4), ("CheckedOptions", 8)]:
+                            ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)
@@ -1076,7 +1091,7 @@ class SignedArithmeticTests(unittest.TestCase):
             self.assertEqual(selected, [fn for fn in exports for _ in direct.CONTROLS[fn]])
             self.assertNotIn("Actual.program", diagnostic)
             for fn in exports:
-                if name == "CheckedOptions":
+                if name in {"CheckedOptions", "CheckedUnsigned"}:
                     ty = "u32" if fn.endswith("_u32") else "i32"
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}, .{ty}]', proof)
                     self.assertIn(f"OptionAgreement (SignedModel.{fn} x y)", proof)

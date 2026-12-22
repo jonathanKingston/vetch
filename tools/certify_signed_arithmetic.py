@@ -5,9 +5,9 @@ import re
 
 import certify_direct
 
-GROUPS = {"SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions"}
+GROUPS = {"SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions", "CheckedUnsigned"}
 UNARY = {"neg_i32", "offset", "sign"}
-UNSIGNED = {"checked_add_u32", "checked_sub_u32"}
+UNSIGNED = {"checked_add_u32", "checked_sub_u32", "checked_rem_u32", "checked_mul_u32"}
 OPTIONS = UNSIGNED | {"checked_add_i32", "checked_sub_i32"}
 ORDER = {"less_i32", "at_most_i32", "sign"}
 
@@ -84,6 +84,16 @@ CONTROLS = {
                         Control("upper", "maximum rejected", " > 0xffffffff", " > 0xfffffffe", (2**32 - 1, 0))],
     "checked_sub_u32": [Control("wrong", "subtraction made addition", " - ", " + ", (0, 1)),
                         Control("lower", "one rejected", r" < 0 \?", " < 2 ?", (1, 0))],
+    "checked_rem_u32": [
+        Control("swap", "remainder operands swapped", r"(\$\w+) % (\$\w+)", r"\2 % \1", (17, 5)),
+        Control("zero", "zero divisor produces one", r" === 0 \? null :", ' === 0 ? { ["value"]: 1 } :', (7, 0)),
+    ],
+    "checked_mul_u32": [
+        Control("wrong", "multiplication made addition", r" \* ", " + ", (3, 7)),
+        Control("upper", "maximum product rejected", " > 0xffffffff", " > 0xfffffffe", (65535, 65537)),
+        Control("large", "rounded overflow produces one", r" > 0xffffffff \? null :",
+                ' > 0xffffffff ? { ["value"]: 1 } :', (2**32 - 1, 2**32 - 1)),
+    ],
     "once": [Control("swapped", "captures swapped", CAPTURES, r" = \1(\3, \2);", (5, 2)),
              Control("repeated", "second capture lost", CAPTURES, r" = \1(\2, \2);", (MAX, -1), True)],
 }

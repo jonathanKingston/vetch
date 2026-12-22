@@ -12,24 +12,33 @@ const signedArithmetic = [...signed, -2147483646, -2147483645, -2147483639, -214
 // Odd, mixed-sign quotients distinguish truncation from flooring.
 const signedDivision = [...signed, -7, -3, -2, 2, 3, 7];
 const unsigned = [0, 1, 2147483647, 2147483648, 4294967294, 4294967295];
+// Include exact MAX (65535 * 65537), MAX + 1 and products either side of 2^53.
+const wideUnsigned = [...unsigned, 2, 3, 5, 7, 17, 65535, 65536, 65537, 2097151, 2097152, 2097153, 4194304];
 const counts = Array.from({length: 34}, (_, i) => i);
 const cases = [];
 for (const fn of exports) {
-  const checkedUnsigned = fn === "checked_add_u32" || fn === "checked_sub_u32";
+  const wide = fn === "checked_rem_u32" || fn === "checked_mul_u32";
+  const checkedUnsigned = wide || fn === "checked_add_u32" || fn === "checked_sub_u32";
+  const unsignedCases = wide ? wideUnsigned : unsigned;
   const fromU32 = checkedUnsigned || fn === "u32_to_i32" || fn === "shr_by_i32";
   const unary = ["u32_to_i32", "i32_to_u32", "not_i32", "neg_i32", "offset", "sign"].includes(fn);
   const words = fn === "div_i32" ? signedDivision
     : ["checked_add_i32", "checked_sub_i32", "add_i32", "sub_i32", "neg_i32", "offset",
       "less_i32", "at_most_i32", "sign", "once"].includes(fn) ? signedArithmetic : signed;
   const unsignedCount = fn === "shl_i32" || fn === "shr_i32";
-  const rhs = checkedUnsigned ? unsigned : unsignedCount ? [...counts, 4294967295]
+  const rhs = checkedUnsigned ? unsignedCases : unsignedCount ? [...counts, 4294967295]
     : fn === "shr_by_i32" ? [-2147483648, -1, ...counts, 2147483647] : words;
-  for (const a of fromU32 ? unsigned : words) {
+  for (const a of fromU32 ? unsignedCases : words) {
     if (unary) cases.push([fn, a]);
     else for (const b of rhs) cases.push([fn, a, b]);
   }
-  // Unsigned inputs admit JS -0. Every successful zero must be canonical.
+  // The JS u32 ABI also admits -0. A successful remainder preserves the
+  // dividend's sign. The zero fallback and checked products return +0.
   if (checkedUnsigned) assert.equal(js[fn](-0, 0), 0);
+  if (wide) {
+    assert.equal(js[fn](-0, 1), fn === "checked_rem_u32" ? -0 : 0);
+    assert.equal(js[fn](1, -0), 0);
+  }
   // JsCore uses mathematical integers. Test the extra JS cases here.
   const invalid = u32 => [
     ...(u32 ? [-1, 4294967296] : [-2147483649, 2147483648, -0]), 0.5, Infinity, NaN, null, "0",

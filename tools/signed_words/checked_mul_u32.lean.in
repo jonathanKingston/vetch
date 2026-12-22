@@ -1,0 +1,38 @@
+/-- An overflowing product may be rounded to binary64. It is enough to
+    prove it is still above u32::MAX. No such product reaches the payload. -/
+theorem checked_checked_mul_u32 (x y : U32) :
+    OptionAgreement (SignedModel.checked_mul_u32 x y) unsigned ((U32.checked_mul x y).map unsigned)
+      Actual.program "checked_mul_u32" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_checked_mul_u32 (validUU x y) ?_
+  have hx : x.val < 4294967296 := x.hmax
+  have hy : y.val < 4294967296 := y.hmax
+  have left : x.val ≤ 9007199254740992 := by omega
+  have right : y.val ≤ 9007199254740992 := by omega
+  have nonneg : 0 ≤ (x.val : Int) * y.val := Int.mul_nonneg (by omega) (by omega)
+  have info := U32.checked_mul_bv_spec x y
+  simp only [U32.max_eq] at info
+  cases h : U32.checked_mul x y with
+  | none =>
+    rw [h] at info
+    change 4294967295 < x.val * y.val at info
+    have high : (x.val : Int) * y.val > 4294967295 := by exact_mod_cast info
+    have rounded : roundDouble ((x.val : Int) * y.val) > 4294967295 := by
+      by_cases small : (x.val : Int) * y.val ≤ 9007199254740992
+      · rw [roundDouble_small nonneg small]
+        exact high
+      · have := roundDouble_big (n := (x.val : Int) * y.val) (by omega)
+        omega
+    refine ⟨0#u32, by simp [SignedModel.checked_mul_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    option_body
+  | some z =>
+    rw [h] at info
+    have bound : x.val * y.val ≤ 4294967295 := info.1
+    have hi : (x.val : Int) * y.val ≤ 4294967295 := by exact_mod_cast bound
+    have val : (z.val : Int) = (x.val : Int) * y.val := by
+      have eq : z.val = x.val * y.val := info.2.1
+      simp [eq]
+    have rounded := roundDouble_small nonneg (by omega)
+    have safe := exact_word ((x.val : Int) * y.val) (by omega)
+    have ok : ¬ (x.val : Int) * y.val > 4294967295 := by omega
+    refine ⟨z, by simp [SignedModel.checked_mul_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    option_body

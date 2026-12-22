@@ -23,7 +23,8 @@ CollectionPop proves the extracted Vec::pop loop against its shared module,
 including both checked arithmetic operations and their overflow paths.
 SignedArithmetic, SignedOrder, SignedDivision and ClosureOnce check their guarded
 entries and prove exact results, overflow or division by zero directly in JsCore.
-CheckedOptions also proves the private Option cell and public scalar result.
+CheckedOptions and CheckedUnsigned also prove the private Option cell and public
+scalar result, including unsigned products beyond exact binary64 integers.
 
 --only accepts fixture names and individual NAME.export selectors, for example
 --only Moves.keep,VecMacro. Each selection uses the fixture's usual source model.
@@ -187,6 +188,8 @@ FIXTURES = [
     ("ClosureOnce", "tools/closures.rs", "closures", "SignedModel", ["once"]),
     ("CheckedOptions", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
      ["checked_add_i32", "checked_sub_i32", "checked_add_u32", "checked_sub_u32"]),
+    ("CheckedUnsigned", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
+     ["checked_rem_u32", "checked_mul_u32"]),
     ("SignedWrapping", "tools/wrapping_checked.rs", "wrapping_checked", "SignedModel",
      ["wrapping_add_i32", "wrapping_sub_i32", "wrapping_mul_i32"]),
     ("ClosureCalls", "tools/closures.rs", "closures", "ClosureCallsSource",
@@ -212,7 +215,7 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
                    "TextMaps", "FormatMacro", "StrParse", "Assertions", "DefaultWrapping", "SignedBitwise", "SignedCasts",
                    "CheckedBits", "SignedWrapping", "CollectionText", "CollectionPop",
-                   "SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions"}
+                   "SignedArithmetic", "SignedOrder", "SignedDivision", "ClosureOnce", "CheckedOptions", "CheckedUnsigned"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).

@@ -1,5 +1,5 @@
 {
-  "certified_percent": 73.8,
+  "certified_percent": 74.4,
   "unproved": {
     "tools/aeneas_byte_matches_fixture.rs": [
       "unsupported_add",
@@ -122,10 +122,8 @@
       "checked_div_i32",
       "checked_div_u32",
       "checked_mul_i32",
-      "checked_mul_u32",
       "checked_neg_i32",
       "checked_rem_i32",
-      "checked_rem_u32",
       "wrapping_neg_i32",
       "wrapping_neg_u32",
       "wrapping_shl_i32",
