@@ -224,6 +224,22 @@ python3 examples/async-proof-spike/check-extraction.py \
   --aeneas-dir "$AENEAS_DIR" --upstream "$UPSTREAM" --json
 ```
 
+To isolate a different Aeneas blocker, run this two-input check without
+a coroutine, `Future`, `Pin` or an executor. Omit `--upstream` for a pinned-only
+run. Each Charon must extract both original functions with `has_errors = false`.
+
+```sh
+python3 examples/async-proof-spike/check-extraction.py --context-only \
+  --aeneas-dir "$AENEAS_DIR" --upstream "$CHARON_343_DIR"
+```
+
+Each matching Aeneas translates the empty function taking `&Context<'_>`
+and rejects the same body taking `&mut Context<'_>` in
+`SymbolicToPureValues.ml`. Any other outcome fails the check. The shared
+reference is a diagnostic control only. Rust's `Future::poll` requires a
+mutable context. Neither outcome tests coroutine conversion or verifies
+the generated Lean.
+
 The optional [checker](../../tools/validate_async_llbc.py) compares optimized
 coroutines against a second extraction derived from the plan, including
 frame layout, poll calls, cleanup and drop edges. The seven examples have
