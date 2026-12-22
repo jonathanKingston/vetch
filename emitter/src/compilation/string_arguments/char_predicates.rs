@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod bitmap;
+mod lookup;
+mod tables;
+mod trie;
 
 const BAD: &str = "expected a closed character predicate";
 const WORD: Type = Type::UInt(UInt::U32);
@@ -47,7 +50,7 @@ pub fn candidate(d: &l::Declaration) -> bool {
         && d.signature["output"] == boolean()
         && d.body["Structured"]["locals"]["locals"]
             .as_array()
-            .is_some_and(|slots| slots.iter().all(|p| supported(&p["ty"])))
+            .is_some_and(|slots| trie::candidate(d) || slots.iter().all(|p| supported(&p["ty"])))
 }
 
 struct Erase<'a> {
@@ -132,6 +135,15 @@ impl Erase<'_> {
     // The receiver is an immediate shared borrow of the char argument.
     // Its only use must be the standard non-escaping, non-panicking method.
     fn ascii_call(&mut self, borrow: &Value, next: &Value) -> Result<(usize, usize)> {
+        self.ascii_call_with_cleanup(borrow, next, &[1])
+    }
+
+    fn ascii_call_with_cleanup(
+        &mut self,
+        borrow: &Value,
+        next: &Value,
+        dead: &[usize],
+    ) -> Result<(usize, usize)> {
         let a = &borrow["Assign"];
         let receiver = id(&a[0]["kind"]["Local"])?;
         let tmp = slot(receiver, self.slots.get(receiver).ok_or(BAD)?);
@@ -187,9 +199,12 @@ impl Erase<'_> {
                 && call_region != region
                 && dest["ty"] == boolean()
                 && *dest == slot(out, self.slots.get(out).ok_or(BAD)?)
-                && cleanup.len() == 2
-                && cleanup[0]["kind"] == json!({"StorageDead":1})
-                && cleanup[1]["kind"] == "UnwindResume"
+                && cleanup.len() == dead.len() + 1
+                && cleanup
+                    .iter()
+                    .zip(dead)
+                    .all(|(s, n)| s["kind"] == json!({"StorageDead":n}))
+                && cleanup[dead.len()]["kind"] == "UnwindResume"
                 && *next
                     == json!({"Call":{"dest":dest, "on_unwind":unwind,
                 "call":{"func":{"Regular":{"kind":{"Fun":n},"generics":args(json!([{"Body":call_region}]))}},
@@ -269,7 +284,7 @@ impl Erase<'_> {
 
 enum Prepared {
     Scalar(Value),
-    Bitmap(u128),
+    Bitmap(u128, Option<tables::Tables>),
 }
 
 fn prepare(source: &l::Source, n: usize) -> Result<(Prepared, BTreeSet<usize>)> {
@@ -294,6 +309,7 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Prepared, BTreeSet<usize>)> 
     // Validate tuple arities and statement variants before editing a copy.
     let _: l::Body = serde_json::from_value(d.body.clone()).map_err(|_| BAD)?;
     let b = &d.body["Structured"];
+    let is_trie = trie::candidate(d);
     let original = b["locals"]["locals"].as_array().ok_or(BAD)?;
     check(
         b["locals"]["arg_count"] == 1
@@ -304,7 +320,7 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Prepared, BTreeSet<usize>)> 
                 p["index"] == i
                     && p["borrowck_constraints"] == json!([])
                     && p.get("drop_flag_for") == Some(&Value::Null)
-                    && supported(&p["ty"])
+                    && (is_trie || supported(&p["ty"]))
             }),
     )?;
     let mut pass = Erase {
@@ -314,10 +330,23 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Prepared, BTreeSet<usize>)> 
         receivers: BTreeSet::new(),
         regions: id(&b["bound_body_regions"])?,
     };
+    if is_trie {
+        check(d.item_meta.has_errors == Some(false))?;
+        let path = Value::Array(
+            d.item_meta
+                .name
+                .iter()
+                .map(|part| json!({"Ident":[part.ident(),0]}))
+                .collect(),
+        );
+        evidence::indexed(t, json!({"Fun":n}), &path).ok_or(BAD)?;
+        let (mask, tables) = trie::validate(&mut pass, &b["body"]).map_err(|_| BAD)?;
+        return Ok((Prepared::Bitmap(mask, Some(tables)), pass.calls));
+    }
     if original.iter().any(|p| p["ty"] == bitmap::wide()) {
         check(d.item_meta.has_errors == Some(false))?;
         let mask = bitmap::validate(&mut pass, &b["body"])?;
-        return Ok((Prepared::Bitmap(mask), pass.calls));
+        return Ok((Prepared::Bitmap(mask, None), pass.calls));
     }
     let mut body = d.body.clone();
     let b = &mut body["Structured"];
@@ -421,7 +450,7 @@ pub(in crate::compilation) fn lower(
     };
     for (n, body) in order.into_iter().zip(bodies) {
         functions.push(match body {
-            Prepared::Bitmap(mask) => bitmap::lower(mask),
+            Prepared::Bitmap(mask, tables) => bitmap::lower(mask, tables),
             Prepared::Scalar(body) => {
                 let d = source.translated.fun_decls[n].as_mut().ok_or(BAD)?;
                 d.body = body;

@@ -70,6 +70,7 @@ import certify_collection_text
 import certify_vsimd
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
+from check_trie_bounds import check_bounds
 from test_validation import require_rejection
 from validation_timing import TIMINGS
 
@@ -1696,6 +1697,14 @@ DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_signed_ar
                   for group in driver.GROUPS}
 
 
+def _replay_registry(root, bundle, rust_env, folder, emitter):
+    """Check both trie bounds on the exact native parity inputs, once per replay."""
+    crate_parity.verify(root, bundle, rust_env, folder, emitter=emitter)
+    chars = folder / "char-predicates"
+    with TIMINGS.stage("unicode-ident trie bounds"):
+        check_bounds(root, chars / "unicode_ident.llbc", chars / "unicode_ident-wasm.llbc", rust_env)
+
+
 def registry_batch(root, bundle, rust_env, emitter, driver_dir):
     """One private Cargo replay per run, including when two workers request it."""
     folder = Path(driver_dir) / "registry"
@@ -1708,7 +1717,7 @@ def registry_batch(root, bundle, rust_env, emitter, driver_dir):
             if result is None:
                 try:
                     folder.mkdir()
-                    crate_parity.verify(root, bundle, rust_env, folder, emitter=emitter)
+                    _replay_registry(root, bundle, rust_env, folder, emitter)
                 except Exception as exc:
                     result = exc
                 else:
@@ -1726,7 +1735,7 @@ def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixt
     out = out_root / name
     out.mkdir(parents=True)
     if registry is None:
-        crate_parity.verify(root, bundle, rust_env, out, emitter=emitter)
+        _replay_registry(root, bundle, rust_env, out, emitter)
     else:
         # Keep the native comparison inputs immutable. Each kernel checks an
         # exact private copy, including when one fixture selects a single root.

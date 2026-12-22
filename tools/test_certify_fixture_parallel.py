@@ -745,6 +745,7 @@ class RegistryFixtureTests(unittest.TestCase):
     def setUp(self):
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.replay = self.enterContext(patch.object(harness.crate_parity, "verify"))
+        self.bounds = self.enterContext(patch.object(harness, "check_bounds"))
         self.prepare = self.enterContext(patch.object(harness, "prepare_llbc", return_value=(None, {})))
         self.enterContext(patch.object(harness, "generate_reflected", fixture_proofs))
         self.certify = self.enterContext(patch.object(harness, "certify"))
@@ -768,6 +769,9 @@ class RegistryFixtureTests(unittest.TestCase):
         self.replay.side_effect = replay
         result = self.exercise(selector)
         self.replay.assert_called_once()
+        chars = out / "char-predicates"
+        self.bounds.assert_called_once_with(ROOT, chars / "unicode_ident.llbc",
+                                            chars / "unicode_ident-wasm.llbc", {})
         llbc = out / "MinimalLexical.llbc"
         self.prepare.assert_called_once_with(ROOT, "bundle", {}, "driver", llbc, None, "Masks.mask", names)
         self.assertEqual(llbc.read_bytes(), b"original LLBC\n")
@@ -929,6 +933,9 @@ class RegistryFixtureTests(unittest.TestCase):
                                             "VETCH_AENEAS_FIXTURE_MANIFEST": str(manifest)}):
                 harness.main()
             self.replay.assert_called_once()
+            chars = self.replay.call_args.args[3] / "char-predicates"
+            self.bounds.assert_called_once_with(ROOT, chars / "unicode_ident.llbc",
+                                                chars / "unicode_ident-wasm.llbc", self.replay.call_args.args[2])
             self.assertFalse(self.replay.call_args.args[3].exists())
             results = json.loads(manifest.read_text())
             self.assertEqual([(r["fixture"], r["exports"]) for r in results],
@@ -947,25 +954,34 @@ class RegistryFixtureTests(unittest.TestCase):
                 if call.args[4] == "hash_pilot":
                     self.assertEqual(call.args[6], self.ptrhash)
                     self.assertEqual(call.kwargs["require_translation"], call.args[3] != "pilot xor changed to or")
-            for mock in (self.replay, self.prepare, self.certify, self.refute):
+            for mock in (self.replay, self.bounds, self.prepare, self.certify, self.refute):
                 mock.reset_mock()
 
-    def test_shared_parity_failure_cannot_publish_or_retry_partial_inputs(self):
-        self.replay.side_effect = ValueError("native mismatch")
+    def check_shared_failure(self, message):
         replay = harness.registry_batch(ROOT, "bundle", {}, "default", self.out)
         for fixture in harness.REGISTRY_FIXTURES:
-            with self.assertRaisesRegex(RuntimeError, "native mismatch"):
+            with self.assertRaisesRegex(RuntimeError, message):
                 harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {},
                                         "driver", fixture, registry=replay)
         self.replay.assert_called_once()
         for step in (self.prepare, self.certify, self.refute):
             step.assert_not_called()
 
+    def test_shared_parity_failure_cannot_publish_or_retry_partial_inputs(self):
+        self.replay.side_effect = ValueError("native mismatch")
+        self.check_shared_failure("native mismatch")
+        self.bounds.assert_not_called()
+
+    def test_shared_trie_failure_stops_all_registry_certificates(self):
+        self.bounds.side_effect = ValueError("unsafe lookup")
+        self.check_shared_failure("unsafe lookup")
+        self.bounds.assert_called_once()
+
     def test_parity_failure_stops_certification(self):
         self.replay.side_effect = RuntimeError("native mismatch")
         with self.assertRaisesRegex(RuntimeError, "native mismatch"):
             self.exercise("MinimalLexical")
-        for step in (self.prepare, self.certify, self.refute):
+        for step in (self.bounds, self.prepare, self.certify, self.refute):
             step.assert_not_called()
 
     def test_mutation_targets_must_be_unique(self):
