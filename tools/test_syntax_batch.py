@@ -11,7 +11,9 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
+import crate_parity
 import lean_checker
+import probe_crates
 from toolchain_preflight import local_pins
 import validate
 import verify
@@ -120,6 +122,17 @@ class SyntaxBatchTests(unittest.TestCase):
             records = json.loads(report.read_text())["records"]
             self.assertEqual([r["status"] for r in records], ["failed", "passed", "failed", "failed"])
 
+    def test_offline_crate_oracle_only_uses_already_locked_dependencies(self):
+        def dependencies(path):
+            packages = tomllib.loads((validate.ROOT / path).read_text())["package"]
+            return {(p["name"], p["version"], p["source"], p["checksum"]) for p in packages if "source" in p}
+
+        oracle = dependencies("tools/crate-parity/Cargo.lock")
+        self.assertTrue({"nom", "oxc_data_structures", "minimal-lexical", "phf_shared",
+                         "bytecount", "vsimd", "percent-encoding", "unicode-ident"}
+                        <= {p[0] for p in oracle})
+        self.assertTrue(oracle <= dependencies("emitter/Cargo.lock"))
+
 
 class CertificateBatchTests(unittest.TestCase):
     def setUp(self):
@@ -161,6 +174,7 @@ class CertificateBatchTests(unittest.TestCase):
         projects, outputs = set(), set()
         selections = [
             (["CheckedAdd.checked_add", "CheckedAdd.checked_add"], ["llbc-emit-js"]),
+            (["MinimalLexical.nth_bit"], ["llbc-emit-js"]),
             (["Sections.flip"], ["scalar-unit-emit"]),
             (["CheckedAdd", "Sections.flip"], ["llbc-emit-js", "scalar-unit-emit"]),
             ([], ["llbc-emit-js", "scalar-unit-emit"]),
@@ -285,6 +299,297 @@ class CertificateBatchTests(unittest.TestCase):
                     validate.main(self.base)
             run.assert_called_once()
             self.assertEqual(run.call_args.args[0][0], "lake")
+
+
+class RegistryExtractionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.emitter = self.temp / "emitter"
+        self.guarded = self.enterContext(patch.object(crate_parity, "_verify_ptrhash"))
+        self.emitted = []
+
+    def replay(self, corrupt=None, *, mismatch=None):
+        def run(command, **kwargs):
+            if command[:2] == ["cargo", "metadata"]:
+                package = {"name": "bytecount", "source": "registry+test", "id": "bytecount-id"}
+                return subprocess.CompletedProcess(command, 0, json.dumps({"packages": [package]}))
+            if command[0] == self.temp / "charon":
+                package = command[command.index("-p") + 1]
+                crate = package.replace("-", "_")
+                roots = [arg.split("=", 1)[1] for arg in map(str, command) if arg.startswith("--start-from=")]
+                if package == "oxc_data_structures":
+                    hints = ["oxc_data_structures::branch_hints::likely",
+                             "oxc_data_structures::branch_hints::unlikely"]
+                    if roots:
+                        self.assertEqual(roots, hints)
+                    else:
+                        roots = ["oxc_data_structures::str::const_str_eq", *hints]
+                elif package == "percent-encoding":
+                    self.assertEqual(roots, ["percent_encoding::percent_encode_byte"])
+                elif package == "unicode-ident":
+                    self.assertEqual(roots, ["unicode_ident::is_xid_start", "unicode_ident::is_xid_continue"])
+                elif package == "vsimd":
+                    self.assertEqual(roots, ["vsimd::hex::unhex"])
+                elif package == "bytecount":
+                    self.assertEqual(roots, ["bytecount::naive::naive_count", "bytecount::naive::naive_count_32",
+                                             "bytecount::naive::naive_num_chars"])
+                elif package == "phf_shared":
+                    self.assertEqual(roots, ["phf_shared::displace"])
+                else:
+                    module, names = (("character", crate_parity.NOM_PREDICATES) if package == "nom"
+                                     else ("mask", crate_parity.MASKS))
+                    self.assertEqual(roots, [f"{crate}::{module}::{n}" for n in names])
+                arity = {"oxc_data_structures": 2, "phf_shared": 4, "bytecount": 2}.get(package, 1)
+                unary = ("::naive_num_chars", "::likely", "::unlikely")
+                functions = [{"item_meta": {"is_local": True, "has_errors": False,
+                              "name": [{"Ident": [part, 0]} for part in path.split("::")]},
+                              "signature": {"inputs": ["a"] * (1 if path.endswith(unary) else arity)}}
+                             for path in roots]
+                source = {"crate_name": crate, "fun_decls": functions}
+                data = {"translated": source, "has_errors": False}
+                if corrupt:
+                    corrupt(data, source, functions)
+                output, = (str(arg).split("=", 1)[1] for arg in command if str(arg).startswith("--dest-file="))
+                Path(output).write_text(json.dumps(data))
+            elif command[0] == self.emitter:
+                self.emitted.append(command[1].stem)
+                if command[1].stem == "bytecount":
+                    command[2].write_bytes(b"javascript")
+                    command[2].with_suffix(".d.mts").write_bytes(b"declarations")
+                if "--cargo-roots" in command:
+                    report = self.temp / "public-bytecount-arities.json"
+                    names = {"naive_count": 2, "naive_count_32": 2, "naive_num_chars": 1}
+                    self.assertEqual(command[3:], [
+                        self.temp / "bytecount.json", "--cargo-roots", self.temp / "charon",
+                        "bytecount-id", "--locked", "--offline", "--export-arities", report,
+                        *(f"crate::{name}" for name in names),
+                    ])
+                    report.write_text(json.dumps(names))
+                    for suffix in (".llbc", ".mjs", ".d.mts"):
+                        original = (self.temp / f"bytecount{suffix}").read_bytes()
+                        command[1].with_suffix(suffix).write_bytes(b"changed" if mismatch == suffix else original)
+            return subprocess.CompletedProcess(command, 0, b"")
+
+        with (patch.object(TIMINGS, "run", side_effect=run),
+              patch.object(crate_parity, "_check_mutations") as guard,
+              patch.object(crate_parity, "verify_char_predicates") as chars,
+              patch.object(crate_parity, "verify_byte_tables") as tables,
+              patch.object(crate_parity, "verify_text_tables") as windows,
+              patch.object(crate_parity, "verify_byte_folds") as folds):
+            crate_parity.verify(self.temp, self.temp, {}, self.temp, emitter=self.emitter)
+        chars.assert_called_once()
+        self.assertEqual(chars.call_args.args[4], self.emitter)
+        self.assertIs(chars.call_args.args[5], crate_parity.extraction_arities)
+        windows.assert_called_once()
+        self.assertEqual(windows.call_args.args[4], self.emitter)
+        self.assertIs(windows.call_args.args[5], crate_parity.extraction_arities)
+        tables.assert_called_once()
+        self.assertEqual(tables.call_args.args[4], self.emitter)
+        self.assertIs(tables.call_args.args[5], crate_parity.extraction_arities)
+        folds.assert_called_once()
+        self.assertEqual(folds.call_args.args[3], self.temp / "bytecount.llbc")
+        self.assertEqual(folds.call_args.args[5], self.emitter)
+        self.assertEqual([call.args[3] for call in guard.call_args_list],
+                         [self.temp / "oxc_data_structures.llbc", self.temp / "phf_shared.llbc"])
+        for call in guard.call_args_list:
+            self.assertEqual(call.kwargs["emitter"], self.emitter)
+
+    def test_full_oxc_and_selected_registry_roots(self):
+        self.replay()
+        self.assertEqual(self.emitted, ["nom", "oxc_data_structures", "oxc-hints", "minimal-lexical",
+                                        "phf_shared", "bytecount", "public-bytecount", "unicode-ident", "vsimd",
+                                        "percent-encoding"])
+        self.assertEqual(sum(map(len, probe_crates.SAMPLES.values())), 26)
+
+    def test_misidentified_oxc_hint_is_not_flattened(self):
+        def corrupt(_doc, source, functions):
+            if source["crate_name"] == "oxc_data_structures":
+                functions[-1]["item_meta"]["name"][1]["Ident"][0] = "str"
+        with self.assertRaisesRegex(ValueError, "Expected one error-free local definition"):
+            self.replay(corrupt)
+        self.assertNotIn("oxc_data_structures", self.emitted)
+
+    def test_public_bytecount_paths_match_each_definition_artifact(self):
+        for suffix in (".llbc", ".mjs", ".d.mts"):
+            folder = self.temp / suffix
+            folder.mkdir()
+            with (self.subTest(suffix=suffix), patch.object(self, "temp", folder),
+                  self.assertRaisesRegex(ValueError, "paths disagree")):
+                self.replay(mismatch=suffix)
+
+    def test_mixed_bytecount_arities_are_checked(self):
+        def corrupt(_doc, source, functions):
+            if source["crate_name"] == "bytecount":
+                functions[-1]["signature"]["inputs"].append("extra")
+        with self.assertRaisesRegex(ValueError, "Unexpected Rust signatures for bytecount"):
+            self.replay(corrupt)
+        self.assertNotIn("bytecount", self.emitted)
+
+    def test_guarded_registry_roots_use_the_selected_compiler(self):
+        self.replay()
+        self.guarded.assert_called_once()
+        self.assertEqual(self.guarded.call_args.args[1:], (self.temp, self.emitter, self.temp))
+
+    def test_invalid_llbc_stops_before_emission(self):
+        for case, corrupt in [
+            ("extraction error", lambda d, s, f: d.update(has_errors=True)),
+            ("wrong crate", lambda d, s, f: s.update(crate_name="other")),
+            ("missing root", lambda d, s, f: f.pop()),
+            ("duplicate root", lambda d, s, f: f.append(f[0])),
+            ("nonlocal root", lambda d, s, f: f[0]["item_meta"].update(is_local=False)),
+            ("root error", lambda d, s, f: f[0]["item_meta"].update(has_errors=True)),
+            ("wrong module", lambda d, s, f: f[0]["item_meta"]["name"].pop(1)),
+            ("wrong arity", lambda d, s, f: f[0]["signature"]["inputs"].clear()),
+        ]:
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                self.replay(corrupt)
+            self.assertEqual(self.emitted, [])
+
+
+class CrateProbeTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(redirect_stderr(io.StringIO()))
+        self.reason = "LLBC emission failed: missing public module or same-name re-export evidence\n"
+
+    def test_refuse_unpinned_dependencies(self):
+        def drift(command, **kwargs):
+            self.assertIn("--offline", command)
+            lock = self.temp / "Cargo.lock"
+            lock.write_text(lock.read_text().replace('checksum = "', 'checksum = "bad', 1))
+
+        with self.assertRaisesRegex(ValueError, "emitter/Cargo.lock"):
+            probe_crates.prepare_manifest(self.temp, drift)
+
+    def simulate(self, case, *, status=1, reason=None, source="source", js=None, arities=None,
+                 stdout="", partial=None):
+        folder = self.temp / case
+
+        def run(command, **kwargs):
+            if command[0] == "charon":
+                self.assertIn("--locked", command)
+                self.assertIn("--offline", command)
+                self.assertIn("--start-from=source::extract", command)
+                fn = {"item_meta": {"is_local": True, "has_errors": False, "name": [
+                    {"Ident": ["source", 0]}, {"Ident": ["extract", 0]}]},
+                    "signature": {"inputs": ["u32"]}}
+                llbc = {"has_errors": False, "translated": {"crate_name": source, "fun_decls": [fn]}}
+                (folder / "input.llbc").write_text(json.dumps(llbc))
+            elif command[0] == "node":
+                return subprocess.run(command, check=True, capture_output=True)
+            else:
+                if partial:
+                    (folder / partial).touch()
+                if js is not None:
+                    (folder / "out.mjs").write_text(js)
+                    (folder / "out.d.mts").write_text("export function extract(x: number): boolean;")
+                    (folder / "exports.json").write_text(json.dumps(arities))
+                stderr = reason if reason is not None else self.reason if status else ""
+                return subprocess.CompletedProcess(command, status, stdout, stderr)
+
+        return probe_crates.probe(run, "charon", folder, "source", ("extract",))
+
+    def guarded(self, issue):
+        folder = self.temp / issue
+        pkg = "registry+https://registry.invalid/#demo@1.0.0"
+        path = "demo::calc::score"
+        calls = []
+
+        def run(command, **kwargs):
+            if command[0] == "charon":
+                self.assertIn("--start-from=" + path, command)
+                meta = {"is_local": True, "has_errors": False,
+                        "name": [{"Ident": [part, 0]} for part in path.split("::")]}
+                data = {"has_errors": False, "translated": {"crate_name": "demo", "fun_decls": [
+                    {"item_meta": meta, "signature": {"inputs": ["u32"]}}]}}
+                (folder / "input.llbc").write_text(json.dumps(data))
+            elif command[0] == "cargo":
+                self.assertEqual(command[1:], ["metadata", "--locked", "--offline", "--format-version=1"])
+                packages = [{"id": pkg, "name": "demo", "source": "registry+https://registry.invalid/"}]
+                if issue == "path":
+                    packages[0]["source"] = None
+                if issue == "ambiguous":
+                    packages *= 2
+                return subprocess.CompletedProcess(command, 0, json.dumps({"packages": packages}))
+            elif command[0] == "node":
+                return subprocess.run(command, check=True, capture_output=True)
+            elif "--cargo-roots" not in command:
+                calls.append("raw")
+                return subprocess.CompletedProcess(command, 1, "", self.reason)
+            else:
+                calls.append("cargo")
+                self.assertEqual(command[1:], [
+                    folder / "guarded.llbc", folder / "out.mjs", folder / "bindings.json",
+                    "--cargo-roots", "charon", pkg, "--locked", "--offline", "--export-arities",
+                    folder / "exports.json", "crate::calc::score"])
+                original = (folder / "input.llbc").read_bytes()
+                (folder / "guarded.llbc").write_bytes(original + (b" " if issue == "changed" else b""))
+                if issue == "partial":
+                    return subprocess.CompletedProcess(command, 1, "", self.reason)
+                (folder / "out.mjs").write_text("export function score(x) {}")
+                (folder / "out.d.mts").write_text("export function score(x: number): number;")
+                reports = {"bool": '{"score":true}', "duplicate": '{"score":1,"score":1}'}
+                (folder / "exports.json").write_text(reports.get(issue, '{"score":1}'))
+                return subprocess.CompletedProcess(command, 0, "", "warning" if issue == "noisy" else "")
+
+        result = probe_crates.probe(run, "charon", folder, "demo", ("calc::score",))
+        self.assertEqual(calls, ["raw", "cargo"])
+        return result
+
+    def test_guarded_retry_requires_the_exact_extraction_and_arity_report(self):
+        self.assertEqual(self.guarded("valid"), {"emission": "accepted", "node_check": "passed"})
+        for issue in ("path", "ambiguous", "changed", "partial", "bool", "duplicate", "noisy"):
+            with self.subTest(issue=issue), self.assertRaises(ValueError):
+                self.guarded(issue)
+
+    def test_normal_refusal_and_success(self):
+        self.assertEqual(self.simulate("refused")["emission"], "refused")
+        for index, reason in enumerate(sorted(probe_crates.REFUSALS)):
+            with self.subTest(reason=reason):
+                refusal = self.simulate(f"refused{index}", reason=reason)
+                self.assertEqual(refusal, {"emission": "refused", "reason": reason.strip(), "node_check": None})
+        js = """function $f1(x) { return x + 1; }
+                export { $f1 as extract };
+                throw new Error("the probe must not execute the module");"""
+        result = self.simulate("accepted", status=0, js=js, arities={"extract": 1})
+        self.assertEqual(result["node_check"], "passed")
+
+    def test_check_actual_exports_independently_of_the_arity_report(self):
+        for case, js in [
+            ("missing", "export {};"),
+            ("extra", "export function extract(x) {} export function extra() {}"),
+            ("wrong_name", "export function wrong(x) {}"),
+            ("wrong_arity", "export function extract() {}"),
+            ("not_function", "export var extract;"),
+            ("sidecar", 'import { addU32 } from "./scalar.mjs"; export function extract(x) {return addU32(x, 1)}'),
+        ]:
+            with self.subTest(case=case), self.assertRaises(subprocess.CalledProcessError):
+                self.simulate(case, status=0, js=js, arities={"extract": 1})
+
+    def test_broken_runs_are_not_refusals(self):
+        for name, error, args in [
+            ("extraction", ValueError, dict(source="other")),
+            ("exit", AssertionError, dict(status=2)),
+            ("crash", AssertionError, dict(status=-9)),
+            ("partial", ValueError, dict(js="export {}")),
+            ("published_js", ValueError, dict(partial="out.mjs")),
+            ("published_types", ValueError, dict(partial="out.d.mts")),
+            ("published_arities", ValueError, dict(partial="exports.json")),
+            ("stdout", ValueError, dict(stdout="unexpected output")),
+            ("parse", ValueError, dict(reason="LLBC emission failed: LLBC JSON: bad JSON\n")),
+            ("prefixed", ValueError, dict(reason="LLBC emission failed: extract: backend failure\n")),
+            ("unreviewed", ValueError, dict(reason="LLBC emission failed: unsupported operation\n")),
+            ("extra", ValueError, dict(reason=self.reason + "unexpected diagnostic\n")),
+            ("fatal", AssertionError, dict(reason=self.reason + "out of memory\n")),
+            ("no_files", ValueError, dict(status=0)),
+            ("wrong_export", ValueError, dict(status=0, js="export {}", arities={"other": 1})),
+            ("extra_export", ValueError, dict(status=0, js="export function extract(x) {}",
+                                               arities={"extract": 1, "other": 1})),
+            ("bad_arity", ValueError, dict(status=0, js="export function extract(x) {}", arities={"extract": True})),
+            ("bad_js", subprocess.CalledProcessError, dict(status=0, js="export {", arities={"extract": 1})),
+        ]:
+            with self.subTest(case=name), self.assertRaises(error):
+                self.simulate(name, **args)
 
 
 if __name__ == "__main__":

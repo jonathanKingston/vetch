@@ -8,6 +8,8 @@ mod external;
 pub(crate) use external::Actions;
 pub(crate) use external::scalar_writes::lower as lower_scalar_dispatch;
 pub(crate) use external::{witness_owned_projection, witness_record_update};
+mod byte_tables;
+pub(crate) use byte_tables::text::lower as static_text_table;
 mod fixed_array;
 #[cfg(test)]
 mod revised_todo_leaves_fixture;
@@ -1179,6 +1181,15 @@ fn lower_selected<'source>(
             index += 1;
             continue;
         }
+        if private_words
+            && hosts.is_empty()
+            && index < roots.len()
+            && let Some(bytes) = byte_tables::check(source, declaration, &records)?
+        {
+            array_lookups.insert(declaration.def_id, fixed_array::Lookup::Bytes(bytes));
+            index += 1;
+            continue;
+        }
         if fixed_array::candidate(&body) {
             let lookup = fixed_array::check(source, declaration, &records.byte_intrinsics)?;
             array_lookups.insert(declaration.def_id, lookup);
@@ -1357,6 +1368,7 @@ fn lower_selected<'source>(
                 || (private_words && wrapping.discover(&source.translated, call)?)
                 || extractions.discover(&records, call)?
                 || records.word_method(call)?.is_some()
+                || records.cold_path(call)?
                 || records.widening_from(call)?.is_some()
                 || appends.field(call).is_some()
                 || records.vectors.validate_len_call(call)?
@@ -1888,7 +1900,12 @@ fn lower_selected<'source>(
             }
             if let Some(lookup) = array_lookups.remove(id) {
                 return match lookup {
-                    fixed_array::Lookup::Inline(values) => Ok(fixed_array::lower(values)),
+                    fixed_array::Lookup::Inline(values) => {
+                        Ok(fixed_array::lower(c::UInt::U32, values))
+                    }
+                    fixed_array::Lookup::Bytes(values) => {
+                        Ok(fixed_array::lower(c::UInt::U8, values))
+                    }
                     fixed_array::Lookup::Bound => {
                         records.literal_panic = Default::default();
                         crate::scalar_core::lower_with_arrays(

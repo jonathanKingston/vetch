@@ -317,9 +317,9 @@ fn primitive_copy(source: &l::Source, ty: Value, name: &str) -> Result<Value> {
                 && decl.item_meta.lang_item.as_deref() == Some("Copy")
                 && matches!(decl.item_meta.name.as_slice(), [a,b,c]
                 if a.ident()==Some("core") && b.ident()==Some("marker") && c.ident()==Some("Copy"))
-                && decl.details["src"] == "Normal"
-                && decl.details["is_auto"] == false
-                && decl.details["is_unsafe"] == false
+                && decl.details.get("src").is_some_and(|v| v == "Normal")
+                && decl.details.get("is_auto").is_some_and(|v| v == false)
+                && decl.details.get("is_unsafe").is_some_and(|v| v == false)
         });
     let trait_id = traits.next().ok_or_else(wrong)?.def_id;
     let args =

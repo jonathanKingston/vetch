@@ -20,7 +20,7 @@ CASES = (
     "integer_to_string", "unwrap", "option_predicates", "ord_methods", "payload_enum",
     "record_proto", "result_try", "str_parse",
     "generics", "numeric_enum", "try_from_enum", "typed_host", "host_callbacks",
-    "unsupported", "compositions",
+    "unsupported", "compositions", "examples", "crates",
 )
 UNIT_EMIT = {"branching", "signed_float", "bit_ops", "wrapping_checked", "generics"}
 UNIT_CHECK = UNIT_EMIT | {"collections", "integer_to_string", "str_parse", "u64_ops"}
@@ -42,7 +42,7 @@ def prepare(root, bundle, cases):
 
 
 def run_case(name, root, bundle, env, temp):
-    if name in {"generated_scalars", "compositions", "shared_vectors", "shared_closures"}:
+    if name in {"generated_scalars", "examples", "crates", "compositions", "shared_vectors", "shared_closures"}:
         getattr(verify, f"verify_{name}")(root, bundle, env, temp)
     elif name == "checked_add":
         module = verify.emit_fixture("checked_add", bundle, env, temp)

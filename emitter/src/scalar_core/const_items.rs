@@ -109,7 +109,7 @@ fn read(records: &RecordContext<'_>, place: &l::Place) -> Result<Constant> {
     result
 }
 
-fn same_name(name: &Value, path: &[l::PathPart]) -> bool {
+pub(crate) fn same_name(name: &Value, path: &[l::PathPart]) -> bool {
     name.as_array().is_some_and(|parts| {
         !parts.is_empty()
             && parts.len() == path.len()
@@ -152,6 +152,38 @@ fn resolve(records: &RecordContext<'_>, global: &l::GlobalDeclaration) -> Result
     let ty: l::Untagged<l::Type> =
         serde_json::from_value(global.ty.clone()).map_err(|_| INVALID)?;
     let ty = scalar(ty.get())?;
+    let decl = initializer(source, global)?;
+    let meta = &decl.item_meta;
+    let value = if meta.is_local && meta.opacity == "Transparent" {
+        local(records, decl, profile)?
+    } else if !meta.is_local
+        && meta.attr_info.public
+        && meta.opacity == "Foreign"
+        && decl.body == "Opaque"
+    {
+        Constant {
+            value: primitive(&meta.name, &empty_params(), source, profile).ok_or(INVALID)?,
+            arithmetic: None,
+        }
+    } else {
+        return Err(INVALID.into());
+    };
+    (value.value.ty() == ty)
+        .then_some(value)
+        .ok_or_else(|| INVALID.into())
+}
+
+fn empty_params() -> Value {
+    json!({"regions":[], "types":[], "const_generics":[], "trait_clauses":[],
+                        "outlives":[], "trait_type_constraints":[]})
+}
+
+/// Authenticate the bidirectional identity and initializer signature before
+/// checking the body in the scalar or private fixed-array domain.
+pub(crate) fn initializer<'a>(
+    source: &'a l::Translated,
+    global: &l::GlobalDeclaration,
+) -> Result<&'a l::Declaration> {
     let call = &global.value["Untagged"]["kind"]["Call"];
     let id = call[0]["kind"]["Fun"]
         .as_u64()
@@ -166,8 +198,7 @@ fn resolve(records: &RecordContext<'_>, global: &l::GlobalDeclaration) -> Result
         serde_json::from_value(global.ptr_metadata["Untagged"]["ty"].clone())
             .map_err(|_| INVALID)?;
     let meta = &decl.item_meta;
-    let params = json!({"regions":[], "types":[], "const_generics":[], "trait_clauses":[],
-                        "outlives":[], "trait_type_constraints":[]});
+    let params = empty_params();
     if decl.def_id != id
         || source
             .global_decls
@@ -201,23 +232,7 @@ fn resolve(records: &RecordContext<'_>, global: &l::GlobalDeclaration) -> Result
     {
         return Err(INVALID.into());
     }
-    let value = if meta.is_local && meta.opacity == "Transparent" {
-        local(records, decl, profile)?
-    } else if !meta.is_local
-        && meta.attr_info.public
-        && meta.opacity == "Foreign"
-        && decl.body == "Opaque"
-    {
-        Constant {
-            value: primitive(&meta.name, &params, source, profile).ok_or(INVALID)?,
-            arithmetic: None,
-        }
-    } else {
-        return Err(INVALID.into());
-    };
-    (value.value.ty() == ty)
-        .then_some(value)
-        .ok_or_else(|| INVALID.into())
+    Ok(decl)
 }
 
 /// Charon leaves core's inherent integer initializers opaque. Check the

@@ -57,6 +57,10 @@ const MUTANTS = [
   ['field writes are lost', '| some (.record fields) => .ok (h.set a (.record (setFieldIn fields key value)))', '| some (.record fields) => .ok h'],
   ['reading a property of undefined returns undefined',
     '| .undef | .null => .error .thrown' + fieldEnd, '| .undef | .null => .ok .undef' + fieldEnd],
+  ['dense length counts an extra slot',
+    '.ok (.num fields.length)', '.ok (.num (fields.length + 1))'],
+  ['dense index loses the high bit of a byte',
+    'fields.lookup (toString i.toNat)', 'fields.lookup (toString (i.toNat % 128))'],
 ];
 
 const cases = Number(option('cases') ?? 3000);

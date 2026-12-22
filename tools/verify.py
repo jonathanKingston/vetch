@@ -30,9 +30,11 @@ from shared_range_rejections import verify_range_adapters, verify_shared_ranges
 from shared_slice_rejections import verify_shared_slices
 from shared_observation_rejections import verify_word_observations
 from verify_closures_shared import verify_shared_closures
+from verify_example_crates import verify as verify_examples
 from verify_string_builders import verify as verify_string_builders
 from verify_text_expressions import verify as verify_text_expressions
 from verify_char_predicates import verify_char_iteration, verify_char_loops
+from crate_parity import verify as verify_crates
 from verify_scalar_core import verify as verify_scalar_core, verify_calls
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -538,6 +540,65 @@ fn main() {
     raw["translated"]["item_names"] = []
     inconsistent.write_text(json.dumps(raw))
     reject(["crate::score"], {}, "expected an exported function at the requested path", inconsistent)
+
+    # Charon retains the definition path. Only a live Cargo selection may
+    # discover and resolve the public spelling of an actual re-export.
+    reject(["crate::twice"], {}, "expected an exported function at the requested path")
+    alias = crate / "reexport.mjs"
+    run(["bash", "tools/compile_crate.sh", "--start-from", "crate::twice", bundle, crate, bindings, alias])
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["twice"]);
+        assert.equal(api.twice.length, 1);
+        assert.equal(api.twice(21), 42);
+        assert.throws(() => api.twice(2147483648), /^Error: Rust panic$/);
+    """, alias.as_uri()])
+
+    # A macro can emit a private module with an alias at exactly the
+    # same LLBC path and span as the feature-gated public definition.
+    # Only the live compiler job may establish that this guard held.
+    manifest = crate / "Cargo.toml"
+    features = manifest.read_text() + '\n[features]\ncalc=[]\n'
+    manifest.write_text(features + 'default=["calc"]\n')
+    source.write_text("""
+#[cfg(feature="calc")] pub mod calc;
+#[cfg(not(feature="calc"))]
+macro_rules! hidden { () => { mod calc; pub use calc::score as alias; } }
+#[cfg(not(feature="calc"))] hidden!();
+""")
+    (crate / "calc.rs").write_text("pub fn score(x: u32) -> u32 { x + 1 }\n")
+    guarded = crate / "guarded.mjs"
+    path = "crate::calc::score"
+    command = ["bash", "tools/compile_crate.sh", "--start-from", path, bundle, crate, bindings, guarded]
+    run(command)
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["score"]);
+        assert.equal(api.score.length, 1);
+        assert.equal(api.score(41), 42);
+    """, guarded.as_uri()])
+    reason = "missing public module or same-name re-export evidence"
+    reject([path], {}, reason, guarded.with_suffix(".llbc"))
+
+    # A name accepted by Cargo must not substitute for the exact package ID.
+    report = crate / "wrong.json"
+    result = subprocess.run(
+        [ROOT / "target/emitter/debug/llbc-emit-js", rejected.with_suffix(".llbc"), rejected, bindings,
+         "--cargo-roots", bundle / "charon", "selected", "--locked", "--offline", "--export-arities",
+         report, path], cwd=crate, env=rust_env, text=True, capture_output=True)
+    require_rejection(result, "wrong Cargo package", diagnostic="expected one selected Cargo library")
+    if report.exists() or rejected.with_suffix(".llbc").exists():
+        raise AssertionError("Rejected package left evidence")
+    require_no_emitter_outputs(rejected, "wrong Cargo package")
+
+    manifest.write_text(features)
+    old = {p: p.read_bytes() for p in (guarded, guarded.with_suffix(".llbc"), guarded.with_suffix(".d.mts"))}
+    result = run(command, check=False, capture_output=True, text=True)
+    require_rejection(result, "disabled public module", diagnostic=reason)
+    if any(path.read_bytes() != data for path, data in old.items()) or list(crate.glob(".vetch-build.*")):
+        raise AssertionError("Disabled feature changed a previous publication or left staging files")
 
 
 def verify_certify_crate(bundle, rust_env, temp):
@@ -2550,6 +2611,10 @@ def verify_all(args):
                 run(["cargo", "run", "--quiet", "--locked", "--manifest-path", "crates/backend-js/Cargo.toml", "--target-dir", ROOT / "target/lint", "--example", "call-fixtures", "--", case], stdout=output)
         verify_records(bundle, native_env, temp)
         verify_quickstart(bundle, native_env, temp)
+        with TIMINGS.stage("native example crate comparisons"):
+            verify_examples(ROOT, bundle, native_env, temp)
+        with TIMINGS.stage("native dependency comparisons"):
+            verify_crates(ROOT, bundle, native_env, temp)
         verify_certify_crate(bundle, native_env, temp)
         # Reuse the same LLBC files, native references and runtime already checked above.
         run(["node", "tools/verify_retirement.mjs", temp, retirement,

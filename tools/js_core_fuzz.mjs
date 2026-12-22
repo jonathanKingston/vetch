@@ -649,6 +649,10 @@ let first = null;
     ['Number(9007199254740993n)', 9007199254740992],
     ['Number(18446744073709551615n)', 18446744073709551616],
     ['(0n - 1n) ^ 5n', -6n],
+    // Missing dense slots could be inherited. Node sees no such property
+    // here, but the model must stay stuck even for a numeric subscript.
+    ['[3, 7][a.length]', undefined], ['[3][a[0] - a[1]]', undefined],
+    ['[3][4294967295 + 0]', undefined],
     // Keep bare negative zero, a different outer operator and a zero divisor out.
     ['-6 % 3', -0], ['-6 % 3 | 1', 1], ['-6 % 3 | 0 ^ 1', 1], ['1 % 0 | 0', 0],
   ];
@@ -714,6 +718,14 @@ const dense = [
   'const b = [1]; const c = [b[0]]; c[0] = 8; return [b, c, b === c];',
   'const b = [1, 2]; const c = [b, b]; c[0][1] = 7; return c[1][1];',
   'const b = [2]; return [b[0], put(b), b[0]];',
+  'const b = [void 0, false, null]; return [[].length, b.length, b["length"]];',
+  'const b = [3, 7]; const alias = b; const i = a[0] % 2; alias[1] = 9; return b[i];',
+  // A checked byte-table read at the last slot. Distinct values expose
+  // truncated indices and returning the subscript instead of the element.
+  `const table = [${Array.from({ length: 256 }, (_, i) => i ^ 42).join(', ')}];
+   const i = a[0] + 250;
+   if (i >= table.length) { throw new Error("Rust panic"); } else {}
+   return table[i];`,
   'let b = [3]; const r = { count: 4 }; const c = b; b[0] = r; b = r; c[0].count = 5; return b.count;',
   'const b = { ["count"]: [9] }; return [b.count[0], void 0, typeof void 0];',
   'return [a[0x1], a[2], a.length];',

@@ -118,6 +118,15 @@ pub(crate) fn desugar(source: &mut l::Source, roots: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// An exclusive index range has the same type as a standard iterator,
+/// but a slice consumes it without calling into_iter or next.
+pub(crate) fn usize_index(source: &l::Source, ty: &Value) -> Option<()> {
+    let r = Range::identify(source, ty)?;
+    let d = source.translated.type_decls.get(r.range_id)?.as_ref()?;
+    (!r.inclusive && r.elem == evidence::usize_type() && d.item_meta.has_errors == Some(false))
+        .then_some(())
+}
+
 /// Reuse the standard range witnesses for a fresh vector loop that also
 /// validates the vector owner's cleanup on each iterator call.
 pub(crate) fn check_plain_range(

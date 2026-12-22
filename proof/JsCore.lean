@@ -11,7 +11,7 @@ It covers the subset the emitter, the Lean scalar runtime and the input guards
 print: module imports and exports, function declarations, block-scoped `let`
 and `const`, assignment (`=`, `+=`, `-=`) to locals and object fields, `if`,
 labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
-`return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
+`return`, `throw`, calls, object literals, fixed dense array literals and own-slot accesses,
 `Uint8Array` length and indexing,
 `+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
 `Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, exact `BigInt(x)` and `Number(x)` conversions, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
@@ -294,9 +294,13 @@ def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
   match v with
   | .str s => if key == "length" then .ok (.num (utf16 s).length) else .error .stuck
   | .ref a => match h[a]? with
-    | some (.record fields) | some (.dense fields) => match fields.lookup key with
+    | some (.record fields) => match fields.lookup key with
       | some v => .ok v
       | none => .error .stuck
+    | some (.dense fields) => match fields.lookup key with
+      | some v => .ok v
+      -- Only fixed, contiguous own slots can be created, with no extension or deletion.
+      | none => if key == "length" then .ok (.num fields.length) else .error .stuck
     | some (.bytes contents) =>
         if key == "length" then .ok (.num contents.length) else
         -- The parser represents a literal numeric subscript as its property
@@ -335,6 +339,14 @@ def getIndex (h : Heap) (v i : Value) : Except Fault Value :=
           | some x => .ok (.num x)
           | none => .ok .undef
         else .ok .undef
+    | some (.dense fields) =>
+        -- Below 2^32 − 1 an integer array index spells its own decimal key.
+        -- An absent element could involve the prototype. Do not guess its value.
+        if 0 ≤ i ∧ i < 4294967295 then
+          match fields.lookup (toString i.toNat) with
+          | some x => .ok x
+          | none => .error .stuck
+        else .error .stuck
     | _ => .error .stuck
   | .undef, _ | .null, _ => .error .thrown
   | _, _ => .error .stuck

@@ -14,6 +14,7 @@ use core_ir::{Type, UInt};
 use llbc_emit_js::{
     compilation::{self, HostTargets},
     llbc,
+    public_roots::{self, Input},
 };
 use profiles::Route;
 use serde::{Deserialize, Deserializer, de};
@@ -115,12 +116,20 @@ struct Selection {
     compiler: bool,
 }
 
+// The functional collection path receives only Charon bytes. Only packaged
+// LLBC input may also carry feature evidence checked by Cargo.
+#[derive(Clone, Copy)]
+enum RootEvidence<'a> {
+    Raw(&'a [u8]),
+    Packaged(&'a Input),
+}
+
 fn manifest(
     source: &llbc::Source,
     bindings: &mut Bindings,
     public: &mut Selection,
     route: Route,
-    evidence: Option<&[u8]>,
+    evidence: Option<RootEvidence<'_>>,
 ) -> Result<String> {
     let mut selected = bindings
         .export_only
@@ -234,11 +243,11 @@ fn manifest(
         return Err("missing public selection".into());
     }
     if !nested.is_empty() {
-        llbc_emit_js::public_roots::verify(
-            evidence.ok_or("missing nested root evidence")?,
-            &source.translated.crate_name,
-            &nested,
-        )?;
+        let owner = &source.translated.crate_name;
+        match evidence.ok_or("missing nested root evidence")? {
+            RootEvidence::Raw(bytes) => public_roots::verify(bytes, owner, &nested)?,
+            RootEvidence::Packaged(unit) => unit.verify(owner, &nested)?,
+        }
     }
     if let Some(root) = &bindings.scalar_core_root {
         profiles::scalar_root(source, root, &roots)?;
@@ -275,7 +284,7 @@ fn project(source: &llbc::Source, bindings: &mut Bindings, hosted: bool) {
 }
 
 fn compile(
-    input: &[u8],
+    unit: &Input,
     bindings: &mut Bindings,
     authority: &mut Option<Vec<u8>>,
     public: &mut Selection,
@@ -283,8 +292,9 @@ fn compile(
     scope: Scope,
     mode: Mode,
 ) -> Result<(String, String)> {
-    let source: llbc::Source =
-        serde_json::from_slice(input).map_err(|err| format!("LLBC JSON: {err}"))?;
+    let input = unit.bytes();
+    let decoded = compilation::LlbcInput::new(input);
+    let source = decoded.source()?;
     let hosted = source
         .translated
         .fun_decls
@@ -308,13 +318,13 @@ fn compile(
         return Err("standalone input cannot carry host authority".into());
     }
     if scope == Scope::Project {
-        project(&source, bindings, hosted);
+        project(source, bindings, hosted);
     }
     // Keep hosted, special arithmetic profiles and the older adapter under
     // their original crate-level selection rules.
     let evidence =
         (packaged && !hosted && !bindings.checked_add_only && bindings.scalar_core_root.is_none())
-            .then_some(input);
+            .then_some(RootEvidence::Packaged(unit));
     if route == Route::Named {
         let policy = authority
             .take()
@@ -327,7 +337,7 @@ fn compile(
         {
             return Err("production bindings disagree with named callback authority".into());
         }
-        let manifest = manifest(&source, bindings, public, route, None)?;
+        let manifest = manifest(source, bindings, public, route, None)?;
         let unit = compilation::named_callbacks::compile(input, manifest.as_bytes(), &policy)?;
         bindings.imports.clear();
         return unit.emit();
@@ -336,11 +346,11 @@ fn compile(
     // only. The empty table is fixed independently of the source. A hint
     // chooses exactly one existing validator, never a retry on error.
     let standalone = standalone && evidence.is_some();
-    if mode == Mode::Compiler && standalone && profiles::collection_signature(&source, bindings) {
+    if mode == Mode::Compiler && standalone && profiles::collection_signature(source, bindings) {
         bindings.owned_collections = true;
     }
     let record_input = if standalone && bindings.owned_collections {
-        profiles::record_input(&source, bindings)
+        profiles::record_input(source, bindings)
     } else {
         None
     };
@@ -356,7 +366,7 @@ fn compile(
             .take()
             .ok_or("explicit external host authority required")?;
         profiles::external_policy(bindings, &policy, hosted)?;
-        let manifest = manifest(&source, bindings, public, route, evidence)?;
+        let manifest = manifest(source, bindings, public, route, evidence)?;
         if hosted
             && let Some(pair) =
                 compilation::dom::emit_if_scalar_state(input, manifest.as_bytes(), &policy)?
@@ -364,7 +374,7 @@ fn compile(
             bindings.imports.clear();
             return Ok(pair);
         }
-        if standalone && let Some(pair) = compilation::emit_mixed(input, manifest.as_bytes())? {
+        if standalone && let Some(pair) = decoded.emit_mixed(manifest.as_bytes())? {
             return Ok(pair);
         }
         let (unit, targets) = if standalone {
@@ -376,20 +386,20 @@ fn compile(
         bindings.imports.clear();
         return unit_output::emit(unit, targets, true).map_err(|e| e.to_string());
     }
-    let manifest = manifest(&source, bindings, public, route, evidence)?;
+    let manifest = manifest(source, bindings, public, route, evidence)?;
     if standalone
         && route == Route::Extended
         && (bindings.owned_collections
             || (mode == Mode::Compiler
-                && compilation::private_storage_mixture(&source, manifest.as_bytes())?))
-        && let Some(pair) = compilation::emit_mixed(input, manifest.as_bytes())?
+                && compilation::private_storage_mixture(source, manifest.as_bytes())?))
+        && let Some(pair) = decoded.emit_mixed(manifest.as_bytes())?
     {
         return Ok(pair);
     }
     if standalone
         && route == Route::Extended
         && bindings.owned_collections
-        && let Some(pair) = compilation::text_maps::emit(&source, input, manifest.as_bytes())?
+        && let Some(pair) = compilation::text_maps::emit(source, input, manifest.as_bytes())?
     {
         return Ok(pair);
     }
@@ -400,27 +410,27 @@ fn compile(
     if standalone
         && route == Route::Extended
         && bindings.owned_collections
-        && let Some(unit) = compilation::word_vectors::compile(input, manifest.as_bytes())?
+        && let Some(unit) = decoded.word_vectors(manifest.as_bytes())?
     {
         return unit.emit();
     }
     if standalone
         && route == Route::Extended
         && bindings.owned_collections
-        && let Some(results) = compilation::compile_string_results(input, manifest.as_bytes())?
+        && let Some(results) = decoded.string_results(manifest.as_bytes())?
     {
         return results.emit();
     }
     if standalone
         && route == Route::Extended
         && bindings.owned_collections
-        && let Some(unit) = compilation::compile_string_arguments(input, manifest.as_bytes())?
+        && let Some(unit) = decoded.string_arguments(manifest.as_bytes())?
     {
         return unit_output::emit(unit, HostTargets::default(), false).map_err(|e| e.to_string());
     }
     if standalone
         && bindings.owned_collections
-        && let Some(unit) = compilation::compile_returned_text(input, manifest.as_bytes())?
+        && let Some(unit) = decoded.returned_text(manifest.as_bytes())?
     {
         return unit_output::emit_indexed(&unit, false).map_err(|e| e.to_string());
     }
@@ -431,9 +441,9 @@ fn compile(
         && authority.is_none()
         && bindings.imports.is_empty()
         && if mode == Mode::Compiler && standalone && !bindings.owned_collections {
-            compilation::payloads::uses_compiler_layout(&source, manifest.as_bytes())?
+            compilation::payloads::uses_compiler_layout(source, manifest.as_bytes())?
         } else {
-            compilation::payloads::uses_value_layout(&source, manifest.as_bytes())?
+            compilation::payloads::uses_value_layout(source, manifest.as_bytes())?
         };
     if standalone
         && plain_values
@@ -467,7 +477,7 @@ fn compile(
         }
         // Select the checked text-field path by public result type
         // before compiling. Never retry a rejected owned payload.
-        if let Some(unit) = compilation::compile_returned_text(input, manifest.as_bytes())? {
+        if let Some(unit) = decoded.returned_text(manifest.as_bytes())? {
             return unit_output::emit_indexed(&unit, false).map_err(|e| e.to_string());
         }
         let owned = compilation::payloads::compile(input, manifest.as_bytes())?;
@@ -530,7 +540,7 @@ fn compile(
                 .any(|t| matches!(t, Type::OptionalRecord(_)))
         })
     {
-        compilation::record_options::check(&source, manifest.as_bytes())?;
+        compilation::record_options::check(source, manifest.as_bytes())?;
         let checked = core_ir::record_options::Checked::new(&unit)?;
         let module = backend_js::record_options::lower(&checked).map_err(|e| e.to_string())?;
         return Ok((
@@ -652,7 +662,7 @@ fn compile(
         if unit.functions().len() != unit.exports().len() {
             return Err("optional fields require closed public roots".into());
         }
-        compilation::record_options::check(&source, manifest.as_bytes())?;
+        compilation::record_options::check(source, manifest.as_bytes())?;
     }
     if unit.records().iter().flat_map(|r| &r.fields).any(|f| {
         !identifier(&f.name)
@@ -726,12 +736,29 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
     let mut jobs = vec![(input, output)];
     let mut roots = None;
     let mut report = None;
+    let mut cargo = None;
     let options = if mode == Mode::Compiler {
         match options {
             [] => (),
             [flag, file] if (flag == "--export-arities" || flag == "--export-inventory")
                 && !file.is_empty() && !file.as_encoded_bytes().starts_with(b"--") => {
                 report = Some((flag, PathBuf::from(file)));
+            }
+            [flag, charon, package, args @ ..] if flag == "--cargo-roots" && !args.is_empty() => {
+                // The registry checks only use the current offline lockfile.
+                // Ordinary package selection can still create its first lock.
+                let paths = match args {
+                    [lock, offline, arities, file, paths @ ..]
+                        if lock == "--locked" && offline == "--offline"
+                            && arities == "--export-arities" && !paths.is_empty()
+                            && !file.is_empty() && !file.as_encoded_bytes().starts_with(b"--") => {
+                        report = Some((arities, PathBuf::from(file)));
+                        paths
+                    }
+                    _ => args,
+                };
+                cargo = Some((Path::new(charon), package.to_str().ok_or("expected UTF-8 package ID")?));
+                roots = Some(paths);
             }
             [flag, paths @ ..] if flag == "--selected-roots" && !paths.is_empty() => {
                 roots = Some(paths);
@@ -829,14 +856,28 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
         if output.extension().is_none_or(|s| s != "mjs") {
             return Err("expected .mjs output".into());
         }
-        let bytes = read(Path::new(input))?;
-        if let Some(paths) = roots {
+        let unit = if let Some(paths) = roots {
             let paths = paths
                 .iter()
                 .map(|s| s.to_str().ok_or("expected UTF-8 starting path"))
                 .collect::<std::result::Result<Vec<_>, _>>()?;
-            let document = serde_json::from_slice(&bytes).map_err(|e| format!("LLBC JSON: {e}"))?;
-            let names = llbc_emit_js::public_roots::selected_names(&document, &paths)?;
+            let (unit, names) = if let Some((charon, package)) = cargo {
+                public_roots::from_cargo(
+                    charon,
+                    package,
+                    &paths,
+                    Path::new(input),
+                    report.is_some(),
+                )?
+            } else {
+                let bytes = read(Path::new(input))?;
+                let document =
+                    serde_json::from_slice(&bytes).map_err(|e| format!("LLBC JSON: {e}"))?;
+                (
+                    Input::raw(bytes),
+                    public_roots::selected_names(&document, &paths)?,
+                )
+            };
             if let Some(mut filter) = bindings.export_only {
                 filter.sort();
                 if filter != names {
@@ -850,9 +891,12 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
                 .exports
                 .retain(|name, _| names.binary_search(name).is_ok());
             bindings.export_only = Some(names);
-        }
+            unit
+        } else {
+            Input::raw(read(Path::new(input))?)
+        };
         let (js, types) = compile(
-            &bytes,
+            &unit,
             &mut bindings,
             &mut policy,
             &mut public,
@@ -860,6 +904,9 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
             scope,
             mode,
         )?;
+        if cargo.is_some() {
+            files.push((PathBuf::from(input), unit.into_text()?));
+        }
         files.push((output.with_extension("d.mts"), types));
         files.push((output, js));
     }

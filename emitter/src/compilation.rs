@@ -208,10 +208,10 @@ pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<Compilat
             manifest.source_artifacts.as_ref(),
         )?,
         "llbc" => {
-            let (mut source, profile) = checked_llbc(input, &manifest)?;
+            let (source, profile) = checked_llbc(input, &manifest)?;
             if matches!(manifest.boundary, BoundarySpec::Scalars)
                 && let Some(program) =
-                    string_arguments::char_predicates::lower(&mut source, &manifest.roots, profile)?
+                    string_arguments::char_predicates::lower(&source, &manifest.roots, profile)?
             {
                 return close_at_boundary(
                     program,
@@ -244,6 +244,12 @@ pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<Compilat
                     None,
                     Boundary::CheckedRustStrings,
                 );
+            }
+            // Resolve closed static text ranges before iterator desugaring.
+            if matches!(manifest.boundary, BoundarySpec::Scalars)
+                && let Some(program) = llbc_unit::static_text_table(&source, &manifest.roots)?
+            {
+                return close_program(program, profile, manifest, vec![], None);
             }
             let mut source = crate::llbc_specialization::prepare(source, input, &manifest.roots)?;
             crate::llbc_specialization::local_loans::lower(&mut source, input, &manifest.roots)?;
@@ -1251,25 +1257,133 @@ fn partitioned_units_refuse_outer_payload_views() {
     }
 }
 
-fn checked_llbc(
-    input: &[u8],
-    manifest: &Manifest,
-) -> Result<(llbc::Source, core_ir::PointerWidth), String> {
+/// Raw LLBC for one compilation job. Profile probes borrow the same
+/// immutable source. The bytes and decoded declarations cannot diverge.
+/// Decode lazily so a declined route keeps its existing error precedence.
+pub struct LlbcInput<'a> {
+    bytes: &'a [u8],
+    source: std::cell::OnceCell<Result<llbc::Source, String>>,
+}
+
+impl<'a> LlbcInput<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            source: Default::default(),
+        }
+    }
+
+    pub fn source(&self) -> Result<&llbc::Source, String> {
+        self.source
+            .get_or_init(|| decode_llbc(self.bytes))
+            .as_ref()
+            .map_err(String::clone)
+    }
+
+    pub fn emit_mixed(&self, spec: &[u8]) -> Result<Option<(String, String)>, String> {
+        mixed::compile_input(self, spec)
+    }
+
+    pub fn word_vectors(&self, spec: &[u8]) -> Result<Option<word_vectors::Unit>, String> {
+        word_vectors::compile_input(self, spec)
+    }
+
+    pub fn string_results(
+        &self,
+        spec: &[u8],
+    ) -> Result<Option<string_arguments::results::Results>, String> {
+        string_arguments::results::compile_input(self, spec)
+    }
+
+    pub fn string_arguments(&self, spec: &[u8]) -> Result<Option<CompilationUnit>, String> {
+        string_arguments::compile_input(self, spec)
+    }
+
+    pub fn returned_text(&self, spec: &[u8]) -> Result<Option<CompilationUnit>, String> {
+        returned_text::compile_input(self, spec)
+    }
+
+    fn checked(
+        &self,
+        manifest: &Manifest,
+    ) -> Result<(&llbc::Source, core_ir::PointerWidth), String> {
+        llbc_boundary(manifest)?;
+        let source = self.source()?;
+        Ok((source, llbc_profile(source)?))
+    }
+}
+
+#[test]
+fn collection_probes_share_only_the_immutable_decode() {
+    use core_ir::PointerWidth::{Bits32, Bits64};
+    use serde_json::{Value, json};
+
+    let spec = br#"{"roots":["root"],"exports":[{"name":"root","function":0}],
+        "boundary":"checked_rust_scalars"}"#;
+    let manifest = checked_manifest(spec).unwrap();
+    let mut doc: Value =
+        serde_json::from_slice(include_bytes!("../tests/fixtures/switches/bool.llbc")).unwrap();
+    for (size, expected) in [(4, Bits32), (8, Bits64)] {
+        doc["translated"]["target_information"] =
+            json!([{"key":"test","value":{"target_pointer_size":size}}]);
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        let job = LlbcInput::new(&bytes);
+        let (source, profile) = job.checked(&manifest).unwrap();
+        assert_eq!(profile, expected);
+        assert!(std::ptr::eq(job.source().unwrap(), source));
+        // A successful scalar probe cannot authorize a different boundary.
+        let mut text = checked_manifest(spec).unwrap();
+        text.boundary = BoundarySpec::Text;
+        assert!(
+            matches!(job.checked(&text), Err(e) if e == "borrowed text boundary requires Aeneas")
+        );
+        assert!(std::ptr::eq(job.checked(&manifest).unwrap().0, source));
+    }
+
+    // Preserve manifest-before-source diagnostics and the one-root fast path.
+    let bad = LlbcInput::new(b"not JSON");
+    assert!(bad.emit_mixed(spec).unwrap().is_none());
+    assert!(matches!(bad.word_vectors(b"{}"), Err(e) if e.starts_with("unit manifest:")));
+    assert!(bad.source.get().is_none());
+    let Err(first) = bad.string_arguments(spec) else {
+        panic!("invalid LLBC accepted");
+    };
+    assert!(first.starts_with("LLBC JSON:"));
+    assert!(matches!(bad.string_results(spec), Err(e) if e == first));
+    assert!(matches!(bad.returned_text(spec), Err(e) if e == first));
+}
+
+fn decode_llbc(input: &[u8]) -> Result<llbc::Source, String> {
+    serde_json::from_slice(input).map_err(|e| format!("LLBC JSON: {e}"))
+}
+
+fn llbc_boundary(manifest: &Manifest) -> Result<(), String> {
     if matches!(manifest.boundary, BoundarySpec::Text) {
         return Err("borrowed text boundary requires Aeneas".into());
     }
     if manifest.source_artifacts.is_some() {
         return Err("LLBC does not accept Aeneas source_artifacts".into());
     }
-    let source: llbc::Source =
-        serde_json::from_slice(input).map_err(|e| format!("LLBC JSON: {e}"))?;
+    Ok(())
+}
+
+fn llbc_profile(source: &llbc::Source) -> Result<core_ir::PointerWidth, String> {
     if source.has_errors
         || source.charon_version != "0.1.336"
         || source.translated.preset != "Aeneas"
     {
         return Err("unexpected Charon format".into());
     }
-    let profile = source.translated.pointer_width()?;
+    source.translated.pointer_width()
+}
+
+fn checked_llbc(
+    input: &[u8],
+    manifest: &Manifest,
+) -> Result<(llbc::Source, core_ir::PointerWidth), String> {
+    llbc_boundary(manifest)?;
+    let source = decode_llbc(input)?;
+    let profile = llbc_profile(&source)?;
     Ok((source, profile))
 }
 

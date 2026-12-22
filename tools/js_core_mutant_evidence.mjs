@@ -51,7 +51,7 @@ export function checkComparison(run, cases, shipped) {
   assert.ok(Number.isSafeInteger(cases) && cases > 0, 'expected a positive generated case count');
   assert.ok([0, 200, 400].includes(shipped), 'expected 200 cases per optional module');
   // The three throwing map calls run even when neither module is supplied.
-  const sizes = { dense: 96, shipped: shipped + 3, generated: cases };
+  const sizes = { dense: 99, shipped: shipped + 3, generated: cases };
   assert.deepEqual(Object.keys(tally).sort(), Object.keys(sizes).filter(name => sizes[name]).sort());
   let mismatches = 0;
   for (const [name, size] of Object.entries(sizes)) {

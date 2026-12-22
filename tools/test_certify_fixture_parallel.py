@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+from textwrap import indent
 import re
 import subprocess
 import sys
@@ -693,146 +694,310 @@ class ExportBatchTests(unittest.TestCase):
             launch.assert_not_called()
 
 
-class PreflightTests(unittest.TestCase):
+def mask_module(*, split):
+    """Keep the public route, debug arms and block calls of the two shared profiles."""
+    code = []
+
+    def function(name, body):
+        code.append(f"function ${name}($n) {{\n{indent(body, '  ')}\n}}\n")
+
+    def branch(test, yes, no):
+        def emit(side, body):
+            if not split:
+                return indent(body, "  ")
+            helper = f"{test}_{side}_block"
+            function(helper, body)
+            return f"  return ${helper}($n);"
+
+        return f"if (${test}) {{\n{emit('yes', yes)}\n}} else {{\n{emit('no', no)}\n}}"
+
+    halfway = ("const $zero = 0n;\nconst $is_zero = $n === $zero;\n"
+               + branch("is_zero", "const $reply = 0n;\nreturn $reply;",
+                        "const $result = $nth_bit_kernel($n - 1n);\nreturn $result;"))
+    mask = ("const $max = 64n;\nconst $is_max = $n === $max;\n"
+            + branch("is_max", "const $ones = 18446744073709551615n;\nconst $copy = $ones;\nreturn $copy;",
+                     "return (1n << $n) - 1n;"))
+    bit = "const $one = 1n;\nconst $result = $helper_checkedShlU64($one, $n);\nreturn $result;"
+    for name, op, body in (("lower_n_halfway", "<=", halfway), ("lower_n_mask", "<=", mask),
+                           ("nth_bit", "<", bit)):
+        enabled, guard = f"{name}_enabled", f"{name}_valid"
+        checked = (f"const ${name}_limit = 64n;\nconst ${guard} = $n {op} ${name}_limit;\n"
+                   f'const $message = "{name}() overflow in shl.";\n'
+                   + branch(guard, body, 'throw new Error("Rust panic");'))
+        unchecked = ("const $other = 18446744073709551615n;\nconst $first = 1n;\n"
+                     "const $last = 64n;\nreturn 0n;")
+        function(f"{name}_kernel", f"const $debug = true;\nconst ${enabled} = $debug;\n"
+                 + branch(enabled, checked, unchecked))
+        function(f"{name}_entry", f"return ${name}_kernel($n);")
+        code.append(f"export {{ ${name}_entry as {name} }};\n")
+    return "".join(code)
+
+
+class RegistryFixtureTests(unittest.TestCase):
+    ptrhash = ('const $x_result = $a_left * $b_right;\n'
+               'const $p = $f_checkedMulU64($left, $right);\n'
+               'const $n = 32n;\n'
+               'const $v = $a ^ $b;\n'
+               'const $c = 5871781006564002453n;\n'
+               'const $w = $c * $v % 18446744073709551616n;\n')
+
+    module = mask_module(split=False)
+
     def setUp(self):
-        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.root = self.base / "units"
-        self.group = harness.certificate_preflight.Group(harness.BYTE_MUTATIONS)
-        self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.replay = self.enterContext(patch.object(harness.crate_parity, "verify"))
+        self.bounds = self.enterContext(patch.object(harness, "check_bounds"))
+        self.prepare = self.enterContext(patch.object(harness, "prepare_llbc", return_value=(None, {})))
+        self.enterContext(patch.object(harness, "generate_reflected", fixture_proofs))
+        self.certify = self.enterContext(patch.object(harness, "certify"))
+        self.refute = self.enterContext(patch.object(harness, "refuted"))
 
-    def run_cli(self, results="ok\nparse\nmismatch\nguard\n", *, driver=None):
-        args = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
-                "--preflight", *(["--lake-driver", str(driver)] if driver else []), "--only", "ByteEmpty.byte_empty"]
-        source = ('function $guard($x) { if (!($x instanceof Uint8Array) || $x.length > 0xffffffff) {\n'
-                  'throw new TypeError("Expected a Rust byte slice"); } }\n'
-                  'const $n = $x.length; const $z = 0; const $b = $n === $z; return $b;')
-        invoked = []
+    def exercise(self, selector):
+        fixture, = harness.selected_fixtures([selector])
+        return harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default",
+                                       {}, "driver", fixture)
 
-        def prepare(*positional, **kwargs):
-            self.assertTrue(kwargs["preflight"])
-            self.assertEqual(kwargs["start_from"], "byte_empty")
-            folder = positional[4]
-            folder.mkdir(parents=True)
-            return folder / "ByteEmpty.llbc", {}
+    def check_replay(self, selector, names):
+        out = self.out / "MinimalLexical"
+        js = out / "minimal-lexical.mjs"
 
-        def run(command, env=None):
-            if command[0] == Path("llbc"):
-                command[2].write_text(source)
-                return
-            self.assertEqual(command[0], "lean")
-            invoked.append(command)
-            if "--preflight" in command:
-                row, = json.loads(command[-1].read_text())
-                self.assertEqual(row[0], "Model0")
-                self.assertEqual(row[2], "byte_emptyArtifact")
-                self.assertEqual(row[-3], "byte_empty.mjs")
-                Path(row[1]).write_text("def Model0.probe := fun _ _ => \"ok\"\n")
-                return subprocess.CompletedProcess(command, 0, "", "")
-            self.assertEqual(command[-2].name, "Preflight.lean")
-            imports = re.findall(r"^import (\S+)$", command[-2].read_text(), re.M)
-            self.assertEqual(set(imports), {"JsCoreParse", "AeneasJsCoreCheck", "Lean.Data.Json"})
-            checks = json.loads(command[-1].read_text())
-            self.assertEqual(len(checks), 5)
-            self.assertEqual([c["model"] for c in checks], [0] * 5)
-            texts = [Path(c["path"]).read_text() for c in checks]
-            self.assertEqual(len(set(texts)), 5)
-            self.assertEqual(texts[0], source)
-            self.assertIn("function $guard($x, $x)", texts[1])
-            return subprocess.CompletedProcess(command, 0, results, "")
+        def replay(root, bundle, env, folder, *, emitter):
+            self.assertEqual((folder, emitter), (out, "default"))
+            self.assertFalse((folder / "scalar.mjs").exists())
+            (folder / "minimal-lexical.llbc").write_bytes(b"original LLBC\n")
+            js.write_text(self.module)
 
-        with patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": "1"}), patch.object(sys, "argv", args), \
-                patch.object(harness, "run", run), patch.object(harness, "stage_driver") as stage, \
-                patch.object(harness, "prepare", prepare), patch.object(harness, "certify") as certify, \
-                patch.object(harness, "refuted") as refute, patch.object(harness, "kernel") as kernel:
-            harness.main()
-        self.assertEqual(stage.call_count, int(driver is None))
-        for step in (kernel, certify, refute):
-            step.assert_not_called()
-        self.assertEqual(len(invoked), 2)
-        self.assertFalse(any(self.root.rglob("G*.lean")))
-        self.assertFalse(any(self.root.rglob("*.olean")))
+        self.replay.side_effect = replay
+        result = self.exercise(selector)
+        self.replay.assert_called_once()
+        chars = out / "char-predicates"
+        self.bounds.assert_called_once_with(ROOT, chars / "unicode_ident.llbc",
+                                            chars / "unicode_ident-wasm.llbc", {})
+        llbc = out / "MinimalLexical.llbc"
+        self.prepare.assert_called_once_with(ROOT, "bundle", {}, "driver", llbc, None, "Masks.mask", names)
+        self.assertEqual(llbc.read_bytes(), b"original LLBC\n")
+        self.assertEqual(result["exports"], names)
+        self.assertEqual([c.args[4] for c in self.certify.call_args_list], names)
+        for c in self.certify.call_args_list:
+            self.assertEqual(c.args[5], js)
+            self.assertTrue(c.kwargs["require_claims"])
+        mutations = [c.args for c in self.refute.call_args_list]
+        self.assertEqual([[args[4], args[3]] for args in mutations], result["mutations"])
+        self.assertEqual([args[4] for args in mutations], [fn for fn in names for _ in range(2)])
+        self.assertEqual(len({args[7] for args in mutations}), len(mutations))
+        for args in mutations:
+            self.assertEqual(args[5:7], (js, self.module))
+            self.assertNotEqual(args[7], self.module)
 
-    def test_diagnostics_only_consume_fresh_inputs_and_all_controls(self):
-        self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\n")
-        self.assertIn("Preflight passed for 1 exports and 4 edits or controls", self.output.getvalue())
-        self.assertNotIn("exports certified", self.output.getvalue())
+    def test_all_claims_use_replayed_module(self):
+        self.check_replay("MinimalLexical", ["lower_n_halfway", "lower_n_mask", "nth_bit"])
 
-    def test_only_preflight_can_use_the_rehashed_lake_driver(self):
-        stale, current = self.base / "old", self.base / "new"
-        stale.mkdir()
-        current.mkdir()
-        driver = current / "ValidateAeneasJsMain.olean"
-        (stale / driver.name).touch()
-        with patch.dict(os.environ, LEAN_PATH=str(current)):
-            with self.assertRaisesRegex(SystemExit, "expected preflight driver"):
-                self.run_cli(driver=driver)
-        driver.touch()
-        with patch.dict(os.environ, LEAN_PATH=os.pathsep.join(map(str, (stale, current)))):
-            with self.assertRaisesRegex(SystemExit, "expected preflight driver"):
-                self.run_cli(driver=driver)
-        with patch.dict(os.environ, LEAN_PATH=str(current), VETCH_AENEAS_FIXTURE_MANIFEST=""):
-            with self.assertRaisesRegex(SystemExit, "cannot produce a certification manifest"):
-                self.run_cli(driver=driver)
-        with patch.dict(os.environ, LEAN_PATH=str(current)):
-            self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\n", driver=driver)
-            argv = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
-                    "--lake-driver", str(driver)]
-            with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
-                harness.main()
+    def test_ordinary_claims_use_replayed_module(self):
+        self.module = mask_module(split=True)
+        self.check_replay("MinimalLexical", ["lower_n_halfway", "lower_n_mask", "nth_bit"])
 
-    def test_optional_imports_do_not_leak_into_the_next_generated_batch(self):
-        js = self.base / "b.mjs"
-        js.write_text("module")
-        self.group.positive(ROOT, {}, self.base, "B.b", "b", js)
-        observed = []
+    def test_both_mask_profiles_edit_the_same_checked_operations(self):
+        changes = {
+            "lower_n_halfway": [
+                ("zero case moved", "$zero = 0n", "$zero = 1n"),
+                ("callee rejects bits 62 and 63", "$nth_bit_limit = 64n", "$nth_bit_limit = 62n"),
+            ],
+            "lower_n_mask": [
+                ("mask limit moved", "$max = 64n", "$max = 63n"),
+                ("all bits changed", "$ones = 18446744073709551615n", "$ones = 18446744073709551614n"),
+            ],
+            "nth_bit": [
+                ("last bit rejected", "$nth_bit_limit = 64n", "$nth_bit_limit = 63n"),
+                ("bit moved", "$one = 1n", "$one = 2n"),
+            ],
+        }
+        for split in (False, True):
+            text = mask_module(split=split)
+            for name, pairs in changes.items():
+                with self.subTest(split=split, name=name):
+                    edits = list(harness.registry_edits(name, text))
+                    self.assertEqual(edits, [(label, text.replace(old, new)) for label, old, new in pairs])
+                    for stale in [text * 2, *(result for _, result in edits)]:
+                        with self.assertRaisesRegex(AssertionError, "exactly one"):
+                            list(harness.registry_edits(name, stale))
 
-        def run(command, env):
-            if "--preflight" in command:
-                row, = json.loads(command[-1].read_text())
-                Path(row[1]).write_text('def Model0.probe := fun _ _ => "ok"\n')
-                return subprocess.CompletedProcess(command, 0, "", "")
-            observed.append(re.findall(r"^import (\S+)$", command[-2].read_text(), re.M))
-            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+    def test_mask_edits_refuse_ambiguous_or_disconnected_targets(self):
+        for split in (False, True):
+            text = mask_module(split=split)
+            for name, before, after in [
+                ("lower_n_halfway", "= $nth_bit_kernel(", "= $other_kernel("),
+                ("lower_n_mask", "const $debug = true;", "const $debug = false;"),
+                ("lower_n_mask", "return $copy;", "const $more = 18446744073709551615n; return $copy;"),
+                ("lower_n_mask", "return $copy;", "return 0n;"),
+                ("nth_bit", "if ($nth_bit_valid)", "if ($other)"),
+                ("nth_bit", "$helper_checkedShlU64($one,", "$helper_checkedShlU64($other,"),
+            ]:
+                changed = text.replace(before, after)
+                with self.subTest(split=split, before=before), self.assertRaisesRegex(AssertionError, "exactly one"):
+                    list(harness.registry_edits(name, changed))
 
-        for names in (["TextMaps", "Moves.keep", "TextMaps.replace"], ["Moves.plus"]):
-            selected = harness.selected_fixtures(names)
-            harness.certificate_preflight.evaluate(ROOT, self.base, [self.group], run,
-                                                   imports=harness.preflight_imports(selected))
-        core = ["JsCoreParse", "AeneasJsCoreCheck", "Lean.Data.Json"]
-        self.assertCountEqual(observed[0], [*core, "AeneasJsCoreMaps", "JsCoreText"])
-        self.assertCountEqual(observed[1], core)
-
-    def test_no_verdict_manifest_even_for_an_empty_environment_value(self):
-        for name in ("", str(self.base / "manifest.json")):
-            with self.subTest(name=name), patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_MANIFEST": name}), \
-                    patch.object(harness, "stage_driver") as stage:
-                with self.assertRaisesRegex(SystemExit, "cannot produce a certification manifest"):
-                    self.run_cli()
-                stage.assert_not_called()
-        self.assertFalse((self.base / "manifest.json").exists())
-        self.assertFalse(self.root.exists())
-
-    def test_missing_result_parser_failure_and_surviving_edit_are_distinct(self):
-        cases = [("original", {"ok"}), ("malformed", {"parse"}), ("semantic", {"symbolic", "mismatch"})]
-        for output in ["ok\nparse\n", "ok\nparse\nok\n", "ok\nparse\nparse\n",
-                       "ok\nparse\nmismatch\nextra\n", "ok\nmismatch\nmismatch\n"]:
-            with self.subTest(output=output), self.assertRaisesRegex(AssertionError, "preflight|Preflight"):
-                harness.certificate_preflight.check_results(cases, output)
-
-    def test_boundary_controls_require_the_expected_reason(self):
-        js = self.base / "b.mjs"
-        js.write_text("original")
-        self.group.positive(ROOT, {}, self.base, "B.b", "b", js)
-        for name, kwargs, expected in [
-            (next(iter(harness.BYTE_MUTATIONS)), {"literal": True}, "guard"),
-            ("record", {"field": True}, "record"), ("move", {"move": True}, "move"),
+        # A block must have one definition and one incoming edge.
+        text = mask_module(split=True)
+        for before, after in [
+            ("function $is_max_yes_block(", "function $moved("),
+            ("return $is_max_no_block(", "return $is_max_yes_block("),
         ]:
-            self.group.mutation(ROOT, {}, self.base, name, "b", js, "original", "changed", **kwargs)
-            self.assertEqual(self.group.models[0].cases[-1][-1], {expected})
-        self.group.equivalent("b", js, "equivalent")
-        self.assertEqual(self.group.models[0].cases[-1][-1], {"ok"})
-        with self.assertRaisesRegex(AssertionError, "stale or unchanged"):
-            self.group.mutation(ROOT, {}, self.base, "bad", "b", js, "original", "original")
+            with self.subTest(before=before), self.assertRaisesRegex(AssertionError, "exactly one"):
+                list(harness.registry_edits("lower_n_mask", text.replace(before, after)))
+
+    def test_one_selector_preserves_all_exports_in_replayed_module(self):
+        self.check_replay("MinimalLexical.nth_bit", ["nth_bit"])
+
+    def test_nom_edits_follow_the_selected_export_in_the_combined_module(self):
+        names = list(harness.crate_parity.NOM_PREDICATES)
+        starts = ["65", "48", "48", "48", "$s0_kernel($v)", "32", "10"]
+
+        def module(values):
+            return "".join(
+                f"function $s{i}_kernel($x) {{ const $v = $x; const $test = {value}; return $test; }}\n"
+                f"function $e{i}_entry($x) {{ return $s{i}_kernel($x); }}\n"
+                f"export {{ $e{i}_entry as {name} }};\n"
+                for i, (name, value) in enumerate(zip(names, values, strict=True)))
+
+        original = module(starts)
+
+        def replay(root, bundle, env, folder, *, emitter):
+            (folder / "nom.llbc").write_bytes(b"registry")
+            (folder / "nom.mjs").write_text(original)
+
+        self.replay.side_effect = replay
+        result = self.exercise("NomPredicates")
+        self.replay.assert_called_once()
+        self.assertEqual(self.prepare.call_args.args[5:], (None, "NomPredicatesModel.character", names))
+        self.assertEqual(result["exports"], names)
+        self.assertEqual([c.args[4] for c in self.certify.call_args_list], names)
+        self.assertTrue(all(c.kwargs["require_claims"] for c in self.certify.call_args_list))
+        self.assertEqual([c.args[4] for c in self.refute.call_args_list], names)
+        for i, call in enumerate(self.refute.call_args_list):
+            changed = starts.copy()
+            changed[i] = "$s1_kernel($v)" if i == 4 else str(int(starts[i]) + 1)
+            self.assertEqual(call.args[6:8], (original, module(changed)))
+            self.assertTrue(call.kwargs["require_translation"])
+            for stale in (original * 2, module(changed), ""):
+                with self.subTest(fn=names[i]), self.assertRaisesRegex(AssertionError, "one nom target"):
+                    list(harness.registry_edits(names[i], stale))
+
+    def test_ptrhash_active_edits_are_exact_and_unique(self):
+        for fn, changes in {
+            "fast_reduct32": [("32n;", "31n;"), ("$a_left * $b_right", "$a_left + $b_right"),
+                              ("$left, $right", "$left, $left")],
+            "hash_pilot": [("5871781006564002453n", "5871781006564002454n"),
+                           ("$a ^ $b", "$a | $b"), ("$a ^ $b", "$a ^ $a"),
+                           ("$c * $v", "$c * $c")],
+        }.items():
+            edits = dict(harness.registry_edits(fn, self.ptrhash))
+            self.assertEqual(list(edits.values()), [self.ptrhash.replace(a, b) for a, b in changes])
+            for stale in [self.ptrhash * 2, *edits.values()]:
+                with self.subTest(fn=fn, stale=stale), self.assertRaisesRegex(AssertionError, "exactly one target"):
+                    list(harness.registry_edits(fn, stale))
+
+    def test_ptrhash_preflight_requires_correspondence_for_supported_edits(self):
+        fixture, = harness.selected_fixtures(["PhfPtrhash"])
+        group = harness.certificate_preflight.Group(harness.BYTE_MUTATIONS)
+
+        def replay(root, bundle, env, folder, *, emitter):
+            (folder / "ptrhash.llbc").write_bytes(b"pair")
+            (folder / "ptrhash.mjs").write_text(self.ptrhash)
+
+        self.replay.side_effect = replay
+        harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {}, "driver", fixture,
+                                probe=group)
+        self.assertTrue(self.prepare.call_args.kwargs["preflight"])
+        self.bounds.assert_not_called()
+        self.assertEqual([m.export for m in group.models], ["fast_reduct32", "hash_pilot"])
+        self.assertEqual([len(m.cases) for m in group.models], [4, 5])
+        for model in group.models:
+            for label, _, expected in model.cases[1:]:
+                self.assertEqual(expected, {"symbolic", "mismatch"} if label == "pilot xor changed to or"
+                                 else {"mismatch"})
+
+    def test_two_registry_groups_share_one_isolated_native_run(self):
+        def replay(root, bundle, env, folder, *, emitter):
+            self.assertEqual(emitter, Path("default"))
+            for stem, body in [("minimal-lexical", self.module), ("ptrhash", self.ptrhash)]:
+                (folder / f"{stem}.llbc").write_bytes(stem.encode())
+                (folder / f"{stem}.mjs").write_text(body)
+                (folder / f"{stem}.d.mts").write_text("declarations")
+
+        self.replay.side_effect = replay
+        for workers in (1, 2):
+            out = self.out / str(workers)
+            manifest = out / "manifest.json"
+            args = ["scheduler", str(ROOT), "bundle", str(out), "compact", "default", "--only",
+                    "PhfPtrhash.hash_pilot,MinimalLexical.nth_bit"]
+            with patch.object(harness, "stage_driver"), patch.object(sys, "argv", args), \
+                    patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": str(workers),
+                                            "VETCH_AENEAS_FIXTURE_MANIFEST": str(manifest)}):
+                harness.main()
+            self.replay.assert_called_once()
+            chars = self.replay.call_args.args[3] / "char-predicates"
+            self.bounds.assert_called_once_with(ROOT, chars / "unicode_ident.llbc",
+                                                chars / "unicode_ident-wasm.llbc", self.replay.call_args.args[2])
+            self.assertFalse(self.replay.call_args.args[3].exists())
+            results = json.loads(manifest.read_text())
+            self.assertEqual([(r["fixture"], r["exports"]) for r in results],
+                             [("MinimalLexical", ["nth_bit"]), ("PhfPtrhash", ["hash_pilot"])])
+            self.assertEqual(len(results[1]["mutations"]), 4)
+            llbc = out / "PhfPtrhash/PhfPtrhash.llbc"
+            self.assertEqual(llbc.read_bytes(), b"ptrhash")
+            self.assertEqual((llbc.parent / "ptrhash.mjs").read_text(), self.ptrhash)
+            self.assertEqual((llbc.parent / "ptrhash.d.mts").read_text(), "declarations")
+            pair, = [c for c in self.prepare.call_args_list if c.args[4] == llbc]
+            self.assertEqual(pair.args[5:], (None, "PhfModel.ptrhash", ["hash_pilot"]))
+            self.assertEqual(self.certify.call_count, 2)
+            for call in self.certify.call_args_list:
+                self.assertTrue(call.kwargs["require_claims"])
+            for call in self.refute.call_args_list:
+                if call.args[4] == "hash_pilot":
+                    self.assertEqual(call.args[6], self.ptrhash)
+                    self.assertEqual(call.kwargs["require_translation"], call.args[3] != "pilot xor changed to or")
+            for mock in (self.replay, self.bounds, self.prepare, self.certify, self.refute):
+                mock.reset_mock()
+
+    def check_shared_failure(self, message):
+        replay = harness.registry_batch(ROOT, "bundle", {}, "default", self.out)
+        for fixture in harness.REGISTRY_FIXTURES:
+            with self.assertRaisesRegex(RuntimeError, message):
+                harness.certify_fixture(ROOT, "bundle", self.out, "compact", "default", {},
+                                        "driver", fixture, registry=replay)
+        self.replay.assert_called_once()
+        for step in (self.prepare, self.certify, self.refute):
+            step.assert_not_called()
+
+    def test_shared_parity_failure_cannot_publish_or_retry_partial_inputs(self):
+        self.replay.side_effect = ValueError("native mismatch")
+        self.check_shared_failure("native mismatch")
+        self.bounds.assert_not_called()
+
+    def test_registry_preflight_runs_parity_once_without_kernel_replay(self):
+        self.replay.side_effect = None
+        replay = harness.registry_batch(ROOT, "bundle", {}, "default", self.out, preflight=True)
+        self.assertEqual(replay(), replay())
+        self.replay.assert_called_once()
+        self.bounds.assert_not_called()
+
+    def test_shared_trie_failure_stops_all_registry_certificates(self):
+        self.bounds.side_effect = ValueError("unsafe lookup")
+        self.check_shared_failure("unsafe lookup")
+        self.bounds.assert_called_once()
+
+    def test_parity_failure_stops_certification(self):
+        self.replay.side_effect = RuntimeError("native mismatch")
+        with self.assertRaisesRegex(RuntimeError, "native mismatch"):
+            self.exercise("MinimalLexical")
+        for step in (self.bounds, self.prepare, self.certify, self.refute):
+            step.assert_not_called()
+
+    def test_mutation_targets_must_be_unique(self):
+        for fn in harness.crate_parity.MASKS:
+            for text in ("", self.module * 2):
+                with self.subTest(fn=fn, text=text), self.assertRaisesRegex(AssertionError, "exactly one"):
+                    list(harness.registry_edits(fn, text))
 
 
 class CollectionTextTests(unittest.TestCase):
@@ -1295,6 +1460,393 @@ class SignedWordTests(unittest.TestCase):
                     direct.check_reports(result, expected, fn)
 
 
+class PhfDisplaceTests(unittest.TestCase):
+    module = harness.certify_displace
+    js = ("($a & 65535) * $b + (($a >>> 16) * $b << 16) >>> 0;\n"
+          "$c + $d >>> 0;\n$e + $f >>> 0;\n")
+    cases = ["low", "high", "offset", "sum", "wrap"]
+
+    def test_external_trait_identity_and_typed_arguments(self):
+        rust = "core::num::wrapping::Wrapping<u32>"
+        lean = "core.num.wrapping.Wrapping Std.U32"
+        declarations = "open DisplaceModel\n" + "".join(
+            f'@[rust_fun\n  "core::num::wrapping::{{core::ops::arith::{op}<{rust}, {rust}, {rust}>}}::{op.lower()}"]\n'
+            f"axiom\n  {method}\n  :\n  {lean} → {lean} →\n    Result ({lean})\n"
+            for op, method in self.module.METHODS.items())
+        self.module.validate_external(declarations)
+        for bad in ("", declarations + "axiom\n  another : Bool",
+                    declarations.replace("arith::Mul", "arith::Add"),
+                    declarations.replace("Insts.CoreOpsArithAdd", "Insts.CoreOpsArithSub"),
+                    declarations.replace("<u32>", "<u64>", 1),
+                    declarations.replace("Std.U32", "Std.U64", 1)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(AssertionError, "external Wrapping"):
+                self.module.validate_external(bad)
+
+    def test_each_mutation_has_one_required_site(self):
+        edits = dict(self.module.edits(self.js))
+        self.assertEqual(list(edits), self.cases)
+        self.assertEqual(edits["low"], self.js.replace("65535", "65534"))
+        self.assertEqual(edits["high"], self.js.replace("<< 16", "<< 15"))
+        self.assertEqual(edits["offset"], self.js.replace("+ $d", "- $d"))
+        self.assertEqual(edits["sum"], self.js.replace("+ $f", "- $f"))
+        self.assertEqual(edits["wrap"], self.js.replace("$f >>> 0", "$f"))
+        for site in (" & 65535)", " << 16)", "$e + $f >>> 0;"):
+            for stale in (self.js.replace(site, ""), self.js + site):
+                with self.subTest(stale=stale), self.assertRaises(AssertionError):
+                    list(self.module.edits(stale))
+
+    def test_preserves_registry_files_and_binds_every_mutation(self):
+        out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        raw = out / "raw"
+        raw.mkdir()
+        for suffix, text in ((".llbc", "original"), (".mjs", self.js), (".d.mts", "declarations")):
+            (raw / f"phf_shared{suffix}").write_text(text)
+        fixture, = harness.selected_fixtures(["PhfDisplace.displace"])
+        self.assertEqual(fixture, self.module.FIXTURE)
+        for preflight in (True, False):
+            dest = out / str(preflight)
+            with self.subTest(preflight=preflight), patch.object(self.module, "check") as check:
+                harness.certify_registry(ROOT, "bundle", dest, "emitter", {}, "driver", fixture,
+                                         probe=object() if preflight else None, registry=lambda: raw)
+                folder = dest / "PhfDisplace"
+                check.assert_called_once_with(ROOT, "bundle", folder, harness.run, harness.kernel,
+                                              preflight=preflight)
+                self.assertEqual((folder / "PhfDisplace.llbc").read_text(), "original")
+                self.assertEqual((folder / "phf_shared.mjs").read_text(), self.js)
+                self.assertEqual((folder / "phf_shared.d.mts").read_text(), "declarations")
+                self.assertEqual((raw / "phf_shared.llbc").read_text(), "original")
+        source = ROOT / "tools/phf-displace"
+        _, names = self.module.certificate(source, self.cases, True)
+        self.assertEqual(names, self.cases)
+        proof, reports = self.module.certificate(source, self.cases, False)
+        self.assertEqual(proof.count("include_str"), 1 + len(self.cases))
+        for case in self.cases:
+            self.assertIn(f'include_str "{case}.mjs"', proof)
+            self.assertIn(f"refutes Actual.program Wrong_{case}.program", proof)
+            self.assertIn(f"'DisplaceCheck.refused_{case}' {self.module.AXIOMS}", reports)
+
+
+class OxcHintTests(unittest.TestCase):
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.module = harness.certify_oxc_hints
+
+    def test_external_model_rejects_changed_or_extra_contracts(self):
+        for i, template in enumerate(("", self.module.EXTERNAL.replace("Unit", "Bool"),
+                                      self.module.EXTERNAL + "\naxiom extra : Result Bool")):
+            def translate(cmd):
+                folder = Path(cmd[cmd.index("-dest") + 1])
+                (folder / "FunsExternal_Template.lean").write_text(template)
+            out = self.out / str(i)
+            out.mkdir()
+            with self.subTest(template=template), self.assertRaisesRegex(AssertionError, "external Rust"):
+                self.module.prepare(self.out, ROOT / "tools/oxc-hints", out, translate, None)
+
+    @staticmethod
+    def branch(index, indent="\t"):
+        value = f"$s{index}_value"
+        return (f"{indent}const $s{index - 1}_value = void 0;\n"
+                f"{indent}const {value} = $s{index - 3}_argument;\n"
+                f"{indent}return {value};\n")
+
+    def test_both_profiles_change_only_the_selected_cold_return(self):
+        for first, second, indent in ((12, 20, "\t"), (7, 16, "\t\t")):
+            a, b = self.branch(first, indent), self.branch(second, indent)
+            hot = "return $s8_value;\n"
+            with self.subTest(first=first):
+                edits = list(self.module.edits(hot + a + b, ["likely", "unlikely"]))
+                self.assertEqual(edits, [
+                    ("likely", "false", hot + a.replace(f"return $s{first}_value;", "return true;") + b),
+                    ("unlikely", "true", hot + a + b.replace(f"return $s{second}_value;", "return false;")),
+                ])
+                for bad in (a, a + b + a, a + b.replace("return $s", "return $s9")):
+                    with self.assertRaisesRegex(AssertionError, "one cold branch"):
+                        list(self.module.edits(bad, ["likely"]))
+
+    def test_selected_export_replays_the_full_module_and_only_its_own_mutation(self):
+        raw = self.out / "original"
+        raw.mkdir()
+        (raw / "oxc-hints.llbc").write_text("original")
+        module = self.branch(12) + self.branch(20)
+        (raw / "oxc-hints.mjs").write_text(module)
+        (raw / "oxc-hints.d.mts").write_text("declarations")
+
+        def run(command, env):
+            self.assertEqual(command[-2].read_bytes(), (raw / "oxc-hints.mjs").read_bytes())
+            self.assertEqual(command[-1].read_text(), module.replace("return $s20_value;", "return false;"))
+            return subprocess.CompletedProcess(command, 0, "[]\n[unlikely true]\n", "")
+
+        fixture, = harness.selected_fixtures(["OxcHints.unlikely"])
+        with patch.object(self.module, "prepare", return_value={}), patch.object(harness, "run", run):
+            result = harness.certify_registry(ROOT, self.out, self.out, "emitter", {}, "driver",
+                                               fixture, probe=object(), registry=lambda: raw)
+        self.assertEqual(result, {"fixture": "OxcHints", "exports": ["unlikely"],
+                                  "mutations": [["unlikely", "cold branch at true"]]})
+        self.assertEqual((raw / "oxc-hints.llbc").read_text(), "original")
+        self.assertEqual((self.out / "OxcHints/OxcHints.llbc").read_text(), "original")
+        self.assertFalse((self.out / "OxcHints/likely").exists())
+
+    def test_refutation_is_specific_to_one_parsed_entry_and_input(self):
+        proof = self.out / "Broken.lean"
+        prop = 'decide (HintCheck.observed "likely" false = some false) = true'
+        error = (f"{proof}:40:12: error: (kernel) application type mismatch id (Eq.refl true) "
+                 f"argument has type true = true but function has type {prop} → {prop}")
+        expected = "\n".join([*self.module.PARSE, error])
+        result = subprocess.CompletedProcess([], 1, expected, "")
+        self.module.refutation(result, proof, 40, "likely", "false")
+        for changed in (error, expected.replace('"likely"', '"unlikely"'),
+                        expected.replace("false", "true"), expected.replace(":40:", ":41:")):
+            result.stdout = changed
+            with self.assertRaisesRegex(AssertionError, "failed cold-branch"):
+                self.module.refutation(result, proof, 40, "likely", "false")
+
+
+class VsimdTests(unittest.TestCase):
+    """The table certificate consumes both *actual* target extractions."""
+    js = "if ($s5_value > 255) {}\n\t\t0,\n\t\t1,\n$s8_table[$s7_argument]\n"
+
+    def setUp(self):
+        self.out = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.original = self.out / "original"
+        self.original.mkdir()
+        for suffix in ("", "-wasm"):
+            base = self.original / f"vsimd{suffix}"
+            base.with_suffix(".llbc").write_text("input" + suffix)
+            base.with_suffix(".mjs").write_text(self.js)
+            base.with_suffix(".d.mts").write_text("declarations")
+        self.module = harness.certify_vsimd
+
+    def exercise(self, fault=None, *, preflight=False):
+        def run(cmd, env=None):
+            if cmd[0] == self.out / "aeneas":
+                wasm = cmd[-1].parent.name == "wasm"
+                self.assertEqual(cmd[-1].read_text(), "input-wasm" if wasm else "input")
+                cmd[-1].with_suffix(".lean").write_text("other model" if wasm and fault == "model" else "model")
+                return subprocess.CompletedProcess(cmd, 0)
+            self.assertIn("--run", cmd)
+            self.assertEqual(cmd[-4].read_text(), self.js)
+            self.assertEqual([p.read_text() for p in cmd[-3:]], [s for _, s, _ in self.module.edits(self.js)])
+            errors = [[], [255], [48], [*range(48, 58), *range(65, 71), *range(97, 103)]]
+            if fault == "preflight":
+                errors[-1].pop()
+            output = "".join(json.dumps(e, separators=(",", ":")) + "\n" for e in errors)
+            return subprocess.CompletedProcess(cmd, 0, output, "")
+
+        def kernel(env, out, proof, *, module=None):
+            vs = self.module
+            if proof.stem == "Broken":
+                self.assertNotEqual(proof.with_name("vsimd.mjs").read_text(), self.js)
+                witness = 255 if proof.parent.name == "edit0" else 48
+                if fault == "witness":
+                    witness += 1
+                prop = f"decide (VsimdCheck.checkByte {witness} = true) = true"
+                msg = ("(kernel) application type mismatch id (Eq.refl true) "
+                       f"argument has type true = true but function has type {prop} → {prop}")
+                line = len(proof.read_text().splitlines())
+                output = "\n".join([*vs.PARSE, f"{proof}:{line}:1: error: {msg}"])
+                if fault == "parse":
+                    output = output.replace(vs.PARSE[-1], "missing parser proof")
+                return subprocess.CompletedProcess([], 0 if fault == "survived" else 1, output, "")
+            reports = {"VsimdHex": [], "HexProof": vs.TABLE,
+                       "CheckedModule": vs.PARSE, "Unhex": vs.CORRESPONDENCE}[proof.stem]
+            if proof.stem == "Unhex" and fault == "axioms":
+                reports = ["'VsimdCheck.unhex_correct' depends on axioms: [sorryAx]"]
+            return subprocess.CompletedProcess([], 0, "\n".join(reports), "")
+
+        trial = Path(self.enterContext(tempfile.TemporaryDirectory(dir=self.out)))
+        fixture, = harness.selected_fixtures(["VsimdHex.unhex"])
+        with patch.object(harness, "run", run), patch.object(harness, "kernel", kernel):
+            result = harness.certify_registry(ROOT, self.out, trial, "emitter", {}, "driver", fixture,
+                                               probe=object() if preflight else None, registry=lambda: self.original)
+        self.assertEqual(result, {"fixture": "VsimdHex", "exports": ["unhex"], "mutations": [
+            ["unhex", "strict guard"], ["unhex", "wrong digit"], ["unhex", "constant index"]]})
+        self.assertEqual((self.original / "vsimd.llbc").read_text(), "input")
+        self.assertEqual((self.original / "vsimd-wasm.llbc").read_text(), "input-wasm")
+
+    def test_both_widths_and_every_expected_disagreement(self):
+        self.exercise()
+        self.exercise(preflight=True)
+        with self.assertRaisesRegex(AssertionError, "unhex preflight"):
+            self.exercise("preflight", preflight=True)
+
+    def test_target_mismatch_and_stale_anchor_fail_before_proof(self):
+        for suffix in (".mjs", ".d.mts"):
+            path = self.original / f"vsimd-wasm{suffix}"
+            old = path.read_text()
+            path.write_text(old + "!")
+            with self.assertRaisesRegex(AssertionError, "differing target artifacts"):
+                self.exercise()
+            path.write_text(old)
+        with self.assertRaisesRegex(AssertionError, "differing target models"):
+            self.exercise("model")
+        for js in ("", self.js * 2):
+            with self.assertRaisesRegex(AssertionError, "unique unhex"):
+                list(self.module.edits(js))
+
+    def test_missing_proof_wrong_witness_or_unrelated_failure_is_not_evidence(self):
+        for fault in ("axioms", "witness", "parse", "survived"):
+            with self.subTest(fault=fault), self.assertRaises(AssertionError):
+                self.exercise(fault)
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = self.base / "units"
+        self.group = harness.certificate_preflight.Group(harness.BYTE_MUTATIONS)
+        self.output = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def run_cli(self, results="ok\nparse\nmismatch\nguard\n", *, driver=None):
+        args = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
+                "--preflight", *(["--lake-driver", str(driver)] if driver else []), "--only", "ByteEmpty.byte_empty"]
+        source = ('function $guard($x) { if (!($x instanceof Uint8Array) || $x.length > 0xffffffff) {\n'
+                  'throw new TypeError("Expected a Rust byte slice"); } }\n'
+                  'const $n = $x.length; const $z = 0; const $b = $n === $z; return $b;')
+        invoked = []
+
+        def prepare(*positional, **kwargs):
+            self.assertTrue(kwargs["preflight"])
+            self.assertEqual(kwargs["start_from"], "byte_empty")
+            folder = positional[4]
+            folder.mkdir(parents=True)
+            return folder / "ByteEmpty.llbc", {}
+
+        def run(command, env=None):
+            if command[0] == Path("llbc"):
+                command[2].write_text(source)
+                return
+            self.assertEqual(command[0], "lean")
+            invoked.append(command)
+            if "--preflight" in command:
+                row, = json.loads(command[-1].read_text())
+                self.assertEqual(row[0], "Model0")
+                self.assertEqual(row[2], "byte_emptyArtifact")
+                self.assertEqual(row[-3], "byte_empty.mjs")
+                Path(row[1]).write_text("def Model0.probe := fun _ _ => \"ok\"\n")
+                return subprocess.CompletedProcess(command, 0, "", "")
+            self.assertEqual(command[-2].name, "Preflight.lean")
+            imports = re.findall(r"^import (\S+)$", command[-2].read_text(), re.M)
+            self.assertEqual(set(imports), {"JsCoreParse", "AeneasJsCoreCheck", "Lean.Data.Json"})
+            checks = json.loads(command[-1].read_text())
+            self.assertEqual(len(checks), 5)
+            self.assertEqual([c["model"] for c in checks], [0] * 5)
+            texts = [Path(c["path"]).read_text() for c in checks]
+            self.assertEqual(len(set(texts)), 5)
+            self.assertEqual(texts[0], source)
+            self.assertIn("function $guard($x, $x)", texts[1])
+            return subprocess.CompletedProcess(command, 0, results, "")
+
+        with patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": "1"}), patch.object(sys, "argv", args), \
+                patch.object(harness, "run", run), patch.object(harness, "stage_driver") as stage, \
+                patch.object(harness, "prepare", prepare), patch.object(harness, "certify") as certify, \
+                patch.object(harness, "refuted") as refute, patch.object(harness, "kernel") as kernel:
+            harness.main()
+        self.assertEqual(stage.call_count, int(driver is None))
+        for step in (kernel, certify, refute):
+            step.assert_not_called()
+        self.assertEqual(len(invoked), 2)
+        self.assertFalse(any(self.root.rglob("G*.lean")))
+        self.assertFalse(any(self.root.rglob("*.olean")))
+
+    def test_diagnostics_only_consume_fresh_inputs_and_all_controls(self):
+        self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\n")
+        self.assertIn("Preflight passed for 1 exports and 4 edits or controls", self.output.getvalue())
+        self.assertNotIn("exports certified", self.output.getvalue())
+
+    def test_direct_preflight_reports_and_checks_its_own_edits(self):
+        args = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
+                "--preflight", "--only", "OxcHints"]
+        row = {"fixture": "OxcHints", "exports": ["likely", "unlikely"],
+               "mutations": [["likely", "cold false"], ["unlikely", "cold true"]]}
+        with patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_WORKERS": "1"}), patch.object(sys, "argv", args), \
+                patch.object(harness, "certify_fixture", return_value=row), patch.object(harness, "stage_driver"), \
+                patch.object(harness.certificate_preflight, "evaluate") as scalar:
+            harness.main()
+            self.assertIn("Direct preflight OxcHints passed for 2 exports and 2 edits", self.output.getvalue())
+            self.assertNotIn("exports certified", self.output.getvalue())
+            row["mutations"].pop()
+            with self.assertRaisesRegex(AssertionError, "incomplete direct preflight"):
+                harness.main()
+            scalar.assert_not_called()
+
+    def test_only_preflight_can_use_the_rehashed_lake_driver(self):
+        stale, current = self.base / "old", self.base / "new"
+        stale.mkdir()
+        current.mkdir()
+        driver = current / "ValidateAeneasJsMain.olean"
+        (stale / driver.name).touch()
+        with patch.dict(os.environ, LEAN_PATH=str(current)):
+            with self.assertRaisesRegex(SystemExit, "expected preflight driver"):
+                self.run_cli(driver=driver)
+        driver.touch()
+        with patch.dict(os.environ, LEAN_PATH=os.pathsep.join(map(str, (stale, current)))):
+            with self.assertRaisesRegex(SystemExit, "expected preflight driver"):
+                self.run_cli(driver=driver)
+        with patch.dict(os.environ, LEAN_PATH=str(current), VETCH_AENEAS_FIXTURE_MANIFEST=""):
+            with self.assertRaisesRegex(SystemExit, "cannot produce a certification manifest"):
+                self.run_cli(driver=driver)
+        with patch.dict(os.environ, LEAN_PATH=str(current)):
+            self.run_cli("ok\nparse\nmismatch\nmismatch\nsymbolic\n", driver=driver)
+            argv = ["fixtures", str(ROOT), "bundle", str(self.root), "compact", "llbc",
+                    "--lake-driver", str(driver)]
+            with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
+                harness.main()
+
+    def test_optional_imports_do_not_leak_into_the_next_generated_batch(self):
+        js = self.base / "b.mjs"
+        js.write_text("module")
+        self.group.positive(ROOT, {}, self.base, "B.b", "b", js)
+        observed = []
+
+        def run(command, env):
+            if "--preflight" in command:
+                row, = json.loads(command[-1].read_text())
+                Path(row[1]).write_text('def Model0.probe := fun _ _ => "ok"\n')
+                return subprocess.CompletedProcess(command, 0, "", "")
+            observed.append(re.findall(r"^import (\S+)$", command[-2].read_text(), re.M))
+            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+
+        for names in (["TextMaps", "Moves.keep", "TextMaps.replace"], ["Moves.plus"]):
+            selected = harness.selected_fixtures(names)
+            harness.certificate_preflight.evaluate(ROOT, self.base, [self.group], run,
+                                                   imports=harness.preflight_imports(selected))
+        core = ["JsCoreParse", "AeneasJsCoreCheck", "Lean.Data.Json"]
+        self.assertCountEqual(observed[0], [*core, "AeneasJsCoreMaps", "JsCoreText"])
+        self.assertCountEqual(observed[1], core)
+
+    def test_no_verdict_manifest_even_for_an_empty_environment_value(self):
+        for name in ("", str(self.base / "manifest.json")):
+            with self.subTest(name=name), patch.dict(os.environ, {"VETCH_AENEAS_FIXTURE_MANIFEST": name}), \
+                    patch.object(harness, "stage_driver") as stage:
+                with self.assertRaisesRegex(SystemExit, "cannot produce a certification manifest"):
+                    self.run_cli()
+                stage.assert_not_called()
+        self.assertFalse((self.base / "manifest.json").exists())
+        self.assertFalse(self.root.exists())
+
+    def test_missing_result_parser_failure_and_surviving_edit_are_distinct(self):
+        cases = [("original", {"ok"}), ("malformed", {"parse"}), ("semantic", {"symbolic", "mismatch"})]
+        for output in ["ok\nparse\n", "ok\nparse\nok\n", "ok\nparse\nparse\n",
+                       "ok\nparse\nmismatch\nextra\n", "ok\nmismatch\nmismatch\n"]:
+            with self.subTest(output=output), self.assertRaisesRegex(AssertionError, "preflight|Preflight"):
+                harness.certificate_preflight.check_results(cases, output)
+
+    def test_boundary_controls_require_the_expected_reason(self):
+        js = self.base / "b.mjs"
+        js.write_text("original")
+        self.group.positive(ROOT, {}, self.base, "B.b", "b", js)
+        for name, kwargs, expected in [
+            (next(iter(harness.BYTE_MUTATIONS)), {"literal": True}, "guard"),
+            ("record", {"field": True}, "record"), ("move", {"move": True}, "move"),
+        ]:
+            self.group.mutation(ROOT, {}, self.base, name, "b", js, "original", "changed", **kwargs)
+            self.assertEqual(self.group.models[0].cases[-1][-1], {expected})
+        self.group.equivalent("b", js, "equivalent")
+        self.assertEqual(self.group.models[0].cases[-1][-1], {"ok"})
+        with self.assertRaisesRegex(AssertionError, "stale or unchanged"):
+            self.group.mutation(ROOT, {}, self.base, "bad", "b", js, "original", "original")
+
+
 class AeneasFixtureSchedulerTests(unittest.TestCase):
     def run_scheduler(self, workers, selection=(), failure=None, missing=False, missing_driver=False):
         groups = {selector.partition(".")[0] for selector in selection}
@@ -1319,8 +1871,9 @@ class AeneasFixtureSchedulerTests(unittest.TestCase):
                 staged.append(module)
                 return subprocess.CompletedProcess(command, 0, "", "")
 
-            def fixture(root, bundle, target, emitter, default_emitter, env, driver_dir, case):
+            def fixture(root, bundle, target, emitter, default_emitter, env, driver_dir, case, *, registry=None):
                 nonlocal counter
+                self.assertEqual(callable(registry), case[1] is None)
                 self.assertEqual(staged, [Path(driver_dir) / "ValidateAeneasJsMain.olean"])
                 self.assertTrue(staged[0].is_file())
                 name, _, _, _, exports, *_ = case

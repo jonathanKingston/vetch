@@ -96,27 +96,29 @@ stage=$(mktemp -d "$output_dir/.vetch-build.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 module="$stage/${output##*/}"
 llbc="${module%.mjs}.llbc"
-extract=()
-emit_args=()
+emitter="$app/target/compact-scanner/debug/llbc-emit-js"
 if (( ${#roots[@]} )); then
-    for path in "${roots[@]}"; do extract+=("--start-from=$path"); done
-    # A public function can call another public function. Export only the
-    # requested roots, even when Charon has retained both in the same LLBC.
-    emit_args=(--selected-roots "${roots[@]}")
-fi
-extract+=(-- --lib --package "$package")
-(
-    cd "$crate"
-    RUSTUP_TOOLCHAIN="$toolchain" CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true \
-        "$aeneas/charon" cargo --preset=aeneas --sysroot=default --no-dedup-serialized-ast \
-        --dest-file="$llbc" ${extract[@]+"${extract[@]}"}
-)
+    # The compiler must own both visibility checking and the selected extraction.
+    (
+        cd "$crate"
+        RUSTUP_TOOLCHAIN="$toolchain" "$emitter" "$llbc" "$module" "$bindings" \
+            --cargo-roots "$aeneas/charon" "$package" "${roots[@]}"
+    )
+else
+    emit_args=()
+    (
+        cd "$crate"
+        RUSTUP_TOOLCHAIN="$toolchain" CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true \
+            "$aeneas/charon" cargo --preset=aeneas --sysroot=default --no-dedup-serialized-ast \
+            --dest-file="$llbc" -- --lib --package "$package"
+    )
 
-if [[ -n $certify ]]; then
-    inventory="$stage/exports.json"
-    emit_args=(--export-inventory "$inventory")
+    if [[ -n $certify ]]; then
+        inventory="$stage/exports.json"
+        emit_args=(--export-inventory "$inventory")
+    fi
+    "$emitter" "$llbc" "$module" "$bindings" ${emit_args[@]+"${emit_args[@]}"}
 fi
-"$app/target/compact-scanner/debug/llbc-emit-js" "$llbc" "$module" "$bindings" ${emit_args[@]+"${emit_args[@]}"}
 # Do not present a previous run's certificates next to new bytes. A
 # missing or modified Vetch manifest leaves all previous files untouched.
 evidence="${output%.mjs}.certified"

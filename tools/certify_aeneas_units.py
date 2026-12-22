@@ -15,8 +15,13 @@ that function, so the module holds it and what it calls. Every listed
 export must be certified against its Aeneas tree in the same way, and the edits
 in DEFAULT_MUTATIONS must be refuted.
 Fixtures in PER_EXPORT_AENEAS are also translated by Aeneas one export at a time.
-SignedBitwise, SignedCasts, SignedWrapping, CheckedBits and CollectionText each use one LLBC and shared module
-and prove all-input agreement with the fresh Aeneas definitions directly.
+REGISTRY_FIXTURES reuse the LLBC and combined module from an offline native
+comparison. These exports are tracked separately from the local source ledger.
+VsimdHex uses a table invariant and an exhaustive byte proof instead of a
+scalar export tree. Both target models and their emitted bytes must agree.
+PhfDisplace, SignedBitwise, SignedCasts, SignedWrapping, CheckedBits and CollectionText
+each use one LLBC and shared module to prove all-input agreement with
+fresh Aeneas definitions and explicit standard-library models.
 Each altered file must have a wrong result. CheckedBits proves the guarded
 body in JsCore directly, including integer overflow on invalid counts.
 CollectionPop proves the extracted Vec::pop loop against its shared module,
@@ -49,19 +54,26 @@ import json
 import os
 from pathlib import Path
 import re
+from shutil import copyfile
 import shlex
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 from time import monotonic
 
+import crate_parity
 import certificate_preflight
+import certify_displace
+import certify_oxc_hints
 import certify_signed
 import certify_signed_arithmetic
 import certify_collection_pop
 import certify_collection_text
+import certify_vsimd
 from aeneas_export_batch import run_export_batch
 from certify_crate import parser_checked, reflected_binding
+from check_trie_bounds import check_bounds
 from test_validation import require_rejection
 from validation_timing import TIMINGS
 
@@ -237,8 +249,18 @@ DEFAULT_EMITTER = {"VecMacro", "DefaultLoops", "Branching", "GuardOrder", "Check
 PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls", "ByteEmpty",
                      "ByteIndex", "CompareNotUsize", "DefaultWrapping"}
 
-GROUPS = FIXTURES
-DEFAULT_GROUPS = DEFAULT_EMITTER
+# Registry packages have no local Rust source in the feature-function ledger.
+# Preserve the combined module used for native parity, even for a single export.
+REGISTRY_FIXTURES = [
+    ("MinimalLexical", None, "minimal-lexical", "Masks.mask", list(crate_parity.MASKS)),
+    ("PhfPtrhash", None, "ptrhash", "PhfModel.ptrhash", ["fast_reduct32", "hash_pilot"]),
+    ("NomPredicates", None, "nom", "NomPredicatesModel.character", list(crate_parity.NOM_PREDICATES)),
+    certify_displace.FIXTURE,
+    certify_vsimd.FIXTURE,
+    certify_oxc_hints.FIXTURE,
+]
+GROUPS = [*FIXTURES, *REGISTRY_FIXTURES]
+DEFAULT_GROUPS = DEFAULT_EMITTER | {f[0] for f in REGISTRY_FIXTURES}
 
 # Both closed claims use the same kernel proof, with no elaborator retry.
 # Only a mismatch at the expected decidable proposition is a refusal.
@@ -1234,9 +1256,12 @@ def prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, ex
     """Translate one extracted module. Nested functions keep their Lean module path."""
     out, name = llbc.parent, llbc.stem
     env = dict(os.environ, LEAN_PATH=f"{driver_dir}:{out}:{os.environ.get('LEAN_PATH', '')}")
-    run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", namespace], rust_env)
+    # Aeneas adds the registry package's Rust submodule path below this namespace.
+    base_namespace = namespace if source is not None else namespace.partition(".")[0]
+    run([bundle / "aeneas", "-backend", "lean", llbc, "-dest", out, "-namespace", base_namespace], rust_env)
     generated = out / f"{name}.lean"
-    generated.write_text(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))
+    if source is not None:
+        generated.write_text(bind_parse(bind_text_maps(bind_format(bind_decimal(generated.read_text())))))
     normalize_loan = name == "ClosureCalls" and exports == ["selected_bump"]
     if normalize_loan:
         # Keep Aeneas' original definition, including the higher-order writeback.
@@ -1516,6 +1541,144 @@ def certify_dispatch_control(root, env, out, js, text):
     print("  dispatch: equivalent low-bit edit preserved both claims", flush=True)
 
 
+# Each pattern must select one active operation in the combined public module.
+# The last flag requires translation failure for operations the checker models.
+# BigInt OR is outside the fragment and can also fail symbolic execution.
+PTRHASH_EDITS = {
+    "fast_reduct32": {
+        "reduction shift changed": (r"(const \$\w+ = )32n;", r"\g<1>31n;", True),
+        "reduction product made sum": (r"(const \$\w+_result = \$\w+_left) \* (\$\w+_right);",
+                                       r"\1 + \2;", True),
+        "reduction product changed to square": (
+            r"(= \$\w+_checkedMulU64\()(\$\w+), \$\w+\);", r"\1\2, \2);", True),
+    },
+    "hash_pilot": {
+        "pilot constant changed": (r"(const \$\w+ = )5871781006564002453n;",
+                                   r"\g<1>5871781006564002454n;", True),
+        "pilot xor changed to or": (r"= (\$\w+) \^ (\$\w+);", r"= \1 | \2;", False),
+        "pilot xor uses left twice": (r"= (\$\w+) \^ \$\w+;", r"= \1 ^ \1;", True),
+        "pilot product changed to square": (r"= (\$\w+) \* \$\w+ % 18446744073709551616n;",
+                                            r"= \1 * \1 % 18446744073709551616n;", True),
+    },
+}
+
+
+def mask_edits(fn, text):
+    """Follow the enabled debug assertion, ignoring its unchecked twin.
+
+    Compact shared output inlines an arm. Ordinary shared output tail-calls
+    a block, sometimes another conditional. Restrict each lookup to the
+    chosen function or arm and keep offsets into the original module.
+    """
+    ident = r"\$\w+"
+
+    def one(pattern, scope=(0, len(text))):
+        matches = list(re.compile(pattern, re.M | re.S).finditer(text, *scope))
+        if len(matches) != 1:
+            raise AssertionError(f"{fn}: expected exactly one target for {pattern}")
+        return matches[0]
+
+    def body(name):
+        return one(rf"^function {re.escape(name)}\([^()\n]*\) \{{\n((?:[ \t][^\n]*\n)*)^\}}$").span(1)
+
+    def kernel(name):
+        entry = one(rf"^export \{{ ({ident}) as {re.escape(name)} \}};$")[1]
+        return one(rf"return ({ident}_kernel)\(", body(entry))[1]
+
+    def arm(scope, condition, side="yes"):
+        # Oxc indents nested braces. A sibling arm cannot supply a missing literal.
+        branch = one(rf"^(?P<i>[ \t]+)if \({re.escape(condition)}\) \{{\n"
+                     r"(?P<yes>.*?)^(?P=i)\} else \{\n(?P<no>.*?)^(?P=i)\}$", scope)
+        span = branch.span(side)
+        tail = re.compile(rf"\s*return ({ident}_block)\([^()]*\);\s*").fullmatch(text, *span)
+        if tail is None:
+            return span
+        one(rf"return {re.escape(tail[1])}\(")
+        return body(tail[1])
+
+    def compare(literal, op, scope, suffix=""):
+        return one(rf"const ({ident}) = (?P<value>{literal});\s*"
+                   rf"const (?P<test>{ident}) = {ident} {op} \1;{suffix}", scope)
+
+    def checked(name):
+        root = body(kernel(name))
+        flag = one(rf"const ({ident}) = true;\s*const ({ident}) = \1;", root)
+        active = arm(root, flag[2])
+        message = re.escape(f'"{name}() overflow in shl."')
+        limit = compare("64n", "<" if name == "nth_bit" else "<=", active,
+                        rf"\s*const {ident} = {message};")
+        return limit, arm(active, limit["test"])
+
+    def edit(label, match, value):
+        start, end = match.span("value")
+        return label, text[:start] + value + text[end:]
+
+    limit, active = checked(fn)
+    if fn == "lower_n_halfway":
+        zero = compare("0n", "===", active)
+        # Its second edit targets the actual callee of the nonzero case.
+        one(rf"= {re.escape(kernel('nth_bit'))}\(", arm(active, zero["test"], "no"))
+        bit_limit, _ = checked("nth_bit")
+        yield edit("zero case moved", zero, "1n")
+        yield edit("callee rejects bits 62 and 63", bit_limit, "62n")
+    elif fn == "lower_n_mask":
+        full = compare("64n", "===", active)
+        branch = arm(active, full["test"])
+        ones = one(rf"const ({ident}) = (?P<value>18446744073709551615n);", branch)
+        one(rf"const ({ident}) = {re.escape(ones[1])};\s*return \1;", branch)
+        yield edit("mask limit moved", full, "63n")
+        yield edit("all bits changed", ones, "18446744073709551614n")
+    elif fn == "nth_bit":
+        bit = one(rf"const ({ident}) = (?P<value>1n);\s*const (?P<result>{ident}) = "
+                  rf"{ident}_checkedShlU64\(\1, {ident}\);\s*return (?P=result);", active)
+        yield edit("last bit rejected", limit, "63n")
+        yield edit("bit moved", bit, "2n")
+
+
+def nom_edit(fn, text):
+    """Follow the named export to its kernel. Three separate predicates start at ASCII 48."""
+    def unique(pattern):
+        matches = re.findall(pattern, text, re.M)
+        if len(matches) != 1:
+            raise AssertionError(f"{fn}: expected exactly one nom target")
+        return matches[0]
+
+    def kernel(name):
+        entry = unique(rf"^export \{{ (\$\w+_entry) as {name} \}};$")
+        return unique(rf"^function {re.escape(entry)}\([^)]*\) \{{[^}}]*?return (\$\w+_kernel)\(")
+
+    prefix = rf"(^function {re.escape(kernel(fn))}\([^)]*\) \{{\s+const \$\w+ = \$\w+;\s+const \$\w+ = )"
+    if fn == "is_alphanumeric":
+        # The first arm must still accept 'A' independently of the numeric arm.
+        old, new = kernel("is_alphabetic"), kernel("is_digit")
+        label = "letter call changed to digit"
+    else:
+        bound = {"is_alphabetic": 65, "is_digit": 48, "is_hex_digit": 48,
+                 "is_oct_digit": 48, "is_space": 32, "is_newline": 10}[fn]
+        old, new = str(bound), str(bound + 1)
+        label = f"ASCII {bound} moved"
+    edited, count = re.subn(prefix + re.escape(old) + r"(?=;|\()", lambda m: m[1] + new, text, flags=re.M)
+    if count != 1 or edited == text:
+        raise AssertionError(f"{fn}: expected exactly one nom target for {label}")
+    return label, edited
+
+
+def registry_edits(fn, text):
+    """Target the selected registry function in the complete module."""
+    if fn in crate_parity.NOM_PREDICATES:
+        yield nom_edit(fn, text)
+        return
+    if fn in PTRHASH_EDITS:
+        for label, (pattern, replacement, _) in PTRHASH_EDITS[fn].items():
+            edited, count = re.subn(pattern, replacement, text)
+            if count != 1 or edited == text:
+                raise AssertionError(f"{fn}: expected exactly one target for {label}")
+            yield label, edited
+        return
+
+    yield from mask_edits(fn, text)
+
+
 def malformed_default(name, fn, text):
     """Keep syntax controls separate from kernel refutations of valid JavaScript."""
     if name in {"ByteEmpty", "ByteIndex"}:
@@ -1541,11 +1704,97 @@ DIRECT_DRIVERS = {group: driver for driver in (certify_signed, certify_signed_ar
                   for group in driver.GROUPS}
 
 
-def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, driver_dir, fixture, *, probe=None):
+def _replay_registry(root, bundle, rust_env, folder, emitter, *, preflight):
+    """Check both trie bounds on the exact native parity inputs, once per replay."""
+    crate_parity.verify(root, bundle, rust_env, folder, emitter=emitter)
+    if preflight:
+        # Diagnostic preflight checks the native observations only.
+        return
+    chars = folder / "char-predicates"
+    with TIMINGS.stage("unicode-ident trie bounds"):
+        check_bounds(root, chars / "unicode_ident.llbc", chars / "unicode_ident-wasm.llbc", rust_env)
+
+
+def registry_batch(root, bundle, rust_env, emitter, driver_dir, *, preflight=False):
+    """One private Cargo replay per run, including when two workers request it."""
+    folder = Path(driver_dir) / "registry"
+    lock = Lock()
+    result = None
+
+    def replay():
+        nonlocal result
+        with lock:
+            if result is None:
+                try:
+                    folder.mkdir()
+                    _replay_registry(root, bundle, rust_env, folder, emitter, preflight=preflight)
+                except Exception as exc:
+                    result = exc
+                else:
+                    result = folder
+            if isinstance(result, Exception):
+                raise RuntimeError(f"registry parity failed: {result}") from result
+            return result
+    return replay
+
+
+def certify_registry(root, bundle, out_root, emitter, rust_env, driver_dir, fixture, *, probe=None,
+                     registry=None):
+    """Certify the same LLBC and exact JS that just agreed with native Cargo dependencies."""
+    name, source, package, namespace, exports = fixture
+    out = out_root / name
+    out.mkdir(parents=True)
+    if registry is None:
+        _replay_registry(root, bundle, rust_env, out, emitter, preflight=probe is not None)
+    else:
+        # Keep the native comparison inputs immutable. Each kernel checks an
+        # exact private copy, including when one fixture selects a single root.
+        folder = registry()
+        targets = [package, f"{package}-wasm"] if fixture == certify_vsimd.FIXTURE else [package]
+        for target in targets:
+            for suffix in (".llbc", ".mjs", ".d.mts"):
+                file = f"{target}{suffix}"
+                copyfile(folder / file, out / file)
+    # Aeneas uses the filename as a Lean module identifier. Only rename the input.
+    llbc = (out / f"{package}.llbc").rename(out / f"{name}.llbc")
+    if name == certify_oxc_hints.FIXTURE[0]:
+        return certify_oxc_hints.check(root, bundle, out, run, kernel, exports, preflight=probe is not None)
+    if fixture == certify_displace.FIXTURE:
+        return certify_displace.check(root, bundle, out, run, kernel, preflight=probe is not None)
+    if fixture == certify_vsimd.FIXTURE:
+        return certify_vsimd.check(root, bundle, out, run, kernel, preflight=probe is not None)
+    options = {"preflight": True} if probe else {}
+    _, env = prepare_llbc(root, bundle, rust_env, driver_dir, llbc, source, namespace, exports, **options)
+    checks = probe if probe is not None else FixtureProofs()
+    positive, mutation = checks.positive, checks.mutation
+    js = out / f"{package}.mjs"
+    text = js.read_text()
+    certified, refused = [], []
+    for fn in exports:
+        positive(root, env, out, f"{name}.{fn} (registry)", fn, js, require_claims=True)
+        certified.append(fn)
+        edits = list(registry_edits(fn, text))
+        if not edits:
+            raise AssertionError(f"{name}.{fn}: no active registry mutations")
+        for label, mutated in edits:
+            mutation(root, env, out, label, fn, js, text, mutated,
+                     require_translation=(fn in crate_parity.NOM_PREDICATES or
+                                          (fn in PTRHASH_EDITS and PTRHASH_EDITS[fn][label][2])))
+            refused.append([fn, label])
+    if probe is None:
+        checks.verify(root, driver_dir, out_root / name)
+    return {"fixture": name, "exports": certified, "mutations": refused}
+
+
+def certify_fixture(root, bundle, out_root, emitter, default_emitter, rust_env, driver_dir, fixture, *,
+                    probe=None, registry=None):
     name, source, crate, namespace, exports, *flags = fixture
     if name in DIRECT_DRIVERS:
         return DIRECT_DRIVERS[name].check(root, bundle, out_root / name, default_emitter, rust_env, fixture,
                                           run, kernel, preflight=probe is not None)
+    if source is None:
+        return certify_registry(root, bundle, out_root, default_emitter, rust_env, driver_dir, fixture,
+                                probe=probe, registry=registry)
 
     checks = probe if probe is not None else FixtureProofs()
     positive, mutation = checks.positive, checks.mutation
@@ -1721,12 +1970,15 @@ def main():
             found = next((path for path in files if path.is_file()), None)
             if found is None or found.resolve() != lake_driver.resolve():
                 raise SystemExit(f"expected preflight driver {lake_driver} on LEAN_PATH, found {found}")
+        registry = registry_batch(root, bundle, rust_env, default_emitter, driver_dir, preflight=preflight)
 
         def check(fixture):
             name = fixture[0]
             try:
                 label = "preflight extraction" if preflight else "Aeneas fixture"
                 kwargs = {"probe": probes[name]} if preflight else {}
+                if fixture[1] is None:
+                    kwargs["registry"] = registry
                 with TIMINGS.stage(f"{label} {name}"):
                     return certify_fixture(root, bundle, out_root, emitter, default_emitter,
                                            rust_env, driver_dir, fixture, **kwargs)
@@ -1747,9 +1999,14 @@ def main():
             scalar = []
             for fixture, result in zip(selected, results, strict=True):
                 group = probes[fixture[0]]
-                if fixture[0] in DIRECT_DRIVERS:
-                    if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]):
+                if (fixture in (certify_displace.FIXTURE, certify_vsimd.FIXTURE)
+                        or fixture[0] in DIRECT_DRIVERS or fixture[0] == certify_oxc_hints.FIXTURE[0]):
+                    edits = result["mutations"]
+                    if (group.models or result["fixture"] != fixture[0] or result["exports"] != fixture[4]
+                            or {fn for fn, _ in edits} != set(fixture[4])):
                         raise AssertionError(f"{fixture[0]}: incomplete direct preflight")
+                    print(f"Direct preflight {fixture[0]} passed for {len(fixture[4])} exports "
+                          f"and {len(edits)} edits. No certificates generated.")
                     continue
                 if [m.export for m in group.models] != list(fixture[4]):
                     raise AssertionError(f"{fixture[0]}: incomplete preflight export inventory")

@@ -42,4 +42,4 @@ def emit(bundle, emitter, env, folder):
 
 
 if __name__ == "__main__":
-    run(emit, "AsciiScalar", ("all_characters", "changed_boundary"), __doc__)
+    run(emit, "AsciiScalar", ("all_characters", "changed_boundary", "Bitmap.guarded"), __doc__)

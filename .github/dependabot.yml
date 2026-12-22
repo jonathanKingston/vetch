@@ -19,6 +19,7 @@ updates:
       - "/crates/js-tooling"
       - "/browser-rust"
       - "/tools/websys-parity"
+      - "/tools/crate-parity"
     schedule:
       interval: weekly
       day: monday

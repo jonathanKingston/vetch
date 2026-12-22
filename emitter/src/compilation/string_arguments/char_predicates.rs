@@ -11,6 +11,11 @@ use core_ir::{self as c, Type, UInt, ValueId as Id};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod bitmap;
+mod lookup;
+mod tables;
+mod trie;
+
 const BAD: &str = "expected a closed character predicate";
 const WORD: Type = Type::UInt(UInt::U32);
 
@@ -27,7 +32,7 @@ fn loan(ty: &Value) -> bool {
     ty["Untagged"]["Ref"][1] == character()
 }
 fn supported(ty: &Value) -> bool {
-    *ty == character() || *ty == boolean() || loan(ty)
+    *ty == character() || *ty == boolean() || loan(ty) || *ty == bitmap::wide()
 }
 fn id(v: &Value) -> Result<usize> {
     v.as_u64()
@@ -38,14 +43,14 @@ fn check(ok: bool) -> Result<()> {
     ok.then_some(()).ok_or_else(|| BAD.into())
 }
 
-/// Routing hint only. Predicates that also require integer arithmetic or
-/// look-up tables are outside this scalar alphabet.
+/// Routing hint only. A wide temporary commits the predicate to the
+/// separately checked, guarded literal mask operation.
 pub fn candidate(d: &l::Declaration) -> bool {
     d.signature["inputs"] == json!([character()])
         && d.signature["output"] == boolean()
         && d.body["Structured"]["locals"]["locals"]
             .as_array()
-            .is_some_and(|slots| slots.iter().all(|p| supported(&p["ty"])))
+            .is_some_and(|slots| trie::candidate(d) || slots.iter().all(|p| supported(&p["ty"])))
 }
 
 struct Erase<'a> {
@@ -129,8 +134,16 @@ impl Erase<'_> {
 
     // The receiver is an immediate shared borrow of the char argument.
     // Its only use must be the standard non-escaping, non-panicking method.
-    // Keep the slot and its storage edges, carrying the scalar read instead.
-    fn ascii(&mut self, borrow: &mut Value, next: &mut Value) -> Result<()> {
+    fn ascii_call(&mut self, borrow: &Value, next: &Value) -> Result<(usize, usize)> {
+        self.ascii_call_with_cleanup(borrow, next, &[1])
+    }
+
+    fn ascii_call_with_cleanup(
+        &mut self,
+        borrow: &Value,
+        next: &Value,
+        dead: &[usize],
+    ) -> Result<(usize, usize)> {
         let a = &borrow["Assign"];
         let receiver = id(&a[0]["kind"]["Local"])?;
         let tmp = slot(receiver, self.slots.get(receiver).ok_or(BAD)?);
@@ -186,15 +199,25 @@ impl Erase<'_> {
                 && call_region != region
                 && dest["ty"] == boolean()
                 && *dest == slot(out, self.slots.get(out).ok_or(BAD)?)
-                && cleanup.len() == 2
-                && cleanup[0]["kind"] == json!({"StorageDead":1})
-                && cleanup[1]["kind"] == "UnwindResume"
+                && cleanup.len() == dead.len() + 1
+                && cleanup
+                    .iter()
+                    .zip(dead)
+                    .all(|(s, n)| s["kind"] == json!({"StorageDead":n}))
+                && cleanup[dead.len()]["kind"] == "UnwindResume"
                 && *next
                     == json!({"Call":{"dest":dest, "on_unwind":unwind,
                 "call":{"func":{"Regular":{"kind":{"Fun":n},"generics":args(json!([{"Body":call_region}]))}},
                 "safety":"Inherit","args":[{"Move":tmp}]}}}),
         )?;
 
+        Ok((receiver, out))
+    }
+
+    // Keep the slot and its storage edges, carrying the scalar read instead.
+    fn ascii(&mut self, borrow: &mut Value, next: &mut Value) -> Result<()> {
+        let (receiver, out) = self.ascii_call(borrow, next)?;
+        let dest = slot(out, &self.slots[out]);
         let temp = json!({"kind":{"Local":receiver},"ty":scalar()});
         let scalar_input = json!({"kind":{"Local":1},"ty":scalar()});
         // The incoming checked scalar is exactly the Rust code point.
@@ -259,7 +282,12 @@ impl Erase<'_> {
     }
 }
 
-fn prepare(source: &l::Source, n: usize) -> Result<(Value, BTreeSet<usize>)> {
+enum Prepared {
+    Scalar(Value),
+    Bitmap(u128, Option<tables::Tables>),
+}
+
+fn prepare(source: &l::Source, n: usize) -> Result<(Prepared, BTreeSet<usize>)> {
     let t = &source.translated;
     let d = nominals::function(source, n)?;
     check(
@@ -281,6 +309,7 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Value, BTreeSet<usize>)> {
     // Validate tuple arities and statement variants before editing a copy.
     let _: l::Body = serde_json::from_value(d.body.clone()).map_err(|_| BAD)?;
     let b = &d.body["Structured"];
+    let is_trie = trie::candidate(d);
     let original = b["locals"]["locals"].as_array().ok_or(BAD)?;
     check(
         b["locals"]["arg_count"] == 1
@@ -291,11 +320,9 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Value, BTreeSet<usize>)> {
                 p["index"] == i
                     && p["borrowck_constraints"] == json!([])
                     && p.get("drop_flag_for") == Some(&Value::Null)
-                    && supported(&p["ty"])
+                    && (is_trie || supported(&p["ty"]))
             }),
     )?;
-    let mut body = d.body.clone();
-    let b = &mut body["Structured"];
     let mut pass = Erase {
         source,
         slots: original,
@@ -303,6 +330,26 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Value, BTreeSet<usize>)> {
         receivers: BTreeSet::new(),
         regions: id(&b["bound_body_regions"])?,
     };
+    if is_trie {
+        check(d.item_meta.has_errors == Some(false))?;
+        let path = Value::Array(
+            d.item_meta
+                .name
+                .iter()
+                .map(|part| json!({"Ident":[part.ident(),0]}))
+                .collect(),
+        );
+        evidence::indexed(t, json!({"Fun":n}), &path).ok_or(BAD)?;
+        let (mask, tables) = trie::validate(&mut pass, &b["body"]).map_err(|_| BAD)?;
+        return Ok((Prepared::Bitmap(mask, Some(tables)), pass.calls));
+    }
+    if original.iter().any(|p| p["ty"] == bitmap::wide()) {
+        check(d.item_meta.has_errors == Some(false))?;
+        let mask = bitmap::validate(&mut pass, &b["body"])?;
+        return Ok((Prepared::Bitmap(mask, None), pass.calls));
+    }
+    let mut body = d.body.clone();
+    let b = &mut body["Structured"];
     pass.block(&mut b["body"])?;
     for p in b["locals"]["locals"].as_array_mut().ok_or(BAD)? {
         if loan(&p["ty"]) {
@@ -312,7 +359,7 @@ fn prepare(source: &l::Source, n: usize) -> Result<(Value, BTreeSet<usize>)> {
             p["ty"] = scalar();
         }
     }
-    Ok((body, pass.calls))
+    Ok((Prepared::Scalar(body), pass.calls))
 }
 
 fn wrapper(function: c::FunctionId) -> c::Function {
@@ -343,7 +390,7 @@ fn wrapper(function: c::FunctionId) -> c::Function {
 }
 
 pub(in crate::compilation) fn lower(
-    source: &mut l::Source,
+    source: &l::Source,
     roots: &[String],
     profile: c::PointerWidth,
 ) -> Result<Option<Program>> {
@@ -402,10 +449,23 @@ pub(in crate::compilation) fn lower(
         ..Default::default()
     };
     for (n, body) in order.into_iter().zip(bodies) {
-        let d = source.translated.fun_decls[n].as_mut().ok_or(BAD)?;
-        d.body = body;
-        d.signature = nominals::signature(&[&scalar()], &boolean());
-        functions.push(scalar_core::lower_raw(d, &signatures, &records)?);
+        functions.push(match body {
+            Prepared::Bitmap(mask, tables) => bitmap::lower(mask, tables),
+            Prepared::Scalar(body) => {
+                // Erase only the selected body. Other checked frontend probes
+                // retain the same immutable source and original evidence.
+                let d = source.translated.fun_decls[n].as_ref().ok_or(BAD)?;
+                let erased = l::Declaration {
+                    def_id: d.def_id,
+                    item_meta: d.item_meta.clone(),
+                    generics: d.generics.clone(),
+                    signature: nominals::signature(&[&scalar()], &boolean()),
+                    src: d.src.clone(),
+                    body,
+                };
+                scalar_core::lower_raw(&erased, &signatures, &records)?
+            }
+        });
     }
     Ok(Some(Program {
         functions,

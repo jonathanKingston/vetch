@@ -128,6 +128,7 @@ pub(crate) fn section(
                     &mut decls,
                     None,
                     ScalarTables {
+                        static_bytes: &Default::default(),
                         decimal_parser: None,
                         records: unit.records(),
                         enums: &[],

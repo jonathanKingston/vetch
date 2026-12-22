@@ -12,7 +12,7 @@ clippy_flags=(
     -D unsafe_op_in_unsafe_fn
 )
 
-for manifest in Cargo.toml emitter/Cargo.toml browser-rust/Cargo.toml crates/js-tooling/Cargo.toml crates/core-ir/Cargo.toml crates/backend-js/Cargo.toml examples/quickstart/Cargo.toml examples/fetch-dom/Cargo.toml examples/canvas-dom/Cargo.toml examples/console-dom/Cargo.toml examples/dataset-dom/Cargo.toml examples/events-dom/Cargo.toml; do
+for manifest in Cargo.toml emitter/Cargo.toml browser-rust/Cargo.toml crates/js-tooling/Cargo.toml crates/core-ir/Cargo.toml crates/backend-js/Cargo.toml tools/crate-parity/Cargo.toml examples/quickstart/Cargo.toml examples/byte-vectors/Cargo.toml examples/fetch-dom/Cargo.toml examples/canvas-dom/Cargo.toml examples/console-dom/Cargo.toml examples/dataset-dom/Cargo.toml examples/events-dom/Cargo.toml; do
     cargo fmt --manifest-path "$manifest" --all --check
     features=()
     if [[ $manifest == emitter/Cargo.toml ]]; then features+=(--features legacy-reference); fi

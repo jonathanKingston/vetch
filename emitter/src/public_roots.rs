@@ -5,11 +5,56 @@
 //! distinguish a same-name re-export from a rename.
 use proc_macro2::LineColumn;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use syn::{
     Attribute, Expr, Item, ItemMod, Lit, Meta, Token, UseTree, Visibility, ext::IdentExt,
     punctuated::Punctuated, spanned::Spanned,
 };
+
+#[path = "cargo_roots.rs"]
+mod cargo_roots;
+#[path = "reexport_roots.rs"]
+mod reexport_roots;
+pub use cargo_roots::from_cargo;
+
+type Features = BTreeSet<String>;
+
+/// The extraction and the compiler-checked guard requirements stay together.
+/// Ordinary LLBC files always enter with no external feature evidence.
+pub struct Input {
+    bytes: Vec<u8>,
+    checked: Features,
+}
+impl Input {
+    pub fn raw(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            checked: Features::new(),
+        }
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn into_text(self) -> Result<String, String> {
+        String::from_utf8(self.bytes).map_err(|e| e.to_string())
+    }
+
+    pub fn verify(&self, owner: &str, selected: &[(usize, &str, &str)]) -> Check<()> {
+        if self.checked.is_empty() {
+            return verify(&self.bytes, owner, selected);
+        }
+        let document: Value = serde_json::from_slice(&self.bytes).map_err(|_| REFUSED)?;
+        verify_document(&document, owner, selected)?
+            .is_subset(&self.checked)
+            .then_some(())
+            .ok_or(REFUSED)
+    }
+}
 
 const REFUSED: &str = "missing public module or same-name re-export evidence";
 type Check<T> = Result<T, &'static str>;
@@ -223,16 +268,25 @@ fn external_modules_only(root: &syn::File) -> bool {
     })
 }
 
-fn module_file(files: &[Value], root: &SourceFile<'_>, item: &ItemMod) -> Check<usize> {
+fn module_file(
+    files: &[Value],
+    root: &SourceFile<'_>,
+    item: &ItemMod,
+    needs: &mut Features,
+) -> Check<usize> {
     let mut path = None;
     if let Some(attr) = modifier(&item.attrs)? {
         if attr.path().is_ident("cfg") {
             let guard = attr.parse_args::<Meta>().map_err(|_| REFUSED)?;
             if !matches!(item.vis, Visibility::Public(_))
                 || item.ident != string_value(&guard, "feature").ok_or(REFUSED)?
-                || !external_modules_only(&root.ast)
             {
                 return Err(REFUSED);
+            }
+            if !external_modules_only(&root.ast) {
+                // Defer this obligation only. Every path, visibility, spelling,
+                // span and uniqueness check remains mandatory.
+                needs.insert(item.ident.to_string());
             }
         } else {
             path = Some(string_value(&attr.meta, "path").ok_or(REFUSED)?);
@@ -327,7 +381,10 @@ fn function(items: &[Item], file: &SourceFile<'_>, name: &str, meta: &Value) -> 
 /// item-name table and the corresponding public Rust definition.
 pub fn verify(input: &[u8], owner: &str, selected: &[(usize, &str, &str)]) -> Check<()> {
     let document: Value = serde_json::from_slice(input).map_err(|_| REFUSED)?;
-    verify_document(&document, owner, selected)
+    verify_document(&document, owner, selected)?
+        .is_empty()
+        .then_some(())
+        .ok_or(REFUSED)
 }
 
 fn exported_path(names: &[Value], index: usize, decl: &Value, expected: Value) -> Check<()> {
@@ -346,7 +403,12 @@ fn exported_path(names: &[Value], index: usize, decl: &Value, expected: Value) -
     Ok(())
 }
 
-fn verify_document(document: &Value, owner: &str, selected: &[(usize, &str, &str)]) -> Check<()> {
+fn verify_document(
+    document: &Value,
+    owner: &str,
+    selected: &[(usize, &str, &str)],
+) -> Check<Features> {
+    let mut needs = Features::new();
     let krate = &document["translated"];
     if document["has_errors"] != false || krate["crate_name"] != owner {
         return Err(REFUSED);
@@ -375,7 +437,7 @@ fn verify_document(document: &Value, owner: &str, selected: &[(usize, &str, &str
             }
             function(items, &root, name, meta)?;
         } else {
-            let id = module_file(files, &root, item)?;
+            let id = module_file(files, &root, item, &mut needs)?;
             let file = match modules.entry(id) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::btree_map::Entry::Vacant(e) => {
@@ -388,13 +450,21 @@ fn verify_document(document: &Value, owner: &str, selected: &[(usize, &str, &str
             function(&file.ast.items, file, name, meta)?;
         }
     }
-    Ok(())
+    Ok(needs)
 }
 
 /// Resolve the exact Charon starting paths before the shared emitter
 /// flattens names. Transitive callees can themselves be public, or share a
 /// name with a requested function in a different module.
 pub fn selected_names(document: &Value, paths: &[&str]) -> Result<Vec<String>, String> {
+    let (names, needs) = requirements(document, paths)?;
+    if !needs.is_empty() {
+        return Err(REFUSED.into());
+    }
+    Ok(names)
+}
+
+fn requirements(document: &Value, paths: &[&str]) -> Result<(Vec<String>, Features), String> {
     if document["has_errors"] != false {
         return Err("expected error-free selected LLBC".into());
     }
@@ -437,10 +507,12 @@ pub fn selected_names(document: &Value, paths: &[&str]) -> Result<Vec<String>, S
             })?;
         }
     }
-    if !nested.is_empty() {
-        verify_document(document, owner, &nested)?;
-    }
-    Ok(names.into_keys().map(str::to_owned).collect())
+    let needs = if nested.is_empty() {
+        Features::new()
+    } else {
+        verify_document(document, owner, &nested)?
+    };
+    Ok((names.into_keys().map(str::to_owned).collect(), needs))
 }
 
 #[cfg(test)]
@@ -703,5 +775,31 @@ mod tests {
         let entries = attrs["attributes"].as_array_mut().unwrap();
         entries.push(entries[0].clone());
         assert!(select(&changed).is_err());
+    }
+
+    #[test]
+    fn guarded_modules_with_possible_macro_fallback_need_live_compiler_evidence() {
+        let root = r#"
+            #[cfg(feature="calc")] pub mod calc;
+            #[cfg(not(feature="calc"))]
+            macro_rules! hidden { () => { mod calc; pub use calc::score as public_alias; } }
+            #[cfg(not(feature="calc"))] hidden!();
+        "#;
+        let doc = external(root, "src/calc.rs");
+        let paths = ["crate::calc::score"];
+        let (names, needs) = super::requirements(&doc, &paths).unwrap();
+        assert_eq!(names, ["score"]);
+        assert_eq!(needs, super::Features::from(["calc".to_owned()]));
+        assert!(selected_names(&doc, &paths).is_err());
+        let raw = super::Input::raw(serde_json::to_vec(&doc).unwrap());
+        assert!(raw.verify("demo", &[(0, "calc", "score")]).is_err());
+        for change in [
+            root.replace("pub mod calc;", "mod calc;"),
+            root.replace("pub mod calc;", "pub mod calc; mod r#calc;"),
+            root.replace("pub mod calc;", "#[cfg(any())] pub mod calc;"),
+            root.replace("feature=\"calc\"", "feature=\"other\""),
+        ] {
+            assert!(super::requirements(&external(&change, "src/calc.rs"), &paths).is_err());
+        }
     }
 }

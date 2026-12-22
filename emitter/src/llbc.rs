@@ -116,8 +116,11 @@ pub struct Declaration {
     pub body: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ItemMeta {
+    #[serde(default)]
+    #[allow(dead_code)] // The legacy binary does not check private byte tables.
+    pub has_errors: Option<bool>,
     pub name: Vec<PathPart>,
     pub is_local: bool,
     pub is_extern: bool,
@@ -129,7 +132,7 @@ pub struct ItemMeta {
     pub attr_info: Attributes,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub enum PathPart {
     Ident {
@@ -161,7 +164,7 @@ impl PathPart {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Attributes {
     pub public: bool,
 }
@@ -281,6 +284,11 @@ pub struct Field {
 pub struct GlobalDeclaration {
     pub def_id: Id,
     pub global_kind: Value,
+    // Static byte-table references also carry their SizeOf and AlignOf witness.
+    #[serde(default)]
+    pub size: Value,
+    #[serde(default)]
+    pub align: Value,
     pub ty: Value,
     pub value: Value,
     #[serde(default)]
