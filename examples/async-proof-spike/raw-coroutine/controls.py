@@ -5,7 +5,7 @@ from project import methods, project
 from validate_async_llbc import CRATE, declaration, path, values
 
 
-def controls(original, companion, plan):
+def changes(original, companion, plan):
     """Each mutant must get stuck or produce a different checked observation."""
     cases = {
         "wrongSlot": 1, "sharedPin": 1, "copyOwner": 1,
@@ -54,6 +54,11 @@ def controls(original, companion, plan):
         elif name == "wrongAnswer":
             add = calls[("core", "num", "<impl>", "wrapping_add")]
             add["args"][1]["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"][1] = "2"
+        yield name, polls, doc, other
+
+
+def controls(original, companion, plan):
+    for name, polls, doc, other in changes(original, companion, plan):
         candidate = project(doc, other, plan)
         yield f"""
 namespace {name}
