@@ -14,6 +14,10 @@ const signedDivision = [...signed, -7, -3, -2, 2, 3, 7];
 const unsigned = [0, 1, 2147483647, 2147483648, 4294967294, 4294967295];
 // Include exact MAX (65535 * 65537), MAX + 1 and products either side of 2^53.
 const wideUnsigned = [...unsigned, 2, 3, 5, 7, 17, 65535, 65536, 65537, 2097151, 2097152, 2097153, 4194304];
+// Adjacent values at both doubling bounds and at the final sum limit.
+const closureEdges = [
+  ...unsigned, 2, 3, 858993458, 858993459, 858993460, 1073741823, 1073741824, 1073741825, 2147483649,
+];
 const counts = Array.from({length: 34}, (_, i) => i);
 const invalid = u32 => [
   ...(u32 ? [-1, 4294967296] : [-2147483649, 2147483648, -0]), 0.5, Infinity, NaN, null, "0",
@@ -35,9 +39,9 @@ for (const fn of exports) {
     continue;
   }
   const wide = fn === "checked_rem_u32" || fn === "checked_mul_u32";
-  const checkedUnsigned = wide || fn === "checked_add_u32" || fn === "checked_sub_u32";
+  const checkedUnsigned = wide || fn === "generic" || fn === "checked_add_u32" || fn === "checked_sub_u32";
   const unsignedCases = fn === "masked" ? [...unsigned, 14, 15, 16, 17, 31, 32, 0x8000000f]
-    : wide ? wideUnsigned : unsigned;
+    : fn === "generic" ? closureEdges : wide ? wideUnsigned : unsigned;
   const fromU32 = checkedUnsigned || ["masked", "u32_to_i32", "shr_by_i32", "wrapping_neg_u32"].includes(fn);
   const unary = ["shifted", "masked", "u32_to_i32", "i32_to_u32", "not_i32", "neg_i32", "offset", "sign",
     "checked_neg_i32", "wrapping_neg_i32", "wrapping_neg_u32"].includes(fn);
@@ -61,6 +65,10 @@ for (const fn of exports) {
   // dividend's sign. The zero fallback and checked products return +0.
   if (fn === "masked") assert.equal(js.masked(-0), 0);
   if (checkedUnsigned) assert.equal(js[fn](-0, 0), 0);
+  if (fn === "generic") {
+    assert.equal(js.generic(0, -0), 0);
+    assert.equal(js.generic(-0, -0), -0);
+  }
   if (wide) {
     assert.equal(js[fn](-0, 1), fn === "checked_rem_u32" ? -0 : 0);
     assert.equal(js[fn](1, -0), 0);
