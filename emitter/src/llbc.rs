@@ -116,7 +116,7 @@ pub struct Declaration {
     pub body: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ItemMeta {
     #[serde(default)]
     #[allow(dead_code)] // The legacy binary does not check private byte tables.
@@ -132,7 +132,7 @@ pub struct ItemMeta {
     pub attr_info: Attributes,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub enum PathPart {
     Ident {
@@ -164,7 +164,7 @@ impl PathPart {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Attributes {
     pub public: bool,
 }

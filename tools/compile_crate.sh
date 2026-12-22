@@ -96,20 +96,8 @@ stage=$(mktemp -d "$output_dir/.vetch-build.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 module="$stage/${output##*/}"
 llbc="${module%.mjs}.llbc"
-extract=()
-emit_args=()
-nested=
-if (( ${#roots[@]} )); then
-    for path in "${roots[@]}"; do
-        if [[ $path == crate::*::* ]]; then nested=1; fi
-        extract+=("--start-from=$path")
-    done
-    # A public function can call another public function. Export only the
-    # requested roots, even when Charon has retained both in the same LLBC.
-    emit_args=(--selected-roots "${roots[@]}")
-fi
 emitter="$app/target/compact-scanner/debug/llbc-emit-js"
-if [[ -n $nested ]]; then
+if (( ${#roots[@]} )); then
     # The compiler must own both visibility checking and the selected extraction.
     (
         cd "$crate"
@@ -117,12 +105,12 @@ if [[ -n $nested ]]; then
             --cargo-roots "$aeneas/charon" "$package" "${roots[@]}"
     )
 else
-    extract+=(-- --lib --package "$package")
+    emit_args=()
     (
         cd "$crate"
         RUSTUP_TOOLCHAIN="$toolchain" CARGO_PROFILE_DEV_OVERFLOW_CHECKS=true \
             "$aeneas/charon" cargo --preset=aeneas --sysroot=default --no-dedup-serialized-ast \
-            --dest-file="$llbc" ${extract[@]+"${extract[@]}"}
+            --dest-file="$llbc" -- --lib --package "$package"
     )
 
     if [[ -n $certify ]]; then

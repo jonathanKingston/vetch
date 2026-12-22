@@ -390,7 +390,7 @@ fn wrapper(function: c::FunctionId) -> c::Function {
 }
 
 pub(in crate::compilation) fn lower(
-    source: &mut l::Source,
+    source: &l::Source,
     roots: &[String],
     profile: c::PointerWidth,
 ) -> Result<Option<Program>> {
@@ -452,10 +452,18 @@ pub(in crate::compilation) fn lower(
         functions.push(match body {
             Prepared::Bitmap(mask, tables) => bitmap::lower(mask, tables),
             Prepared::Scalar(body) => {
-                let d = source.translated.fun_decls[n].as_mut().ok_or(BAD)?;
-                d.body = body;
-                d.signature = nominals::signature(&[&scalar()], &boolean());
-                scalar_core::lower_raw(d, &signatures, &records)?
+                // Erase only the selected body. Other checked frontend probes
+                // retain the same immutable source and original evidence.
+                let d = source.translated.fun_decls[n].as_ref().ok_or(BAD)?;
+                let erased = l::Declaration {
+                    def_id: d.def_id,
+                    item_meta: d.item_meta.clone(),
+                    generics: d.generics.clone(),
+                    signature: nominals::signature(&[&scalar()], &boolean()),
+                    src: d.src.clone(),
+                    body,
+                };
+                scalar_core::lower_raw(&erased, &signatures, &records)?
             }
         });
     }

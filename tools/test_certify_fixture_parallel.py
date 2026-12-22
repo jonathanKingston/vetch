@@ -1303,7 +1303,7 @@ class SignedArithmeticTests(unittest.TestCase):
         folder = ROOT / "tools/signed_words"
         for name, count in [("ConstArithmetic", 4), ("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
                             ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5),
-                            ("WrappingShifts", 4), ("WordNegation", 6)]:
+                            ("WrappingShifts", 4), ("WordNegation", 6), ("SignedPick", 2)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)
@@ -1312,6 +1312,11 @@ class SignedArithmeticTests(unittest.TestCase):
             self.assertEqual(selected, [fn for fn in exports for _ in direct.CONTROLS[fn]])
             self.assertNotIn("Actual.program", diagnostic)
             for fn in exports:
+                if name == "SignedPick":
+                    self.assertIn('RejectsInvalid Actual.program "pick_i32" [.bool, .i32, .i32]', proof)
+                    self.assertIn("SignedModel.pick_i32 first x y = .ok", proof)
+                    self.assertIn(".bool true, .num (-2147483648), .num (2147483647)", diagnostic)
+                    self.assertIn(".bool false, .num (-2147483648), .num (2147483647)", diagnostic)
                 if name == "ConstArithmetic":
                     ty = "i32" if fn == "shifted" else "u32"
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}]', proof)
