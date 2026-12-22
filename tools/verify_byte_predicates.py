@@ -60,6 +60,16 @@ def _compositions():
             yield name, (f"pub fn {name}({args}) -> Option<usize> {{\n"
                          f"    {data}.iter().{method}({predicate})\n}}\n")
 
+    # The two distinct shared captures match memchr 2.8.4's naive
+    # memchr2 and memrchr2. Also exercise text and both argument orders.
+    for receiver, ty, data in (("bytes", "&[u8]", "haystack"), ("text", "&str", "haystack.as_bytes()")):
+        for order, args in (("pair", f"haystack: {ty}, n1: u8, n2: u8"),
+                            ("first_pair", f"n1: u8, n2: u8, haystack: {ty}")):
+            for method in ("position", "rposition"):
+                name = f"{receiver}_{method}_{order}"
+                yield name, (f"pub fn {name}({args}) -> Option<usize> {{\n"
+                             f"    {data}.iter().{method}(|&b| b == n1 || b == n2)\n}}\n")
+
     # nom 7.1.3 scans for a nonzero digit and then the end of the digit
     # run in both complete and streaming recognize_float_parts. Specialize
     # the search expressions to str, preserving UTF-8 byte offsets.
@@ -182,6 +192,11 @@ def _mutations(document):
     impl = table["trait_impls"][impl_id]
     ty = impl["impl_trait"]["generics"]["types"]
     yield name, "copied-item", dispatch, ty, 1, ty[0]
+    # Change only the outlives tag between Charon schemas, preserving the type and region.
+    bound = impl["generics"]["outlives"][0]["skip_binder"]
+    tag, = bound[0]
+    other = {"Lub": "Llo", "Llo": "Lub"}[tag]
+    yield name, "copied-outlives-tag", dispatch, bound, 0, {other: bound[0][tag]}
     slot = functions[end["kind"]["Fun"]]["src"]["TraitDefault"]["item_id"]
     params = impl["methods"][slot]["params"]
     yield name, "copied-binder", dispatch, params, "trait_clauses", params["trait_clauses"][:-1]
@@ -253,6 +268,39 @@ def _mutations(document):
     yield name, "collect-into", dispatch, into["implied_clauses"][0]["trait_"]["skip_binder"], "id", bound["id"]
     yield name, "collect-width", "byte map requires a copy", cast, "Unsigned", "U8"
     yield name, "collect-move", loan, collect["call"]["args"][0]["Move"]["kind"], "Local", 3
+
+    name = "bytes_position_first_pair"
+    steps, _, closure, body = load(name)
+    captures = [s["Assign"][1]["Ref"] for s in steps if "Assign" in s and "Ref" in s["Assign"][1]]
+    first, second = [r["place"]["kind"] for r in captures
+                     if "Local" in r["place"]["kind"] and r["kind"] == "Shared"]
+    yield name, "pair-duplicate", loan, second, "Local", first["Local"]
+    env = next(s["Assign"][1]["Aggregate"] for s in steps
+               if "Assign" in s and "Aggregate" in s["Assign"][1])
+    yield name, "pair-order", loan, env, 1, list(reversed(env[1]))
+    fields = closure["kind"]["Struct"]
+    lifetime = fields[0]["ty"]["Untagged"]["Ref"][0]
+    yield (name, "pair-lifetime", "byte iterator needs the matching local FnMut implementation",
+           fields[1]["ty"]["Untagged"]["Ref"], 0, lifetime)
+    switch = next(s["Switch"] for s in body if "Switch" in s)
+    yield name, "pair-branch", test, switch["data"], "fallback", 1
+    missed = switch["branches"][1]["statements"]
+    yield name, "pair-shortcut", test, switch["branches"][0], "statements", missed[:1]
+    read = missed[5]["kind"]["Assign"][1]["Use"][0]["Copy"][0]
+    field = read["kind"]["Projection"][0]["kind"]["Projection"][1]["Field"]
+    yield name, "pair-projection", test, field, 1, 0
+    equal = missed[6]["kind"]["Assign"][1]["BinaryOp"]
+    yield name, "pair-comparison", test, equal, 0, "Ne"
+    yield name, "pair-cleanup", test, missed[-2], "kind", {"StorageDead": 0}
+
+    name = "text_rposition_first_pair"
+    steps, _, _, _ = load(name)
+    view, start, _ = [s["Call"] for s in steps if "Call" in s]
+    source = start["call"]["args"][0]["Move"]["kind"]
+    yield name, "pair-view", loan, source, "Local", view["dest"]["kind"]["Local"]
+    metadata = next(s["Assign"][1]["Ref"]["ptr_metadata"]["Read"] for s in steps
+                    if "Assign" in s and "Read" in s["Assign"][1].get("Ref", {}).get("ptr_metadata", {}))
+    yield name, "pair-metadata", loan, metadata["kind"]["Projection"][0]["kind"], "Local", 1
 
     name = "text_position_outside_digits"
     steps, _, _, body = load(name)
@@ -383,6 +431,7 @@ def verify(root, bundle, env, temp, extract, reject):
     reduced = extract("mutations", bundle, env, folder, source=source, start_from=roots)
     # Confirm each individual root routes without the full matrix's text inputs.
     for name in ("bytes_position_first_eq_u8", "bytes_rposition_first_eq_u8",
+                 "bytes_position_first_pair", "text_rposition_first_pair",
                  "bytes_sum_usize_copy", "bytes_collect_u32_deref",
                  "bytes_copied_all_lt_u8", "bytes_copied_any_eq_star",
                  "text_position_outside_digits", "text_rposition_eq_u8"):

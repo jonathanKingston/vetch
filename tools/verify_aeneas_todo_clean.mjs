@@ -8,7 +8,7 @@ const args = process.argv.slice(2);
 assert.equal(args.length, 6, 'usage: verify_aeneas_todo_clean.mjs STAGE ORIGINAL BUNDLE LEAN TARGET NEW_OUTPUT');
 const [stage, original, bundle, lean, cargo, out] = args.map(arg => resolve(arg));
 const {application, exactMount, pins, replayEnv, report, root, run, save, sourceTarget, stamp, work, write} =
-  deriveBrowserRoles(stage, original, bundle, lean, cargo, out);
+  await deriveBrowserRoles(stage, original, bundle, lean, cargo, out);
 run('assemble-all-exports', 'bash', [join(root, 'tools/verify_aeneas_todo_retained.sh'), cargo, application],
   {cwd:root, extra:replayEnv});
 

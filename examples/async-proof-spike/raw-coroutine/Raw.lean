@@ -1,5 +1,5 @@
 /-!
-Normal-path projection of the optimized coroutine LLBC for three closed examples.
+Normal-path projection of the optimized coroutine LLBC for the closed examples.
 The input language follows the actual register numbers, place projections, branch
 operands and calls. Unknown or uninitialized operations get stuck. No substitution
 of a poll, a frame tag, a child constructor, or a user Future method is allowed.
@@ -16,10 +16,19 @@ inductive Child where
   | once (marked : Bool) (x : Word)
   | ready (x : Word)
   | taken
+  | receiver (id : Nat)
   deriving DecidableEq, Repr
+
+/-- Captures are moved out of their original slot exactly once. -/
+inductive Captured where
+  | word (x : Word)
+  | channels (owners : List (Option Nat))
 
 inductive Effect where
   | newFrame (tag : Nat) (x : Word)
+  | received (tag : Nat) (ids : List Nat)
+  | ask (id : Nat) (result : Option Word)
+  | dropCall (id : Nat)
   | inspect (tag : Nat)
   | save (tag : Nat) (c : Child)
   | mark (b : Bool)
@@ -29,15 +38,17 @@ inductive Effect where
   | destroy (tag : Nat)
   deriving DecidableEq, Repr
 
+abbrev Address := Nat × Nat
+
 inductive Site where
-  | frame | child | context | waker | local (i : Nat)
+  | frame | child | context | waker | local (i : Nat) | slot (addr : Address)
 
 inductive Access where
   | shared | mut | twoPhase
 
 inductive V where
   | hole | dead | unit | word (x : Word) | bit (b : Bool) | tag (t : Nat)
-  | frame (t : Nat) (x : Word) | child (c : Child) | reply (x : Option Word)
+  | frame (t : Nat) (x : Captured) | child (c : Child) | reply (x : Option Word)
   | loan (a : Access) (p : Site) | pin (p : Site) | nonnull | resume
 
 inductive Field where
@@ -50,8 +61,11 @@ structure Memory where
   locals : Registers := []
   liveCount : Nat := 0
   done : Bool := false
-  frame : Option (Nat × Word) := none
+  frame : Option (Nat × Captured) := none
   saved : Option Child := none
+  fields : List (Address × V) := []
+  pinned : List Address := []
+  answers : List (Nat × Option Word) := []
   log : List Effect := []
 
 abbrev M := StateT Memory Option
@@ -85,6 +99,31 @@ def dead (i : Nat) : Code := do
   put i .dead
   modify fun s => { s with liveCount := s.liveCount - 1 }
 
+/-- The two frame layouts have different saved fields. Use the actual
+variant and field numbers while the outer tag can still be Unresumed. -/
+def address (p : Place) : M Address := do
+  let [.deref, .field (some tag) i, .field none 1, .field none 0] := p.2 | failure
+  let .loan .mut .frame ← fetch p.1 | failure
+  let some (_, .channels slots) := (← get).frame | failure
+  let allowed := if slots.length == 1 then [(3,1)] else [(3,2),(3,3),(4,2),(4,3),(4,4)]
+  guard (allowed.contains (tag, i))
+  return (tag, i)
+
+def fieldAt (a : Address) : M V := do
+  let some v := (← get).fields.lookup a | failure
+  return v
+
+def saveAt (p : Place) (v : V) : Code := do
+  let a ← address p
+  match a, v with
+  | (4, 4), .bit _ | (4, 2), .word _ => pure ()
+  | (3, 1), .child (.receiver _) | (3, 2), .child (.receiver _)
+  | (3, 3), .child (.receiver _) | (4, 3), .child (.receiver _) =>
+    guard ((← get).fields.lookup a).isNone
+    guard (!(← get).pinned.contains a)
+  | _, _ => failure
+  modify fun s => { s with fields := (a, v) :: s.fields }
+
 def readAt (p : Place) : M V := do
   let v ← fetch p.1
   match p.2, v with
@@ -96,8 +135,10 @@ def readAt (p : Place) : M V := do
     let some (t, x) := (← get).frame | failure
     return .frame t x
   | [.deref, .field (some 0) 0], .loan .mut .frame =>
-    let some (0, x) := (← get).frame | failure
+    let some (0, .word x) := (← get).frame | failure
     return .word x
+  | [.deref, .field (some 4) _, .field none 1, .field none 0], .loan .mut .frame =>
+    fieldAt (← address p)
   | [.deref, .field none i], .loan .shared .child =>
     let some (.once b x) := (← get).saved | failure
     match i with
@@ -117,14 +158,43 @@ def readPin (p : Place) : M V := do
   let .loan .mut .frame ← readAt p | failure
   return .loan .mut .frame
 
+def takeCapture (p : Place) : M Nat := do
+  let [.deref, .field (some 0) i] := p.2 | failure
+  let .loan .mut .frame ← fetch p.1 | failure
+  let some (0, .channels slots) := (← get).frame | failure
+  let some (some channel) := slots[i]? | failure
+  modify fun s => { s with frame := some (0, .channels (slots.set i none)) }
+  return channel
+
+def consume (p : Place) (dropping : Bool) : M Nat := do
+  if let [.deref, .field (some 0) _] := p.2 then return ← takeCapture p
+  let a ← address p
+  guard (dropping || !(← get).pinned.contains a)
+  let .child (.receiver channel) ← fieldAt a | failure
+  modify fun s => { s with fields := s.fields.filter (·.1 != a) }
+  return channel
+
 def move (p : Place) : M V := do
-  guard p.2.isEmpty
-  let v ← fetch p.1
-  put p.1 .hole
-  return v
+  if p.2.isEmpty then
+    let v ← fetch p.1
+    put p.1 .hole
+    return v
+  return .child (.receiver (← consume p false))
+
+/-- A precise call of the external Receiver destructor. Clearing the logical
+owner records consumption, without claiming to move a pinned value. -/
+def dropAt (p : Place) : Code := do
+  emit (.dropCall (← consume p true))
 
 def ref (a : Access) (p : Place) : M V := do
+  if let some (_, .channels _) := (← get).frame then
+    if let [.deref, .field (some _) _, .field none 1, .field none 0] := p.2 then
+      let .mut := a | failure
+      let key ← address p
+      let .child (.receiver _) ← fieldAt key | failure
+      return .loan .mut (.slot key)
   match a, p.2, ← fetch p.1 with
+  | .twoPhase, [.deref], .loan .mut (.slot key) => return .loan .twoPhase (.slot key)
   | .mut, [.deref, .field (some 3) 1, .field none 1, .field none 0], .loan .mut .frame =>
     guard (← get).saved.isSome
     return .loan .mut .child
@@ -137,6 +207,8 @@ def ref (a : Access) (p : Place) : M V := do
 
 def assign (p : Place) (rhs : M V) : Code := do
   let v ← rhs
+  if let some (_, .channels _) := (← get).frame then
+    if !p.2.isEmpty then return ← saveAt p v
   match p.2 with
   | [] =>
     nonOwner p.1
@@ -202,12 +274,15 @@ def invoke (body : Code) (args : List V) : M V := do
 inductive Op where
   | frame (tag : Nat) | child | resume | reply (tag : Nat) | unit
   | transmute | intoFuture | newUnchecked | deref | derefMut | waker | wakeByRef
-  | ready | pollReady | poll (body : Code) | wrappingAdd
+  | ready | pollReady | pollReceiver | poll (body : Code) | wrappingAdd
 
 def eval (op : Op) (operands : List (M V)) : M V := do
   let vs ← operands.mapM id
   match op, vs with
-  | .frame tag, [.word x] => return .frame tag x
+  | .frame tag, [.word x] => return .frame tag (.word x)
+  | .frame tag, [.child (.receiver a)] => return .frame tag (.channels [some a])
+  | .frame tag, [.child (.receiver a), .child (.receiver b)] =>
+    return .frame tag (.channels [some a, some b])
   | .child, [.bit b, .word x] => return .child (.once b x)
   | .resume, [.nonnull] => return .resume
   | .reply 0, [.word x] => return .reply (some x)
@@ -217,6 +292,16 @@ def eval (op : Op) (operands : List (M V)) : M V := do
   | .transmute, [.nonnull] => return .loan .mut .context
   | .intoFuture, [.child c] => return .child c
   | .newUnchecked, [.loan .twoPhase .child] => return .pin .child
+  | .newUnchecked, [.loan .twoPhase (.slot key)] =>
+    modify fun s => { s with pinned := s.pinned.insert key }
+    return .pin (.slot key)
+  | .pollReceiver, [.pin (.slot key), .loan .twoPhase .context] =>
+    let .child (.receiver channel) ← fieldAt key | failure
+    let (expected, response) :: rest := (← get).answers | failure
+    guard (channel == expected)
+    modify fun s => { s with answers := rest }
+    emit (.ask channel response)
+    return .reply response
   | .deref, [.loan .shared (.local i)] =>
     let .pin .child ← fetch i | failure
     return .loan .shared .child
@@ -242,9 +327,15 @@ structure Program where
   glue : Code
 
 def start (p : Program) : Code := do
-  let .frame t x ← invoke p.ctor [.word .input] | failure
-  modify fun s => { s with frame := some (t, x) }
+  let .frame t (.word x) ← invoke p.ctor [.word .input] | failure
+  modify fun s => { s with frame := some (t, .word x) }
   emit (.newFrame t x)
+
+def capture (p : Program) (ids : List Nat) : Code := do
+  let .frame t (.channels slots) ← invoke p.ctor (ids.map fun i => .child (.receiver i)) | failure
+  let some names := slots.mapM id | failure
+  modify fun s => { s with frame := some (t, .channels slots) }
+  emit (.received t names)
 
 def poll (p : Program) : Code := do
   let .reply r ← invoke p.resume [.pin .frame, .loan .mut .context] | failure
@@ -255,7 +346,13 @@ No destructor invocation is inferred from a tag change. -/
 def release (p : Program) : Code := do
   let some (t, _) := (← get).frame | failure
   let .unit ← invoke p.glue [.loan .mut .frame] | failure
-  modify fun s => { s with frame := none, saved := none }
+  let some (_, held) := (← get).frame | failure
+  if let .channels slots := held then
+    guard (slots.all Option.isNone)
+    guard (← get).saved.isNone
+    for (_, v) in (← get).fields do
+      if let .child _ := v then failure
+  modify fun s => { s with frame := none, saved := none, fields := [], pinned := [] }
   emit (.destroy t)
 
 def trace (p : Program) (n : Nat) : Option (List Effect) := do

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Opt-in comparison with genuine, unmodified .343 coroutine bodies."""
 import argparse
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import sys
@@ -10,9 +11,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "tools"))
 
 from certify_crate import lean_string, run
-from compile_async import build, compile_task
+from compile_async import build, build_host, compile_task
 from controls import controls
 from project import project
+from receivers import export_proof, receiver_proof
 from toolchain_preflight import extraction_env
 from validate_async_llbc import INDEXED, read, require
 from verify_async_proof import LEAN, checked_claims, proof_batch
@@ -96,44 +98,84 @@ end AsyncProtocol.Evidence
 """
 
 
-def verify(bundle, upstream, work, env, checker):
+def verify(bundle, upstream, work, env, checker, *, receiver_paths=False, receiver_exports=False):
     """Share protocol and interpreter libraries only. No reuse of generated input or verdicts."""
-    base = dict(checker, LEAN_PATH=os.pathsep.join([str(work), checker["LEAN_PATH"]]))
-    for lib in ("Raw", "Correspondence"):
+    receivers = receiver_paths or receiver_exports
+    if receivers:
+        probe = work / "receiver-callbacks"
+        run(["rustc", "--edition=2024", "-Dwarnings", "-Funsafe-code", "-C", "overflow-checks=on",
+             *build_host(work, env), HERE / "receiver_callbacks.rs", "-o", probe], env)
+        run([probe], env)
+        print("Native receiver registration, callback ordering and cancellation checks passed.")
+    libraries = ("Raw", "ReceiverPaths" if receiver_paths else "Correspondence")
+    if receiver_exports:
+        libraries = ("Raw", "ReceiverPaths", "Correspondence", "ReceiverExports")
+    search = str(work) if receiver_paths else os.pathsep.join([str(work), checker["LEAN_PATH"]])
+    base = dict(checker, LEAN_PATH=search)
+    for lib in libraries:
         run([*LEAN, f"--root={HERE}", "-o", work / f"{lib}.olean", HERE / f"{lib}.lean"], base)
-    for case in CASES:
+    cases = ("controlled", "sequence") if receivers else CASES
+    for case in cases:
         stage = work / case
         module = stage / "kernel.mjs"
         companion = compile_task(bundle, HERE.parent / f"{case}.rs", module, env, upstream=upstream)
         original = read(module.with_suffix(".upstream.llbc"))
         plan = read(module.with_suffix(".async.json"))
-        body = proof(case, module, original, companion, plan)
         lean = dict(base, LEAN_PATH=os.pathsep.join([str(stage), base["LEAN_PATH"]]))
-        model = stage / "CrateModel"
-        model.with_suffix(".llbc").write_bytes(module.with_suffix(".llbc").read_bytes())
-        run([bundle / "aeneas", "-backend", "lean", model.with_suffix(".llbc"),
-             "-dest", stage, "-namespace", "CrateModel"], lean)
         cmd = [*LEAN, f"--root={stage}"]
-        run([*cmd, "-o", model.with_suffix(".olean"), model.with_suffix(".lean")], lean)
+        if receivers:
+            require(original["charon_version"] == INDEXED, "expected Charon 0.1.343")
+            body = receiver_proof(case, original, companion, plan)
+            claims = ["ReceiverPaths.verified"]
+        else:
+            body = proof(case, module, original, companion, plan)
+            claims = ["Evidence.exact_file", "Evidence.verified"]
+        if not receiver_paths:
+            model = stage / "CrateModel"
+            model.with_suffix(".llbc").write_bytes(module.with_suffix(".llbc").read_bytes())
+            run([bundle / "aeneas", "-backend", "lean", model.with_suffix(".llbc"),
+                 "-dest", stage, "-namespace", "CrateModel"], lean)
+            run([*cmd, "-o", model.with_suffix(".olean"), model.with_suffix(".lean")], lean)
         script = stage / "Evidence.lean"
         script.write_text(body)
-        result = run([*cmd, script], lean)
-        require(checked_claims(result, ["Evidence.exact_file", "Evidence.verified"]),
+        output = ["-o", stage / "Evidence.olean"] if receiver_exports else []
+        result = run([*cmd, *output, script], lean)
+        require(checked_claims(result, claims),
                 "missing theorem or unexpected axiom")
         print(case, result.stdout, end="", flush=True)
+        if receiver_exports:
+            body, claims = export_proof(case, module, plan)
+            # The standard protocol proof binds the exact module bytes one level up.
+            target = stage / "shared" / "Bridge.lean"
+            target.parent.mkdir()
+            target.write_text(body)
+            result = run([*cmd, target], lean)
+            require(checked_claims(result, claims), "missing receiver export proof or unexpected axiom")
+            print(result.stdout, end="", flush=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path, help="pinned Aeneas bundle")
     parser.add_argument("--upstream", required=True, type=Path, help="separate Charon 0.1.343 bundle")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--receiver-paths", action="store_true",
+                       help="check native callback order and conditional parent ownership")
+    modes.add_argument("--receiver-exports", action="store_true",
+                       help="also verify both receiver protocols and terminal payload exports")
     args = parser.parse_args()
     bundle = args.bundle.resolve()
-    env = extraction_env(bundle, aeneas=True)
+    env = extraction_env(bundle, aeneas=not args.receiver_paths)
     env.update(LEAN_NUM_THREADS="1", RUSTUP_AUTO_INSTALL="0", PYTHONDONTWRITEBYTECODE="1")
     build(env)
-    with proof_batch(bundle, env) as checker, tempfile.TemporaryDirectory() as directory:
-        verify(bundle, args.upstream.resolve(), Path(directory), env, checker)
+    context = nullcontext(env) if args.receiver_paths else proof_batch(bundle, env, sequence=args.receiver_exports)
+    with context as checker, tempfile.TemporaryDirectory() as directory:
+        verify(bundle, args.upstream.resolve(), Path(directory), env, checker,
+               receiver_paths=args.receiver_paths, receiver_exports=args.receiver_exports)
+    if args.receiver_paths:
+        print("Lean checked parent ownership under external receiver responses. Host code and JS are outside this proof.")
+    elif args.receiver_exports:
+        print("Checked receiver paths and shared exports. Host implementation and callback timing remain external.")
 
 
 if __name__ == "__main__":
