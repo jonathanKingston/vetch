@@ -393,6 +393,42 @@ def verify_quickstart(bundle, rust_env, temp):
     run([*compile_crate, quickstart], env=rust_env)
     run(["node", "examples/quickstart/check.mjs", quickstart])
 
+    # Exercise opt-in features through the documented entry point.
+    vectors = ROOT / "examples/byte-vectors"
+    module = temp / "bytes" / "bytes.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, vectors, vectors / "bindings.json", module],
+        env=rust_env)
+    run(["node", vectors / "check.mjs", module])
+
+    copies = ROOT / "examples/fixed-array-copies"
+    copy_module = temp / "copies" / "copy.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, copies, copies / "bindings.json", copy_module],
+        env=rust_env)
+    run(["node", copies / "check.mjs", copy_module])
+
+    for fixture in ["mono-bytes", "llbc-byte-builder"]:
+        crate = ROOT / "examples" / fixture
+        output = temp / fixture / "entry.mjs"
+        run(["bash", "tools/compile_crate.sh", bundle, crate, crate / "bindings.json", output],
+            env=rust_env)
+        run(["node", crate / "check.mjs", output])
+
+    example = ROOT / "examples/rustcrypto-sha256"
+    digest = temp / "crypto" / "sha256.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, example, example / "digest.json", digest],
+        env=rust_env)
+    for suffix in [".ll", ".blocks.mjs", ".blocks.llbc"]:
+        if digest.with_suffix(suffix).exists():
+            raise SystemExit(f"Unexpected hybrid artifact for LLBC digest: {suffix}")
+    run(["node", example / "check-llbc.mjs", digest])
+    run(["node", example / "check-digest.mjs", digest])
+
+    hybrid = digest.with_name("hybrid.mjs")
+    run(["bash", "tools/compile_crate.sh", bundle, example, example / "hybrid.json", hybrid],
+        env=rust_env)
+    run(["node", example / "check.mjs", hybrid.with_suffix(".blocks.mjs")], env=rust_env)
+    run(["node", example / "check-digest.mjs", hybrid, "--hybrid"])
+
 
 def verify_certify_crate(bundle, rust_env, temp):
     """`compile_crate.sh --certify`: certified exports come from checked modules, the rest are reported."""
