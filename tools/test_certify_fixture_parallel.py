@@ -1052,6 +1052,11 @@ class SignedArithmeticTests(unittest.TestCase):
         changed = edits("checked_rem_u32", rem)
         self.assertIn("$y % $x", changed["swap_checked_rem_u32"])
         self.assertIn('$y === 0 ? { ["value"]: 1 }', changed["zero_checked_rem_u32"])
+        shift = "\tconst $n = 31;\n\tconst $s = ($y & $n) >>> 0;\n\tconst $v = $x << $s;\n"
+        for fn, body in [("wrapping_shl_i32", shift), ("wrapping_shr_i32", shift.replace(" << ", " >> "))]:
+            changed = edits(fn, body)
+            self.assertIn("$v = $x >>> $s;", changed[f"wrong_{fn}"])
+            self.assertIn("$n = 15;", changed[f"mask_{fn}"])
 
     def test_unsigned_product_controls_cover_maximum_and_rounded_overflow(self):
         controls = harness.certify_signed_arithmetic.CONTROLS["checked_mul_u32"]
@@ -1088,7 +1093,8 @@ class SignedArithmeticTests(unittest.TestCase):
         direct = harness.certify_signed_arithmetic
         folder = ROOT / "tools/signed_words"
         for name, count in [("ConstArithmetic", 4), ("SignedArithmetic", 9), ("SignedOrder", 4), ("ClosureOnce", 2),
-                            ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5)]:
+                            ("SignedDivision", 4), ("CheckedOptions", 8), ("CheckedUnsigned", 5),
+                            ("WrappingShifts", 4)]:
             fixture, = harness.selected_fixtures([name])
             exports = fixture[4]
             diagnostic, selected = direct.certificate(folder, exports, True)
@@ -1102,6 +1108,10 @@ class SignedArithmeticTests(unittest.TestCase):
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}]', proof)
                     self.assertIn(f"WordAgreement (SignedModel.{fn} x)", proof)
                     self.assertNotIn("OptionAgreement", proof)
+                if name == "WrappingShifts":
+                    self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.i32, .u32]', proof)
+                    self.assertIn(f"WordAgreement (SignedModel.{fn} x y)", proof)
+                    self.assertIn("U32.ofNatCore (4294967295)", diagnostic)
                 if name in {"CheckedOptions", "CheckedUnsigned"}:
                     ty = "u32" if fn.endswith("_u32") else "i32"
                     self.assertIn(f'RejectsInvalid Actual.program "{fn}" [.{ty}, .{ty}]', proof)
