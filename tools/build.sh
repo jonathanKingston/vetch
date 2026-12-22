@@ -1076,6 +1076,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasNominal.olean" "$2/proof/AeneasNominal.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSourceTarget.olean" "$2/proof/AeneasSourceTarget.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasBorrowedText.olean" "$2/proof/AeneasBorrowedText.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasLiveCopy.olean" "$2/proof/AeneasLiveCopy.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/CoreStringPatterns.olean" "$2/proof/CoreStringPatterns.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasTextPrimitives.olean" "$2/proof/AeneasTextPrimitives.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasDecimal.olean" "$2/proof/AeneasDecimal.lean"
@@ -1084,6 +1085,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasParse.olean" "$2/proof/AeneasParse.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSort.olean" "$2/proof/AeneasSort.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasSortJs.olean" "$2/proof/AeneasSortJs.lean"
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasMutString.olean" "$2/proof/AeneasMutString.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalar.olean" "$2/proof/AeneasScalar.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreScalar.olean" "$2/proof/AeneasJsCoreScalar.lean"
         # Proved once: the Lean reading of any Aeneas scalar tree evaluates like the tree.
@@ -1133,6 +1135,8 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreCheck.olean" "$2/proof/AeneasJsCoreCheck.lean"
         # Proved once: the checker for functions taking a BTreeMap<String, u32> token is sound.
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreMaps.olean" "$2/proof/AeneasJsCoreMaps.lean"
+        # Proved once: the checker for functions editing a `&mut String` cell is sound.
+        check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasJsCoreCells.olean" "$2/proof/AeneasJsCoreCells.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/JsCoreDecide.olean" "$2/proof/JsCoreDecide.lean"
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFunctionalLoops.olean" "$2/proof/AeneasFunctionalLoops.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalarTactics.olean" "$2/proof/AeneasScalarTactics.lean"

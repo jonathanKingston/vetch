@@ -824,6 +824,13 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-vec-enum-replay.json',import.meta.url))),{
   ...JSON.parse(fs.readFileSync(decisionsParse)),sourceBase:'4562758d2b6fd0eca489d91b9bb77a2b95574d44',otherParent:'b8caf482f1ea56a115bf38b5547b67f8e09ef129',
   previousSha256:hash(decisionsParse),mainSha256:hash(vecPin),
+  exporterSha256:'3e23e5003c31dde4672ef12065bffd3d3cbfa62f7dc9d24090ee133a1072598c',
+ });
+ // Reading String edits (Tree.stringEdit, the `--mut-string` policy) leaves both refusals unchanged.
+ const decisionsVec=new URL('./fixtures/decisions-vec-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsVec),'4af5dae3cf5e6089592b3b2bcf143918d58c1e35a06a62770f3f8f2ff39458d5');
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/mut-string-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(decisionsVec)),sourceBase:'f33942c111fa130179b75574b9862feb48db2e0a',previousSha256:hash(decisionsVec),
   exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
  });
  assert.deepEqual(latestProduct.cases,product.cases);
