@@ -55,7 +55,7 @@ def verify(root, bundle, env, modules, *, alternate=None):
             replay(stage)
             # Check both profiles' identical declarations once. A missing
             # type error in any negative call fails TypeScript's expect-error.
-            for source in (examples / "driver.d.mts", root / "tools/async_types.mts"):
+            for source in (examples / "driver.d.mts", examples / "browser.d.mts", root / "tools/async_types.mts"):
                 shutil.copyfile(source, stage / source.name)
             TIMINGS.run(["node", root / "node_modules/typescript/bin/tsc", "--strict", "--noEmit",
                          "--module", "NodeNext", stage / "async_types.mts"], cwd=root, env=env, check=True)

@@ -1408,7 +1408,7 @@ class FocusedTests(unittest.TestCase):
         self.assertEqual([c[-1] for c in commands if c[:2] == ["cargo", "test"] and "--features" in c
                           and "crates/backend-js/Cargo.toml" in c], ["compact-dispatch", "compact-control"])
         [tasks] = [c for c in commands if "tools/verify_async.py" in c]
-        self.assertEqual(tasks[3:], [Path("/bundle"), "--both-profiles", "--proofs", "--mutations"])
+        self.assertEqual(tasks[3:], [Path("/bundle"), "--both-profiles", "--proofs", "--mutations", "--chrome", "chrome"])
         [audit] = [c for c in commands if c[:2] == ["node", "tools/verify_retirement.mjs"]]
         self.assertEqual(str(audit[3]), build_env["LLBC_RETIREMENT_INPUTS"])
         compact = stages["verify_compact_scanner"]

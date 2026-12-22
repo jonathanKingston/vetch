@@ -3,7 +3,7 @@
 The [experimental async frontend](../../tools/compile_async.py) compiles a closed
 subset of safe Rust to **shared Core IR → Oxc JavaScript**. You can run a ready
 future, drive a task through a real pending poll, replace a waker, cancel an
-in-flight operation, and deliver a value to a suspended receiver. Start with
+in-flight operation, and resume from a promise, timer or fetch. Start with
 [ready.rs](ready.rs), then [wake_once.rs](wake_once.rs) and
 [controlled.rs](controlled.rs). [sequence.rs](sequence.rs) retains the first
 reply while a second receiver is pending.
@@ -20,20 +20,47 @@ Run from the repository root after the [pinned setup](../../CI.md). Set
 `AENEAS_DIR` to the unpacked bundle. The output directory must be fresh.
 No Lean build or alternative toolchain is needed for the runtime checks.
 
+### Try the browser example
+
+Build and check the tasks, then serve only the [demo](demo/index.html)
+directory on loopback. Choose a fresh directory each time.
+
+```sh
+python3 tools/verify_async.py "$AENEAS_DIR" --demo target/async-site &&
+  python3 -m http.server 8000 --bind 127.0.0.1 --directory target/async-site
+```
+
+Open `http://127.0.0.1:8000/`. The page runs a local promise, fetches the
+included [message](demo/message.txt), starts a short timer and awaits two
+replies. Try **Start 30 s timer** and **Cancel timer**. Cancelling before
+the timer fires releases one wait and one frame without a wake. The
+[page script](demo/demo.mjs) counts true results of the generated wake
+functions and reads drop counts from the live handles. The host and
+scheduler are tested separately from the Lean proofs.
+
+The site contains the two emitted kernels, two host modules, HTML, page
+script and text input. Add `--chrome /path/to/chrome` to check the staged
+page and buttons in Chromium. Use a separate `--output` directory if you
+also need the compiler artifacts. Stop the server with Ctrl+C.
+
+### Use the modules directly
+
 ```sh
 python3 tools/verify_async.py "$AENEAS_DIR" --output target/async-demo
 ```
 
 This compiles all seven examples, builds a native Rust oracle, replays the same
-event sequences on the emitted modules and checks renamed functions.
-Try the generated modules in Node 24 from the repository root.
+event sequences on the emitted modules and checks the promise and timer
+adapters. Try the generated modules in Node 24 or in a browser ES module
+served from the repository root.
 
 ```js
 import * as ready from "./target/async-demo/ready.mjs";
 import * as wake from "./target/async-demo/wake_once.mjs";
 import * as receiver from "./target/async-demo/controlled.mjs";
 import * as pair from "./target/async-demo/sequence.mjs";
-import { createTask, createSequence } from "./examples/async-proof-spike/driver.mjs";
+import { createTask } from "./examples/async-proof-spike/driver.mjs";
+import { fromPromise, fromSequence, afterTimer, fetchLength } from "./examples/async-proof-spike/browser.mjs";
 
 let wakes = 0;
 const context = { wakeByRef() { wakes += 1; } };
@@ -44,27 +71,46 @@ const task = createTask(wake, "with_wake", 41);
 console.log(task.poll(context), wakes); // { ready: false }, 1
 console.log(task.poll(context));        // { ready: true, value: 42 }
 
-const operation = createTask(receiver, "controlled");
-console.log(operation.poll(context)); // { ready: false }
-console.log(operation.signal(41));    // true, wakes the task
-console.log(operation.poll(context)); // { ready: true, value: 42 }
+const operation = fromPromise(receiver, () => Promise.resolve(41));
+console.log(await operation.result);    // 42
+console.log(operation.lifecycle);       // one frame and one suspension released
 
-const two = createSequence(pair, "sequence");
-two.poll(context);                    // registers receiver 0
-two.signal(0, 11);
-two.poll(context);                    // registers receiver 1
-two.signal(1, 31);
-console.log(two.poll(context));       // { ready: true, value: 42 }
-console.log(two.lifecycle);           // two receivers, two suspensions, one frame released
+const two = fromSequence(pair, () => Promise.resolve(11), () => Promise.resolve(31));
+console.log(await two.result);          // 42, after two wakes
+console.log(two.lifecycle);             // two receivers, two suspensions, one frame released
 
-const cancelled = createTask(receiver, "controlled");
-cancelled.poll(context);
-console.log(cancelled.cancel());      // true, releases the frame
-console.log(cancelled.signal(41));    // false, no wake after cancellation
+const timer = afterTimer(receiver, 60000, 41);
+console.log(timer.cancel());            // true, clears the timer
+await timer.result.catch(error => console.log(error.name)); // AbortError
+console.log(timer.cancel());            // false
+
+// In a browser, serve a local same-origin resource.
+if (typeof document !== "undefined") {
+  const request = fetchLength(receiver, "./examples/async-proof-spike/ready.rs");
+  console.log(await request.result);    // UTF-8 byte count plus one
+}
 ```
 
 The single-receiver Rust continuation adds one with wrapping arithmetic. A host
 operation delivers an unsigned 32-bit value, so `0xffffffff` becomes zero.
+`fromPromise` passes an `AbortSignal` to its start function. A thrown error,
+a rejected promise or an invalid payload cancels the frame, aborts the active
+signal and propagates the error. This lets a sibling request in `Promise.all`
+stop even after the group rejects. Explicit cancellation also aborts the
+active signal and suppresses queued and late callbacks.
+
+`fetchLength` accepts a URL or a `Request`. It combines the request’s own signal
+with the task signal using `AbortSignal.any`. Either signal can stop a network
+request. For `data:` and `blob:` URLs the adapter counts bytes as they arrive and
+cancels the local body stream. This avoids an uncaught error in Node 24 when
+cancellation races with delivery of a local response. A user-supplied operation
+that ignores its signal may keep running in the host.
+
+`fromSequence` starts each operation only after its receiver registers.
+The second start follows delivery and consumption of the first result. Each
+receives its own `AbortSignal`. Cancelling during the first operation never
+starts the second one. For a renamed Rust function, pass its name as the
+last argument to any adapter, for example `fromPromise(kernel, start, "load")`.
 
 For a single file, choose an unused output basename. Use `--certify` to
 require Lean for **every** export and the task protocol before publication.
@@ -145,10 +191,13 @@ and late replies have no effect.
 # Short cycle, including native comparisons
 python3 tools/validate.py async --aeneas-dir "$AENEAS_DIR"
 
+# Real browser operations, including a local HTTP stream cancelled in flight
+python3 tools/verify_async.py "$AENEAS_DIR" --both-profiles --chrome /path/to/chrome
+
 # Narrow Lean rerun, then the full kernel batch with negative controls
 python3 tools/verify_async.py "$AENEAS_DIR" --proof-case controlled --mutations
 python3 tools/verify_async.py "$AENEAS_DIR" --proofs --mutations --jobs 2 \
-  --both-profiles --timings-json target/async-timings.json
+  --both-profiles --chrome /path/to/chrome --timings-json target/async-timings.json
 ```
 
 The proof command uses one worker by default. Pass `--jobs 2` to check
@@ -158,8 +207,8 @@ Without `--jobs`, the command honors `VETCH_AENEAS_FIXTURE_WORKERS`.
 
 `--both-profiles` replays identical LLBC on both shared profiles. Their
 `.d.mts` declarations must match byte for byte. A strict
-[TypeScript consumer](../../tools/async_types.mts) checks both driver
-interfaces, including calls that must fail type checking.
+[TypeScript consumer](../../tools/async_types.mts) checks the driver and
+browser APIs, including calls that must fail type checking.
 
 The first six cases cover all 3,280 poll/signal/cancel sequences of length zero
 through seven at four input values, yielding 78,720 native histories per
@@ -170,6 +219,10 @@ Together these yield **166,100 histories per profile**. The variants suite
 adds 28,784 native observations, including renames, arithmetic around `await`,
 ready results bound alongside self-waking and passive children, and a mixed
 receiver crate whose ordered subtraction detects swapped operands.
+Live Chromium checks timer disposal, HTTP errors, late fulfillment,
+cancellation after signal and an actual connection closed before the response
+finishes. It also runs a fetch followed by a timer and cancels each stage
+independently.
 
 For all seven examples, the strict proof batch checks 23 exports and
 41 semantic edits. It replays frontend lowering, regenerates the Aeneas model
@@ -188,9 +241,9 @@ signal leaves the frame unchanged. The completion proof preserves the
 ordered pair consumed by the separately certified value function.
 
 This proof starts at the synchronous model. The source
-transformation, native Rust executor, JavaScript host, scheduling and exceptions
-remain outside the theorem. Native traces and driver tests exercise those
-boundaries separately.
+transformation, native Rust executor, JavaScript host, scheduling, exceptions,
+DOM and network remain outside the theorem. The native and browser checks
+exercise those boundaries separately.
 
 ## Why lower before Charon?
 
