@@ -51,6 +51,18 @@ test("completion binds fresh navigation, exact element and prior pending state",
     "waiting",
   );
 });
+test("a streamed opening tag waits only while the initial document is loading", () => {
+  const opening = {
+    ...state, readyState: "loading", sawPending: false,
+    text: "", outer: '<p id="result"></p>',
+  };
+  assert.equal(classifySnapshot(opening, config), "waiting");
+  for (const change of [
+    { readyState: "complete" }, { readyState: "interactive" }, { sawPending: true },
+    { text: "Error" }, { outer: '<p id="result"><br></p>' },
+  ]) assert.throws(() => classifySnapshot({ ...opening, ...change }, config), /Document failed/);
+  assert.throws(() => classifySnapshot({ ...opening, errors: ["boom"] }, config), /Document exception/);
+});
 const chrome = process.env.TEST_CHROME;
 test(
   "real asynchronous I/O completes; errors, timeout and stale success fail",
@@ -72,6 +84,11 @@ test(
       }
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       const mode = new URL(req.url, "http://localhost").pathname;
+      if (mode === "/timeout") {
+        res.write('<!doctype html><body><p id="result">');
+        setTimeout(() => res.end("Running…</p>"), 300);
+        return;
+      }
       res.end(
         `<!doctype html><body><p id="result">${mode === "/stale" ? "EXACT PASS" : "Running…"}</p><script type="module">${mode === "/success" ? `await(await fetch('/delayed')).text();await crypto.subtle.digest('SHA-256',new Uint8Array([7]));const {value}=await import('/module');if(value!==7)throw Error('module');document.querySelector('#result').textContent='EXACT PASS';` : mode === "/error" ? `document.querySelector('#result').textContent='Error: deliberate control';` : ""}</script>`,
       );
