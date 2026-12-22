@@ -108,7 +108,7 @@ def adapt_frame(code):
     return code.replace(prefix + "(some 3) 0])", prefix + "(some 3) 1, .field none 1, .field none 0])")
 
 
-def parse_mir(output, task, slot):
+def mir_blocks(output, task, slot, *, storage):
     sections = {}
     header = []
     current = None
@@ -122,6 +122,10 @@ def parse_mir(output, task, slot):
         else:
             require(current is not None, "operation before MIR body")
             sections[current].append(line)
+    if slot is None:
+        # The direct checker permits the recognized local child's own name.
+        slot, = [v[5:] for v in header if v.startswith("slot ")]
+        require(re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*", slot), "expected a local child")
     require(header == [f"task {task}", f"slot {slot}", "variant 0", "variant 1", "variant 2", "variant 3 0"],
             "unexpected saved coroutine layout")
 
@@ -139,14 +143,21 @@ def parse_mir(output, task, slot):
                 blocks[bb] = []
             else:
                 require(bb is not None, "operation before MIR block")
+                if not storage and line.startswith(("live ", "dead ")):
+                    continue
                 # Charon removes unused unit temporaries. Check the local
                 # occurs only in this assignment before discarding it.
                 unit = re.fullmatch(r"assign \(([1-9]\d*), \[\]\) \(eval \.unit \[\]\)", line)
-                if unit and int(unit[1]) > ARITY[name] and code.count(f"({unit[1]}, [") == 1:
+                if not storage and unit and int(unit[1]) > ARITY[name] and code.count(f"({unit[1]}, [") == 1:
                     continue
                 blocks[bb].append(line)
-        result[name] = observations(name, mir_paths(blocks))
+        result[name] = blocks
     return result
+
+
+def parse_mir(output, task, slot):
+    bodies = mir_blocks(output, task, slot, storage=False)
+    return {name: observations(name, mir_paths(blocks)) for name, blocks in bodies.items()}
 
 
 def compared(doc, companion, plan):
