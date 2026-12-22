@@ -163,6 +163,29 @@ const input = new Request(url, { signal: AbortSignal.abort(error) });
 const refused = fetchLength(kernel, input);
 await assert.rejects(refused.result, cause => cause === error);
 released(refused, 3);
+
+// A pre-aborted request transfers its body before the operation sees the
+// signal. The source must be released once even if cleanup fails or stalls.
+for (const cleanup of ["resolve", "throw", "pending"]) {
+  const calls = [];
+  const upload = new Request(url, {
+    method: "POST", duplex: "half", signal: AbortSignal.abort(error),
+    body: new ReadableStream({
+      cancel(reason) {
+        calls.push(reason);
+        if (cleanup === "throw") throw Error("upload cleanup failed");
+        if (cleanup === "pending") return new Promise(() => {});
+      },
+    }),
+  });
+  const stopped = fetchLength(kernel, upload);
+  await assert.rejects(stopped.result, cause => cause === error);
+  released(stopped, 3);
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], error);
+}
+
 const owned = new Request(url);
 const stopped = fetchLength(kernel, owned);
 assert(stopped.cancel());

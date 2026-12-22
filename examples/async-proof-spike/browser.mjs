@@ -172,7 +172,13 @@ export function fetchLength(kernel, url, name = "controlled") {
     // signal with the operation. Passing only one would override the other.
     const request = new Request(url);
     const combined = AbortSignal.any([signal, request.signal]);
-    combined.throwIfAborted();
+    if (combined.aborted) {
+      // Request construction transfers the upload stream. Since fetch will
+      // never take ownership, cancel it here. Its cleanup must neither delay
+      // rejection nor replace the caller's reason.
+      request.body?.cancel(combined.reason).catch(() => {});
+      throw combined.reason;
+    }
     // A data or blob URL has no network connection to abort. In Node 24,
     // aborting fetch between the local response and the first read can
     // throw outside its promise. Cancel the response stream instead.
