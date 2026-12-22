@@ -252,9 +252,13 @@ pub(in crate::scalar_core) fn bind<'a>(
             .as_u64()
             .ok_or(BAD)?,
     };
+    // The normal exit is the reference for all unwind paths. Validate its
+    // argument order before reporting a cleanup mismatch against it.
+    if !retire_arguments(retired, arguments) {
+        return Err(BAD.into());
+    }
     owner.resume(&new.on_unwind.statements)?;
     if id <= arguments
-        || !retire_arguments(retired, arguments)
         || mode != "Yes"
         || !matches!(start.kind, S::StorageLive(0))
         || !matches!(live.kind,S::StorageLive(k) if k==id)
