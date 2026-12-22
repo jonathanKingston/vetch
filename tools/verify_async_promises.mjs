@@ -194,9 +194,38 @@ try {
   URL.revokeObjectURL(objectURL);
 }
 
-// A pending read must be cancelled even if the host has delivered no data.
+// Exercise controlled stream disposal without using the network.
 const nativeFetch = globalThis.fetch;
 try {
+  // A failed HTTP response can carry a body. Finish disposing of it before
+  // reporting the status, but let explicit cancellation win in the meantime.
+  for (const cancel of [false, true]) {
+    const cleanup = Promise.withResolvers();
+    const trace = [];
+    globalThis.fetch = async (_, { signal }) => {
+      signal.addEventListener("abort", () => trace.push(["abort", request.phase]), { once: true });
+      return new Response(new ReadableStream({
+        cancel() { trace.push("dispose"); return cleanup.promise; },
+      }), { status: 503 });
+    };
+    const request = fetchLength(kernel, "https://example.invalid/");
+    const outcome = request.result.catch(error => { trace.push("reject"); return error; });
+    await new Promise(setImmediate);
+    assert.deepEqual(trace, ["dispose"]);
+    assert.equal(request.phase, 1);
+    if (cancel) assert(request.cancel());
+    else cleanup.resolve();
+    const failure = await outcome;
+    if (cancel) {
+      assert.equal(failure.name, "AbortError");
+      cleanup.resolve();
+      await new Promise(setImmediate);
+    } else assert.equal(failure.message, "HTTP 503");
+    assert.deepEqual(trace, ["dispose", ["abort", 3], "reject"]);
+    released(request, 3);
+  }
+
+  // Cancellation must also stop a pending read before the first byte.
   const started = Promise.withResolvers(), disposed = Promise.withResolvers();
   globalThis.fetch = async () => new Response(new ReadableStream({
     pull() { started.resolve(); },
