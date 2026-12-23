@@ -169,3 +169,32 @@ Prefer GCM for the cross-engine comparison, CCM for a smaller arithmetic
 proof after AES. Use public vector nonces, AAD, ciphertext and tags, including
 empty and partial blocks. Require failure with no plaintext returned for
 changed tags, AAD or ciphertext. Neither mode was implemented in this spike.
+
+## Standard HMAC example
+
+[The byte-only adapter](adapters/hmac-example.mjs) wraps the complete emitted
+SHA-256 digest. It is a synchronous interoperability example, not a production
+cryptography API. After building `out/llbc.mjs`, run
+`node check-hmac-example.mjs` from this directory for two standard vectors,
+padding-boundary comparisons against Node, and invalid input checks.
+
+### Restricted SJCL compatibility
+
+[The compatibility module](adapters/sjcl-compat.mjs) exports `sjcl` with
+`codec.utf8String.toBits`, `codec.hex.fromBits`, `hash.sha256.hash` and
+`new sjcl.misc.hmac(key, sjcl.hash.sha256).encrypt(message)`. It handles
+strings and byte-aligned bit arrays, plus bounded finite numbers with the
+legacy word-coercion semantics. Numeric inputs are not standard byte HMAC.
+This is not the full SJCL API: it does not implement AES, ciphers, a random
+generator, or general partial-bit arrays. The compatibility adapter is
+handwritten JavaScript; its digest and block compressor are emitted by Vetch.
+
+After installing this example’s test dependencies, compile both functions and
+run the offline check from this directory:
+
+```sh
+src=../rustcrypto-sha256
+bash ../../tools/compile_crate.sh "$BUNDLE" "$src" "$src/digest.json" out/llbc.mjs
+bash ../../tools/compile_crate.sh "$BUNDLE" "$src" "$src/bindings.json" out/direct.blocks.mjs
+node check-sjcl-compat.mjs
+```
