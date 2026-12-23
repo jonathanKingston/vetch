@@ -49,6 +49,7 @@ fn private_callee<'a>(graph: &Graph<'a>, caller: &l::Declaration) -> Result<&'a 
 }
 
 mod dispatch;
+pub(crate) use dispatch::functional::Actions;
 
 pub(in crate::llbc_unit) enum Update {
     Indexed(Box<Indexed>),
