@@ -1,3 +1,5 @@
+import {guitarTake, stream} from "./inventory.mjs";
+import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
 
 async function shows(page, selector, hasText) {
@@ -12,6 +14,45 @@ export async function count(page) {
   await shows(page, "#count", /^0$/);
 }
 
+async function download(page, selector) {
+  const [file] = await Promise.all([page.waitForEvent("download"), page.click(selector)]);
+  return readFile(await file.path());
+}
+
+async function printImage(page, glitch) {
+  const field = glitch ? "#upload" : "#photo";
+  const canvas = glitch ? "#art" : "#after";
+  const image = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 192;
+    c.height = 96;
+    const ctx = c.getContext("2d");
+    const gradient = ctx.createLinearGradient(0, 0, 180, 95);
+    gradient.addColorStop(0, "darkgreen");
+    gradient.addColorStop(1, "yellow");
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, c.width, c.height);
+    return c.toDataURL().split(",")[1];
+  });
+  await page.setInputFiles(field, {
+    name: "gradient.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
+  });
+  await page.waitForFunction(id => document.querySelector(id).width === 192, canvas);
+  const pixels = () => page.locator(canvas).evaluate(c => c.toDataURL().split(",")[1]);
+  const output = await pixels();
+  assert.ok(output !== image, "Image unchanged");
+  const png = await download(page, "#save");
+  assert.equal(png.subarray(1, 4).toString(), "PNG");
+  assert.equal(png.readUInt32BE(16), 192);
+  assert.equal(png.readUInt32BE(20), 96);
+  assert.ok(png.toString("base64") === output, "Saved image differs from canvas");
+  await page.setInputFiles(field, {name: "bad.png", mimeType: "image/png", buffer: Buffer.from("bad")});
+  await shows(page, "#status", /decod/i);
+  assert.ok(await pixels() === output, "Invalid image replaced the last good render");
+  return png;
+}
+
+// Return deterministic outputs for comparison between engines at the same viewport.
 export async function interact(page, route, mode) {
   switch (route) {
     case "browser/":
@@ -37,32 +78,45 @@ export async function interact(page, route, mode) {
       await shows(page, "#shown", /of [1-9]/);
       await page.fill("#filter", "no-such-group-42997");
       return shows(page, "#shown", "Showing 0 of 0");
-    case "life/":
+    case "life/": {
       await shows(page, "#status", /ready/i);
+      await page.selectOption("#pattern", "blinker");
+      const board = () => page.locator("#board").evaluate(c => c.toDataURL());
+      const before = await board();
       await page.click("#step");
-      return shows(page, "#generation", /^1$/);
+      await shows(page, "#generation", /^1$/);
+      const after = await board();
+      assert.ok(before !== after, "Blinker did not move");
+      await page.click("#step");
+      await shows(page, "#population", /^3$/);
+      assert.ok(before === await board(), "Blinker did not return");
+      return after;
+    }
     case "commonmark-lab/":
       await shows(page, "#status", "Exact match");
-      await page.fill("#input", "# Smoke");
-      return shows(page, "#html", "<h1>Smoke</h1>");
-    case "csv/":
+      await page.fill("#input", "# Café & tea\n\n- **One**\n- Two");
+      await shows(page, "#html", "<strong>One</strong>");
+      await shows(page, "#html", "<h1>Café &amp; tea</h1>");
+      return page.textContent("#html");
+    case "csv/": {
       await shows(page, "#range", / of /);
       await page.setInputFiles("#file", {
-        name: "smoke.csv", mimeType: "text/csv", buffer: Buffer.from("name,value\nSmoke,42"),
+        name: "smoke.csv", mimeType: "text/csv",
+        buffer: Buffer.from('name,note,number\r\nZoë,"Perú, 東京",42\r\nA,"a ""quote""",7'),
       });
-      return shows(page, "#table td", /^Smoke$/);
-    case "dither/": {
-      await shows(page, "#status", "Printed");
-      const image = await page.evaluate(() => document.createElement("canvas").toDataURL().split(",")[1]);
-      await page.setInputFiles("#photo", {
-        name: "smoke.png", mimeType: "image/png", buffer: Buffer.from(image, "base64"),
-      });
-      return shows(page, "#status", "Printed 300 × 150 pixels");
+      await shows(page, "#table td", /^Zoë$/);
+      const cells = await page.locator("#table td").allTextContents();
+      assert.deepEqual(cells, ["2", "Zoë", "Perú, 東京", "42", "3", "A", 'a "quote"', "7"]);
+      return JSON.stringify(cells);
     }
+    case "dither/":
+      await shows(page, "#status", "Printed");
+      return printImage(page, false);
     case "spatial/":
       await shows(page, "#status", "points selected");
       await page.selectOption("#size", "128");
-      return shows(page, "#status", "of 128 points selected");
+      await shows(page, "#status", "of 128 points selected");
+      return page.locator("#cloud").evaluate(c => c.toDataURL());
     case "island-routes/": {
       await shows(page, "#status", "steps");
       const before = await page.textContent("#status");
@@ -86,14 +140,19 @@ export async function interact(page, route, mode) {
         const path = document.querySelector("#wet").getAttribute("d");
         return path && path !== old;
       }, before);
-      return;
+      const trace = await page.getAttribute("#wet", "d");
+      await page.click("#play");
+      await shows(page, "#play", "Stop");
+      await page.click("#play");
+      await shows(page, "#play", "Play");
+      return trace;
     }
     case "glitch/": {
       await page.waitForSelector("#save:enabled");
       const before = await page.locator("#art").evaluate(canvas => canvas.toDataURL());
       await page.click('[data-preset="chroma"]');
       await page.waitForFunction(old => document.querySelector("#art").toDataURL() !== old, before);
-      return;
+      return printImage(page, true);
     }
     case "music/": {
       // A 100 ms mono PCM fixture, generated without any recording or download.
@@ -114,7 +173,56 @@ export async function interact(page, route, mode) {
       await page.setInputFiles("#files", {name: "tone.wav", mimeType: "audio/wav", buffer: wav});
       await shows(page, "#status", "1 track added");
       await page.press("[data-gain]", "Home");
-      return shows(page, "#tracks output", "-36 dB");
+      await shows(page, "#tracks output", "-36 dB");
+      const mix = await download(page, "#export");
+      assert.equal(mix.subarray(0, 4).toString(), "RIFF");
+      assert.equal(mix.subarray(8, 12).toString(), "WAVE");
+      assert.equal(mix.readUInt32LE(40), mix.length - 44);
+      assert.ok(mix.subarray(44).some(sample => sample !== 0));
+      await page.check("[data-mute]");
+      const muted = await download(page, "#export");
+      assert.equal(muted.length, mix.length);
+      assert.ok(muted.subarray(44).every(sample => sample === 0));
+      await page.setInputFiles("#files", {name: "bad.wav", mimeType: "audio/wav", buffer: Buffer.from("bad")});
+      return shows(page, "#status", "Could not open");
+    }
+    case "lean/":
+      await shows(page, "#position", /^1 of /);
+      await page.click("#next");
+      return shows(page, "#position", /^2 of /);
+    case "lean/primes/": {
+      // A recorded proof: each step is a closed disclosure until opened.
+      const step = page.locator("details").nth(1);
+      assert.equal(await step.getAttribute("open"), null);
+      await step.locator(":scope > summary").click();
+      await page.waitForFunction(() => document.querySelectorAll("details")[1].open);
+      return;
+    }
+    case "city-traffic/":
+      await shows(page, "#tick", /^0$/);
+      await page.click("#step");
+      return shows(page, "#tick", /^1$/);
+    case stream:
+      await page.locator('label[for="step-2"]').click();
+      await page.waitForSelector("#step-2:checked", {state: "attached"});
+      await page.waitForSelector("#frame-2");
+      return;
+    case guitarTake: {
+      const response = page.waitForResponse(r => r.url() === new URL("live-take.wav", page.url()).href && r.ok());
+      await page.locator("#play").click();
+      const wav = await (await response).body();
+      assert.equal(wav.subarray(0, 4).toString(), "RIFF");
+      assert.equal(wav.subarray(8, 12).toString(), "WAVE");
+      await page.waitForFunction(() => Number.parseFloat(document.querySelector("#position").value) > 0.10);
+      await page.locator("#dry").click();
+      assert.equal(await page.locator("#dry").getAttribute("aria-pressed"), "true");
+      const position = Number.parseFloat(await page.locator("#position").evaluate(node => node.value));
+      await page.waitForFunction(prev => Number.parseFloat(document.querySelector("#position").value) > prev + 0.10, position);
+      await page.locator("#dry").click();
+      assert.equal(await page.locator("#dry").getAttribute("aria-pressed"), "false");
+      await page.getByRole("button", {name: "Pause", exact: true}).click();
+      assert.equal(await page.getByRole("button", {name: "Play", exact: true}).count(), 1);
+      return;
     }
     case "sequencer/":
       await page.click("#play");

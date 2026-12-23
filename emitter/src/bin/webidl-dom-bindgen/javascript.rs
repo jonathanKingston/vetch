@@ -98,10 +98,11 @@ pub fn generate(idl: &Idl<'_>, bindings: &[Binding]) -> Result<String, Box<dyn E
         } else {
             Stmt::return_(operation)
         };
-        body.push(Stmt::function(&function, params, vec![statement]));
+        // The registrar can inspect the name, arity and prototype of each wrapper.
+        let wrapper = Expr::named_function(&function, params, vec![statement]);
         body.push(Stmt::expression(Expr::call(
             Expr::local(&register),
-            vec![Expr::string(&binding.symbol), Expr::local(&function)],
+            vec![Expr::string(&binding.symbol), wrapper],
         )));
     }
     let bind_function = Stmt::function(&bind, vec![capability, register], body);

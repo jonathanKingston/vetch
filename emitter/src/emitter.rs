@@ -431,6 +431,8 @@ enum Helper {
     UnwrapOkOr,
     ParseDecimal,
     ParsedOr,
+    U32List,
+    I32List,
     Checked,
     FloatCast,
     // Modules without an opaque map keep the original combined text block.
@@ -651,6 +653,33 @@ function $checked_i32_rem(left, right) {
             Self::ParsedOr => {
                 r#"function $parsed_or(result, fallback) {
   return result === undefined ? fallback : result;
+}"#
+            }
+            // Guards for a sorted `Vec<u32>` or `Vec<i32>` argument, written
+            // without closures so the Lean checker reads them
+            // (proof/JsCoreSortExport.lean).
+            Self::U32List => {
+                r#"function $u32_list(value) {
+  if (!Array.isArray(value)) return false;
+  let i = 0;
+  while (i < value.length) {
+    const item = value[i];
+    if (!(Number.isInteger(item) && item >= 0 && item <= 0xffffffff)) return false;
+    i = i + 1;
+  }
+  return true;
+}"#
+            }
+            Self::I32List => {
+                r#"function $i32_list(value) {
+  if (!Array.isArray(value)) return false;
+  let i = 0;
+  while (i < value.length) {
+    const item = value[i];
+    if (!(Number.isInteger(item) && item >= -0x80000000 && item <= 0x7fffffff && !Object.is(item, -0))) return false;
+    i = i + 1;
+  }
+  return true;
 }"#
             }
             // `Range::next` and `RangeInclusive::next` for u32 and i32
@@ -1120,6 +1149,11 @@ impl Module {
                 }))))
     }
 
+    fn mut_string(&self, ty: &Type) -> bool {
+        self.bindings.owned_collections
+            && matches!(ty, Type::Ref(_, base, Mutability::Mut) if self.is_string(base.get()))
+    }
+
     fn names_collection(&self, ty: &Type, depth: usize) -> bool {
         if depth == 0 {
             return false;
@@ -1442,10 +1476,17 @@ struct FunctionEmitter<'a> {
     discarded: BTreeSet<Id>,
     unit_return: bool,
     expressions: BTreeMap<Id, String>,
-    /// `&mut String` temporaries: the borrowed place to read and to write.
+    /// Auto-borrowed String receivers: the place to read and to write.
     /// JS strings are immutable, so the only uses are receivers of
     /// `push_str`, `+=` and `clear`, which reassign the place.
     text_targets: BTreeMap<Id, (String, String)>,
+    /// Whether the body sorts a numeric slice (`alloc::slice::sort`).
+    sorts: bool,
+    /// `&mut String` borrows of a local passed to one call: the borrow that
+    /// reaches the call, and the cell to copy back into the local after it.
+    cell_copies: BTreeMap<Id, (String, String)>,
+    /// Reads and writes of each local, borrow metadata aside (`cell_copy_call`).
+    place_uses: BTreeMap<Id, usize>,
 }
 
 fn count_places(node: &Value, counts: &mut BTreeMap<Id, usize>, compact: bool) {
@@ -1530,6 +1571,9 @@ impl<'a> FunctionEmitter<'a> {
             unit_return: false,
             expressions: BTreeMap::new(),
             text_targets: BTreeMap::new(),
+            sorts: false,
+            cell_copies: BTreeMap::new(),
+            place_uses: BTreeMap::new(),
         })
     }
 
@@ -1660,6 +1704,11 @@ impl<'a> FunctionEmitter<'a> {
                 } else {
                     Err("only literal string globals and scalar const items are supported".into())
                 }
+            }
+            PlaceKind::Projection(base, Projection::Deref)
+                if self.module.mut_string(base.ty.get()) =>
+            {
+                Ok(format!("{}.value", self.place(base, false)?))
             }
             PlaceKind::Projection(base, Projection::Deref)
                 if !writing && Module::scalar_cell(base.ty.get()) =>
@@ -2188,6 +2237,16 @@ impl<'a> FunctionEmitter<'a> {
                                 && module.owned_reference(ty))
                     {
                         return self.place(&borrow.place, false);
+                    }
+                    // Charon reborrows the slice obtained via Vec::deref_mut.
+                    // Keep the same array so sorting mutates the original vector.
+                    if module.bindings.owned_collections
+                        && matches!(borrow.kind, BorrowKind::Mut | BorrowKind::TwoPhaseMut)
+                        && let Some(item) = Module::sortable_slice(target)
+                        && let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                        && Module::sortable_slice(base.ty.get()) == Some(item)
+                    {
+                        return self.place(base, false);
                     }
                     // A mutable borrow of a range iterator passes its JS object,
                     // which `next` advances in place.
@@ -2804,6 +2863,88 @@ impl<'a> FunctionEmitter<'a> {
         Ok(Some(code))
     }
 
+    /// For a `&mut String` borrow `temp` of a local: the borrow a later call of
+    /// this block takes, when `temp` reaches it through reborrows and moves
+    /// alone, each used once, with no branch or loop between.
+    fn cell_copy_call(&self, temp: Id, rest: &[Statement]) -> Option<Id> {
+        if self.place_uses.get(&temp) != Some(&2) {
+            return None;
+        }
+        let mut chain = vec![temp];
+        for statement in rest {
+            match &statement.kind {
+                StatementKind::Assign(dest, Rvalue::Ref(borrow))
+                    if let PlaceKind::Local(next) = dest.kind
+                        && let PlaceKind::Projection(base, Projection::Deref) =
+                            &borrow.place.kind
+                        && let PlaceKind::Local(from) = base.kind
+                        && chain.contains(&from) =>
+                {
+                    if self.place_uses.get(&next) != Some(&2) {
+                        return None;
+                    }
+                    chain.push(next);
+                }
+                StatementKind::Assign(dest, Rvalue::Use(Operand::Move(from), _))
+                    if let PlaceKind::Local(next) = dest.kind
+                        && matches!(from.kind, PlaceKind::Local(id) if chain.contains(&id)) =>
+                {
+                    if self.place_uses.get(&next) != Some(&2) {
+                        return None;
+                    }
+                    chain.push(next);
+                }
+                // Calls that take no borrow of the chain cannot reach the lent
+                // local, which Rust forbids touching while it is borrowed.
+                StatementKind::Call(call) => {
+                    let last = *chain.last()?;
+                    let taken: Vec<Id> = call
+                        .call
+                        .args
+                        .iter()
+                        .filter_map(|arg| match arg {
+                            Operand::Move(place) | Operand::Copy(place, _) => match place.kind {
+                                PlaceKind::Local(id) if chain.contains(&id) => Some(id),
+                                _ => None,
+                            },
+                            _ => None,
+                        })
+                        .collect();
+                    match taken.as_slice() {
+                        [] => {}
+                        [id] if *id == last => return Some(last),
+                        _ => return None,
+                    }
+                }
+                StatementKind::Assign(..) => {}
+                kind if ignored(kind) => {}
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The copies back into lent locals after a call (`cell_copy_call`).
+    fn call_copy_backs(&mut self, call: &Call) -> Vec<(String, String)> {
+        call.args
+            .iter()
+            .filter_map(|arg| match arg {
+                Operand::Move(place) => match place.kind {
+                    PlaceKind::Local(id) => self.cell_copies.remove(&id),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    // The accessor closes over the caller's place, not its current string.
+    fn text_cell(read: &str, write: &str) -> String {
+        format!(
+            "{{ get value() {{ return {read}; }}, set value($textValue) {{ {write} = $textValue; }} }}"
+        )
+    }
+
     /// `push_str`, `+= &str` and `clear` on a `&mut String` temporary.
     fn text_mut_call(
         &mut self,
@@ -2811,6 +2952,36 @@ impl<'a> FunctionEmitter<'a> {
         name: &str,
         call: &Call,
     ) -> Result<Option<String>> {
+        Ok(self
+            .text_mut_parts(meta, name, call)?
+            .map(|(target, value, _)| format!("({target} = {value}, undefined)")))
+    }
+
+    /// A `push_str`, `+=`, `push` or `clear` through a `&mut String` cell
+    /// parameter, as the write statement `cell.value = text` (the call's
+    /// result is `undefined`).
+    fn cell_text_write(&mut self, call: &Call) -> Result<Option<String>> {
+        let llbc::Function::Regular(reference) = &call.func;
+        let FunctionKind::Fun(id) = reference.kind;
+        let decl = lookup(&self.module.functions, id, "callee")?;
+        let meta = &decl.item_meta;
+        if meta.is_local {
+            return Ok(None);
+        }
+        let name = short_name(meta)?;
+        Ok(match self.text_mut_parts(meta, name, call)? {
+            Some((target, value, true)) => Some(format!("{target} = {value}")),
+            _ => None,
+        })
+    }
+
+    /// The written place, the new text, and whether the place is a cell parameter.
+    fn text_mut_parts(
+        &mut self,
+        meta: &ItemMeta,
+        name: &str,
+        call: &Call,
+    ) -> Result<Option<(String, String, bool)>> {
         let Some(Operand::Move(Place {
             kind: PlaceKind::Local(temp),
             ..
@@ -2818,7 +2989,12 @@ impl<'a> FunctionEmitter<'a> {
         else {
             return Ok(None);
         };
-        let Some((current, target)) = self.text_targets.get(temp).cloned() else {
+        let (current, target, cell) = if let Some((current, target)) = self.text_targets.get(temp) {
+            (current.clone(), target.clone(), false)
+        } else if self.module.mut_string(call.args[0].ty()) {
+            let value = format!("{}.value", self.local(*temp));
+            (value.clone(), value, true)
+        } else {
             return Ok(None);
         };
         let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
@@ -2833,11 +3009,18 @@ impl<'a> FunctionEmitter<'a> {
             }
             ("clear", []) => "\"\"".into(),
             ("push", [c]) if c.ty().char_() => {
-                format!("{current} + String.fromCodePoint({})", self.operand(c)?)
+                let code = self.operand(c)?;
+                // A cell write spells a literal character as a string literal.
+                match code.parse::<u32>().ok().and_then(char::from_u32) {
+                    Some(literal) if cell => {
+                        format!("{current} + {}", js_string(&literal.to_string()))
+                    }
+                    _ => format!("{current} + String.fromCodePoint({code})"),
+                }
             }
             _ => return Err("a `&mut String` can only receive push, push_str, += or clear".into()),
         };
-        Ok(Some(format!("({target} = {value}, undefined)")))
+        Ok(Some((target, value, cell)))
     }
 
     fn call(&mut self, call: &Call, destination: &Type) -> Result<String> {
@@ -2855,8 +3038,17 @@ impl<'a> FunctionEmitter<'a> {
         {
             return self.operand(input);
         }
-        if let Some(code) = self.text_mut_call(meta, name, call)? {
+        if !meta.is_local
+            && let Some(code) = self.text_mut_call(meta, name, call)?
+        {
             return Ok(code);
+        }
+        if !meta.is_local
+            && matches!(meta.name.as_slice(), [root, owner, PathPart::Other(_), _]
+                if root.ident() == Some("alloc") && owner.ident() == Some("slice"))
+            && matches!(name, "sort_by" | "sort_by_key" | "sort_by_cached_key")
+        {
+            return Err("custom slice sort comparators and keys are unsupported".into());
         }
         let args = self.operands(&call.args)?;
         let joined = args.join(", ");
@@ -3615,9 +3807,33 @@ impl<'a> FunctionEmitter<'a> {
                     let PlaceKind::Local(temp) = dest.kind else {
                         unreachable!()
                     };
+                    if let PlaceKind::Projection(base, Projection::Deref) = &borrow.place.kind
+                        && self.module.mut_string(base.ty.get())
+                    {
+                        // Reborrow the cell itself, not a snapshot of its value.
+                        let cell = self.place(base, false)?;
+                        lines.push(format!("{indent}{} = {cell};", self.local(temp)));
+                        continue;
+                    }
                     let current = self.place(&borrow.place, false)?;
                     let target = self.place(&borrow.place, true)?;
-                    self.text_targets.insert(temp, (current, target));
+                    if matches!(borrow.kind, BorrowKind::TwoPhaseMut) {
+                        // Keep the existing direct String method fast path.
+                        self.text_targets.insert(temp, (current, target));
+                    } else if let PlaceKind::Local(_) = borrow.place.kind
+                        && let Some(passed) = self.cell_copy_call(temp, rest)
+                    {
+                        // A local lent to one call: copy it into a fresh cell, and
+                        // back out once the call returns (`call_copy_backs`).
+                        let cell = self.local(temp);
+                        lines.push(format!("{indent}{cell} = {{ value: {current} }};"));
+                        self.cell_copies.insert(passed, (cell, target));
+                    } else {
+                        // Explicit borrows may be assigned in either branch.
+                        // Store the chosen cell at run time, not in a compile-time map.
+                        let cell = Self::text_cell(&current, &target);
+                        lines.push(format!("{indent}{} = {cell};", self.local(temp)));
+                    }
                 }
                 // `*r = v` through a `&mut` scalar cell.
                 StatementKind::Assign(dest, value)
@@ -3715,8 +3931,22 @@ impl<'a> FunctionEmitter<'a> {
                         continue;
                     }
                     let dest = &statement.dest;
-                    let call = self.call(&statement.call, dest.ty.get())?;
-                    resume = position + 1 + self.assignment(dest, &call, rest, &indent, lines)?;
+                    let call = if let Some(write) = self.cell_text_write(&statement.call)? {
+                        lines.push(format!("{indent}{write};"));
+                        "undefined".into()
+                    } else {
+                        self.call(&statement.call, dest.ty.get())?
+                    };
+                    let backs = self.call_copy_backs(&statement.call);
+                    if backs.is_empty() {
+                        resume =
+                            position + 1 + self.assignment(dest, &call, rest, &indent, lines)?;
+                    } else {
+                        self.assignment(dest, &call, &[], &indent, lines)?;
+                        for (cell, target) in backs {
+                            lines.push(format!("{indent}{target} = {cell}.value;"));
+                        }
+                    }
                 }
                 StatementKind::Switch(switch) => {
                     if self.module.bindings.compact_locals
@@ -3812,6 +4042,9 @@ impl<'a> FunctionEmitter<'a> {
         let by_index: BTreeMap<_, _> = locals.iter().map(|local| (local.index, local)).collect();
         self.unit_return = self.module.bindings.compact_locals
             && lookup(&by_index, 0, "return place")?.ty.get().unit();
+        if self.module.bindings.owned_collections {
+            count_places(&self.decl.body, &mut self.place_uses, true);
+        }
         if self.module.bindings.readable_locals {
             count_places(
                 &self.decl.body,
@@ -3840,12 +4073,29 @@ impl<'a> FunctionEmitter<'a> {
             self.module.function_name(self.decl)?,
             args.join(", ")
         )];
+        let mut list_guards = Vec::new();
         let typing = if export.is_some() || callback {
             let mut params = Vec::new();
             let mut borrows = Vec::new();
             let mut has_map_parameter = false;
+            let mut text_cells = Vec::new();
             for (index, arg) in args.iter().enumerate() {
                 let local = lookup(&by_index, index + 1, "parameter")?;
+                if self.module.mut_string(local.ty.get()) {
+                    self.emission.helpers.insert(Helper::Text);
+                    self.emission.split_text = true;
+                    lines.push(format!(
+                        "  if ({arg} === null || typeof {arg} !== \"object\" || !$text({arg}.value)) throw new TypeError(\"Invalid string cell\");"
+                    ));
+                    for previous in &text_cells {
+                        lines.push(format!(
+                            "  if ({arg} === {previous}) throw new TypeError(\"Aliased string cells\");"
+                        ));
+                    }
+                    text_cells.push(arg);
+                    params.push(format!("{arg}: {{ value: string }}"));
+                    continue;
+                }
                 if self.module.bindings.fixed_arrays
                     && let Some(parameter) =
                         self.array_parameter(local.ty.get(), arg, &mut lines, &mut borrows)
@@ -3873,11 +4123,23 @@ impl<'a> FunctionEmitter<'a> {
                         has_map_parameter = true;
                         self.emission.helpers.insert(Helper::TextMap);
                     }
-                    if ty.uses_validation_helpers() {
-                        self.emission.helpers.insert(Helper::Text);
-                    }
-                    if ty.uses_list_helper() {
-                        self.emission.helpers.insert(Helper::TextList);
+                    // A numeric list's guard is settled once the body shows
+                    // whether it sorts (see `settle_list_guards`).
+                    if let owned::OwnedType::List(item) = &ty
+                        && matches!(**item, owned::OwnedType::Number | owned::OwnedType::I32)
+                    {
+                        list_guards.push((
+                            lines.len(),
+                            arg.clone(),
+                            **item == owned::OwnedType::I32,
+                        ));
+                    } else {
+                        if ty.uses_validation_helpers() {
+                            self.emission.helpers.insert(Helper::Text);
+                        }
+                        if ty.uses_list_helper() {
+                            self.emission.helpers.insert(Helper::TextList);
+                        }
                     }
                     let predicate = if self.module.bindings.compact_locals
                         && let owned::OwnedType::Record(id, _) = &ty
@@ -3994,6 +4256,7 @@ impl<'a> FunctionEmitter<'a> {
         }
         let declaration = lines.len();
         self.block(&body.body, 1, &mut lines)?;
+        self.settle_list_guards(&list_guards, &mut lines);
         let local_names: Vec<_> = by_index
             .keys()
             .filter(|&&index| {
