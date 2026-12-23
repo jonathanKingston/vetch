@@ -1,5 +1,5 @@
-//! Number operations on validated u32 symbols. Operands are already evaluated.
-use core_ir::{Arithmetic, WordOp};
+//! Number operations on validated u32 and u8 symbols. Operands are already evaluated.
+use core_ir::{Arithmetic, UInt, WordOp};
 use js_tooling::{Binary, BuildError, Expr, ModuleBuilder, Stmt, Symbol};
 
 fn guard(body: &mut Vec<Stmt>, condition: Expr) {
@@ -40,6 +40,7 @@ pub(super) fn bitwise(
 
 pub(super) fn arithmetic(
     m: &mut ModuleBuilder,
+    ty: UInt,
     op: Arithmetic,
     a: &Symbol,
     b: &Symbol,
@@ -47,8 +48,13 @@ pub(super) fn arithmetic(
 ) -> Result<Expr, BuildError> {
     match op {
         Arithmetic::Mul => {
-            // Every in-range product is exact in binary64. Larger products
-            // round to at least 2^32 and must trap before any truncation.
+            // Byte products are at most 65,025. Every in-range u32 product
+            // is also exact. Larger u32 products round to at least 2^32.
+            let limit = match ty {
+                UInt::U8 => u64::from(u8::MAX),
+                UInt::U32 => u64::from(u32::MAX),
+                UInt::Usize => unreachable!("validated byte or word arithmetic"),
+            };
             let product = m.symbol("product")?;
             body.push(Stmt::constant(
                 &product,
@@ -56,11 +62,7 @@ pub(super) fn arithmetic(
             ));
             guard(
                 body,
-                Expr::binary(
-                    Binary::Greater,
-                    Expr::local(&product),
-                    Expr::number(u32::MAX.into())?,
-                ),
+                Expr::binary(Binary::Greater, Expr::local(&product), Expr::number(limit)?),
             );
             Ok(Expr::local(&product))
         }

@@ -106,7 +106,6 @@ for name in payload_enum result_try try_from_enum result_unwrap owned_drop; do
 done
 node tools/verify_shared_payloads.mjs "$BUILD/debug/examples/payload_check" \
   "$scratch" "$scratch" "$LEGACY" "$scratch/fresh" "$TSC" "$BUILD/debug/scalar-unit-emit"
-lean -j1 -M2048 -DElab.async=false -DwarningAsError=true proof/SharedPayloads.lean
 ```
 
 For the exact retained audit inputs use the archived LLBC directory as the
@@ -134,11 +133,8 @@ every diagnostic. An independent collision control checks cleanup without
 overwriting a pre-existing file. A timeout, signal, missing
 binary or resource failure fails the check.
 
-[The Lean model](proof/SharedPayloads.lean) proves selection of the constructed
-variant, field order, rejection of wrong tags, Result packing, conversion panic
-propagation and control equations for question mark and remapped conversions.
-It assumes validated schemas, immutable values and typed edges. The byte
-receipt is executable evidence. There is no end-to-end theorem connecting
+A hand-written Lean model of these payload schedules (`proof/SharedPayloads.lean`)
+was removed in the December 2026 proof cleanup because it was not tied to the Rust source, LLBC or emitted JavaScript; it is in git history. The byte receipt is executable evidence. There is no end-to-end theorem connecting
 these modules to Rust, the LLBC decoder, the JS printer or a browser.
 
 ## Integration

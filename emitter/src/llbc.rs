@@ -308,7 +308,7 @@ pub enum Type {
     Scalar(Scalar),
     Adt(Adt),
     Ref(Value, Box<Untagged<Type>>, Mutability),
-    Array(Box<Untagged<Type>>, IgnoredAny, IgnoredAny),
+    Array(Box<Untagged<Type>>, Value, Option<IgnoredAny>),
     Slice(Box<Untagged<Type>>, Option<IgnoredAny>),
     /// A function pointer such as `fn(&mut App, Event)`.
     FnPtr(Box<FnPtrBinder>),
@@ -317,6 +317,8 @@ pub enum Type {
     /// Not a type: Charon's `Cast` payload for reifying a named function to a
     /// function pointer. It shares this enum with the scalar cast targets.
     FnDefToFnPtr,
+    // Cast payload for the boxed array-to-slice coercion in vec![...].
+    Unsize(Value),
     #[serde(other)]
     Unsupported,
 }
@@ -661,6 +663,10 @@ pub enum Scrutinee {
 
 #[derive(Deserialize)]
 pub struct Bindings {
+    #[serde(default)]
+    pub fixed_arrays: bool,
+    #[serde(default)]
+    pub dependency_root: Option<String>,
     #[serde(default)]
     pub scalar_core_root: Option<String>,
     #[serde(default)]
