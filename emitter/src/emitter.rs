@@ -1244,9 +1244,29 @@ impl Module {
         }
     }
 
+    /// Whether a local function takes an `f64`, so the module may need `$f64`.
+    fn has_f64_inputs(&self) -> bool {
+        self.functions
+            .values()
+            .filter(|d| d.item_meta.is_local && !d.item_meta.is_extern)
+            .any(|decl| {
+                decode::<Signature>(&decl.signature)
+                    .is_ok_and(|signature| signature.inputs.iter().any(|ty| ty.get().f64()))
+            })
+    }
+
     fn function_name(&self, decl: &Declaration) -> Result<String> {
         if !self.bindings.compact_locals {
-            return Ok(format!("$f{}", decl.def_id));
+            // `$f64` is also the f64 argument guard. When a crate needs both,
+            // the function with id 64 takes another name; every other module
+            // keeps its established bytes.
+            return Ok(
+                if decl.def_id.to_string() == "64" && self.has_f64_inputs() {
+                    "$f64$".to_owned()
+                } else {
+                    format!("$f{}", decl.def_id)
+                },
+            );
         }
         let name = short_name(&decl.item_meta)?;
         let shared = self.functions.values().any(|other| {
