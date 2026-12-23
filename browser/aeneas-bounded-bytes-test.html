@@ -74,6 +74,22 @@ for (const group of ['index32','index64','scanner32','scanner64']) {
     }
   }
 }
+// This second oracle is the synthetic readable-order test, not the
+// unmodified native scanner. The assignment must run only in the body.
+{
+  const {legacy,js,histories} = info.temporary64;
+  assert.equal(histories,inputs.length);
+  const dir = 'temporary64/';
+  await checked(dir+'guard-body-use.mjs',legacy);
+  await checked(dir+'compact.mjs',js);
+  const original = (await import(base+dir+'guard-body-use.mjs')).scan;
+  const {scan} = await import(base+dir+'compact.mjs');
+  for (const c of inputs) assert.equal(observeScanner(scan,c),observeScanner(original,c));
+  assert.deepEqual(scan(new Uint8Array(),0,5),{phase:0,headings:5});
+  assert.deepEqual(scan(Uint8Array.of(65),0,5),{phase:2,headings:9});
+  assert.deepEqual(scan(Uint8Array.of(35,32),0,5),{phase:2,headings:10});
+  for (const stop of [0,1,2,3]) assert.deepEqual(observe(scan,stop),observe(original,stop));
+}
 // Check live reads before and after the increment, with a byte access
 // through the same object and through a separate second argument.
 function exerciseGuards(api) {

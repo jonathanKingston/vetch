@@ -8,6 +8,10 @@ import {load, read, save} from './cli_parity/checks.mjs';
 // These grouped fixtures use the second source root for an independent
 // increment. Alter it coherently in the term, byte witness and document.
 export function checkOffsetClaim(f, file, names, subject, unwrap, objectFile) {
+  return checkLiteralClaim(f, file, names, subject, doc => unwrap(doc).functions[1].body[2], objectFile);
+}
+
+export function checkLiteralClaim(f, file, names, subject, selectLiteral, objectFile) {
   const cert = file('unit.lean'), doc = file('unit.json');
   const proof = read(cert);
   const kernel = (label, path) => f.invoke(label, 'lean', [...f.kernel, path]);
@@ -17,7 +21,7 @@ export function checkOffsetClaim(f, file, names, subject, unwrap, objectFile) {
   const wrong = file('wrong');
   mkdirSync(wrong);
   const changed = load(doc);
-  const literal = unwrap(changed).functions[1].body[2];
+  const literal = selectLiteral(changed);
   assert.deepEqual(literal, ['literal', 1]);
   literal[1] = 2;
   save(join(wrong, 'unit.json'), JSON.stringify(changed));

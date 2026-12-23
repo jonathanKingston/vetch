@@ -3,6 +3,14 @@
 use core_ir::CompilationUnit;
 use llbc_emit_js::compilation::HostTargets;
 
+pub fn emit_closed_calls(
+    unit: &CompilationUnit,
+) -> Result<(String, String), Box<dyn std::error::Error>> {
+    let module = backend_js::lower_closed_calls(unit)?;
+    let types = llbc_emit_js::declarations::emit(unit)?;
+    Ok((module.source().to_owned(), types))
+}
+
 pub fn emit_byte_reads(
     unit: &CompilationUnit,
     mode: backend_js::ByteReads,
