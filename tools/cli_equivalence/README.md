@@ -1321,10 +1321,10 @@ a call. The same receiver must reach the result and its cleanup must match
 on every failure path. Branches, intermediate vector reads and internal
 callers remain outside this fast path.
 
-[A direct tail return](text_forward.rs) can substitute one private producer
-after checking its nominal identity and entire body, the exact shared
-reborrow (data and length), argument transfer and cleanup. The wrapper can
-only return that value or resume the same error. Substitution leaves a
+[A direct tail return](text_forward.rs) can substitute a private producer
+directly or through one private wrapper. Each call must pass the nominal
+identity, shared reborrow (data and length), argument transfer and cleanup
+checks. Each wrapper can only return the value or resume the same error. Substitution leaves a
 single public input guard and no internal Core call. Recursion, opaque
 targets, public targets and further forwarding are refused. The Lean
 identity assumes a checked, effect-free reborrow and immediate return.
