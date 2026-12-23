@@ -135,6 +135,9 @@ private structure ExportContext where
   parseText : Bool := false
   /-- `vec![a, b, …]`, `vec![v; n]` and `vec![]` of `u32` returned. -/
   vecMacro : Bool := false
+  /-- A `&mut String` parameter edited by `clear`, `push_str`, `push` and
+  `+=`, once the generated source binds them to `AeneasMutString`. -/
+  mutString : Bool := false
 private abbrev ExportM := ReaderT ExportContext (StateT ExportState MetaM)
 private def getRecords : ExportM (Array RecordInfo) := return (← get).records
 private def modifyRecords (f : Array RecordInfo → Array RecordInfo) : ExportM Unit :=
@@ -346,7 +349,8 @@ private partial def scalar (e : Expr) (fuel := 257) : ExportM Scalar := do
   if ← isDefEq e (mkConst ``Aeneas.Std.U8) then return .u8
   if ← isDefEq e (mkConst ``Aeneas.Std.U64) then return .u64
   if ← isDefEq e (mkConst ``Bool) then return .bool
-  if e == mkConst ``Aeneas.Std.Str && ((← read).borrowedText || (← read).formatText || (← read).parseText) then return .str
+  if e == mkConst ``Aeneas.Std.Str && ((← read).borrowedText || (← read).formatText || (← read).parseText ||
+      (← read).mutString) then return .str
   if ← isDefEq e (mkConst ``String) then return .string
   if ← isDefEq e (mkConst ``Aeneas.Std.Usize) then
     unless (← read).sourceTarget.isSome do
@@ -670,6 +674,14 @@ private partial def listLiteral? (e : Expr) : Option (List Expr) :=
 on both sides. -/
 private def parseNames : List Name :=
   [``AeneasParse.fromStrU32, ``AeneasParse.fromStrI32]
+/-- The `String` edits the certifier links `&mut String` methods to. The source
+proof unfolds `evalStringEdit` and keeps these folded on both sides. -/
+private def mutStringNames : List Name :=
+  [``AeneasMutString.clear, ``AeneasMutString.pushStr, ``AeneasMutString.push]
+
+/-- Linked `String` functions the source proof unfolds outright. -/
+private def mutStringRules : List Name :=
+  [``AeneasMutString.clone, ``AeneasMutString.deref]
 
 /-- Rules the source proof unfolds for a linked `to_string`. -/
 private def decimalRules : List Name :=
@@ -795,7 +807,7 @@ private partial def expression (ctx : List (Option (ScalarExpr × Scalar))) (fue
       unless (← operandType ctx operand) == .enumeration id && expected.all (· == .u32) do
         throwError "functional enum discriminant operand or result type mismatch"
       return .enumTag id operand
-  if (← read).privateStrLiterals && head e ``Aeneas.Std.toStr 2 then
+  if ((← read).privateStrLiterals || (← read).mutString) && head e ``Aeneas.Std.toStr 2 then
     return ← textLiteral e expected
   if head e ``Aeneas.Std.alloc.vec.Vec.new 1 then
     let .vector element ← scalar (← inferType e)
@@ -2400,6 +2412,30 @@ private partial def reify (ctx : List (Option (ScalarExpr × Scalar))) (locals f
         throwError "expected format! arguments bound as displayed text"
       texts := texts ++ [text]
     return .format template texts
+  -- `String` edits, once the certifier has linked them to `AeneasMutString`.
+  if (← read).mutString && (head e ``AeneasMutString.clear 1 || head e ``AeneasMutString.pushStr 2 ||
+      head e ``AeneasMutString.push 2) then
+    let target ← expression ctx fuel a[0]! (some .string)
+    unless expected == some .string && (← operandType ctx target) == .string do
+      throwError "expected a String edit of a String"
+    if head e ``AeneasMutString.clear 1 then return .stringEdit .clear target target
+    if head e ``AeneasMutString.pushStr 2 then
+      let operand ← expression ctx fuel a[1]! (some .str)
+      unless (← operandType ctx operand) == .str do throwError "expected push_str of a &str"
+      return .stringEdit .pushStr target operand
+    let some c ← getCharValue? a[1]!.consumeMData | throwError "expected push of a literal char"
+    return .stringEdit (.pushChar c) target target
+  -- `s.clone()` is `s`; `&*s` borrows its text.
+  if (← read).mutString && head e ``AeneasMutString.clone 1 then
+    let value ← expression ctx fuel a[0]! (some .string)
+    unless expected == some .string && (← operandType ctx value) == .string do
+      throwError "expected a String clone"
+    return .ret value
+  if (← read).mutString && head e ``AeneasMutString.deref 1 then
+    let value ← expression ctx fuel a[0]! (some .string)
+    unless expected == some .str && (← operandType ctx value) == .string do
+      throwError "expected a String borrowed as &str"
+    return .text .asStr value
   if (← read).formatText && (head e ``AeneasFormat.format 1 || head e ``AeneasFormat.mustUse 2) then
     let value ← expression ctx fuel a[a.size - 1]! (some .string)
     unless expected == some .string && (value matches .local _) && (← operandType ctx value) == .string do
@@ -2599,6 +2635,12 @@ private def term : Tree → String
   | .parseOr sg text fb => s!"(.parseOr {sg} {termExpr text} {termExpr fb})"
   | .vectorList element values => s!"(.vectorList {elementTerm element} [" ++ String.intercalate "," (values.map termExpr) ++ "])"
   | .vectorRepeat element value count => s!"(.vectorRepeat {elementTerm element} {termExpr value} {termExpr count})"
+  | .stringEdit op target operand =>
+    let edit := match op with
+      | .clear => ".clear"
+      | .pushStr => ".pushStr"
+      | .pushChar c => s!"(.pushChar (Char.ofNat {c.toNat}))"
+    s!"(.stringEdit {edit} {termExpr target} {termExpr operand})"
 private def termStep : LoopStep → String
   | .cont values => "(.cont [" ++ String.intercalate "," (values.map termExpr) ++ "])"
   | .done value => "(.done " ++ termExpr value ++ ")"
@@ -4709,6 +4751,7 @@ private partial def bytesTree (tree : Tree) : StateM EncodingState String := do
     | .parseOr _ text fb => pure ("encode_parseOr_bytes", [← bytesExpr text, ← bytesExpr fb])
     | .vectorList _ values => pure ("encode_vectorList_bytes", ← values.mapM bytesExpr)
     | .vectorRepeat _ value count => pure ("encode_vectorRepeat_bytes", [← bytesExpr value, ← bytesExpr count])
+    | .stringEdit _ target operand => pure ("encode_stringEdit_bytes", [← bytesExpr target, ← bytesExpr operand])
     | _ => pure ("", [])
   byteWitness ("encode " ++ term tree) (encode tree) rule children
 
@@ -5117,7 +5160,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
     (payloadPairs := false) (payloadRecords := false) (nestedPayloads := false) (copyProjections := false) (signedCopyRecords := false)
     (enumHelpers := false) (taggedResults := false) (boundScalarResults := false)
     (closedInstances := false) (genericModule := false) (literalReplace := false) (decimalText := false) (textMaps := false) (formatText := false) (parseText := false) (vecMacro := false)
-    (fixedDecisions32 := false) (byteControls := false) : IO UInt32 := do
+    (fixedDecisions32 := false) (byteControls := false) (mutString := false) : IO UInt32 := do
   let methodGroup := wordBits && checkedWords && signedRem
   if hostWireRecords && requestedHosts.isEmpty then
     throw (IO.userError "host wire record lowering requires authorized host declarations")
@@ -5271,6 +5314,8 @@ private def exportClosed (moduleText rootsText output certificate reference : St
         if ← decimalLink used then textCalls := textCalls ++ [used] ++ decimalRules
         if textMaps then textCalls := textCalls ++ (← mapRules used)
         if formatText && formatNames.contains used then textCalls := textCalls ++ [used]
+        if mutString && mutStringNames.contains used then textCalls := textCalls ++ [``AeneasScalar.evalStringEdit]
+        if mutString && mutStringRules.contains used then textCalls := textCalls ++ [used]
       if formatText && body.getUsedConstants.any formatNames.contains then
         textCalls := textCalls ++ formatRules
       if parseText && body.getUsedConstants.any parseNames.contains then
@@ -5299,7 +5344,7 @@ private def exportClosed (moduleText rootsText output certificate reference : St
           pending := pending ++ [dependency]
       index := index+1
     unless hosted.length == requestedHosts.length do throwError "unused functional host declaration"
-    return (entries, hosted) : ExportM (List ClosedDeclaration × List HostedSignature)).run ⟨nominals,sourceTarget,borrowedText,vectorAppend,privateOptionalU32,privateVectorLength,privateEnumResult,privateEnumMatch,(privateStrLiterals || staticText),privateOptionalRecord,privateOptionalU32Match,privateVectorIndex,privateNestedOptionalRecord,signedFields,liveIndex,liveUpdate,signedCasts,optionValues,(optionalTextHost || hostedValues),signedStores,optionResults,resultInputs,textResults,realReads,removeName,signedRem,wordBits || wrappingStores,checkedWords,enumResults,scalarResults,scalarEnumMatch,moduleText.toName,inlineRecordCalls,wordPayloads,payloadReads,payloadPairs,payloadRecords,nestedPayloads,taggedResults,closedInstances,genericModule,literalReplace,decimalText,textMaps,formatText,parseText,vecMacro⟩ |>.run {}).toIO
+    return (entries, hosted) : ExportM (List ClosedDeclaration × List HostedSignature)).run ⟨nominals,sourceTarget,borrowedText,vectorAppend,privateOptionalU32,privateVectorLength,privateEnumResult,privateEnumMatch,(privateStrLiterals || staticText),privateOptionalRecord,privateOptionalU32Match,privateVectorIndex,privateNestedOptionalRecord,signedFields,liveIndex,liveUpdate,signedCasts,optionValues,(optionalTextHost || hostedValues),signedStores,optionResults,resultInputs,textResults,realReads,removeName,signedRem,wordBits || wrappingStores,checkedWords,enumResults,scalarResults,scalarEnumMatch,moduleText.toName,inlineRecordCalls,wordPayloads,payloadReads,payloadPairs,payloadRecords,nestedPayloads,taggedResults,closedInstances,genericModule,literalReplace,decimalText,textMaps,formatText,parseText,vecMacro,mutString⟩ |>.run {}).toIO
       {fileName := "closed functional scalar export",fileMap := default} {env := env}
   let records := state.records
   let enums := state.enums
@@ -6502,6 +6547,8 @@ private def exportOne (args : List String) (sourceEnv : Option Environment := no
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (parseText := true)
   if let [moduleText, roots, output, certificate, reference, "--closed-calls", "--vec-macro"] := args then
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (vecMacro := true)
+  if let [moduleText, roots, output, certificate, reference, "--closed-calls", "--mut-string"] := args then
+    return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (mutString := true)
   if let [moduleText, roots, output, certificate, reference, "--closed-calls", "--signed-fields"] := args then
     return ← exportClosed moduleText roots output certificate reference #[] sourceEnv (signedFields := true)
   let hostFile := match args.reverse with

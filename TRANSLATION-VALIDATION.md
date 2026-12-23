@@ -22,7 +22,9 @@ result as a claim about browser execution assumes:
   `Array.isArray`, `Object.hasOwn`, the error constructors).
 - Rust, Charon and Aeneas faithfully produce the checked source model. The
   validators compare against the model generated in the current build, not a
-  handwritten replacement for it.
+  handwritten replacement for it. Nothing proves this; it is tested instead:
+  `tools/rust_js_differential.mjs` (below) runs random crates natively and as
+  emitted JavaScript and compares the results.
 - Lean's kernel and the standard axioms reported by `#print axioms` are sound.
 
 The certificates do not cover `host.mjs`, TypeScript declarations, the event
@@ -42,6 +44,47 @@ The build compiles the models and validators, generates and kernel-checks every
 artifact certificate, and runs the mutation tests below.
 `python3 tools/verify.py --aeneas-dir ... --chrome ...` runs this build plus the
 existing scalar, native differential, TypeScript, rejection and browser checks.
+
+### Random crates against native Rust
+
+A proof shows that code matches its specification, not that the specification
+says what Rust does. Here the specifications are the Lean model of JavaScript
+(fuzzed against Node by `tools/js_core_fuzz.mjs`) and the Charon/Aeneas reading
+of Rust, which every certificate trusts. `tools/rust_js_differential.mjs` tests
+the second end to end. It generates random crates in the subset that
+[RUST-SUPPORT.md](RUST-SUPPORT.md) lists (`u8`, `u32`, `i32`, `u64`, `f64` and
+`bool`, checked and wrapping arithmetic, `checked_*` with `Option` combinators
+and closures, casts, integer `match`, payload enums, records with `&mut self`
+methods, `Result` with `?`, `for`/`while` loops with `break`/`continue`, arrays,
+generics and closures), compiles each one natively with `rustc` (overflow checks
+on) and with Charon and `llbc-emit-js`, calls every export on edge and random
+inputs in both, and requires the same value, JavaScript type and panics.
+
+```sh
+node tools/rust_js_differential.mjs --aeneas BUNDLE --emitter target/emitter/debug/llbc-emit-js \
+    --scalar dist/scalar.mjs --seed 1 --programs 40 [--shared --depth 1 --types u32,bool --without ...]
+node tools/rust_js_differential.mjs ... --crate my_crate.rs   # one hand-written crate on random inputs
+```
+
+A disagreement is shrunk automatically (statements, items and subexpressions
+are replaced while the failure persists) and printed as a small crate. A crate
+the default emitter refuses also fails the run, because the generator only uses
+listed constructs. `--mutants` injects plausible emitter bugs into the emitted
+modules and reports how many runs catch each.
+
+Random programs rarely reach an off-by-one guard, so each crate also gets
+`--probes` (default 6) exports that apply one operation (arithmetic, a shift,
+a `checked_*` or `wrapping_*` method, or a cast) straight to their parameters,
+called on every combination of boundary values such as 0, 31, 32, `u32::MAX`,
+`i32::MIN`, -1, -0, NaN and the float-to-int saturation edges. With them, all
+19 mutants are caught on the 40 default crates; without them, three never were
+(negative zero, `i32::MIN / -1` and the checked `i32` add bound). `verify.py` runs 40 crates with
+the default emitter, 12 small `u32`/`bool` crates that the shared backend also
+compiles (it refuses most larger ones), and the regression crates in
+`tools/fixtures/differential/`.
+
+Known differences are not generated: `usize` is 32-bit in JavaScript, so
+`usize` values stay small.
 
 ## Complete scalar units from Aeneas
 

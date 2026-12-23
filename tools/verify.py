@@ -590,6 +590,11 @@ def verify_collections(bundle, rust_env, temp):
             assert.deepEqual(make(), expected);
         }
     """, output], input=cases, text=True)
+    output = emit_fixture("mut_string", bundle, rust_env, temp)
+    native = temp / "mut-string-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/mut_string_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/mut_string.mjs", native, output])
 
 
 @timed("opaque string-keyed definition maps")
@@ -632,6 +637,42 @@ def verify_integer_to_string(bundle, rust_env, temp):
         assert.throws(() => api.signed_decimal(2147483648), RangeError);
         assert.throws(() => api.unsigned_decimal(-1), RangeError);
     """, output], input=cases, text=True, check=True)
+
+
+@timed("stable numeric Vec sort")
+def verify_vec_sort(bundle, rust_env, temp):
+    output = emit_fixture("vec_sort", bundle, rust_env, temp)
+    native = temp / "vec-sort-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, text=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_sort_native.rs", "-o", native], env=rust_env)
+    cases = []
+    for name, lo, hi in [("sorted", 0, 2**32 - 1), ("sorted_signed", -(2**31), 2**31 - 1)]:
+        sample = [lo, 2, 10, hi]
+        cases.extend((name, values) for length in range(5) for values in product(sample, repeat=length))
+        cases.append((name, list(reversed(sample)) * 32))
+    lines = "".join(" ".join(map(str, [name, *values])) + "\n" for name, values in cases)
+    expected = run([native], input=lines, capture_output=True).stdout.splitlines()
+    if len(expected) != len(cases):
+        raise SystemExit("incomplete native Vec sort output")
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const js = await import(pathToFileURL(process.argv[1]));
+        for (const [name, values, expected] of JSON.parse(readFileSync(0, "utf8"))) {
+            assert.deepEqual(js[name](values), expected);
+            assert.deepEqual(values, expected);
+        }
+    """, output], input=json.dumps([[*case, json.loads(row)] for case, row in zip(cases, expected)]))
+    print(f"Rust and JavaScript agree on {len(cases)} Vec sort cases.")
+    for name, ty, method, refusal in [
+        ("sort_bool", "bool", "sort()", "mutable Vec dereference requires Vec<u32> or Vec<i32>"),
+        ("sort_custom", "u32", "sort_by(u32::cmp)", "custom slice sort comparators and keys are unsupported"),
+    ]:
+        source = temp / f"{name}.rs"
+        source.write_text(f"pub fn probe(mut xs: Vec<{ty}>) {{ xs.{method}; }}")
+        verify_rejection(name, refusal, bundle, rust_env, temp, source=source)
 
 
 @timed("closures and Option combinators")
@@ -710,6 +751,23 @@ def verify_result_try(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/result_try_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/result_try.mjs", native, output])
+
+
+@timed("random crates against native Rust")
+def verify_differential(bundle, rust_env, temp):
+    """Random crates in the supported subset, run natively and as emitted JS (tools/rust_js_differential.mjs).
+
+    The proofs relate emitted JS to the Lean/Aeneas models; this checks the models against rustc.
+    """
+    run = partial(subprocess.run, cwd=ROOT, check=True, env=rust_env)
+    common = ["node", "tools/rust_js_differential.mjs", "--aeneas", bundle,
+              "--emitter", ROOT / "target/emitter/debug/llbc-emit-js", "--scalar", temp / "scalar.mjs"]
+    for fixture in sorted((ROOT / "tools/fixtures/differential").glob("*.rs")):
+        run([*common, "--crate", fixture])
+    run([*common, "--seed", "1", "--programs", "40"])
+    # The shared backend accepts only small u32/bool programs, so it gets its own profile.
+    run([*common, "--seed", "5000", "--programs", "12", "--shared", "--depth", "1", "--types", "u32,bool",
+         "--without", "generic,generic-closure,closure,closure-mut,option-closure,array,usize,enum,result,record,checked,for"])
 
 
 @timed("generics")
@@ -1251,11 +1309,13 @@ def verify_all(args):
         verify_collections(bundle, native_env, temp)
         verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)
+        verify_vec_sort(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
         verify_str_parse(bundle, native_env, temp)
         verify_generics(bundle, native_env, temp)
+        verify_differential(bundle, native_env, temp)
         verify_scanner(bundle, native_env, temp)
         with TIMINGS.stage("compact scanners, exact bytes and browser replays"):
             verify_compact_scanner(bundle, temp / "scanner.llbc", retirement / "compact",

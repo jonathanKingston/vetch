@@ -1,18 +1,20 @@
 import assert from "node:assert/strict";
 import {resolve} from "node:path";
-import {demos, builds, assetPath, sizeIndex, reportMatrix} from "./inventory.mjs";
+import {demos, builds, assetPath, sizeIndex, reportMatrix, guitarTake, stream} from "./inventory.mjs";
 import {serve, withBrowser} from "./server.mjs";
 import {guardedPage} from "./origin.mjs";
 import {interact} from "./interact.mjs";
 
-const routes = Object.keys(demos);
-const linksSelector = 'body a[href]:not(.vetch-nav a), .vetch-nav a[href="../sequencer/"]';
+const pages = process.argv.includes("--pages");
+const routes = Object.keys(demos).filter(route => !pages || route !== stream);
+const central = source => pages && (sizeIndex.includes(source) || source === "browser/todo-wasm/");
+const linksSelector = 'body a[href]:not(.vetch-wordmark, .vetch-site-logo, .brand)';
 const errors = [];
 const covered = new Map();
 const origins = ["/", "/vetch/"];
 const bundle = process.argv[2];
-const strict = process.argv[3] === "--require-parity";
-if (!bundle || process.argv.length !== (strict ? 4 : 3)) throw Error("Pass the deployable site directory");
+const strict = process.argv.includes("--require-parity");
+if (!bundle || process.argv.length !== 3 + Number(strict) + Number(pages)) throw Error("Pass the deployable site directory");
 const directory = resolve(process.env.INIT_CWD ?? ".", bundle);
 
 function initial(target) {
@@ -21,12 +23,29 @@ function initial(target) {
 }
 
 function expected(source) {
-  // The smaller examples remain linked from sizes/ only.
-  const secondary = ["browser/", "scanner/", "bytecode/", "sound/fixed/", "dither/"];
-  if (source === "") return routes.filter(route => !secondary.includes(route)).map(initial);
+  // Both layouts have a featured gallery and additional demos linked elsewhere.
+  const secondary = ["browser/", "scanner/", "bytecode/", "sound/fixed/", "dither/", "lean/primes/"];
+  if (source === "") {
+    const gallery = routes.filter(route => !secondary.includes(route) && route !== guitarTake);
+    if (pages) return [...gallery, "dither/"].map(initial);
+    return [...gallery, "lean/", "city-traffic/", "music/", "sequencer/", guitarTake,
+      "glitch/", "sound/"].map(initial);
+  }
+  if (pages && source === "sizes/") {
+    // The summary lists the four compiler lanes. Detail tables also include references.
+    const table = sizeIndex.flatMap(builds);
+    table.push({...initial("ci-explorer/report-model/"), label: /^Run the Wasm report model$/});
+    return table;
+  }
   if (source === "sizes/") return sizeIndex.map(route => initial(route + "#build-sizes"));
-  const links = builds(source);
+  const links = central(source) ? [] : builds(source);
+  if (source === "sequencer/") links.push(initial(guitarTake));
+  if (source === guitarTake) links.push(initial("sequencer/"));
+  if (source === stream) links.push(initial("commonmark-lab/"));
+  if (pages && source === "ci-explorer/report-model/") links.push(initial("ci-explorer/"));
   if (source === "glitch/") links.push(initial("dither/"));
+  if (source === "lean/") links.push(initial("lean/primes/"));
+  if (source === "lean/primes/") links.push(initial("lean/"));
   if (source === "music/") links.push(initial("sequencer/"));
   if (source === "sound/") links.push(initial("sound/fixed/"), initial("sequencer/"));
   if (source === "sound/fixed/") links.push(initial("sound/"));
@@ -34,7 +53,7 @@ function expected(source) {
   if (source === "browser/todo-wasm/") links.push(initial("browser/todo/"));
   if (source === "csv/") {
     for (const mode of Object.keys(demos[source].engines)) {
-      const {label} = links.find(link => link.mode === mode);
+      const {label} = builds(source).find(link => link.mode === mode);
       links.push({mode, label, target: source + "?fixture=benchmark&backend=" + mode});
     }
   }
@@ -47,7 +66,16 @@ async function openSource(page, base, source) {
     await page.click("#results > summary");
     await page.waitForSelector("#metrics a");
   }
-  if (demos[source] && !demos[source].hostOnly) {
+  if (pages && source === "sizes/") {
+    const missing = await page.locator("td").evaluateAll(cells => cells
+      .filter(cell => cell.textContent.trim() === "Not built").map(cell => {
+        if (cell.querySelector("a, button")) throw Error("Clickable Not built cell");
+        return [cell.parentElement.querySelector("th").textContent, cell.cellIndex];
+      }));
+    assert.deepEqual(missing, [["TodoMVC", 3], ["TodoMVC", 4],
+      ...[1, 3, 4].map(column => ["Full report model (lab)", column])]);
+  }
+  if (demos[source] && !central(source) && !demos[source].hostOnly) {
     const sizes = page.locator("#build-sizes, #build");
     await sizes.waitFor();
     const missing = await sizes.locator("li").evaluateAll(items =>
@@ -58,13 +86,15 @@ async function openSource(page, base, source) {
     assert.deepEqual(missing, demos[source].unavailable ?? [], source + " unavailable builds");
     if (demos[source].directOnly) assert.match(await sizes.innerText(), demos[source].directOnly);
   }
-  return page.locator(linksSelector).evaluateAll(anchors =>
+  return page.locator(linksSelector).evaluateAll((anchors, source) =>
     anchors.map((a, index) => ({
       index, raw: a.getAttribute("href"), url: a.href,
-      text: (a.querySelector("span") ?? a).textContent.trim(), build: !!a.closest("#build-sizes, #build.vetch-builds"),
+      text: a.getAttribute("aria-label")?.match(/^(?:Run|Play) [^:]+: (.*)$/)?.[1] ??
+        (a.querySelector("span") ?? a).textContent.trim(), build: !!a.closest("#build-sizes, #build.vetch-builds"),
     })).filter(({raw, build}) =>
-      !raw.startsWith("#") && (!/^https?:/.test(raw) || /[?&](mode|engine|backend|clock)=/.test(raw)) &&
-      (build ? !/\.(json|rs|gz|txt)$/.test(raw) : /\/($|#build-sizes)|\?/.test(raw))));
+      !(source === "browser/" && raw === "../") && !raw.startsWith("#") && !["architecture/", "../architecture/", "../../architecture/",
+        "../sizes/", "source/"].includes(raw) && (!/^https?:/.test(raw) || /[?&](mode|engine|backend|clock)=/.test(raw)) &&
+      (build ? !/\.(json|rs|gz|txt|mjs)$/.test(raw) : /\/($|#build-sizes)|\?|take\.html$/.test(raw))), source);
 }
 
 function inventory(base, source, anchors) {
@@ -127,7 +157,7 @@ async function click(page, base, requests, {source, anchor, target, mode}) {
   await page.waitForLoadState("domcontentloaded");
   assert.ok(page.url().startsWith(base));
   assert.equal(new URL(page.url()).pathname, new URL(base + route).pathname);
-  const start = requests.findLastIndex(r => r.file === route + "index.html");
+  const start = requests.findLastIndex(r => r.file === (route === guitarTake ? route : route + "index.html"));
   assert.ok(start >= 0, "Missing navigation");
   const selection = demo.values?.[mode] ?? mode;
   if (demo.control) {
