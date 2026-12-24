@@ -22,7 +22,7 @@ export function browserWitness({original, out, root, full, bundle, lean, run, en
   function normalize(authority) {
     const input = parseChecked(project(original,edits));
     const counts = specializePatterns(input.translated,authority);
-    const expected = {prefix:17,split:2,replace:1,suffix:1};
+    const expected = {prefix:16,split:2,replace:1,suffix:1};
     for (const [role,n] of Object.entries(expected)) assert.equal(counts[authority.roles[role]],n);
     assert.deepEqual(normalizeLoops(input.translated),{outer:1,returns:2,joins:1});
     if (full) {

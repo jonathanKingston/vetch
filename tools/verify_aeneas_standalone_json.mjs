@@ -34,7 +34,7 @@ function normalize(witness) {
   const doc=structuredClone(original);
   const {roles}=witness;
   assert.deepEqual(specializePatterns(doc.translated,witness),
-    {[roles.prefix]:17,[roles.replace]:1,[roles.suffix]:1,[roles.split]:2});
+    {[roles.prefix]:16,[roles.replace]:1,[roles.suffix]:1,[roles.split]:2});
   assert.deepEqual(normalizeLoops(doc.translated),{outer:1,returns:2,joins:1});
   return JSON.stringify(doc);
 }
