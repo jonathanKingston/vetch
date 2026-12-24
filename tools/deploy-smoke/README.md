@@ -184,9 +184,15 @@ npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.mjs
 npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.d.mts
 ```
 
-The local smoke stages pairs directly. Before a default change, qualify the
-real installer recovery and counter-only selection from #323 and #338 (or
-their merged equivalents), including interrupted publication, and repeat
-against the deployed cache policy with the final served bytes. A full
-shared TodoMVC build and the opt-in Aeneas scanner require their own package
-checks. Retain the legacy replay while that backend is supported.
+Pass `--installer` after the arguments to `build-counter.sh` to use the real
+counter-only installer for the warm-cache replay at both `/` and `/vetch/`.
+It verifies the installed legacy fallback, unchanged host and scalar runtime,
+and fallback removal on rollback. The focused replay stages the tracked proof
+files to check publication; it does not regenerate or certify them.
+`tools/test_install_backend.py` covers the installer's own interrupt and
+rollback cases without a browser.
+
+Before a default change, qualify the full package and proofs on the exact
+integration tree, and repeat against the deployed cache policy with the final
+served bytes. Shared TodoMVC and the Aeneas scanner need separate qualification.
+Retain the legacy replay while that backend is supported.
