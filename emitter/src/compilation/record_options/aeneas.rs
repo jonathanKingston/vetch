@@ -116,6 +116,16 @@ fn rust_selection(names: &[String]) -> Result<Vec<u8>, String> {
 }
 
 pub fn emit_aeneas(input: &[u8], spec: &[u8]) -> Result<(String, String), String> {
+    let (module, types, order) = append_aeneas(input, spec, None)?;
+    let output = module.finish(&order).map_err(|e| e.to_string())?;
+    Ok((output.source().to_owned(), types))
+}
+
+pub(in crate::compilation) fn append_aeneas(
+    input: &[u8],
+    spec: &[u8],
+    prior: Option<backend_js::ClosedModule>,
+) -> Result<(backend_js::ClosedModule, String, Vec<String>), String> {
     let mut manifest = unit::partition_manifest(spec)?;
     let artifacts = manifest.source_artifacts.take();
     if !matches!(manifest.boundary, unit::BoundarySpec::Scalars) || !unit::ordered_direct(&manifest)
@@ -248,7 +258,11 @@ pub fn emit_aeneas(input: &[u8], spec: &[u8]) -> Result<(String, String), String
         }
     }
     let mut types = String::new();
-    let mut module = backend_js::ClosedModule::new(width);
+    // A joined record-option section is limited to its own direct roles.
+    if prior.is_some() && (!offsets.is_empty() || !sums.is_empty()) {
+        return Err(BAD.into());
+    }
+    let mut module = prior.unwrap_or_else(|| backend_js::ClosedModule::new(width));
     if !offsets.is_empty() {
         let scalars = c::CompilationUnit::validate(offsets, scalar_exports, boundary, width)
             .map_err(|e| e.to_string())?;
@@ -272,9 +286,8 @@ pub fn emit_aeneas(input: &[u8], spec: &[u8]) -> Result<(String, String), String
         module = reads.append(module)?;
     }
     types.push_str(&crate::declarations::record_options(&checked)?);
-    let output = module
+    let joined = module
         .with_record_options(&checked)
-        .and_then(|module| module.finish(&order))
         .map_err(|e| e.to_string())?;
-    Ok((output.source().to_owned(), types))
+    Ok((joined, types, order))
 }

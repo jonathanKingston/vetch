@@ -47,6 +47,9 @@ inductive Ty where
   value is a `Map` (Rust's `&mut BTreeMap<String, u32>`). The module's
   `$maps` record, at address `rec`, holds the store as its `u32` field. -/
   | mapToken (rec store : Nat)
+  /-- A record whose `value` field holds a string, which the code may
+  overwrite (Rust's `&mut String`). -/
+  | cell
   deriving DecidableEq, Repr
 
 /-- The type a field of an object argument has. -/
@@ -201,6 +204,9 @@ inductive Tree where
   | dense (fields : List (Name × SExpr))
   /-- Return a fresh dense array of `len` copies of `value`. -/
   | fill (value len : SExpr)
+  /-- `body`'s result, where the cell argument `param`'s `value` field now
+  holds the string `text`. -/
+  | cell (param : Nat) (text : SExpr) (body : Tree)
   deriving DecidableEq, Repr
 
 /-! ## Tree semantics -/
@@ -389,6 +395,8 @@ inductive Outcome where
   | wrote (store param : Nat) (entries : List (Value × Value)) (result : Outcome)
   /-- A fresh dense array with these slots. -/
   | dense (fields : List (Name × Value))
+  /-- `result`, with cell argument `param`'s `value` field now `text`. -/
+  | cell (param : Nat) (text : String) (result : Outcome)
   deriving Repr
 
 /-- Iterate a loop body at most `fuel` times. -/
@@ -465,5 +473,8 @@ def evalT (params : Ctx) : List Value → Tree → Outcome
     | some x, some (.num k) => if 0 ≤ k ∧ k < 4294967296 then .dense ((List.range k.toNat).map fun i => (toString i, x))
       else .stuck
     | _, _ => .stuck
+  | locals, .cell i e body => match evalE params locals e with
+    | some (.str t) => .cell i t (evalT params locals body)
+    | _ => .stuck
 
 end JsCore.Scalar

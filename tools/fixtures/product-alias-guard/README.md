@@ -50,6 +50,6 @@ export harness. It retains raw module/kernel/refusal outputs and checks complete
 explicit dependency/claim inventories. A later fixture-only `fixture_ready`
 ledger checks module completion; it was not present in the frozen validation-01
 fixture. That ledger and durable wiring passed a separate fresh eight-invocation
-run at private1a1590c9 (see emitter/PRODUCTS-VALIDATION.json). The final combined
+run at private1a1590c9 (its receipt, emitter/PRODUCTS-VALIDATION.json, was removed in the December 2026 proof cleanup; see git history). The final combined
 full CI remains pending; the original two positives/three refusals retain their
 separate frozen evidence.

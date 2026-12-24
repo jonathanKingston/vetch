@@ -1,4 +1,6 @@
-import Std
+module
+public import Std
+@[expose] public section
 
 /- Content model for the literal string operations. The nonempty search
    argument works on either scalar or code-unit lists. The bridge to JS
