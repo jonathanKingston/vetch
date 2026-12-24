@@ -38,7 +38,9 @@ cp "$work/inputs/scalar.mjs" "$out/scalar.mjs"
 node tools/cli_equivalence/owned_outputs/check.mjs "$work" "$build" "$out"
 
 # The full standalone JSON input must also support a single public constructor.
-for source in tools/todo_json_fixture.rs src/todo.rs browser-rust/todomvc/src/json.rs; do
+# Compile the original workload from the frozen reference tree, so later edits
+# to the TodoMVC JSON module (checked elsewhere) do not change this comparison.
+for source in tools/todo_json_fixture.rs src/todo.rs; do
     cmp "$source" "$work/reference/$source"
 done
 enum_dir="$out/returned-enum"
@@ -48,7 +50,7 @@ for width in host wasm32; do
     if [[ "$width" == wasm32 ]]; then args+=(--target=wasm32-unknown-unknown); fi
     for fixture in returned todo; do
         source=tools/cli_equivalence/owned_outputs/returned_enum.rs
-        if [[ "$fixture" == todo ]]; then source=tools/todo_json_fixture.rs; fi
+        if [[ "$fixture" == todo ]]; then source="$work/reference/tools/todo_json_fixture.rs"; fi
         "$bundle/charon" rustc --preset=aeneas --sysroot=default --no-dedup-serialized-ast \
             --dest-file="$enum_dir/$fixture-$width.llbc" -- --crate-type=lib --edition=2024 \
             --out-dir="$enum_dir" -C overflow-checks=on "${args[@]}" "$source"
