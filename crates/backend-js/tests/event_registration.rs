@@ -285,6 +285,39 @@ fn stable_private_identity_checked_handles_and_live_state() {
         js.scopes(),
         &js_tooling::analyse_module(js.source()).unwrap()
     );
+    // Insert two immutable copies between the live event getter and setter.
+    // The callback fixture below checks read order, exceptions and identity.
+    let copied = program(|functions, _, _| {
+        let handler = &mut functions[FIRST.0].blocks[0];
+        handler.instructions.truncate(1);
+        handler.instructions.extend([
+            inst(3, Operation::Copy(ValueId(2))),
+            inst(4, Operation::Copy(ValueId(3))),
+            call(5, IDS[3], vec![ValueId(0), ValueId(4)]),
+        ]);
+        handler.terminator = Terminator::Return(ValueId(5));
+    })
+    .unwrap();
+    let with_copies = lower_unit_with_external_targets(
+        &copied,
+        &imports,
+        &[],
+        None,
+        CheckedExternalTargets {
+            roots: &[],
+            effects: &IDS,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        with_copies.source() == js.source(),
+        cfg!(feature = "compact-aliases")
+    );
+    check_callback(js.source());
+    check_callback(with_copies.source());
+}
+
+fn check_callback(source: &str) {
     let mut child = Command::new("node")
         .args([
             "--input-type=module",
@@ -298,7 +331,7 @@ fn stable_private_identity_checked_handles_and_live_state() {
         .stdin
         .take()
         .unwrap()
-        .write_all(js.source().as_bytes())
+        .write_all(source.as_bytes())
         .unwrap();
     assert!(child.wait().unwrap().success());
 }

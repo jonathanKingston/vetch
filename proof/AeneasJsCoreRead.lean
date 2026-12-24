@@ -429,6 +429,23 @@ theorem evalE_append (ctx : Ctx) (JL X : List Value) :
     simp only [evalE] at h ⊢
     cases ha : evalE ctx JL a <;> rw [ha] at h <;>
       first | (simp at h; done) | (rw [iha _ ha]; exact h)
+  | parseOr sg a b iha ihb =>
+    intro v h
+    simp only [evalE] at h ⊢
+    cases ha : evalE ctx JL a with
+    | none => simp [ha] at h
+    | some va =>
+      rw [iha va ha]; rw [ha] at h
+      cases va with
+      | str t =>
+        simp only at h ⊢
+        by_cases hl : (utf16 t).length < 9007199254740992
+        · rw [ite_eq_left hl] at h ⊢
+          cases hp : TextParse.parse sg (utf16 t) with
+          | some n => simp only [hp] at h ⊢; exact h
+          | none => simp only [hp] at h ⊢; exact ihb v h
+        · rw [ite_eq_right hl] at h; cases h
+      | _ => simp at h
   | byteLen i => intro w h; simpa [evalE] using h
   | null => intro w h; simpa [evalE] using h
   | undef => intro w h; simpa [evalE] using h

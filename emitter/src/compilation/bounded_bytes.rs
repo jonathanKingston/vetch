@@ -53,7 +53,7 @@ pub fn compile_bounded_bytes(
     if !matches!(manifest.boundary, BoundarySpec::Scalars) {
         return Err("bounded byte slices require the checked scalar boundary".into());
     }
-    let program = aeneas_core::lower_bounded_bytes(
+    let program = aeneas_core::lower_bound_scalars(
         input,
         &manifest.roots,
         manifest.source_artifacts.as_ref(),

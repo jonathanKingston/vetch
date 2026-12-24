@@ -29,6 +29,9 @@ rebuild with the same pinned bundle to restore the legacy counter.
 
 ## What is checked
 
+[What the proofs prove](PROOFS.md) states the exact claim a Lean certificate
+makes, everything it assumes and what it does not cover.
+
 Lean checks parts of the compiler and selected generated programs, including
 counter and scanner builds. Other paths are covered by comparisons against
 native Rust and by browser tests. Compiling a crate does not certify its output

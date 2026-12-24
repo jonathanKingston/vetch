@@ -34,7 +34,8 @@ They can also return local records and `Result`. Inside the crate you can use:
 - Closures, capturing or not, called directly or passed to a generic `F: Fn*`
   parameter, and `map`, `and_then`, `filter`, `is_some_and`, `is_none_or`,
   `map_or`, `unwrap_or_else` and `or_else` on a supported `Option` with a
-  closure argument. Closures may mutate captured locals, and `&mut u32`-style
+  closure argument. Plain `is_some()`/`is_none()` on a `checked_*` result is
+  refused ("only non-generic named records"); use `is_some_and` or `match`. Closures may mutate captured locals, and `&mut u32`-style
   borrows of scalar locals and fields work.
 
 **Strings and vectors.** A crate whose functions use `String` or `Vec`, or
@@ -72,6 +73,15 @@ bash tools/compile_crate.sh ../aeneas-bundle examples/byte-vectors examples/byte
 node examples/byte-vectors/check.mjs out/bytes.mjs
 ```
 
+The [RustCrypto SHA-256 example](examples/rustcrypto-sha256) compiles
+`Sha256::digest` through one structured LLBC graph. The `monomorphic`
+binding selects a local entry and includes named crates for Charon to
+specialize. The [trait](examples/mono-bytes) and
+[array builder](examples/llbc-byte-builder) examples isolate these features.
+To compile only a dependency function through the ordinary preset, use
+`dependency_root` with `fixed_arrays` for fixed array references and block
+slices.
+
 The exported functions check their JS arguments on entry. Rust panics become a
 thrown `Error("Rust panic")`, with no unwinding or `Drop`.
 
@@ -90,6 +100,7 @@ most likely to hit:
 | Other std methods (`unwrap_err`, …), or a named `fn` passed to `Option::map` | `foreign Rust call "NAME"`, `function pointers need a checked callback state` | `match` explicitly, or wrap the `fn` in a closure |
 | Unsupported non-scalar `const` items or tuple shapes | `const items must be u8, u32, usize, i32, f64 or bool`, `only non-generic named records…` | Inline the value, use a struct |
 | Closures stored or returned, `dyn Trait`, `async` | rejected | Named `fn` items for DOM callbacks |
+| Enum payload fields other than `u32`, `[i32; N]` arrays, a closure taking an `i32` or capturing a `u64` | `only local fieldless #[repr(u32)] enums are supported`, `unsupported rvalue: Aggregate`, `only non-generic named records are supported`, `unsupported rvalue: Ref` | Store `u32` and cast |
 
 Rust type and borrow errors come from `rustc` during the Charon step, as usual.
 On `LLBC emission failed:`, the runtime and LLBC may already exist.
@@ -98,4 +109,6 @@ On `LLBC emission failed:`, the runtime and LLBC may already exist.
 **What you get for your own crate.** Lean proves properties of the
 [scalar expression language](EMISSION-PROOF.md). The quickstart checks
 fixed expectations in Node. It does not run native Rust or certify the
-generated module. Compare your own module with native Rust on the same inputs.
+generated module. Compare your own module with native Rust on the same inputs:
+`node tools/rust_js_differential.mjs --aeneas BUNDLE --emitter target/emitter/debug/llbc-emit-js --scalar scalar.mjs --crate src/lib.rs`
+does that for a single-file crate whose exports take and return scalars.
