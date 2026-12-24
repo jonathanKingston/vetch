@@ -224,6 +224,15 @@ theorem encode_call_bytes (callee : String) (arguments : List ScalarExpr) : enco
 theorem encode_format_bytes (template : List Nat) (arguments : List ScalarExpr) :
     encode (.format template arguments) = "[\"format\",[" ++ String.intercalate "," (template.map toString) ++ "],[" ++
       String.intercalate "," (arguments.map encodeExpr) ++ "]]" := rfl
+theorem encode_parseOr_bytes (signed : Bool) (text fallback : ScalarExpr) :
+    encode (.parseOr signed text fallback) = "[\"parse_or\"," ++ (if signed then "true" else "false") ++ "," ++
+      encodeExpr text ++ "," ++ encodeExpr fallback ++ "]" := rfl
+theorem encode_vectorList_bytes (element : VectorElement) (values : List ScalarExpr) :
+    encode (.vectorList element values) = "[\"vector_list\"," ++ encodeVectorElement element ++ ",[" ++
+      String.intercalate "," (values.map encodeExpr) ++ "]]" := rfl
+theorem encode_vectorRepeat_bytes (element : VectorElement) (value count : ScalarExpr) :
+    encode (.vectorRepeat element value count) = "[\"vector_repeat\"," ++ encodeVectorElement element ++ "," ++
+      encodeExpr value ++ "," ++ encodeExpr count ++ "]" := rfl
 theorem encode_loop_bytes (result : Scalar) (states : List Scalar)
     (initial : List ScalarExpr) (body : LoopStep) :
     encode (.loop result states initial body) = "[\"loop\"," ++ encodeScalar result ++ ",[" ++
@@ -274,6 +283,10 @@ theorem encode_replace_bytes (needle : String) (n : needle.toByteArray.size ≤ 
 theorem encode_text_bytes (op : TextOp) (operand : ScalarExpr) :
     encode (.text op operand) = op.prefix ++ encodeExpr operand ++ "]" := rfl
 
+theorem encode_stringEdit_bytes (op : StringEdit) (target operand : ScalarExpr) :
+    encode (.stringEdit op target operand) =
+      "[\"string_edit\"," ++ op.tag ++ "," ++ encodeExpr target ++ "," ++ encodeExpr operand ++ "]" := rfl
+
 theorem encodeCondition_atom_bytes (e : ScalarExpr) : encodeCondition (.atom e) = encodeExpr e := rfl
 theorem encodeCondition_less_bytes (a b : ScalarExpr) : encodeCondition (.less a b) = "[\"less\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
 theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.greater a b) = "[\"greater\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]" := rfl
@@ -305,6 +318,10 @@ theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.gre
 #print axioms encode_byteArith_bytes
 #print axioms encode_longArith_bytes
 #print axioms encode_format_bytes
+#print axioms encode_parseOr_bytes
+#print axioms encode_vectorList_bytes
+#print axioms encode_vectorRepeat_bytes
+#print axioms encode_stringEdit_bytes
 #print axioms encodeExpr_longCmp_bytes
 #print axioms encodeExpr_field_bytes
 #print axioms encodeExpr_record_bytes

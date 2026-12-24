@@ -2,6 +2,8 @@ import Aeneas
 import AeneasBorrowedText
 import AeneasDecimal
 import AeneasFormat
+import AeneasParse
+import AeneasMutString
 import AeneasSourceTarget
 import AeneasTextMap
 set_option Aeneas.customDoElab false
@@ -277,6 +279,16 @@ def TextOp.result : TextOp → Scalar
   | .toOwned | .replace .. | .decimal _ | .boolText | .strText => .string
   | .trim | .asStr => .str
 
+/-- An edit of a `String` a `&mut String` holds. -/
+inductive StringEdit where
+  /-- `s.clear()`. -/
+  | clear
+  /-- `s.push_str(t)` and `s += t`, for a `&str` `t`. -/
+  | pushStr
+  /-- `s.push(c)` of a literal `c`. -/
+  | pushChar (c : Char)
+  deriving Repr
+
 mutual
 inductive Tree where
   | ret (value : ScalarExpr)
@@ -325,6 +337,15 @@ inductive Tree where
   /-- `format!` with plain `{}` placeholders: the template (rustc's byte
   encoding) applied to the texts of the arguments (`AeneasFormat.interp`). -/
   | format (template : List Nat) (args : List ScalarExpr)
+  /-- `text.parse::<u32>().unwrap_or(fallback)` (or `i32` when `signed`). -/
+  | parseOr (signed : Bool) (text fallback : ScalarExpr)
+  /-- `vec![a, b, …]`: a fresh vector of the values, in order. -/
+  | vectorList (element : VectorElement) (values : List ScalarExpr)
+  /-- `vec![value; count]` for a `u32` count: `count` copies of `value`. -/
+  | vectorRepeat (element : VectorElement) (value count : ScalarExpr)
+  /-- An edit of the `String` `target`; `operand` is the `&str` `pushStr`
+  appends (the other edits ignore it). -/
+  | stringEdit (op : StringEdit) (target operand : ScalarExpr)
   deriving Repr
 inductive LoopStep where
   | cont (values : List ScalarExpr)
@@ -607,6 +628,11 @@ def readWordArray (values : List Value) (index : Usize) : Result U32 :=
   | some (.uint word) => .ok word
   | _ => .fail .undef
 
+/-- `vec![value; count]`: `count` (a `u32`) copies of `value`. -/
+def evalVectorRepeat (element : VectorElement) : Option Value → Option Value → Result Value
+  | some v, some (.uint n) => .ok (.vector element (List.replicate n.val v))
+  | _, _ => .fail .undef
+
 def evalArrayIndex : Option (List Value) → Option Value → Result Value
   | some values, some (.usize index) => do return .uint (← readWordArray values index)
   | _, _ => .fail .undef
@@ -644,6 +670,23 @@ def evalFormat (template : List Nat) (args : List (Option Value)) : Result Value
   match formatTexts args with
   | some texts => do return .string (← AeneasFormat.run template texts)
   | none => .fail .undef
+
+/-- `text.parse().unwrap_or(fallback)`: `str::parse` is `FromStr::from_str`,
+linked to the `AeneasParse` model. -/
+def evalParseOr : Bool → Option Value → Option Value → Result Value
+  | false, some (.str view), some (.uint f) => do
+    let r ← AeneasParse.fromStrU32 view
+    return .uint (core.result.Result.unwrap_or r f)
+  | true, some (.str view), some (.signed f) => do
+    let r ← AeneasParse.fromStrI32 view
+    return .signed (core.result.Result.unwrap_or r f)
+  | _, _, _ => .fail .undef
+
+def evalStringEdit : StringEdit → Option Value → Option Value → Result Value
+  | .clear, some (.string s), _ => do return .string (← AeneasMutString.clear s)
+  | .pushStr, some (.string s), some (.str t) => do return .string (← AeneasMutString.pushStr s t)
+  | .pushChar c, some (.string s), _ => do return .string (← AeneasMutString.push s c)
+  | _, _, _ => .fail .undef
 
 -- A malformed nominal value or unobserved tag is distinct from Rust Err ().
 def decodeEnumResult (id : Nat) (tags : List Nat) : Option Value → Option (Option Value)
@@ -878,6 +921,14 @@ noncomputable def evalWith (params locals : List Value) : Tree → Result Value
     evalMapInsert product (evalExpr params locals m) (evalExpr params locals k) (evalExpr params locals v)
   | .mapNew => .ok (.textMap [])
   | .format template args => evalFormat template (args.map (evalExpr params locals))
+  | .parseOr sg text fb => evalParseOr sg (evalExpr params locals text) (evalExpr params locals fb)
+  | .vectorList element values => match evalArguments params locals values with
+      | some vs => .ok (.vector element vs)
+      | none => .fail .undef
+  | .vectorRepeat element value count =>
+    evalVectorRepeat element (evalExpr params locals value) (evalExpr params locals count)
+  | .stringEdit op target operand =>
+    evalStringEdit op (evalExpr params locals target) (evalExpr params locals operand)
 noncomputable def evalStepWith (params locals : List Value) : LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with
       | some values => .ok (.cont values) | none => .fail .undef
@@ -1055,6 +1106,11 @@ def encodeCondition : Condition → String
   | .less a b => "[\"less\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]"
   | .greater a b => "[\"greater\"," ++ encodeExpr a ++ "," ++ encodeExpr b ++ "]"
 
+def StringEdit.tag : StringEdit → String
+  | .clear => "\"clear\""
+  | .pushStr => "\"push_str\""
+  | .pushChar c => "[\"push_char\"," ++ toString c.toNat ++ "]"
+
 def TextOp.prefix : TextOp → String
   | .isEmpty => "[\"str_is_empty\","
   | .toOwned => "[\"string_from_str\","
@@ -1119,6 +1175,14 @@ def encode : Tree → String
   | .mapNew => "[\"map_new\"]"
   | .format template args => "[\"format\",[" ++ String.intercalate "," (template.map toString) ++ "],[" ++
       String.intercalate "," (args.map encodeExpr) ++ "]]"
+  | .parseOr sg text fb => "[\"parse_or\"," ++ (if sg then "true" else "false") ++ "," ++
+      encodeExpr text ++ "," ++ encodeExpr fb ++ "]"
+  | .vectorList element values => "[\"vector_list\"," ++ encodeVectorElement element ++ ",[" ++
+      String.intercalate "," (values.map encodeExpr) ++ "]]"
+  | .vectorRepeat element value count => "[\"vector_repeat\"," ++ encodeVectorElement element ++ "," ++
+      encodeExpr value ++ "," ++ encodeExpr count ++ "]"
+  | .stringEdit op target operand => "[\"string_edit\"," ++ op.tag ++ "," ++ encodeExpr target ++ "," ++
+      encodeExpr operand ++ "]"
 def encodeStep : LoopStep → String
   | .cont values => "[\"continue\",[" ++ String.intercalate "," (values.map encodeExpr) ++ "]]"
   | .done value => "[\"done\"," ++ encodeExpr value ++ "]"
@@ -1211,6 +1275,39 @@ theorem match_encoded_result {α β : Type} (params locals : List Value) (subjec
 theorem empty_tag_injective (a b : Nat) (equal : Value.record a [] = Value.record b []) : a = b := by
   cases equal
   rfl
+
+/-! ## `vec!` sources
+
+`vec![a, b]` is `Slice.into_vec (Array.to_slice (Array.make n [a, b]))` and
+`vec![x; n]` is `from_elem_global` with the element's `Clone`; these lemmas let
+source certificates rewrite both to plain lists. -/
+
+theorem result_map_ok {α β : Type} (f : α → β) (a : α) :
+    f <$> (Aeneas.Std.Result.ok a : Aeneas.Std.Result α) = Aeneas.Std.Result.ok (f a) := by
+  simp [Functor.map]
+
+theorem clone_u32_list : ∀ (l : List U32),
+    List.mapM_with_length (liftFun1 core.clone.impls.CloneU32.clone) l = Aeneas.Std.Result.ok ⟨l, rfl⟩
+  | [] => rfl
+  | a :: l => by
+    rw [List.mapM_with_length, clone_u32_list l]
+    simp [result_map_ok]
+
+@[simp] theorem from_elem_u32 (x : U32) (n : Usize) :
+    Aeneas.Std.bind (alloc.vec.from_elem_global core.clone.CloneU32 x n)
+        (fun v => Aeneas.Std.Result.ok (encodeVector .u32 Value.uint v)) =
+      (Aeneas.Std.Result.ok (Value.vector .u32 (List.replicate n.val (Value.uint x))) : Aeneas.Std.Result Value) := by
+  simp [alloc.vec.from_elem_global, alloc.vec.from_elem, List.clone, clone_u32_list, encodeVector,
+    alloc.vec.Vec.val, alloc.vec.Vec.from, Slice.from_val, List.map_replicate]
+
+@[simp] theorem encodeVector_literal {α : Type} (element : VectorElement) (encode : α → Value)
+    (n : Usize) (xs : List α) (h : xs.length = n.val) :
+    encodeVector element encode (alloc.slice.Slice.into_vec (Array.to_slice (Array.make n xs h))) =
+      .vector element (xs.map encode) := by
+  simp [encodeVector, alloc.slice.Slice.into_vec, Array.to_slice, alloc.vec.Vec.val]
+
+#print axioms from_elem_u32
+#print axioms encodeVector_literal
 
 end AeneasScalar
 #print axioms AeneasScalar.return_param

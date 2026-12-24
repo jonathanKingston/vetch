@@ -70,8 +70,27 @@ example : [
     chars! "const a = [3]; const b = a; b.length = 0; return a[0];",
     chars! "const a = []; return a[0];",
     chars! "const a = [3]; return a[0 - 1];",
-    chars! "const a = [3]; const i = 0; return a[i];"
+    chars! "const a = [3]; const i = 0 - 1; return a[i];",
+    chars! "const a = [3, true]; const s = void Array.prototype.sort.call(a, (x, y) => x - y); return a[0];"
   ].all unsupported = true := by decide +kernel
+
+-- A computed index reads a dense array's slot, or `undefined` past its end;
+-- `length` counts the slots.
+example : (parse (chars! "const a = [3, 4]; const i = 1; return a[i];")).bind result = some (.num 4) := by
+  decide +kernel
+example : (parse (chars! "const a = [3, 4]; const i = 2; return a[i];")).bind result = some .undef := by
+  decide +kernel
+example : (parse (chars! "const a = [3, 4, 5]; return a.length;")).bind result = some (.num 3) := by
+  decide +kernel
+
+-- The numeric sort, ascending and descending, in place on every alias.
+example : (parse (chars! "const a = [3, 1, 2]; const b = a; const s = void Array.prototype.sort.call(b, (x, y) => x - y); " ++
+    chars! "return a[0] * 100 + a[1] * 10 + a[2];")).bind result = some (.num 123) := by decide +kernel
+example : (parse (chars! "const a = [3, 1, 2]; const s = void Array.prototype.sort.call(a, (x, y) => y - x); " ++
+    chars! "return a[0] * 100 + a[1] * 10 + a[2];")).bind result = some (.num 321) := by decide +kernel
+-- Only the two subtractions are read as comparators.
+example : parse (chars! "const a = [1]; const s = void Array.prototype.sort.call(a, (x, y) => x + y); return 0;") = none := by
+  decide +kernel
 
 -- Nonliteral or reserved keys, ambiguous void operands, missing elements,
 -- dynamic stores and automatic semicolon insertion must not slip through.

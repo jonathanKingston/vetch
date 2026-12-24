@@ -70,15 +70,11 @@ export LLBC_HOST_CALLBACKS="$CALLBACK_OUT/host-callbacks.llbc"
   --crate-type=lib --edition=2024 --out-dir="$CALLBACK_OUT" tools/host_callbacks.rs
 cargo test --manifest-path emitter/Cargo.toml --locked --target-dir "$CALLBACK_OUT/emitter-target" \
   --lib llbc_callback_targets:: -- --include-ignored --test-threads=1
-lean -DwarningAsError=true --root=proof proof/LlbcCallbackTargets.lean
 ```
 
 Two tests run without external files. The four extraction-based tests also
 cover a different event helper, a direct timer host, source retargeting
-and in-memory refusal mutations. The Lean model proves identity and
-connectivity for normalized routes, wrong-state refusal and preservation
-of a host exception at the final call. It assumes the Rust checks supply
-the normalized types and edges.
+and in-memory refusal mutations.
 
 ## Opt-in runtime contract
 
