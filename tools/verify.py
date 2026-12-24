@@ -530,6 +530,16 @@ def verify_compare_not(bundle, rust_env, temp):
     run(["node", "tools/compare_not.mjs", native, output])
 
 
+@timed("decimal step")
+def verify_decimal_step(bundle, rust_env, temp):
+    output = emit_fixture("decimal_step", bundle, rust_env, temp)
+    native = temp / "decimal-step-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/decimal_step_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/decimal_step.mjs", native, output])
+
+
 @timed("scalar const items")
 def verify_const_items(bundle, rust_env, temp):
     output = emit_fixture("const_items", bundle, rust_env, temp)
@@ -1299,6 +1309,7 @@ def verify_all(args):
         verify_bit_ops(bundle, native_env, temp)
         verify_wrapping_checked(bundle, native_env, temp)
         verify_compare_not(bundle, native_env, temp)
+        verify_decimal_step(bundle, native_env, temp)
         verify_u8_ops(bundle, native_env, temp)
         verify_u64_ops(bundle, native_env, temp)
         verify_const_items(bundle, native_env, temp)

@@ -60,6 +60,7 @@ FIXTURES = [
      ["equal_u32", "different_u32", "equal_bool", "different_bool", "both", "either"]),
     ("GuardOrder", "tools/guard_order.rs", "guard_order", "GuardOrderSource",
      ["comparison_order", "false_only"]),
+    ("DecimalStep", "tools/decimal_step.rs", "decimal_step", "DecimalStepSource", ["decimal_step"]),
     ("VecMacro", "tools/vec_macro.rs", "vec_macro", "VecMacroSource", ["list", "repeated", "empty"], ["--vec-macro"]),
     ("CheckedAdd", "tools/checked_add.rs", "checked_add", "CheckedAddSource", ["checked_add"]),
     ("CompareNot", "tools/compare_not.rs", "compare_not", "CompareNotSource",
@@ -148,11 +149,11 @@ FIXTURES = [
 # Fixtures above emitted by the default emitter (llbc-emit-js) instead of the compact-control one.
 DEFAULT_EMITTER = {"VecMacro", "VecSort", "MutString", "DefaultLoops", "Branching", "GuardOrder", "CheckedAdd", "CompareNot", "ConstItems", "Closures", "Iterators",
                    "BitOpsArith", "ClosureCalls", "DefaultGenerics", "U8Ops", "U64Ops", "IntegerToString",
-                   "TextMaps", "FormatMacro", "StrParse"}
+                   "TextMaps", "FormatMacro", "StrParse", "DecimalStep"}
 
 # Default-emitter fixtures that Aeneas translates only one export at a time (`const_items.rs`
 # has `f64` constants, which Aeneas refuses).
-PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls"}
+PER_EXPORT_AENEAS = {"ConstItems", "Iterators", "BitOpsArith", "ClosureCalls", "DecimalStep"}
 
 # Both closed claims use the same kernel proof, with no elaborator retry.
 # Only a mismatch at the expected decidable proposition is a refusal.
@@ -1163,6 +1164,18 @@ def certify_fixture(root, bundle, out_root, emitter, default_emitter, scalar, ru
                     raise AssertionError(f"{fn}: expected both unsigned helpers")
                 bad = text.replace(declaration, "function $u32_rem(")
                 reject_malformed(root, env, out, fn, js, bad, "duplicate helper", extra)
+            if name == "DecimalStep":
+                # The generic certificate proves agreement. Also require totality
+                # and the decimal specification of the same generated Rust model.
+                run(["lean", "-DwarningAsError=true", root / "proof/DecimalStepSpec.lean"], env)
+                for label, old, new in [
+                    ("digit offset", "$add(48,", "$add(49,"),
+                    ("u32 guard", "value > 0xffffffff", "value > 0xfffffffe"),
+                ]:
+                    if text.count(old) != 1:
+                        raise AssertionError(f"{fn}: expected one {label} mutation site")
+                    refuted(root, env, out, label, fn, js, text, text.replace(old, new), extra)
+                    refused.append([fn, label])
             edits = default_edits(name, fn, text)
             if (source, fn) in SORTS and "sort reversed" not in dict(edits):
                 raise AssertionError(f"{name}.{fn}: missing mutation target for sort reversed")
