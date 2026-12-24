@@ -1173,3 +1173,42 @@ fn negative_zero_observes_once_without_coercion() {
         "5\n"
     );
 }
+
+#[test]
+fn named_callback_captures_outer_values_and_keeps_its_name_private() {
+    let build = |leak: bool| {
+        let mut m = ModuleBuilder::new();
+        let outer = m.symbol("captured")?;
+        let callback = m.symbol("callback")?;
+        let parameter = m.symbol("input")?;
+        let result = m.symbol("result")?;
+        let expr = Expr::named_function(
+            &callback,
+            vec![parameter.clone()],
+            vec![Stmt::return_(Expr::record(vec![
+                reference(&outer),
+                reference(&parameter),
+                reference(&callback),
+            ]))],
+        );
+        let mut body = vec![
+            Stmt::constant(&outer, num(7)),
+            Stmt::constant(&result, expr),
+        ];
+        if leak {
+            body.push(Stmt::expression(reference(&callback)));
+        }
+        m.finish(body, vec![("result".into(), result)])
+    };
+    assert!(matches!(build(true), Err(BuildError::OutOfScope(_))));
+    run_module(
+        build(false).unwrap().source(),
+        r#"
+        const f=m.result;
+        if (!f.name.endsWith("_callback") || f.length!==1 || f.prototype.constructor!==f)
+            throw Error("lost callback metadata");
+        const [a,b,c]=new f(13);
+        if (a!==7 || b!==13 || c!==f) throw Error("wrong callback scope");
+    "#,
+    );
+}

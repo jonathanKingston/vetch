@@ -1,6 +1,7 @@
 //! Width-checked direct LLBC operators. No wrapping, signed or usize admission.
 use super::{Env, Lower, Result, c, l};
 
+const U8: c::Type = c::Type::UInt(c::UInt::U8);
 const U32: c::Type = c::Type::UInt(c::UInt::U32);
 
 pub(super) fn constant(value: u32) -> c::Value {
@@ -30,10 +31,20 @@ fn count(rhs: &l::Operand) -> Option<u32> {
     u32::try_from(n).ok()
 }
 
+fn byte_arithmetic(op: &l::BinaryOp) -> bool {
+    use l::BinaryOp::{Div, Mul, Rem};
+    matches!(
+        op,
+        Mul(l::Overflow::Panic) | Div(l::Overflow::Panic) | Rem(l::Overflow::Panic)
+    )
+}
+
 pub(super) fn accepts(op: &l::BinaryOp, a: &l::Operand, b: &l::Operand) -> bool {
     use l::BinaryOp::*;
-    if super::ty(a.ty()).ok() != Some(U32) {
-        return false;
+    match super::ty(a.ty()) {
+        Ok(U8) => return byte_arithmetic(op) && super::ty(b.ty()).ok() == Some(U8),
+        Ok(U32) => {}
+        _ => return false,
     }
     let rhs = super::ty(b.ty()).ok() == Some(U32);
     match op {
@@ -63,15 +74,17 @@ impl Lower<'_> {
         } else {
             self.operand(b, env, out)?
         };
-        if (lt, rt) != (U32, U32) {
-            return Err("word operation requires u32".into());
-        }
+        let width = match (lt, rt) {
+            (U32, U32) => c::UInt::U32,
+            (U8, U8) if byte_arithmetic(op) => c::UInt::U8,
+            _ => return Err("word operation requires u32".into()),
+        };
         let bits = |op| c::Operation::Word32 { op, left, right };
         let arithmetic = |op| c::Operation::Binary {
             op,
             left,
             right,
-            ty: c::UInt::U32,
+            ty: width,
             overflow: c::Overflow::Checked,
         };
         let operation = match op {
@@ -85,6 +98,6 @@ impl Lower<'_> {
             l::BinaryOp::Rem(l::Overflow::Panic) => arithmetic(c::Arithmetic::Rem),
             _ => return Err("unknown word operation".into()),
         };
-        Ok((self.push(operation, out), U32))
+        Ok((self.push(operation, out), lt))
     }
 }
