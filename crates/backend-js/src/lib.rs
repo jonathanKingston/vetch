@@ -759,6 +759,31 @@ fn scalar_into(
             vars.insert(v, p);
         }
         for (instruction_index, i) in block.instructions.iter().enumerate() {
+            // Only reuse previously evaluated immutable bindings. An incoming
+            // loop slot can be overwritten on an edge, so keep its snapshot.
+            // Forward plans preassign names, and dispatch has mutable inputs.
+            if cfg!(feature = "compact-aliases")
+                && host_symbols.external
+                && let Operation::Copy(src)
+                | Operation::StringFromStr(src)
+                | Operation::StringAsStr(src) = i.operation
+                && matches!(
+                    function.value_type(BlockId(index), src),
+                    Some(
+                        Type::Bool
+                            | Type::UInt(_)
+                            | Type::I32
+                            | Type::F64
+                            | Type::String
+                            | Type::Str
+                    )
+                )
+                && (emitter.as_ref().is_some_and(|e| !e.is_mutable(&vars[&src]))
+                    || (!cyclic && ir.blocks.len() == 1))
+            {
+                vars.insert(i.result, vars[&src].clone());
+                continue;
+            }
             let result_name = |m: &mut ModuleBuilder| plan.symbol(m, index, i.result, "value");
             if let Operation::ByteSliceGet { slice, index: at } = i.operation
                 && (word_offsets
