@@ -978,7 +978,7 @@ if __name__ == "__main__":
 
 
 class ProofAreaTests(unittest.TestCase):
-    """Pull requests run proof areas instead of the full gate only when that is safe."""
+    """PRs and main pushes run proof areas only when safe."""
 
     def tracked(self):
         return subprocess.run(["git", "ls-files", "-z"], cwd=ci_areas.ROOT, check=True,
@@ -1017,6 +1017,79 @@ class ProofAreaTests(unittest.TestCase):
             # BrowserBoundary prints dom-checked.mjs, which the apps use: full gate.
             self.assertEqual(ci_areas.select(["proof/BrowserBoundary.lean"]), (True, []))
             self.assertEqual(ci_areas.select(["tools/ci_areas.py"]), (True, []))
+
+    def test_main_push_plans_the_entire_forward_diff_from_the_checked_out_commit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def commit():
+                git("add", "-A")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD")
+
+            def route(base, head, event="push"):
+                return ci_areas.workflow_plan(event, base, head, root)
+
+            def set_file(path, text):
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text)
+                return file
+
+            git("init", "-q")
+            proof = "proof/BrowserRuntime.lean"
+            owned = set_file(proof, "def x := 1\n")
+            base = commit()
+            owned.write_text("def x := 2\n")
+            area_head = commit()
+            with patch.object(ci_areas, "lean_importers", return_value={}) as imports:
+                self.assertEqual(route(base, area_head), "browser-proofs")
+                imports.assert_called_once_with(root)
+                self.assertEqual(route(base, area_head, "pull_request"), "browser-proofs")
+                self.assertEqual(route(base, area_head, "workflow_dispatch"), "full")
+                for unknown in ("", "0" * 40, "1" * 40, area_head,
+                                git("rev-parse", f"{base}^{{tree}}")):
+                    self.assertEqual(route(unknown, area_head), "full")
+                # A different known commit or a missing after SHA cannot put
+                # this checked-out tree on the area route.
+                self.assertEqual(route(base, "1" * 40), "full")
+                self.assertEqual(route(base, base), "full")
+                git("checkout", "-q", "--detach", base)
+                self.assertEqual(route(base, area_head), "full")
+                set_file("README.md", "Unrelated branch\n")
+                divergent = commit()
+                git("checkout", "-q", "--detach", area_head)
+                self.assertEqual(route(divergent, area_head), "full")
+                set_file("emitter/src/lib.rs", "fn changed() {}\n")
+                commit()
+                set_file("README.md", "Last commit is docs only\n")
+                mixed = commit()
+                self.assertEqual(route(base, mixed), "full")
+                git("checkout", "-q", "--detach", area_head)
+                git("mv", proof, "proof/BrowserRuntime.old.md")
+                self.assertEqual(route(area_head, commit()), "full")
+                git("checkout", "-q", "--detach", area_head)
+                owned.unlink()
+                self.assertEqual(route(area_head, commit()), "full")
+                git("checkout", "-q", "--detach", area_head)
+                set_file("tools/proof_areas/browser-proofs.sh", "exit 0\n")
+                self.assertEqual(route(area_head, commit()), "full")
+            git("checkout", "-q", "--detach", area_head)
+            with patch.object(ci_areas, "lean_importers", side_effect=FileNotFoundError):
+                self.assertEqual(route(base, area_head), "full")
+
+    def test_main_only_todo_inputs_stay_on_the_full_route(self):
+        # The two post-merge Aeneas TodoMVC replays use the generated browser
+        # substrate (not the area's independent proofs) and archived revision.
+        for path in ("proof/BrowserBoundary.lean", "proof/BrowserGuards.lean",
+                     "proof/BrowserJson.lean", "tools/verify.py",
+                     "tools/fixtures/original-todo-revision"):
+            with self.subTest(path=path):
+                self.assertEqual(ci_areas.select([path]), (True, []))
 
     def test_a_new_importer_outside_the_area_needs_the_full_gate(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stderr(io.StringIO()):

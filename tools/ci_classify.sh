@@ -43,7 +43,9 @@ case ${EVENT-} in
         fi
         ;;
     push)
-        if valid_sha "${BEFORE-}" && valid_sha "${AFTER-}"; then
+        if valid_sha "${BEFORE-}" && valid_sha "${AFTER-}" &&
+           [[ "$BEFORE" != "$AFTER" && $(git rev-parse --verify HEAD) == "$AFTER" ]] &&
+           git merge-base --is-ancestor "$BEFORE" "$AFTER"; then
             classify_diff "$BEFORE" "$AFTER"
         fi
         ;;

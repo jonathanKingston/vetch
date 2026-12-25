@@ -6,9 +6,9 @@ name: Verify compiler
 #   tooling unit tests, for fast feedback.
 # - "Pinned Linux verification" (full gate): starts once quick checks
 #   pass. Docs-only changes skip both tiers.
-# - "Proof area (...)": a pull request whose changes all belong to proof areas
-#   has its dependency closure checked with pinned Lean before using the area
-#   instead of the full gate. This fast path is only used on PRs.
+# - "Proof area (...)": isolated browser proof changes on PRs and forward
+#   pushes to main use pinned Lean to check the dependency closure before
+#   selecting the area instead of the full gate.
 on:
   pull_request:
   push:
@@ -127,9 +127,15 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
         run: |
           source "$RUNNER_TEMP/compiler-toolchains/env.sh"
-          route=$(python3 tools/ci_areas.py "$EVENT" "$BASE_SHA" "$HEAD_SHA")
+          if [[ "$EVENT" == push ]]; then
+            route=$(python3 tools/ci_areas.py "$EVENT" "$BEFORE" "$AFTER")
+          else
+            route=$(python3 tools/ci_areas.py "$EVENT" "$BASE_SHA" "$HEAD_SHA")
+          fi
           case "$route" in full|browser-proofs) ;; *) exit 1 ;; esac
           echo "route=$route" >> "$GITHUB_OUTPUT"
 
