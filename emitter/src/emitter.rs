@@ -258,6 +258,53 @@ fn identity_cast(target: &Type, source: &Type) -> bool {
             && (source.unsigned("U8") || source.unsigned("U32") || source.i32() || source.f64()))
 }
 
+/// Pinned Charon keeps the standard primitive constant initializer opaque.
+fn primitive_u32_max(global: &GlobalDeclaration, decl: &Declaration) -> bool {
+    use serde_json::json;
+    let ty = json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U32"}}}});
+    let empty = json!({"regions":[],"types":[],"const_generics":[],"trait_refs":[]});
+    let binder = json!({"regions":[],"types":[],"const_generics":[],"trait_clauses":[],
+        "outlives":[],"trait_type_constraints":[]});
+    let name = json!([{"Ident":["core",0]},{"Ident":["num",0]},
+        {"Impl":{"Ty":{"params":binder,"skip_binder":ty,"kind":"InherentImplBlock"}}},
+        {"Ident":["MAX",0]}]);
+    let attrs = |row: &Value| {
+        row["is_local"] == false
+            && row["is_extern"] == false
+            && row["opacity"] == "Foreign"
+            && row.get("lang_item") == Some(&Value::Null)
+            && row.get("diagnostic_item") == Some(&Value::Null)
+    };
+    let typed_path = |path: &[PathPart]| {
+        matches!(path, [
+            PathPart::Ident{ident:(core,c)}, PathPart::Ident{ident:(num,n)},
+            PathPart::Other(impl_ty), PathPart::Ident{ident:(max,m)}
+        ] if core=="core" && num=="num" && max=="MAX" && *c==0 && *n==0 && *m==0 && *impl_ty==name[2])
+    };
+    global.global_kind == "NamedConst"
+        && global.ty == ty
+        && global.src == "Normal"
+        && global.generics == binder
+        && global.item_meta["name"] == name
+        && attrs(&global.item_meta)
+        && global.item_meta["has_errors"] == false
+        && global.value
+            == json!({"Untagged":{"kind":{"Call":[{"kind":{"Fun":decl.def_id},
+            "generics":empty},[]]},"ty":ty}})
+        && !decl.item_meta.is_local
+        && !decl.item_meta.is_extern
+        && decl.item_meta.opacity == "Foreign"
+        && decl.item_meta.lang_item.is_none()
+        && decl.item_meta.diagnostic_item.is_null()
+        && typed_path(&decl.item_meta.name)
+        && serde_json::to_value(&decl.generics).ok().as_ref() == Some(&binder)
+        && decl.src == json!({"GlobalInitializer":{"id":global.def_id,"generics":empty}})
+        && decl.signature
+            == json!({"is_unsafe":false,"abi":"Rust","is_variadic":false,
+            "inputs":[],"output":ty})
+        && decl.body == "Opaque"
+}
+
 /// The literal a `const` initializer returns, when its body is just
 /// `_0 = const value; return`. Reads inline it and the initializer is not emitted.
 fn const_literal(decl: &Declaration) -> Result<Option<String>> {
@@ -1700,7 +1747,7 @@ impl<'a> FunctionEmitter<'a> {
                     let value: Untagged<Constant> = decode(&global.value)?;
                     constant(value.get())
                 } else if global.global_kind == "NamedConst" {
-                    self.const_item(global, ty.get())
+                    self.const_item(global, ty.get(), place.ty.get())
                 } else {
                     Err("only literal string globals and scalar const items are supported".into())
                 }
@@ -1806,7 +1853,7 @@ impl<'a> FunctionEmitter<'a> {
     /// A scalar `const` item. Rust evaluates its initializer at compile time,
     /// so it cannot panic or depend on program state: a literal initializer
     /// is inlined, and any other calls the emitted initializer, which is pure.
-    fn const_item(&self, global: &GlobalDeclaration, ty: &Type) -> Result<String> {
+    fn const_item(&self, global: &GlobalDeclaration, ty: &Type, place_ty: &Type) -> Result<String> {
         if !((self.module.bindings.fixed_arrays && ty.array_value())
             || ty.unsigned("U8")
             || ty.unsigned("U32")
@@ -1835,6 +1882,9 @@ impl<'a> FunctionEmitter<'a> {
         };
         let init = Id::try_from(init).map_err(|_| "invalid const item initializer")?;
         let decl = lookup(&self.module.functions, init, "const initializer")?;
+        if place_ty.unsigned("U32") && primitive_u32_max(global, decl) {
+            return Ok(u32::MAX.to_string());
+        }
         if !self.module.emits_function(decl) || decl.src.get("GlobalInitializer").is_none() {
             return Err("const item initializer must be a local function".into());
         }
@@ -4300,5 +4350,40 @@ mod host_import_names {
                 .unwrap(),
             "$host19"
         );
+    }
+}
+
+#[cfg(test)]
+mod primitive_max_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_the_pinned_primitive_u32_global_is_folded() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/primitive-u32-max.json")).unwrap();
+        let matches = |v: &Value| {
+            let g = decode(&v[0]).unwrap();
+            let d = decode(&v[1]).unwrap();
+            primitive_u32_max(&g, &d)
+        };
+        assert!(matches(&fixture));
+        for (path, wrong) in [
+            (
+                "/0/item_meta/name/2/Impl/Ty/skip_binder/Untagged/Scalar/Integer/Unsigned",
+                json!("U8"),
+            ),
+            ("/0/item_meta/name/3/Ident/0", json!("MIN")),
+            ("/0/def_id", json!(999)),
+            ("/0/value/Untagged/kind/Call/0/kind/Fun", json!(999)),
+            ("/0/item_meta/opacity", json!("Transparent")),
+            ("/1/item_meta/is_local", json!(true)),
+            ("/1/signature/is_unsafe", json!(true)),
+            ("/1/src/GlobalInitializer/id", json!(999)),
+        ] {
+            let mut forged = fixture.clone();
+            *forged.pointer_mut(path).unwrap() = wrong;
+            assert!(!matches(&forged), "unexpectedly accepted {path}");
+        }
     }
 }

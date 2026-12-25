@@ -21,10 +21,10 @@ They can also return local records and `Result`. Inside the crate you can use:
   `arr.iter()`), and `.enumerate()` of any of these.
 - `usize` arithmetic. `usize` is 32-bit, as on wasm32, so it panics past
   `u32::MAX` where 64-bit native Rust would not.
-- Scalar `const` items, private `Option` of a scalar or a tuple of scalars
-  (a private fn can return one), matched with `if let`, `_` arms and guards,
-  and `.unwrap()`, `.expect()` and `.unwrap_or()` on those Options and on
-  `Result`. Shared borrows of scalars (`&u32`).
+- Scalar `const` items and `u32::MAX` (other std constants are refused),
+  private `Option` of a scalar or a tuple of scalars (a private fn can return
+  one), matched with `if let`, `_` arms and guards, and `.unwrap()`,
+  `.expect()` and `.unwrap_or()` on those Options and on `Result`. Shared borrows of scalars (`&u32`).
 - Checked `u32`/`i32` arithmetic, which panics like Rust. Also `%`, bitwise ops,
   shifts, selected methods such as `wrapping_add` and `checked_add`, `f64` and
   supported numeric casts.
