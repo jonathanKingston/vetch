@@ -4,7 +4,7 @@ mod unit_output;
 use std::{env, fs, path::Path};
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: scalar-unit-emit llbc|aeneas INPUT MANIFEST.json OUTPUT.mjs [--host-bindings BINDINGS.json [--wire-views [--external-views]]] or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --host-bindings BINDINGS.json --host-optional-text|--hosted-values|--static-text-host or scalar-unit-emit llbc INPUT MANIFEST.json OUTPUT.mjs --owned-payloads or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --live-products|--mixed-products|--fresh-vectors|--fresh-records|--word-methods|--signed-remainder|--text-values|--vector-module|--live-vector-reads|--mixed-vector-reads|--mixed-result-reads|--mixed-text-reads|--live-f64-reads|--live-front-removal|--live-vector-updates|--mixed-vector-updates|--mixed-borrowed-writes|--signed-casts|--generic-module|--signed-copy-records|--word-bits|--checked-words|--enum-results|--option-values|--option-inputs|--owned-projections|--live-scalar-dispatch|--live-boolean-map|--live-copy|--live-indexed-edits|--live-record-updates|--live-pair-updates|--record-options|--option-results|--result-inputs|--scalar-results|--tagged-results|--result-module|--payload-outputs|--nested-payload-outputs|--nested-payload-reads|--payload-module|--payload-records|--payload-reads|--payload-maps|--payload-pairs|--text-results or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --bounded-byte-slices32|--bounded-byte-slices64 [--reuse-byte-guards]";
+    let usage = "usage: scalar-unit-emit llbc|aeneas INPUT MANIFEST.json OUTPUT.mjs [--host-bindings BINDINGS.json [--wire-views [--external-views]]] or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --host-bindings BINDINGS.json --host-optional-text|--hosted-values|--static-text-host or scalar-unit-emit llbc INPUT MANIFEST.json OUTPUT.mjs --owned-payloads or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --live-products|--mixed-products|--fresh-vectors|--fresh-records|--word-methods|--signed-remainder|--text-values|--vector-module|--record-module|--live-vector-reads|--mixed-vector-reads|--mixed-result-reads|--mixed-text-reads|--live-f64-reads|--live-front-removal|--live-vector-updates|--mixed-vector-updates|--mixed-borrowed-writes|--signed-casts|--generic-module|--signed-copy-records|--word-bits|--fixed-decisions32|--byte-controls32|--byte-controls64|--checked-words|--enum-results|--option-values|--option-inputs|--owned-projections|--live-scalar-dispatch|--live-boolean-map|--live-copy|--live-indexed-edits|--live-record-updates|--live-pair-updates|--record-options|--option-results|--result-inputs|--scalar-results|--tagged-results|--result-module|--payload-outputs|--nested-payload-outputs|--nested-payload-reads|--payload-module|--payload-records|--payload-reads|--payload-maps|--payload-pairs|--text-results or scalar-unit-emit aeneas INPUT MANIFEST.json OUTPUT.mjs --bounded-byte-slices32|--bounded-byte-slices64 [--reuse-byte-guards]";
     let [frontend, input, manifest, output, options @ ..] = args.as_slice() else {
         return Err(usage.into());
     };
@@ -92,16 +92,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if let [flag, policy, mode] = options
-        && frontend == "llbc"
         && flag == "--host-bindings"
-        && mode == "--named-callbacks"
+        && matches!(
+            (frontend.as_str(), mode.as_str()),
+            ("llbc", "--named-callbacks") | ("aeneas", "--functional-callbacks")
+        )
     {
         let path = Path::new(output);
         if path.extension().is_none_or(|ext| ext != "mjs") {
             return Err("expected .mjs output".into());
         }
-        let (js, types) =
-            compilation::named_callbacks::compile(&input, &manifest, &fs::read(policy)?)?.emit()?;
+        let compile = if frontend == "aeneas" {
+            compilation::named_callbacks::functional::compile
+        } else {
+            compilation::named_callbacks::compile
+        };
+        let (js, types) = compile(&input, &manifest, &fs::read(policy)?)?.emit()?;
         llbc_emit_js::publication::write_new(&[
             (path.with_extension("d.mts"), types),
             (path.to_owned(), js),
@@ -118,6 +124,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 | "--signed-remainder"
                 | "--text-values"
                 | "--word-bits"
+                | "--fixed-decisions32"
+                | "--byte-controls32"
+                | "--byte-controls64"
                 | "--checked-words"
                 | "--signed-casts"
                 | "--generic-module"
@@ -145,6 +154,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             compilation::compile_option_values(&input, &manifest)?
         } else if flag == "--checked-words" {
             compilation::compile_checked_words(&input, &manifest)?
+        } else if flag == "--byte-controls32" || flag == "--byte-controls64" {
+            let width = if flag == "--byte-controls32" {
+                core_ir::PointerWidth::Bits32
+            } else {
+                core_ir::PointerWidth::Bits64
+            };
+            compilation::compile_byte_controls(&input, &manifest, width)?
+        } else if flag == "--fixed-decisions32" {
+            compilation::compile_fixed_decisions32(&input, &manifest)?
         } else if flag == "--word-bits" {
             compilation::compile_word_bits(&input, &manifest)?
         } else if flag == "--generic-module" {
@@ -159,11 +177,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             compilation::compile_fresh_aeneas(&input, &manifest)?
         };
         let (js, types) = if flag == "--generic-module" {
-            let module = backend_js::lower_closed_calls(&unit)?;
-            (
-                module.source().to_owned(),
-                llbc_emit_js::declarations::emit(&unit)?,
-            )
+            unit_output::emit_closed_calls(&unit)?
         } else {
             unit_output::emit(unit, HostTargets::default(), false)?
         };
@@ -178,6 +192,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         && matches!(
             flag.as_str(),
             "--vector-module"
+                | "--record-module"
                 | "--live-vector-reads"
                 | "--live-f64-reads"
                 | "--live-front-removal"
@@ -195,6 +210,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let (js, types) = if flag == "--vector-module" {
             compilation::word_vectors::emit_group(&input, &manifest)?
+        } else if flag == "--record-module" {
+            compilation::record_module::emit(&input, &manifest)?
         } else if flag == "--mixed-vector-reads" {
             compilation::word_vectors::emit_mixed_aeneas(&input, &manifest)?
         } else if flag == "--mixed-text-reads" {
@@ -221,13 +238,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if frontend == "aeneas"
-        && matches!(options, [flag] if flag == "--owned-projections" || flag == "--live-scalar-dispatch" || flag == "--live-boolean-map" || flag == "--live-copy" || flag == "--live-indexed-edits" || flag == "--live-record-updates" || flag == "--live-pair-updates")
+        && matches!(options, [flag] if flag == "--collection-actions" || flag == "--owned-projections" || flag == "--live-scalar-dispatch" || flag == "--live-boolean-map" || flag == "--live-copy" || flag == "--live-indexed-edits" || flag == "--live-record-updates" || flag == "--live-pair-updates")
     {
         let path = Path::new(output);
         if path.extension().is_none_or(|ext| ext != "mjs") {
             return Err("expected .mjs output".into());
         }
-        let (unit, targets) = if options[0] == "--owned-projections" {
+        let (unit, targets) = if options[0] == "--collection-actions" {
+            compilation::compile_collection_actions(&input, &manifest)?
+        } else if options[0] == "--owned-projections" {
             compilation::compile_owned_projections(&input, &manifest)?
         } else if options[0] == "--live-scalar-dispatch" {
             compilation::compile_scalar_dispatch(&input, &manifest)?

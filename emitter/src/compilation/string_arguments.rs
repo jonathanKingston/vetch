@@ -456,7 +456,14 @@ fn lower(
                     // Direct shared reborrow and return only. This is a
                     // validated substitution. No private Core caller can
                     // inspect or reuse the freshly returned receiver.
-                    let leaf = fresh_vector::lower(source, resolved, text)?;
+                    // Only a public root can introduce a relay. check_target
+                    // requires a private callee, so the next edge must end at
+                    // a checked fresh producer, even on cyclic input.
+                    let leaf = if d.item_meta.attr_info.public {
+                        lower(source, resolved, text, leaves)?
+                    } else {
+                        fresh_vector::lower(source, resolved, text)?
+                    };
                     if leaf.parameters != [Type::Str]
                         || leaf.result != Type::Vector(core_ir::VectorElement::String)
                     {

@@ -1,13 +1,11 @@
 //! Closed LLBC dependency discovery; the legacy single-function CLI stays separate.
-#[cfg(test)]
 mod aeneas_app;
-#[cfg(test)]
-mod aeneas_callbacks;
+pub(crate) mod aeneas_callbacks;
 pub(crate) mod aeneas_change_apply;
-#[cfg(test)]
 mod aeneas_ordered;
 pub(crate) mod aeneas_restore;
 mod external;
+pub(crate) use external::Actions;
 pub(crate) use external::scalar_writes::lower as lower_scalar_dispatch;
 pub(crate) use external::{witness_owned_projection, witness_record_update};
 mod fixed_array;
@@ -162,25 +160,26 @@ pub(crate) fn lower_hosted_external(
     witnesses: &[ResolvedCapability],
     exported: &BTreeSet<usize>,
     bindings: &[u8],
-    standalone: bool,
+    mode: ExternalMode,
 ) -> Result<(Program, Vec<c::HostCapability>, HostTargets)> {
+    let (mode, actions, functional) = match mode {
+        ExternalMode::Hosted => (InputMode::Wire, None, None),
+        ExternalMode::Standalone => (InputMode::Standalone, None, None),
+        ExternalMode::Actions(actions) => (InputMode::Standalone, Some(actions), None),
+        ExternalMode::Functional(pair) => (InputMode::Wire, None, Some(pair)),
+    };
     lower_selected(
         source,
         roots,
         profile,
         witnesses,
-        if standalone {
-            InputMode::Standalone
-        } else {
-            InputMode::Wire
-        },
+        mode,
         Some(ExternalSelection {
             exported,
             bindings: Some(bindings),
-            #[cfg(test)]
-            ordered: None,
-            #[cfg(test)]
-            mount: None,
+            actions,
+            ordered: functional.as_ref().map(|pair| &pair.ordered),
+            mount: functional.as_ref().map(|pair| &pair.mount),
         }),
         PrivateDependencies::default(),
     )
@@ -374,21 +373,37 @@ fn lower_configured<'source>(
         external_roots.map(|exported| ExternalSelection {
             exported,
             bindings: None,
-            #[cfg(test)]
+            actions: None,
             ordered: None,
-            #[cfg(test)]
             mount: None,
         }),
         private,
     )
 }
 
+// Both witnesses must be consumed by their own original declaration.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckedApplication {
+    pub(crate) input: String,
+    pub(crate) authority: String,
+    pub(crate) plan: String,
+    mount: aeneas_app::Mount,
+    ordered: aeneas_ordered::Schedule,
+}
+
+pub(crate) enum ExternalMode {
+    Functional(Box<CheckedApplication>),
+    Hosted,
+    Standalone,
+    Actions(Box<Actions>),
+}
+
 struct ExternalSelection<'a> {
+    actions: Option<Box<Actions>>,
     exported: &'a BTreeSet<usize>,
     bindings: Option<&'a [u8]>,
-    #[cfg(test)]
     ordered: Option<&'a aeneas_ordered::Schedule>,
-    #[cfg(test)]
     mount: Option<&'a aeneas_app::Mount>,
 }
 
@@ -516,17 +531,14 @@ fn lower_selected<'source>(
     let mut constructors = BTreeMap::new();
     let mut registered = BTreeMap::new();
     if let Some(ExternalSelection {
+        actions,
         exported,
         bindings,
-        #[cfg(test)]
         ordered,
-        #[cfg(test)]
         mount,
     }) = external_roots
     {
-        #[cfg(test)]
         let mut pending = ordered;
-        #[cfg(test)]
         let mut constructor = mount;
         let table = bindings
             .map(serde_json::from_slice::<serde_json::Value>)
@@ -547,7 +559,6 @@ fn lower_selected<'source>(
                     &records,
                     bindings.ok_or("missing callback bindings")?,
                 )?;
-                #[cfg(test)]
                 let plan = if let Some(checked) = constructor.take() {
                     checked.bind(source, declaration, plan)?
                 } else {
@@ -661,7 +672,6 @@ fn lower_selected<'source>(
                         &signature,
                         bindings,
                     )?;
-                    #[cfg(test)]
                     let witness = if let Some(checked) = pending.take() {
                         checked.join(source, declaration, witness)?
                     } else {
@@ -671,11 +681,19 @@ fn lower_selected<'source>(
                 }
             }
         }
-        #[cfg(test)]
+        if let Some(program) = actions {
+            program.join(
+                source,
+                &order,
+                &mut external,
+                &projections,
+                &records,
+                (&shared_inputs, &text_inputs),
+            )?;
+        }
         if constructor.is_some() {
             return Err("missing functional constructor".into());
         }
-        #[cfg(test)]
         if pending.is_some() {
             return Err("missing functional removal root".into());
         }
