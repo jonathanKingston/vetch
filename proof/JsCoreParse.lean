@@ -511,6 +511,11 @@ def primary : Nat → Tokens → Option (Expr × Tokens)
     | ⟨.ident "Object", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "is", _⟩ :: ⟨.punct "(", _⟩ :: ⟨.ident x, _⟩ ::
         ⟨.punct ",", _⟩ :: ⟨.punct "-", _⟩ :: ⟨.num 0, _⟩ :: ⟨.punct ")", _⟩ :: rest =>
         if reserved.contains x then none else some (.bin .strictNe (.var x) (.var x), rest)
+    | ⟨.ident "Object", _⟩ :: ⟨.punct ".", _⟩ :: ⟨.ident "keys", _⟩ :: rest => do
+        let rest ← punct "(" rest
+        let (e, rest) ← expr f rest
+        let rest ← punct ")" rest
+        return (.ownKeys e, rest)
     | ⟨.ident "Object", _⟩ :: rest => do
         let rest ← punct "." rest
         let rest ← word "hasOwn" rest
@@ -808,6 +813,7 @@ def globalE (gs : List Name) : Nat → Expr → Option Expr
     | .isWellFormed a => do return .isWellFormed (← globalE gs f a)
     | .isArray a => do return .isArray (← globalE gs f a)
     | .hasOwn a k => do return .hasOwn (← globalE gs f a) k
+    | .ownKeys a => do return .ownKeys (← globalE gs f a)
     | .cond c y n => do return .cond (← globalE gs f c) (← globalE gs f y) (← globalE gs f n)
     | .floorDiv a b => do return .floorDiv (← globalE gs f a) (← globalE gs f b)
     | .mapCall op r args => do return .mapCall op (← globalE gs f r) (← globalEs gs f args)

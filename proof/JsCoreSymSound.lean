@@ -2494,7 +2494,7 @@ theorem pureE_sound {lv : List Value} {env : SEnv} {sh : SHeap} {ls : Locals} {h
     simp only [pureE, Option.some.injEq] at hv; subst hv
     exact ⟨.null, rfl, 1, by simp [evalExpr]⟩
   | .index _ _, v, hv | .object _ _, v, hv | .call _ _, v, hv | .isInteger _, v, hv | .toNumber _, v, hv
-  | .isWellFormed _, v, hv | .isArray _, v, hv | .hasOwn _ _, v, hv
+  | .isWellFormed _, v, hv | .isArray _, v, hv | .hasOwn _ _, v, hv | .ownKeys _, v, hv
   | .isBytes _, v, hv | .newError _ _, v, hv | .typeOf _, v, hv | .and _ _, v, hv | .or _ _, v, hv => by
     simp [pureE] at hv
 
