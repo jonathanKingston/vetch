@@ -1,6 +1,6 @@
 //! The stored form of a `Snapshot`. `encode` writes exactly what
 //! `JSON.stringify` writes for the same snapshot record, and `decode` reads that
-//! form back. Anything else, including other JSON spellings, decodes as `None`.
+//! form back. The decoder also accepts raw control characters inside titles.
 //! Only string operations that do not expose byte offsets are used, so the
 //! emitted JavaScript cannot split a UTF-8 character. This lives with the
 //! controller rather than in `src/todo.rs` because Aeneas cannot translate
@@ -8,8 +8,7 @@
 #![expect(
     clippy::question_mark,
     clippy::manual_map,
-    clippy::while_let_loop,
-    reason = "`?`, Option::map and while let are outside the emitter subset"
+    reason = "`?` and Option::map are outside the emitter subset"
 )]
 #![expect(
     clippy::assign_op_pattern,
@@ -85,26 +84,20 @@ fn encode_number(value: u32) -> String {
     text
 }
 
-fn leading_digit(text: &str) -> Option<u32> {
-    let mut digit = 0u32;
-    while digit < 10 {
-        match text.strip_prefix(digit_text(digit)) {
-            Some(_) => return Some(digit),
-            None => digit += 1,
-        }
-    }
-    None
-}
-
 /// Read a JSON integer that fits in a `u32`, without leading zeros.
 fn decode_number(text: &str) -> Option<ParsedNumber> {
     let mut value = 0u32;
     let mut digits = 0u32;
-    let mut rest = String::from(text);
-    loop {
-        let digit = match leading_digit(rest.as_str()) {
-            Some(digit) => digit,
-            None => break,
+    // Borrow each matched suffix until we need an owned remainder for the caller.
+    let mut rest = text;
+    let mut digit = 0u32;
+    while digit < 10 {
+        let after = match rest.strip_prefix(digit_text(digit)) {
+            Some(after) => after,
+            None => {
+                digit += 1;
+                continue;
+            }
         };
         // A leading zero is only valid as the whole number.
         if digits == 1 && value == 0 {
@@ -116,16 +109,17 @@ fn decode_number(text: &str) -> Option<ParsedNumber> {
         let twice = value + value;
         let four = twice + twice;
         value = four + four + twice + digit;
-        rest = match rest.as_str().strip_prefix(digit_text(digit)) {
-            Some(after) => String::from(after),
-            None => return None,
-        };
+        rest = after;
         digits += 1;
+        digit = 0;
     }
     if digits == 0 {
         return None;
     }
-    Some(ParsedNumber { value, rest })
+    Some(ParsedNumber {
+        value,
+        rest: String::from(rest),
+    })
 }
 
 /// The characters `JSON.stringify` escapes, by code: the C0 controls, then the

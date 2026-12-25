@@ -1,0 +1,28 @@
+[package]
+name = "fixture"
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "lib.rs"
+
+[features]
+portable = ["dep:portable"]
+rustcrypto = ["dep:upstream"]
+
+[dependencies]
+portable = { path = "../portable", optional = true }
+upstream = { path = "../upstream", optional = true }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[[bin]]
+name = "native"
+path = "native.rs"
+required-features = ["rustcrypto"]

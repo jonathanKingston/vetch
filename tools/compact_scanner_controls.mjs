@@ -5,7 +5,7 @@ import {requireKernelFalseClaim, requireLeanRejection, requireLeanSuccess, requi
 
 // Compiled in this order in an empty project search path. Include every
 // dependency in the scanner's input hashes as well as its command ledger.
-export const scannerExporter = ['AeneasNominal', 'AeneasSourceTarget', 'AeneasBorrowedText', 'AeneasDecimal', 'AeneasTextMap', 'AeneasScalar',
+export const scannerExporter = ['AeneasNominal', 'AeneasSourceTarget', 'AeneasBorrowedText', 'AeneasDecimal', 'AeneasTextMap', 'AeneasFormat', 'TextParse', 'AeneasParse', 'AeneasMutString', 'AeneasScalar',
   'AeneasScalarMatcher', 'AeneasCalls', 'AeneasScalarTactics', 'AeneasVectorRemove', 'ExportAeneasScalar',
   // The emitted certificate also imports the encoding and loop proof libraries.
   'AeneasEncoding', 'AeneasLoopState', 'AeneasLoopResult', 'AeneasFunctionalLoops'];

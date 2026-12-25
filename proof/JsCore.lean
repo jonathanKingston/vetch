@@ -120,6 +120,20 @@ inductive Expr where
   | newMap (weak : Bool)
   /-- `receiver.get(..)`, `.has(..)` or `.set(..)` on a `Map` or `WeakMap`. -/
   | mapCall (op : MapOp) (receiver : Expr) (args : List Expr)
+  /-- `receiver.charCodeAt(index)`: the UTF-16 code unit of a string at an
+  index inside it (outside, JavaScript gives `NaN`, which is not modeled). -/
+  | charCodeAt (receiver index : Expr)
+  /-- `((v, n) => Array(n).fill(v))(value, len)`: a fresh dense array of
+  `len` copies of `value`, for a length that is an array index count
+  (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
+  | arrayFill (value len : Expr)
+  /-- `void Array.prototype.sort.call(array, (a, b) => a - b)`: sorts a dense
+  array of numbers in place, ascending, and gives `undefined`. ES2019 requires
+  a stable sort; for numbers a stable sort's result is the ascending order, and
+  the comparator's `a - b` has the sign of the comparison for every finite
+  number. Other contents (holes, non-numbers) are not modeled. With
+  `descending`, the comparator is `(a, b) => b - a`. -/
+  | sortNumbers (descending : Bool) (array : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -268,12 +282,25 @@ def store : Locals → Name → Value → Except Fault Locals
 canonical round trip. This fold, unlike String.toNat?, reduces in the kernel. -/
 def decimalValue (ds : List Char) : Nat := ds.foldl (fun n c => n * 10 + (c.toNat - '0'.toNat)) 0
 
+/-- A string's UTF-16 code units, as JavaScript indexes it: one unit for a
+scalar below `0x10000`, a surrogate pair otherwise. -/
+def utf16Units (c : Char) : List Nat :=
+  if c.toNat < 0x10000 then [c.toNat]
+  else [0xD800 + (c.toNat - 0x10000) / 0x400, 0xDC00 + (c.toNat - 0x10000) % 0x400]
+
+def utf16 (s : String) : List Nat := s.toList.flatMap utf16Units
+
 def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
   match v with
+  | .str s => if key == "length" then .ok (.num (utf16 s).length) else .error .stuck
   | .ref a => match h[a]? with
-    | some (.record fields) | some (.dense fields) => match fields.lookup key with
+    | some (.record fields) => match fields.lookup key with
       | some v => .ok v
       | none => .error .stuck
+    -- A dense array's slots are `"0"`, `"1"`, ..., so its `length` is how many.
+    | some (.dense fields) => match fields.lookup key with
+      | some v => .ok v
+      | none => if key == "length" then .ok (.num fields.length) else .error .stuck
     | some (.bytes contents) =>
         if key == "length" then .ok (.num contents.length) else
         -- The parser represents a literal numeric subscript as its property
@@ -312,6 +339,10 @@ def getIndex (h : Heap) (v i : Value) : Except Fault Value :=
           | some x => .ok (.num x)
           | none => .ok .undef
         else .ok .undef
+    -- A dense array's slot `i`, `undefined` past its end (no hole and no
+    -- inherited index property is modeled).
+    | some (.dense fields) =>
+        if 0 ≤ i then .ok ((fields.lookup (toString i.toNat)).getD .undef) else .error .stuck
     | _ => .error .stuck
   | .undef, _ | .null, _ => .error .thrown
   | _, _ => .error .stuck
@@ -330,6 +361,28 @@ def isBytesValue (h : Heap) : Value → Bool
     | some (.bytes _) => true
     | _ => false
   | _ => false
+
+/-- Insert `x` after the elements not greater than it: a stable insertion. -/
+def insertNum (x : Int) : List Int → List Int
+  | [] => [x]
+  | y :: ys => if x < y then x :: y :: ys else y :: insertNum x ys
+
+/-- The ascending order of a list of numbers (insertion sort). -/
+def sortNums (l : List Int) : List Int := l.foldl (fun acc x => insertNum x acc) []
+
+/-- What sorting with `(a, b) => a - b` (or `b - a` when `descending`) leaves. -/
+def orderNums (descending : Bool) (ns : List Int) : List Int :=
+  if descending then (sortNums ns).reverse else sortNums ns
+
+/-- A dense array's slots `"0"`, `"1"`, ... holding these numbers. -/
+def numSlots (ns : List Int) : List (Name × Value) :=
+  ns.zipIdx.map fun (n, i) => (toString i, .num n)
+
+/-- The numbers a dense array's slots hold, when they are `"0"`, `"1"`, ...
+in order and each holds a number. -/
+def slotNums (fs : List (Name × Value)) : Option (List Int) := do
+  let ns ← fs.mapM fun (_, v) => match v with | .num n => some n | _ => none
+  if fs.map (·.1) = (List.range fs.length).map toString then some ns else none
 
 /-- Only ordinary arrays are arrays. Typed arrays are distinct. -/
 def arrayValue (h : Heap) : Value → Bool
@@ -408,6 +461,9 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .add, .str x, .str y => .ok (.str (x ++ y))
   | .add, .str x, .num n => if n.natAbs ≤ 9007199254740992 then .ok (.str (x ++ intDecimal n)) else .error .stuck
   | .add, .num n, .str y => if n.natAbs ≤ 9007199254740992 then .ok (.str (intDecimal n ++ y)) else .error .stuck
+  -- A Boolean operand is converted to "true" or "false".
+  | .add, .str x, .bool b => .ok (.str (x ++ toString b))
+  | .add, .bool b, .str y => .ok (.str (toString b ++ y))
   | _, _, _ => .error .stuck
 
 def combine : AssignOp → Value → Value → Except Fault Value
@@ -580,6 +636,32 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         let (rv, h) ← evalExpr f p path ls h r
         let (vs, h) ← evalList f p path ls h args
         mapCall h op rv vs
+    | .charCodeAt a i => do
+        let (x, h) ← evalExpr f p path ls h a
+        let (y, h) ← evalExpr f p path ls h i
+        match x, y with
+        | .str s, .num n => match (utf16 s)[n.toNat]? with
+          | some u => if 0 ≤ n then return (.num u, h) else .error .stuck
+          | none => .error .stuck
+        | _, _ => .error .stuck
+    | .arrayFill a n => do
+        let (x, h) ← evalExpr f p path ls h a
+        let (y, h) ← evalExpr f p path ls h n
+        match y with
+        | .num k =>
+          if 0 ≤ k ∧ k < 4294967296 then
+            .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
+          else .error .stuck
+        | _ => .error .stuck
+    | .sortNumbers d a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .ref r => match h[r]? with
+          | some (.dense fs) => match slotNums fs with
+            | some ns => return (.undef, h.set r (.dense (numSlots (orderNums d ns))))
+            | none => .error .stuck
+          | _ => .error .stuck
+        | _ => .error .stuck
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)
   | 0, _, _, _, _, _ => .error .fuel

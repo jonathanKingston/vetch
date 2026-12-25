@@ -203,3 +203,94 @@ theorem stable (pass : validates p path publicName s yes no = true) (r : Pair) (
   exact worker_run ok r b
 
 end JsCore.RecordChoice
+
+/-! A single projected word has the same decoder and observation as a
+    conditional projection. Its worker has only one parameter and must
+    return precisely the observation, with no intervening operations. -/
+namespace JsCore.RecordProjection
+open JsCore.RecordGuard JsCore.RecordEntry JsCore.RecordWorker JsCore.RecordSyntax
+
+structure Code where
+  e : RecordPaths.Shell
+  arg : Name
+  out : Name
+  field : Read
+
+def suggest (p : Program) (path publicName : String) : Option Code := do
+  let e ← RecordPaths.shell? p path publicName
+  let f ← called p path e.worker
+  let [arg] := f.params | none
+  let [stmt,_] := f.body | none
+  let (out,reader) ← RecordPaths.step? stmt
+  return ⟨e,arg,out,← readNames p path reader⟩
+
+def boundary (e : RecordPaths.Shell) : List Stmt :=
+  [save e.v e.decoder.name [e.a], .ret (some (.call e.worker [.var e.v]))]
+
+def worker (c : Code) : List Stmt :=
+  [save c.out c.field.name [c.arg], .ret (some (.var c.out))]
+
+def check (p : Program) (path publicName : String) (s : Layout) (which : Bool) (c : Code) :=
+  boundTo p path publicName c.e.name && decide (c.e.a ≠ c.e.v) &&
+  resolves p path c.e.name [c.e.a] (boundary c.e) && c.e.decoder.ok p path s &&
+  decide (c.arg ≠ c.out) && resolves p path c.e.worker [c.arg] (worker c) &&
+  c.field.ok p path (key s which)
+
+def validates (p : Program) (path publicName : String) (s : Layout) (which : Bool) :=
+  (suggest p path publicName).any (check p path publicName s which)
+
+variable {p : Program} {path publicName : String} {s : Layout} {c : Code} {which : Bool}
+
+private theorem checked (pass : validates p path publicName s which = true) :
+    ∃ c, check p path publicName s which c = true := by
+  unfold validates at pass
+  cases h : suggest p path publicName with
+  | none => simp [h] at pass
+  | some code => exact ⟨code,by simpa [h] using pass⟩
+
+private theorem worker_run (pass : check p path publicName s which c = true) (r : Pair) :
+    callFunction 37 p path c.e.worker [.ref 0] [r.obj s] =
+      .ok (.num (r.read which),[r.obj s]) := by
+  simp only [check, Bool.and_eq_true, decide_eq_true_eq] at pass
+  obtain ⟨⟨⟨_,fresh⟩,shape⟩,obs⟩ := pass
+  have read := RecordChoice.field_run obs r 14
+  rw [callFunction, resolved shape]
+  simp [worker, save, execList.eq_3, execStmt.eq_2, execStmt.eq_13, execDecl.eq_3, execDecl.eq_2,
+    evalExpr.eq_10, evalExpr.eq_6, evalList, lookup, bindParams, fresh, read,
+    bind, Except.bind, pure, Except.pure]
+
+private theorem dispatch (pass : check p path publicName s which c = true) (args : List Input) :
+    callExport 42 p path publicName args =
+    if accepted s .same args then
+      callFunction 37 p path c.e.worker [first (allocateAll [] args).1] (allocateAll [] args).2
+    else .error .thrown := by
+  simp only [check, Bool.and_eq_true, decide_eq_true_eq] at pass
+  obtain ⟨⟨⟨⟨⟨⟨exported,fresh⟩,shape⟩,decoder⟩,_⟩,_⟩,_⟩ := pass
+  rw [RecordPaths.bound_call exported,callFunction,resolved shape]
+  have decode := decode_call (GuardNames.decoder decoder) _ _ (first_ok [] args) 9
+  unfold accepted
+  generalize allocateAll [] args = input at decode ⊢
+  obtain ⟨vs,h⟩ := input
+  have normalize : bindParams [c.e.a] vs = [⟨c.e.a,false,first vs⟩] := by cases vs <;> rfl
+  dsimp only at decode ⊢
+  rw [normalize]
+  by_cases hv : valid s h (first vs) = true <;>
+    simp [boundary, permits, save, execList.eq_3, execStmt.eq_2, execStmt.eq_13, execDecl.eq_3,
+      execDecl.eq_2, evalExpr.eq_10, evalExpr.eq_6, evalList, lookup, fresh, decode, hv,
+      bind, Except.bind, pure, Except.pure]
+  cases callFunction 37 p path c.e.worker [first vs] h <;> rfl
+
+theorem denies (pass : validates p path publicName s which = true)
+    (args : List Input) (bad : accepted s .same args = false) :
+    callExport 42 p path publicName args = .error .thrown := by
+  obtain ⟨_,ok⟩ := checked pass
+  rw [dispatch ok, ite_eq_right (by simp [bad])]
+
+theorem stable (pass : validates p path publicName s which = true) (r : Pair) :
+    callExport 42 p path publicName [r.input s] = .ok (.num (r.read which),[r.obj s]) := by
+  obtain ⟨_,ok⟩ := checked pass
+  have good : accepted s .same [r.input s] = true := both s r r .same
+  rw [dispatch ok,ite_eq_left good]
+  exact worker_run ok r
+
+end JsCore.RecordProjection

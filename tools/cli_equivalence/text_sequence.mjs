@@ -118,6 +118,9 @@ for(const width of ['host','wasm32']){
   const reborrow='expected a scoped shared str argument and its original call';
   const bad='expected a closed unary text argument';
   const forwardMutations=[
+    ['relay-metadata',reborrow,(_s,_f,_g,_l,relay)=>{relay[2].Assign[1].Ref.ptr_metadata.Read.kind.Projection[0].kind.Local=2;}],
+    ['relay-cleanup',bad,(_s,_f,_g,_l,relay)=>{relay[3].Call.on_unwind.statements[1].kind='Return';}],
+    ['relay-cycle',privateTarget,(_s,_f,_g,_l,relay,wrapper)=>{relay[3].Call.call.func.Regular.kind.Fun=wrapper.def_id;}],
     ['recursion',privateTarget,(s,f)=>{s[3].Call.call.func.Regular.kind.Fun=f.def_id;}],
     ['public',privateTarget,(_,f,g)=>{g.item_meta.attr_info.public=true;}],
     ['mismatched-result',privateTarget,(_,f,g)=>{g.signature.output={Untagged:{Scalar:'Bool'}};}],
@@ -164,7 +167,9 @@ for(const width of ['host','wasm32']){
     const doc=load(input);
     const local=name=>doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name&&d.item_meta.is_local);
     const f=local(names[0]),leaf=forwarding?local('pack'):undefined;
-    edit(f.body.Structured.body.statements.map(x=>x.kind),f,leaf,leaf?.body.Structured.body.statements.map(x=>x.kind));
+    const wrapper=forwarding?local('relay'):undefined;
+    const kinds=d=>d?.body.Structured.body.statements.map(x=>x.kind);
+    edit(kinds(f),f,leaf,kinds(leaf),kinds(wrapper),wrapper);
     assert.notDeepEqual(doc,load(input));
     const id=width+'-'+label,js=file(id+'.mjs');
     absent(pair(js));
@@ -179,7 +184,7 @@ assert.equal(report.observations,108);
 assert.equal(report.invalid,forwarding?126:252);
 assert.equal(report.histories,72);
 assert.equal(report.cuts,forwarding?48:96);
-assert.equal(report.refused.length,40);
+assert.equal(report.refused.length,forwarding?46:40);
 const sourceProof=read(join(root,'proof/FreshTextVector.lean'));
 const condition=forwarding?'= (.ok 2,3) := by rfl':'= (.error 1,2) := by rfl';
 assert.equal(sourceProof.split(condition).length,2);
