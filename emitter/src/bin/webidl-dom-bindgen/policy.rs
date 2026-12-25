@@ -1112,6 +1112,44 @@ pub fn bindings(idl: &Idl<'_>) -> Result<Vec<Binding>, String> {
         binding.set_wrapper("performance", Scope::Window);
     }
     bindings.extend(performance);
+    // Window.location, as web-sys's `Window::location`. Only the method is
+    // generated; the free `hash()` above stays for TodoMVC.
+    let mut location = table::resolve(
+        idl,
+        Direct(Window),
+        "location",
+        Read,
+        Overrides {
+            abi_name: Some("dom_location"),
+            ..DEFAULT
+        },
+    )?;
+    for binding in &mut location {
+        binding.set_wrapper("location", Scope::Window);
+    }
+    bindings.extend(location);
+    // Location getters and setters throw SecurityError across origins.
+    let mut location = Vec::new();
+    for (member, access, abi_name) in [
+        ("href", Read, "dom_location_href"),
+        ("pathname", Read, "dom_location_pathname"),
+        ("search", Read, "dom_location_search"),
+        ("hash", Read, "dom_location_hash"),
+        ("hash", Write, "dom_location_set_hash"),
+    ] {
+        location.extend(table::resolve(
+            idl,
+            Direct(Location),
+            member,
+            access,
+            Overrides {
+                abi_name: Some(abi_name),
+                throws: true,
+                ..DEFAULT
+            },
+        )?);
+    }
+    bindings.extend(location);
     for special in ["getter", "setter", "deleter"] {
         bindings.push(table::resolve_string_map(idl, special)?);
     }

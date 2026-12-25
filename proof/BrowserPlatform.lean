@@ -242,6 +242,7 @@ const capabilities = {
   performance: id => get(id, Performance),
   consoleCall: (member, data) => console[member](data),
   stringMap: id => get(id, DOMStringMap),
+  location: id => get(id, Location),
   // Only the map's own properties are data attributes, never its prototype's.
   stringMapCall: (special, map, name, value) => {
     if (special === "getter") return Object.hasOwn(map, name) ? map[name] : null;

@@ -45,6 +45,7 @@ impl Target {
             }
             Self::Direct(Receiver::Context2d) => (Scope::Context2d, Some("context")),
             Self::Direct(Receiver::Performance) => (Scope::Performance, Some("performance")),
+            Self::Direct(Receiver::Location) => (Scope::Location, Some("location")),
             Self::Direct(_) => (Scope::Element, Some("node")),
             Self::KeyboardEvent => (Scope::KeyboardEvent, Some("event")),
             Self::MouseEvent => (Scope::MouseEvent, Some("event")),
@@ -626,6 +627,7 @@ fn output_type(value: &Value<'_>) -> Result<Rust, String> {
         Value::Object("DOMRect") => Ok(Rust::DomRect),
         Value::Object("CSSStyleProperties") => Ok(Rust::CssStyleDeclaration),
         Value::Object("DOMStringMap") => Ok(Rust::DomStringMap),
+        Value::Object("Location") => Ok(Rust::Location),
         Value::Optional(inner) if **inner == Value::Object("Element") => Ok(Rust::MaybeElement),
         _ => Err(format!(
             "result {value:?} needs an explicit Rust projection"

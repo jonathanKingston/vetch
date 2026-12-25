@@ -175,7 +175,7 @@ fn check_add_only(unit: &CompilationUnit, extracted: bool) -> Result<()> {
 // a filename nor requested output flags can authorize a host.
 const CHECKED_HOST_TABLES: &[&str] = &[
     "0b11bf025daa850cbf928ebf8d43b38c524baf68173f7abefed1f49fa9c620c3",
-    "0068455410d3af0535e24b2e5618790a47a1d7effaf24c342396db63c88db6cb",
+    "45c943013bf9563cf160e2689342c0fb4cf5b4cf0f4b0cc5615132453cb78aff",
 ];
 
 fn checked_dom(bytes: &[u8]) -> bool {

@@ -106,6 +106,12 @@ pub struct CanvasRenderingContext2d {
     raw: u32,
 }
 
+/// The window's `Location`, from `Window::location`, valid within the
+/// current browser callback.
+pub struct Location {
+    raw: u32,
+}
+
 /// An element's `dataset`, valid within the current browser callback.
 pub struct DomStringMap {
     raw: u32,

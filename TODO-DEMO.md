@@ -200,6 +200,15 @@ and `SubmitEvent::submitter` return `Option<Element>`, keeping only an Element
 as `Event::target` does (web-sys returns `EventTarget` and `HtmlElement`).
 [`examples/events-dom`](examples/events-dom) reads each from a listener.
 
+`Window::location()` returns a `Location` with web-sys's `href`, `pathname`,
+`search`, `hash` and `set_hash`, each a `Result` (SecurityError across
+origins). The free `hash()` stays for TodoMVC. A stringifier attribute such
+as `href` now resolves like any other attribute.
+[`examples/location-dom`](examples/location-dom) reads them, sets the hash and
+reads it back from a `hashchange` listener. `History::push_state_with_url` is
+not bound yet: its `data` is a `&JsValue` and its `url` an `Option<&str>`, and
+js-dom has neither on its host ABI.
+
 Options dictionaries and their enums are generated from Web IDL with web-sys's
 names: `AddEventListenerOptions` (`capture`, `once`, `passive`),
 `EventListenerOptions` and `ScrollIntoViewOptions` with `ScrollBehavior`,

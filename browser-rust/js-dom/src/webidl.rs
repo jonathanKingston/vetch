@@ -194,6 +194,12 @@ unsafe extern "Rust" {
     safe fn dom_cancel_animation_frame(handle: i32) -> Result<(), DomError>;
     safe fn dom_fetch_text(input: &str, callback: u32);
     safe fn dom_performance() -> u32;
+    safe fn dom_location() -> u32;
+    safe fn dom_location_href(location: u32) -> Result<String, DomError>;
+    safe fn dom_location_pathname(location: u32) -> Result<String, DomError>;
+    safe fn dom_location_search(location: u32) -> Result<String, DomError>;
+    safe fn dom_location_hash(location: u32) -> Result<String, DomError>;
+    safe fn dom_location_set_hash(location: u32, value: &str) -> Result<(), DomError>;
     safe fn dom_dataset_get(map: u32, name: &str) -> Option<String>;
     safe fn dom_dataset_set(map: u32, name: &str, value: &str) -> Result<(), DomError>;
     safe fn dom_dataset_delete(map: u32, name: &str);
@@ -711,6 +717,10 @@ impl Window {
     pub fn performance(&self) -> Option<Performance> {
         optional_performance(dom_performance())
     }
+
+    pub fn location(&self) -> Location {
+        Location { raw: dom_location() }
+    }
 }
 
 impl KeyboardEvent {
@@ -1064,6 +1074,28 @@ impl DomStringMap {
 
     pub fn delete(&self, name: &str) {
         dom_dataset_delete(self.raw, name);
+    }
+}
+
+impl Location {
+    pub fn href(&self) -> Result<String, DomError> {
+        dom_location_href(self.raw)
+    }
+
+    pub fn pathname(&self) -> Result<String, DomError> {
+        dom_location_pathname(self.raw)
+    }
+
+    pub fn search(&self) -> Result<String, DomError> {
+        dom_location_search(self.raw)
+    }
+
+    pub fn hash(&self) -> Result<String, DomError> {
+        dom_location_hash(self.raw)
+    }
+
+    pub fn set_hash(&self, value: &str) -> Result<(), DomError> {
+        dom_location_set_hash(self.raw, value)
     }
 }
 
