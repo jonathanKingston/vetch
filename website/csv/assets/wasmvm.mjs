@@ -1,0 +1,1 @@
+import{vm as a}from"./wasmvm-runtime.mjs";import{inspect as n}from"./fields.mjs";var r=await fetch(new URL("csv.bin",import.meta.url));if(!r.ok)throw Error("Program load failed");var{scan:e}=a.load(new Uint8Array(await r.arrayBuffer())).exports;function m(o,t){return n(e,o,t)}export{m as run,e as scan};

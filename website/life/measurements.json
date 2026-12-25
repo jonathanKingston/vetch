@@ -1,0 +1,301 @@
+{
+  "units": "bytes",
+  "compressionOrder": [
+    "raw",
+    "gzip-9",
+    "brotli-11"
+  ],
+  "notes": "Each total sums independently compressed actual files. Cold page includes shared HTML/CSS/control, Canvas and engine adapter modules. Warm mode assumes unchanged URLs are already cached; ignores network headers and negotiation. Selected mode is lazy; no receipts or downloaded sources auto-load. The 289-byte program is data only.",
+  "common": {
+    "files": [
+      "index.html",
+      "life.css",
+      "main.mjs",
+      "engine.mjs"
+    ],
+    "totals": [
+      11015,
+      5102,
+      4251
+    ]
+  },
+  "modes": {
+    "js": [
+      "emitted.mjs",
+      "scalar.mjs"
+    ],
+    "wasm": [
+      "life.wasm"
+    ],
+    "js-vm": [
+      "life.bin",
+      "js-vm.mjs"
+    ],
+    "wasm-vm": [
+      "life.bin",
+      "wasm-vm.mjs",
+      "interpreter.wasm"
+    ]
+  },
+  "totals": {
+    "js": {
+      "coldEngine": [
+        3127,
+        1715,
+        1429
+      ],
+      "coldFullPage": [
+        14142,
+        6817,
+        5680
+      ],
+      "sameURLArtifactsOnPreviousMode": {
+        "js": [
+          0,
+          0,
+          0
+        ],
+        "wasm": [
+          3127,
+          1715,
+          1429
+        ],
+        "js-vm": [
+          3127,
+          1715,
+          1429
+        ],
+        "wasm-vm": [
+          3127,
+          1715,
+          1429
+        ]
+      }
+    },
+    "wasm": {
+      "coldEngine": [
+        655,
+        411,
+        385
+      ],
+      "coldFullPage": [
+        11670,
+        5513,
+        4636
+      ],
+      "sameURLArtifactsOnPreviousMode": {
+        "js": [
+          655,
+          411,
+          385
+        ],
+        "wasm": [
+          0,
+          0,
+          0
+        ],
+        "js-vm": [
+          655,
+          411,
+          385
+        ],
+        "wasm-vm": [
+          655,
+          411,
+          385
+        ]
+      }
+    },
+    "js-vm": {
+      "coldEngine": [
+        3285,
+        1855,
+        1714
+      ],
+      "coldFullPage": [
+        14300,
+        6957,
+        5965
+      ],
+      "sameURLArtifactsOnPreviousMode": {
+        "js": [
+          3285,
+          1855,
+          1714
+        ],
+        "wasm": [
+          3285,
+          1855,
+          1714
+        ],
+        "js-vm": [
+          0,
+          0,
+          0
+        ],
+        "wasm-vm": [
+          2996,
+          1622,
+          1492
+        ]
+      }
+    },
+    "wasm-vm": {
+      "coldEngine": [
+        4362,
+        2468,
+        2326
+      ],
+      "coldFullPage": [
+        15377,
+        7570,
+        6577
+      ],
+      "sameURLArtifactsOnPreviousMode": {
+        "js": [
+          4362,
+          2468,
+          2326
+        ],
+        "wasm": [
+          4362,
+          2468,
+          2326
+        ],
+        "js-vm": [
+          4073,
+          2235,
+          2104
+        ],
+        "wasm-vm": [
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "files": {
+    "index.html": {
+      "bytes": [
+        3262,
+        1485,
+        1136
+      ],
+      "sha256": "c73eb3035a29c1ce41535b22d36dd285c3cad99d08c5adcb074cdce2217e3a81"
+    },
+    "life.css": {
+      "bytes": [
+        2130,
+        1006,
+        825
+      ],
+      "sha256": "939230c6ed629d7b3591312d5f09c9f09d56894bbced4a7782d4cb1b8bfd6fbd"
+    },
+    "main.mjs": {
+      "bytes": [
+        3769,
+        1684,
+        1443
+      ],
+      "sha256": "2f6662222a5b210640724209f5eeab1e7b68ad4d23e0f90abb90730b357c3589"
+    },
+    "engine.mjs": {
+      "bytes": [
+        1854,
+        927,
+        847
+      ],
+      "sha256": "53991e45e756c60eeb09008fdb850a31947935fee19da19a7696b7c3cdf36407"
+    },
+    "emitted.mjs": {
+      "bytes": [
+        2721,
+        1494,
+        1248
+      ],
+      "sha256": "935e34ad56eabbe71ccd6a5a3aacfc1d5830a66b7d9cca05be0e7bb10f635bda"
+    },
+    "scalar.mjs": {
+      "bytes": [
+        406,
+        221,
+        181
+      ],
+      "sha256": "07df53f42ac5278b4e66dce07da1d23de65230cff752d1f3abc7432379b2a18f"
+    },
+    "life.wasm": {
+      "bytes": [
+        655,
+        411,
+        385
+      ],
+      "sha256": "08e9efa40e5d078c7f15636a19689162f39ac56c5637337ea0a59095f14254f3"
+    },
+    "life.bin": {
+      "bytes": [
+        289,
+        233,
+        222
+      ],
+      "sha256": "babd3d676ddae417ee2d220e137d0cf6bcc6dd9310788ec417214e54c8373f2d"
+    },
+    "js-vm.mjs": {
+      "bytes": [
+        2996,
+        1622,
+        1492
+      ],
+      "sha256": "ee666cbd9597bf72c22819897591fcc6d3d6dbc06b893e18e920bcfbdb213143"
+    },
+    "wasm-vm.mjs": {
+      "bytes": [
+        2439,
+        1354,
+        1244
+      ],
+      "sha256": "b1a9259e31dd212e55e3be5a7631143c966dae243db361f97b5061a6d41f0d93"
+    },
+    "interpreter.wasm": {
+      "bytes": [
+        1634,
+        881,
+        860
+      ],
+      "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe"
+    }
+  },
+  "verification": {
+    "chromium": "149.0.7827.55",
+    "viewportCases": 8,
+    "oracleCases": 202,
+    "comparisons": 808,
+    "timing": {
+      "board": [
+        64,
+        40
+      ],
+      "batches": 11,
+      "stepsPerBatch": 12,
+      "description": "median batch generation (kernel, bridge, memory copying, unpacking) and synchronous Canvas command submission, measured separately; no GPU presentation, network or page load",
+      "ms": {
+        "js": {
+          "generation": 0.06666666641831398,
+          "canvas": 0.049999999813735485
+        },
+        "wasm": {
+          "generation": 0.025000000062088173,
+          "canvas": 0.050000000124176346
+        },
+        "js-vm": {
+          "generation": 1.1333333334575098,
+          "canvas": 0.049999999813735485
+        },
+        "wasm-vm": {
+          "generation": 0.7250000002483526,
+          "canvas": 0.050000000124176346
+        }
+      }
+    }
+  }
+}

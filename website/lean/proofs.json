@@ -1,0 +1,104 @@
+{
+  "lean": "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+  "examples": [
+    {
+      "id": "sets",
+      "name": "Set intersection",
+      "subtitle": "Membership in A ∩ B implies membership in B ∩ A.",
+      "file": "sets.lean",
+      "source": "def Both (A B : Nat → Prop) (x : Nat) : Prop := A x ∧ B x\n\ntheorem swapIntersection (A B : Nat → Prop) (x : Nat)\n    (inside : Both A B x) : Both B A x := by\n  trace_state\n  rcases inside with ⟨insideA, insideB⟩\n  trace_state\n  constructor\n  trace_state\n  · exact insideB\n  trace_state\n  · exact insideA\n  trace_state\n",
+      "steps": [
+        {
+          "line": 5,
+          "state": "A B : Nat → Prop\nx : Nat\ninside : Both A B x\n⊢ Both B A x",
+          "diagram": "start",
+          "note": "The goal on the right swaps A and B. The local hypothesis still says x lies in A ∩ B."
+        },
+        {
+          "line": 7,
+          "state": "A B : Nat → Prop\nx : Nat\ninsideA : A x\ninsideB : B x\n⊢ Both B A x",
+          "diagram": "split",
+          "note": "Unpack the membership hypothesis. Inside A and inside B are now separate facts."
+        },
+        {
+          "line": 9,
+          "state": "case left\nA B : Nat → Prop\nx : Nat\ninsideA : A x\ninsideB : B x\n⊢ B x\n\ncase right\nA B : Nat → Prop\nx : Nat\ninsideA : A x\ninsideB : B x\n⊢ A x",
+          "diagram": "goal",
+          "note": "To build membership in the swapped intersection, Lean creates two goals: B first, then A."
+        },
+        {
+          "line": 11,
+          "state": "case right\nA B : Nat → Prop\nx : Nat\ninsideA : A x\ninsideB : B x\n⊢ A x",
+          "diagram": "half",
+          "note": "The B proof is done. The remaining goal asks for A."
+        },
+        {
+          "line": 13,
+          "state": "",
+          "diagram": "done",
+          "note": "Both membership goals are proved."
+        }
+      ]
+    },
+    {
+      "id": "induction",
+      "name": "Induction",
+      "subtitle": "Prove 0 + n = n by handling zero and then the successor.",
+      "file": "induction.lean",
+      "source": "theorem zeroAddByInduction (n : Nat) : 0 + n = n := by\n  trace_state\n  induction n with\n  | zero =>\n    trace_state\n    rfl\n  | succ n ih =>\n    trace_state\n    rw [Nat.add_succ, ih]\n    trace_state\n",
+      "steps": [
+        {
+          "line": 2,
+          "state": "n : Nat\n⊢ 0 + n = n",
+          "diagram": "start",
+          "note": "Pick an arbitrary natural number n. The proof must work for every n."
+        },
+        {
+          "line": 5,
+          "state": "case zero\n⊢ 0 + 0 = 0",
+          "diagram": "base",
+          "note": "The base case is zero. Both sides reduce to the same number."
+        },
+        {
+          "line": 8,
+          "state": "case succ\nn : Nat\nih : 0 + n = n\n⊢ 0 + (n + 1) = n + 1",
+          "diagram": "step",
+          "note": "The successor goal can use the induction hypothesis for the preceding row."
+        },
+        {
+          "line": 10,
+          "state": "",
+          "diagram": "done",
+          "note": "Rewrite addition at the successor, then use the induction hypothesis. No goals remain."
+        }
+      ]
+    },
+    {
+      "id": "divides",
+      "name": "Divisibility",
+      "subtitle": "Find a concrete witness that shows 3 divides 6n.",
+      "file": "divides.lean",
+      "source": "import Lean\n\ntheorem threeDividesSixTimes (n : Nat) : 3 ∣ 6 * n := by\n  trace_state\n  refine ⟨2 * n, ?_⟩\n  trace_state\n  omega\n  trace_state\n",
+      "steps": [
+        {
+          "line": 4,
+          "state": "n : Nat\n⊢ 3 ∣ 6 * n",
+          "diagram": "start",
+          "note": "Divisibility asks for some multiple of 3 equal to 6n."
+        },
+        {
+          "line": 6,
+          "state": "n : Nat\n⊢ 6 * n = 3 * (2 * n)",
+          "diagram": "witness",
+          "note": "Choose 2n as the quotient. Lean now asks us to establish the resulting equality."
+        },
+        {
+          "line": 8,
+          "state": "",
+          "diagram": "done",
+          "note": "The arithmetic equality closes. The witness proves divisibility."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "clock-loader.mjs": {
+    "raw": 830,
+    "gzip": 463,
+    "brotli": 419,
+    "sha256": "bf10aa0d04a65058d560f8eec3a226c55842e7a5e1b603256e38ff05e094f7f6"
+  },
+  "clock.bin": {
+    "raw": 108,
+    "gzip": 124,
+    "brotli": 101,
+    "sha256": "c35451a4da053a1f51a9d0f960ba7d98ce34f5fd03dd32eab79229c614e0e83a"
+  },
+  "clock.wasm": {
+    "raw": 144,
+    "gzip": 154,
+    "brotli": 132,
+    "sha256": "6a999fae5da23d9bec584d67695e0b71e27e65f87c9375964ac3f0ab4998775f"
+  },
+  "emitted.mjs": {
+    "raw": 731,
+    "gzip": 456,
+    "brotli": 399,
+    "sha256": "86d6715f595d3936aa2db451be9a4a80389c53ae1a338ae3c372872464fc9c4b"
+  },
+  "interpreter.wasm": {
+    "raw": 1634,
+    "gzip": 881,
+    "brotli": 860,
+    "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe"
+  },
+  "jsvm.mjs": {
+    "raw": 2816,
+    "gzip": 1503,
+    "brotli": 1388,
+    "sha256": "7562fb92c4be9c27d4feeca55c41221de99bcc08ad45ae373581a3045bc1a2d9"
+  },
+  "scalar.mjs": {
+    "raw": 406,
+    "gzip": 221,
+    "brotli": 181,
+    "sha256": "07df53f42ac5278b4e66dce07da1d23de65230cff752d1f3abc7432379b2a18f"
+  },
+  "wasmvm.mjs": {
+    "raw": 3042,
+    "gzip": 1610,
+    "brotli": 1497,
+    "sha256": "80d8a356e630427c2fb740863f2752148459f2b13e8ec7450db4f95c44867597"
+  }
+}

@@ -1,0 +1,275 @@
+{
+  "scope": "Direct Wasm report model. The two earlier modes below are smaller-scope baselines, not four-mode drop-in equivalents.",
+  "proof": "No formal proof claim; report and rendered behavior compared to the original.",
+  "compiler": {
+    "rustToolchain": "nightly-2026-11-25",
+    "target": "wasm32-unknown-unknown",
+    "parserSha256": "37f9fb3b8f3b6ddea961ce0b00d86bf1d296d450f7a85a15c55fd9d767ccb225"
+  },
+  "coldAssetBytes": [
+    "raw",
+    "gzip-9",
+    "Brotli-11"
+  ],
+  "coldLoads": {
+    "stock-js": {
+      "count": 7,
+      "total": [
+        20834,
+        8555,
+        7162
+      ],
+      "byPath": {
+        "index.html": [
+          4266,
+          2020,
+          1584
+        ],
+        "style.css": [
+          2438,
+          1063,
+          880
+        ],
+        "page.mjs": [
+          3996,
+          1806,
+          1555
+        ],
+        "explorer.mjs": [
+          3244,
+          1377,
+          1228
+        ],
+        "fixture.mjs": [
+          1143,
+          643,
+          575
+        ],
+        "kernel-js.mjs": [
+          5341,
+          1425,
+          1159
+        ],
+        "scalar.mjs": [
+          406,
+          221,
+          181
+        ]
+      }
+    },
+    "stock-wasm": {
+      "count": 6,
+      "total": [
+        15643,
+        7323,
+        6200
+      ],
+      "byPath": {
+        "index.html": [
+          4266,
+          2020,
+          1584
+        ],
+        "style.css": [
+          2438,
+          1063,
+          880
+        ],
+        "page.mjs": [
+          3996,
+          1806,
+          1555
+        ],
+        "explorer.mjs": [
+          3244,
+          1377,
+          1228
+        ],
+        "fixture.mjs": [
+          1143,
+          643,
+          575
+        ],
+        "kernel.wasm": [
+          556,
+          414,
+          378
+        ]
+      }
+    },
+    "candidate": {
+      "count": 6,
+      "total": [
+        49103,
+        21069,
+        18087
+      ],
+      "byPath": {
+        "index.html": [
+          3207,
+          1582,
+          1222
+        ],
+        "style.css": [
+          2438,
+          1063,
+          880
+        ],
+        "page.mjs": [
+          3426,
+          1558,
+          1328
+        ],
+        "fixture.mjs": [
+          1143,
+          643,
+          575
+        ],
+        "model-bridge.mjs": [
+          4228,
+          1824,
+          1596
+        ],
+        "model.wasm": [
+          34661,
+          14399,
+          12486
+        ]
+      }
+    }
+  },
+  "downloadedFixtureBytes": 0,
+  "downloadNotes": "The synthetic fixture module runs locally; downloads and this receipt are user-clicked only.",
+  "inputChecks": {
+    "dataSets": 8,
+    "matchedChunkSettings": 22,
+    "filterComparisons": 1980,
+    "details": [
+      {
+        "name": "empty",
+        "bytes": 0,
+        "groups": 0,
+        "lines": 0,
+        "rejected": 0,
+        "cumulativeDuration": 0,
+        "chunks": [
+          1,
+          65536
+        ],
+        "filterComparisons": 180
+      },
+      {
+        "name": "synthetic-360",
+        "bytes": 12273,
+        "groups": 150,
+        "lines": 361,
+        "rejected": 4,
+        "cumulativeDuration": 24375372,
+        "chunks": [
+          1,
+          113,
+          65536
+        ],
+        "filterComparisons": 270
+      },
+      {
+        "name": "synthetic-3600",
+        "bytes": 123208,
+        "groups": 168,
+        "lines": 3601,
+        "rejected": 31,
+        "cumulativeDuration": 266670423,
+        "chunks": [
+          1,
+          113,
+          65536
+        ],
+        "filterComparisons": 270
+      },
+      {
+        "name": "synthetic-18000",
+        "bytes": 616400,
+        "groups": 168,
+        "lines": 18001,
+        "rejected": 154,
+        "cumulativeDuration": 1379666254,
+        "chunks": [
+          1,
+          113,
+          65536
+        ],
+        "filterComparisons": 270
+      },
+      {
+        "name": "invalid-and-boundaries",
+        "bytes": 899,
+        "groups": 21,
+        "lines": 44,
+        "rejected": 13,
+        "cumulativeDuration": 7960004,
+        "chunks": [
+          1,
+          2,
+          3,
+          19,
+          65536
+        ],
+        "filterComparisons": 450
+      },
+      {
+        "name": "aggregate-over-2^32",
+        "bytes": 19216,
+        "groups": 1,
+        "lines": 1201,
+        "rejected": 0,
+        "cumulativeDuration": 4323600000,
+        "chunks": [
+          1,
+          113,
+          65536
+        ],
+        "filterComparisons": 270
+      },
+      {
+        "name": "many-unique-groups",
+        "bytes": 368668,
+        "groups": 18500,
+        "lines": 18500,
+        "rejected": 0,
+        "cumulativeDuration": 740000,
+        "chunks": [
+          113,
+          65536
+        ],
+        "filterComparisons": 180
+      },
+      {
+        "name": "exact-8MiB",
+        "bytes": 8388608,
+        "groups": 0,
+        "lines": 1,
+        "rejected": 1,
+        "cumulativeDuration": 0,
+        "chunks": [
+          65536
+        ],
+        "filterComparisons": 90
+      }
+    ]
+  },
+  "browserControls": [
+    "exact default and busy fixture report, histogram, samples and rows",
+    "causal text and failure-only filters",
+    "one-byte local file, no file network fetch, fixture reset",
+    "375px and 1024px layouts",
+    "only six first-load resources; no shared kernels or interpreters"
+  ],
+  "files": {
+    "fixture.mjs": "ce57fdd951d41bdde5b2cc94ba27595ad4b48980a8d5cd37dc8ac8610e9d27c0",
+    "index.html": "d936ba1b11444c888c7e69aef401b965e69763595852eee17ca6331449cdb562",
+    "model-bridge.mjs": "7e54be68ba2c6c6c47e57c6dcd7a64577b4cf71240348a325206ba708b0ba4c8",
+    "model.wasm": "9d4047f34146da7a64cc456d1892d7000e84d7ddf4be7e902b4d971bb9fc0d6d",
+    "page.mjs": "3d1db1adf486faa37895714451810a15edb04df4d6f70fc8b112106f46660fdf",
+    "style.css": "75148be7b273b783637fd1a1a8955579ac248e977906ccc05fe95598ebb8ebab"
+  }
+}

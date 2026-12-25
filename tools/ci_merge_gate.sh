@@ -14,9 +14,18 @@ if [[ ${1-} != success ]]; then
     exit 1
 fi
 
+# The website job runs only when website inputs changed (arguments 11 and 12).
+case "${11-}:${12-}" in
+    true:success|false:skipped) ;;
+    *)
+        printf 'Merge gate refused: site=%s website=%s\n' "${11:-missing}" "${12:-missing}" >&2
+        exit 1
+        ;;
+esac
+
 case "${2-}:${3-}:${4-}:${5-}:${6-}:${7-}" in
     false:false:skipped:skipped::skipped)
-        echo "Merge gate passed: documentation-only change, both tiers skipped."
+        echo "Merge gate passed: compiler checks intentionally skipped; website verdict valid."
         ;;
     true:true:success:success:full:skipped)
         # Require a fresh comparison from both jobs, including all declarations.
@@ -28,6 +37,7 @@ case "${2-}:${3-}:${4-}:${5-}:${6-}:${7-}" in
         echo "Merge gate passed: both verification tiers succeeded."
         ;;
     true:true:success:skipped:browser-proofs:success)
+        [[ ${11} == false ]] || { echo "Merge gate refused: mixed changes require full verification." >&2; exit 1; }
         echo "Merge gate passed: quick checks and browser proof area succeeded."
         ;;
     *)

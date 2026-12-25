@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" data-vetch-network="same-origin" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Guitar take | Vetch</title><link rel="stylesheet" href="../../vetch.css"><link rel="stylesheet" href="../sequencer.css"><link rel="stylesheet" href="take.css"><link rel="icon" href="../../vetch-pod.svg" type="image/svg+xml"></head>
+<body class="vetch-page"><nav aria-label="Site" class="vetch-nav"><a aria-label="Vetch home" class="vetch-wordmark" href="../../"><img alt="Vetch" height="26" src="../../vetch-wordmark.svg" width="108"></a><div><a href="../">Step sequencer</a><a href="../../#register">Demos</a></div></nav>
+<main><header><h1>Guitar take</h1><p class="intro">One continuous electric-guitar performance. Switch between the dry input and the fuzz sound while it plays.</p></header>
+<section class="machine" aria-label="Guitar player">
+<div class="transport"><button id="play" type="button">Play</button><button id="restart" type="button" disabled>Start over</button><button id="dry" type="button" aria-pressed="false">Dry signal</button></div>
+<div id="take-waveform" class="waveform-overview"></div>
+<label class="seek-label">Position <output id="position">0.00 s</output><input id="seek" type="range" min="0" max="1" step=".01" value="0" disabled></label>
+<div class="settings take-settings"><label>Drive <output id="drive-v">75%</output><input id="drive" type="range" min="0" max="100" value="75"></label><label>Tone <output id="tone-v">62%</output><input id="tone" type="range" min="0" max="100" value="62"></label><label>Echo <output id="echo-v">40%</output><input id="echo" type="range" min="0" max="80" value="40"></label><label>Delay <output id="delay-v">400 ms</output><input id="delay" type="range" min="70" max="650" value="400"></label></div>
+<p id="take-status" class="status" role="status">Ready.</p>
+</section>
+<section class="vetch-builds"><p>The recording keeps its original timing and pitch. All effects run in your browser; no audio is sent off the device.</p><p><a href="TAKE-SOURCE.txt">Recording source and licence</a> · <a href="take.mjs">Player source</a> · <a href="../../LICENSE.txt">Software licence</a></p></section>
+</main><script src="take.mjs" type="module"></script></body></html>

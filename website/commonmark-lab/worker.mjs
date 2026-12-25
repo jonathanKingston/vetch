@@ -1,0 +1,1 @@
+self.onmessage=async({data:{route:r,inputs:s}})=>{try{if(!["emitted","direct","js-vm","wasm-vm","commonmark","cmark"].includes(r))throw Error("Unknown renderer");const{default:e}=await import("./"+r+".mjs");postMessage({outputs:s.map(e)})}catch(e){postMessage({error:String(e)})}};

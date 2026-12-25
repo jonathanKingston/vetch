@@ -1,0 +1,26 @@
+{
+  "filter64.mjs": {
+    "raw": 375,
+    "gzip": 260,
+    "brotli": 218,
+    "sha256": "29bf7af9888d6d3b5a3aa333860b8a76019d5c8c7bd781391e1005669c2a34af"
+  },
+  "filter64.wasm": {
+    "raw": 74,
+    "gzip": 90,
+    "brotli": 64,
+    "sha256": "b080e9e5ad9352fbef471cfd05752aa227aefc6a950f7824847b9446c171a512"
+  },
+  "sound.mjs": {
+    "raw": 577,
+    "gzip": 336,
+    "brotli": 292,
+    "sha256": "3bd39c2a76b87e85af76c64e802e98dc68d6eb6be8d7d666cf61b31bf0001a9d"
+  },
+  "player.mjs": {
+    "raw": 5534,
+    "gzip": 2145,
+    "brotli": 1833,
+    "sha256": "642a60d59768365bc0a11b7e63bc41d21d535c6a68665145936d5617616ab240"
+  }
+}

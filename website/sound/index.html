@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+
+<html lang="en"><head><meta charset="utf-8"/><meta content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'" data-vetch-network="same-origin" http-equiv="Content-Security-Policy"/><meta content="width=device-width, initial-scale=1" name="viewport"/><title>Sound filter · Vetch</title><link href="sound.css" rel="stylesheet"/><link href="../vetch.css" rel="stylesheet"/><link href="../vetch-pod.svg" rel="icon" type="image/svg+xml"/><link href="controls.css" rel="stylesheet"/></head>
+<body class="vetch-page"><nav aria-label="Site" class="vetch-nav"><a aria-label="Vetch home" class="vetch-wordmark" href="../"><img alt="Vetch" height="26" src="../vetch-wordmark.svg" width="108"/></a><div><a href="../#register">Demos</a><a href="../architecture/">Architecture</a><a href="#build-sizes">Build sizes</a></div></nav><main>
+<h1>Sound filter</h1>
+<p class="intro">Shape a bright chord. Pull the cutoff down to hear the highs disappear.</p><p><a href="../sequencer/">Make your own sounds in the step sequencer</a></p><p><a href="fixed/">Compare the four fixed-point builds</a></p>
+<section aria-label="Filter controls" class="desk">
+<div class="controls"><button disabled="" id="play">Play chord</button><label>Input<select id="source"><option value="chord">Bright chord</option><option value="buzz">Sawtooth buzz</option><option value="noise">White noise</option></select></label><label>Engine<select id="engine"><option value="emitted">Emitted JS</option><option value="wasm">Direct Wasm</option><option value="js">Handwritten JS reference</option></select></label><label>Cutoff <output id="value">900 Hz</output><input id="cutoff" max="4500" min="70" step="10" type="range" value="900"/></label></div><div class="sound-toggles"><label><input id="bypass" type="checkbox"/> Bypass filter</label><label><input checked="" id="overlay" type="checkbox"/> Show both waveforms</label><span aria-live="polite" id="audition">Filtered signal</span></div>
+<svg aria-labelledby="plot-title" id="plot" role="img" viewbox="0 0 720 237"><title id="plot-title">Dry and low-pass filtered waveforms</title><path class="grid" d="M0 58h720 M0 118h720 M0 178h720 M180 0v237 M360 0v237 M540 0v237"></path><path id="dry"></path><path id="wet"></path></svg>
+<div class="legend"><span id="dry-legend">Dry signal</span><span id="wet-legend">Filtered signal</span></div><p id="status" role="status"></p>
+</section>
+<section aria-labelledby="vetch-sizes-title" class="vetch-builds" id="build-sizes"><h2 id="vetch-sizes-title">Build sizes</h2>
+<p>Both compiled builds use the same Rust f64 filter. Sizes are Brotli bytes for the filter only; the waveform and Web Audio controls are shared.</p>
+<ul><li><a href="?engine=emitted"><span>Emitted JS</span><strong>218 B</strong></a></li><li><a href="?engine=wasm"><span>Direct Wasm</span><strong>64 B</strong></a></li><li><span><span>Bytecode + JS VM</span><strong>Not built</strong></span></li><li><span><span>Bytecode + Wasm VM</span><strong>Not built</strong></span></li></ul>
+<p>Both builds matched exactly on 600,000 stateful samples. The handwritten JS option is a reference. The bytecode interpreters do not support this floating-point filter.</p>
+<p><a href="measurements.json">Measurement receipt</a></p></section>
+<details><summary>Rust source</summary><pre><code>#[no_mangle]
+pub extern "C" fn low_pass(sample: f64, previous: f64, amount: f64) -&gt; f64 {
+    previous + amount * (sample - previous)
+}
+</code></pre><a href="filter64.rs">Download source</a></details>
+</main><script src="sound.mjs" type="module"></script></body></html>

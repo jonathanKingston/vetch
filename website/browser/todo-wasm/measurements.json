@@ -1,0 +1,59 @@
+{
+  "scope": "Executable app bundle and DOM bridge, excluding HTML and shared CSS.",
+  "entries": [
+    {
+      "name": "Emitted JavaScript",
+      "route": "browser/todo/",
+      "files": {
+        "dist/todo-app.mjs": {
+          "sizes": [
+            79657,
+            17742,
+            15375
+          ],
+          "sha256": "f70a48c0b176eb035401f0b15db335a16bacf774f7753663747a19e9e34caccf"
+        }
+      },
+      "totals": [
+        79657,
+        17742,
+        15375
+      ]
+    },
+    {
+      "name": "Direct Rust → Wasm",
+      "route": "browser/todo-wasm/",
+      "files": {
+        "dist/todo-rust.wasm": {
+          "sizes": [
+            29671,
+            12804,
+            10988
+          ],
+          "sha256": "161fd83f2f857b762de1ddce96583a85ece738b81fca6484f471927f0cb23cd0"
+        },
+        "dist/todo-wasm-app.mjs": {
+          "sizes": [
+            3878,
+            1317,
+            1174
+          ],
+          "sha256": "e8b8a670ccae910258f54604225088722a0ef5a1bb8b9c62f3435769abf61d54"
+        },
+        "dist/dom-checked.mjs": {
+          "sizes": [
+            7573,
+            2235,
+            1907
+          ],
+          "sha256": "e42f38da5c3cde00d43c9924632f12977168c91ef3b6502ac2b7d41a8c9f261c"
+        }
+      },
+      "totals": [
+        41122,
+        16356,
+        14069
+      ]
+    }
+  ]
+}

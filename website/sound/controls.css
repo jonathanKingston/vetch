@@ -1,0 +1,9 @@
+.sound-toggles{display:flex;flex-wrap:wrap;align-items:center;gap:.55rem 1.2rem;margin:0 0 1rem}
+.sound-toggles label{display:inline-flex;align-items:center;gap:.45rem;min-width:0;flex:none;font-size:.875rem}
+.sound-toggles input{display:inline-block;width:auto;margin:0;accent-color:var(--moss)}
+.sound-toggles #audition{font-size:.875rem;color:var(--moss);font-weight:700}
+#plot[data-listen="dry"] #dry{opacity:1;stroke-width:3}
+#plot[data-listen="dry"] #wet{opacity:.45}
+#plot[data-listen="filtered"] #wet{stroke-width:2.5}
+.legend [hidden]{display:none}
+@media(max-width:35rem){.controls{gap:.7rem}.controls label{min-width:min(100%,9rem)}.sound-toggles #audition{width:100%}}

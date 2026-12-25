@@ -1,0 +1,106 @@
+{
+  "scope": "Counter update kernel; excludes shared HTML, loader selector, formatter and DOM glue; cold sums of separately compressed listed files",
+  "compressionOrder": [
+    "raw",
+    "gzip-9",
+    "brotli-11"
+  ],
+  "modes": {
+    "js": [
+      "dist/counter.mjs",
+      "dist/scalar.mjs"
+    ],
+    "wasm": [
+      "browser/counter.wasm"
+    ],
+    "js-vm": [
+      "browser/counter.bin",
+      "browser/counter-js-vm.mjs"
+    ],
+    "wasm-vm": [
+      "browser/counter.bin",
+      "browser/counter-wasm-vm.mjs",
+      "browser/counter-interpreter.wasm"
+    ]
+  },
+  "totals": {
+    "js": [
+      1078,
+      606,
+      522
+    ],
+    "wasm": [
+      90,
+      104,
+      80
+    ],
+    "js-vm": [
+      3133,
+      1740,
+      1583
+    ],
+    "wasm-vm": [
+      4224,
+      2359,
+      2192
+    ]
+  },
+  "files": {
+    "dist/counter.mjs": {
+      "bytes": [
+        790,
+        431,
+        376
+      ],
+      "sha256": "1a5833ab4297709ec4a103ee38c6e058f1e15db085812f89aed275fd37cdf0b6"
+    },
+    "dist/scalar.mjs": {
+      "bytes": [
+        288,
+        175,
+        146
+      ],
+      "sha256": "f03829d35a4f79578f54e0e2970e25d03018623d37b1ad529a93e86203f3aeea"
+    },
+    "browser/counter.wasm": {
+      "bytes": [
+        90,
+        104,
+        80
+      ],
+      "sha256": "539e5940269e3695c8541209008f519dfba57ccf4f72227f2940121f3064747b"
+    },
+    "browser/counter.bin": {
+      "bytes": [
+        75,
+        87,
+        62
+      ],
+      "sha256": "646d970d1eef68c9109fd2eda46bb08a1a4dddfe5003836d8da7f5036be98501"
+    },
+    "browser/counter-js-vm.mjs": {
+      "bytes": [
+        3058,
+        1653,
+        1521
+      ],
+      "sha256": "81ad7627d77fc764fbf63bdaf8aa82734223d4cb8aad9c525f7328cab954a350"
+    },
+    "browser/counter-wasm-vm.mjs": {
+      "bytes": [
+        2515,
+        1391,
+        1270
+      ],
+      "sha256": "86ae7fdbf60efa3d08b455f83e2e59c155fd48c3abca1bc14dfb342fa9f7af5c"
+    },
+    "browser/counter-interpreter.wasm": {
+      "bytes": [
+        1634,
+        881,
+        860
+      ],
+      "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe"
+    }
+  }
+}

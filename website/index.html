@@ -1,0 +1,103 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta data-vetch-network="same-origin" http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vetch | Compiler field notes</title><link rel="stylesheet" href="style.css"></head>
+<body><main class="notebook">
+<div class="masthead"><span>Vetch</span><a href="https://github.com/jonathanKingston/vetch">GitHub</a></div>
+<header class="opening">
+<div><p class="eyebrow">Browser demos</p><h1>Vetch</h1><p class="intro">An experimental Rust compiler for the browser. Run demos built from Rust. Compare emitted JavaScript, direct WebAssembly and shared bytecode where available.</p><p class="proof-note"><strong>What “checked” means here</strong><br>Lean checks selected generated modules against a model. Browser tests check how the pieces work together. These demos serve minified, browser-tested JavaScript. The Lean checks apply to selected original emitted modules, not the minified files.</p><a class="jump-to-demos" href="#register">Jump to the demos</a> · <a href="ci-explorer/">Open the CI log explorer</a> · <a href="ci-explorer/report-model/">Try the Wasm report model</a> · <a href="sizes/#build-types">Compare build types and sizes</a> · <a href="architecture/">See the target architecture</a></div>
+<figure><svg class="home-trace" xmlns="http://www.w3.org/2000/svg" width="480" height="466" viewBox="0 0 480 466"
+     role="img" aria-labelledby="home-trace-title home-trace-desc">
+  <title id="home-trace-title">How the default counter is checked</title>
+  <desc id="home-trace-desc">Charon extracts one LLBC file from Rust. Solid arrows show the emitter route and dashed arrows show the Aeneas model route. Lean checks the exact JavaScript module and helper against the model. Separate tests compare native results and exercise the browser.</desc>
+  <defs>
+    <marker id="home-trace-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path fill="#242A28" d="M0 0 8 4 0 8Z"/>
+    </marker>
+    <style>
+      .home-trace { display: block; width: 100%; height: auto }
+      .home-trace text { font: 19px Arial, sans-serif; text-anchor: middle; fill: #242A28 }
+      .home-trace .label { font: bold 23px Georgia, serif }
+      .home-trace .emit { fill: #2F5246 }
+      .home-trace .proof { fill: #633B52 }
+      .home-trace .test { fill: #735435 }
+      .home-trace .flow { fill: none; stroke-width: 1.8; marker-end: url(#home-trace-arrow) }
+      .home-trace .trace, .home-trace .readout { opacity: 0 }
+      .home-trace .trace {
+        fill: none;
+        stroke-width: 5;
+        stroke-linecap: round;
+        stroke-dasharray: 13 112;
+        stroke-dashoffset: 14;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .home-trace .trace { animation: home-trace-travel 850ms linear 180ms both }
+        .home-trace .trace.inlet { animation-delay: 1230ms; animation-duration: 480ms }
+        .home-trace .readout { animation: home-trace-checked 1100ms ease-out 1710ms both }
+      }
+      @keyframes home-trace-travel {
+        0% { stroke-dashoffset: 14; opacity: 0 }
+        7%, 84% { opacity: 1 }
+        100% { stroke-dashoffset: -100; opacity: 0 }
+      }
+      @keyframes home-trace-checked {
+        0%, 100% { opacity: 0 }
+        24% { opacity: 0.13 }
+      }
+    </style>
+  </defs>
+  <rect width="480" height="466" fill="#F3ECE1"/>
+  <text class="label" x="240" y="34">Rust · update.rs</text>
+  <text x="240" y="63">Charon extracts counter.llbc</text>
+  <path class="flow" stroke="#2F5246" d="M240 78H122V108"/>
+  <path class="flow" stroke="#633B52" stroke-dasharray="6 4" d="M240 78H358V108"/>
+  <g fill="none" stroke-width="1.5">
+    <rect x="15" y="112" width="214" height="111" stroke="#2F5246"/>
+    <rect x="251" y="112" width="214" height="111" stroke="#633B52"/>
+  </g>
+  <text class="label emit" x="122" y="143">JS emitter</text>
+  <text x="122" y="176">counter.mjs</text>
+  <text x="122" y="201">imports scalar.mjs</text>
+  <text class="label proof" x="358" y="143">Aeneas</text>
+  <text x="358" y="176">Rust operations</text>
+  <text x="358" y="201">as Lean functions</text>
+  <path class="flow" stroke="#2F5246" d="M122 223V264"/>
+  <path class="flow" stroke="#633B52" stroke-dasharray="6 4" d="M358 223V264"/>
+  <rect x="15" y="268" width="450" height="104" fill="none" stroke="#633B52" stroke-width="1.5"/>
+  <g aria-hidden="true" pointer-events="none">
+    <path class="trace" pathLength="100" stroke="#527F6D" d="M240 78H122V106"/>
+    <path class="trace" pathLength="100" stroke="#925A78" d="M240 78H358V106"/>
+    <path class="trace inlet" pathLength="100" stroke="#527F6D" d="M122 224V264"/>
+    <path class="trace inlet" pathLength="100" stroke="#925A78" d="M358 224V264"/>
+    <rect class="readout" x="16" y="269" width="448" height="102" fill="#925A78"/>
+  </g>
+  <text class="label proof" x="240" y="300">Lean checks both exports</text>
+  <text x="240" y="330">Do these exact files behave like</text>
+  <text x="240" y="354">the model under the JS rules?</text>
+  <path d="M15 394H465" stroke="#735435" stroke-width="1.5" stroke-dasharray="2 4"/>
+  <text class="label test" x="240" y="423">Separate tests</text>
+  <text x="240" y="449">Native Rust · Node · TypeScript · Chromium</text>
+</svg><figcaption>The counter is the shortest path through the experiment. The dashed line follows the proof.</figcaption></figure>
+</header>
+<section aria-labelledby="register"><h2 id="register" class="section-title">Demos</h2>
+<article class="demo"><div><h3>Glitch art maker</h3><p>Tear rows, split colours and export a PNG. Compare four builds.</p></div><a class="launch" href="glitch/">Make glitch art</a></article>
+<article class="demo"><div><h3>Step sequencer</h3><p>Build a beat, use your own samples or play a continuous guitar take.</p></div><a class="launch" href="sequencer/">Open sequencer</a></article>
+<article class="demo"><div><h3>Music visualizer</h3><p>Align local audio tracks, edit them and export a WAV mix.</p></div><a class="launch" href="music/">Open visualizer</a></article>
+<article class="demo"><div><h3>Particle currents</h3><p>Bend the current around 4,096 points. Switch between five engines without resetting them.</p></div><a class="launch" href="particles/">Try Particle Currents</a></article>
+<article class="demo"><div><h3>City traffic</h3><p>Draw streets, time the lights and see where queues form.</p></div><a class="launch" href="city-traffic/">Run the traffic sim</a></article>
+<article class="demo"><div><h3>Island routes</h3><p>Compare the shortest path with the easiest terrain.</p></div><a class="launch" href="island-routes/">Plan a route</a></article>
+<article class="demo"><div><h3>Pinboard</h3><p>Drop a dozen balls and tilt the board. Rapier handles collisions.</p></div><a class="launch" href="pinboard/">Play Pinboard</a></article>
+<article class="demo"><div><h3>Sound Filter</h3><p>Hear how cutoff changes a synthetic chord, buzz or noise. Compare floating- and fixed-point builds.</p></div><a class="launch" href="sound/">Try Sound Filter</a></article>
+<article class="demo"><div><h3>Lean proof explorer</h3><p>Step through three mathematical proofs, or open a trace from your own Lean file.</p></div><a class="launch" href="lean/">Explore Lean proofs</a></article>
+<p class="mode-note">Choose a demo below, or <a href="sizes/#build-types">compare build types and download sizes</a>.</p>
+
+<article class="demo"><div><h3>TodoMVC</h3><p>Add a task, complete it and filter the list. Reload to see what was saved.</p><p class="evidence"><strong>Checked in Lean</strong> Model invariants <span><strong>Tested</strong> Whole browser app</span></p></div><a class="launch" href="browser/todo/">Try TodoMVC in JS</a> <a href="browser/todo-wasm/">Try TodoMVC in Wasm</a><details class="rust-source"><summary>Read the Rust</summary><p>This is the browser app’s Rust submit handler.</p><pre><code>fn add(app: &amp;mut App, event: &amp;Event) {
+    event.prevent_default();
+    let field = view::required(&quot;.new-todo&quot;);
+    let title = field.value();
+    let changed = todo::add(&amp;mut app.model, title.as_str());
+    if changed {
+        field.set_value(&quot;&quot;);
+        apply(app, true);
+    }
+}</code></pre><a href="https://github.com/jonathanKingston/vetch/blob/f7cadceff95ba28f4b5f42b4a5666de71837b506/browser-rust/todomvc/src/lib.rs#L140">Open full Rust source</a></details></article>
+<article class="demo"><div><h3>CI log explorer</h3><p>Inspect up to 18,000 synthetic CI events. Find failing job groups, compare duration bands and open a local file without uploading it.</p><p class="evidence"><strong>Tested</strong> Native Rust, emitted JS and Wasm agree on the tested records</p></div><a class="launch" href="ci-explorer/">Try the CI explorer</a></article><article class="demo"><div><h3>Game of Life</h3><p>Draw a pattern, step it forward, or switch engines without losing the board. Each engine runs the same Rust rules.</p><p class="evidence"><strong>Tested</strong> Four builds matched native Rust</p></div><a class="launch" href="life/">Play Game of Life</a></article><article class="demo"><div><h3>CommonMark renderer</h3><p>Try one whole Rust parser across four build formats, or compare its output with commonmark.js and cmark.</p><p class="evidence"><strong>Lab</strong> 652 official examples, plus documented limits</p></div><a class="launch" href="commonmark-lab/">Try CommonMark</a></article><article class="demo"><div><h3>CSV inspector</h3><p>Open a CSV file or use a sample to find broken quotes and uneven rows. Compare four Rust builds with Papa Parse. Files stay in your browser.</p><p class="evidence"><strong>Lab</strong> Matched-input browser comparison</p></div><a class="launch" href="csv/">Inspect a CSV</a></article><article class="demo"><div><h3>Wasm report model</h3><p>Filter and rank CI failures with the full Rust report model compiled to WebAssembly. JavaScript reads files and displays the results.</p></div><a class="launch" href="ci-explorer/report-model/">Explore the report</a></article><article class="demo"><div><h3>Two-ink image maker</h3><p>Turn a photo into a two-colour print. Compare the original and the print, switch engines and export a PNG. Images stay in your browser.</p><p class="evidence"><strong>Lab</strong> The same Rust kernel in four builds</p></div><a class="launch" href="dither/">Make a two-ink print</a></article><article class="demo"><div><h3>Point brush</h3><p>Drag a rectangle to select points. Run the same selection in four Rust builds, a handwritten JavaScript scan or a point index.</p><p class="evidence"><strong>Lab</strong> Six engines matched on 882 queries</p></div><a class="launch" href="spatial/">Try the point brush</a></article></section>
+<footer><p>Compiler research demos · <a href="https://github.com/jonathanKingston/vetch/tree/f7cadceff95ba28f4b5f42b4a5666de71837b506">Base compiler revision f7cadcef</a>. See each demo’s receipt for its build inputs.</p><a href="LICENSE.txt">Project licence</a> · <a href="https://github.com/jonathanKingston/vetch/blob/f7cadceff95ba28f4b5f42b4a5666de71837b506/TRANSLATION-VALIDATION.md">What is checked</a><p><a href="demo-source.tar.gz" download>Demo source</a> · <a href="raw-emitted.tar.gz" download>Original emitted JavaScript</a> · <a href="original-artifacts.sha256.json">SHA-256 manifest</a></p></footer>
+</main></body></html>

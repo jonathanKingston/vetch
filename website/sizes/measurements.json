@@ -1,0 +1,1425 @@
+{
+  "units": "bytes",
+  "compressionOrder": [
+    "raw",
+    "gzip-9",
+    "brotli-11"
+  ],
+  "workloads": [
+    {
+      "workload": "Counter",
+      "about": "Counter update kernel and its runtime. The page, formatter and click wiring are shared and excluded. The experimental binary modes run the same 75-byte Rust update program in two interpreters.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "browser/",
+          "program": [
+            "dist/counter.mjs"
+          ],
+          "overhead": [
+            "dist/scalar.mjs"
+          ],
+          "totals": [
+            1078,
+            606,
+            522
+          ],
+          "runtimeDependencyTotals": [
+            288,
+            175,
+            146
+          ]
+        },
+        {
+          "name": "Direct Rust → Wasm",
+          "route": "browser/?mode=wasm",
+          "program": [
+            "browser/counter.wasm"
+          ],
+          "overhead": [],
+          "totals": [
+            90,
+            104,
+            80
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Shared bytecode in JavaScript",
+          "route": "browser/?mode=js-vm",
+          "program": [
+            "browser/counter.bin"
+          ],
+          "overhead": [
+            "browser/counter-js-vm.mjs"
+          ],
+          "totals": [
+            3133,
+            1740,
+            1583
+          ],
+          "runtimeDependencyTotals": [
+            3058,
+            1653,
+            1521
+          ]
+        },
+        {
+          "name": "Shared bytecode in Wasm",
+          "route": "browser/?mode=wasm-vm",
+          "program": [
+            "browser/counter.bin"
+          ],
+          "overhead": [
+            "browser/counter-wasm-vm.mjs",
+            "browser/counter-interpreter.wasm"
+          ],
+          "totals": [
+            4224,
+            2359,
+            2192
+          ],
+          "runtimeDependencyTotals": [
+            4149,
+            2272,
+            2130
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "Heading scanner",
+      "about": "Same Rust scanner across all four paths. These totals include the scanner adapter and selected runtime, but exclude the common page UI. Both experimental VMs run the same 95-byte program.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "scanner/",
+          "program": [
+            "dist/scanner.mjs"
+          ],
+          "overhead": [
+            "scanner/kernel.mjs",
+            "dist/scalar-add.mjs"
+          ],
+          "totals": [
+            2381,
+            1227,
+            1075
+          ],
+          "runtimeDependencyTotals": [
+            1684,
+            823,
+            717
+          ]
+        },
+        {
+          "name": "Direct Rust → WebAssembly",
+          "route": "scanner/?mode=wasm",
+          "program": [
+            "scanner/scanner.wasm"
+          ],
+          "overhead": [
+            "scanner/kernel.mjs"
+          ],
+          "totals": [
+            1849,
+            928,
+            831
+          ],
+          "runtimeDependencyTotals": [
+            1568,
+            694,
+            611
+          ]
+        },
+        {
+          "name": "Shared bytecode in JavaScript",
+          "route": "scanner/?mode=js-vm",
+          "program": [
+            "scanner/scanner-kernel.bin"
+          ],
+          "overhead": [
+            "scanner/kernel.mjs",
+            "scanner/scanner-js-vm.mjs"
+          ],
+          "totals": [
+            4567,
+            2384,
+            2161
+          ],
+          "runtimeDependencyTotals": [
+            4472,
+            2274,
+            2066
+          ]
+        },
+        {
+          "name": "Shared bytecode in WebAssembly",
+          "route": "scanner/?mode=wasm-vm",
+          "program": [
+            "scanner/scanner-kernel.bin"
+          ],
+          "overhead": [
+            "scanner/kernel.mjs",
+            "scanner/scanner-wasm-vm.mjs",
+            "scanner/scanner-vm.wasm"
+          ],
+          "totals": [
+            5649,
+            2997,
+            2774
+          ],
+          "runtimeDependencyTotals": [
+            5554,
+            2887,
+            2679
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "Decimal amount",
+      "about": "Same Rust cents operation. The shared .bin contains other exports too; it is program data, not a runnable engine. Only programs compatible with the exact interpreter version can use that runtime; a cache benefit requires the same asset URL and bytes.",
+      "entries": [
+        {
+          "name": "Binary program + JS interpreter",
+          "route": "bytecode/?mode=js",
+          "program": [
+            "bytecode/0.bin"
+          ],
+          "overhead": [
+            "bytecode/js.mjs"
+          ],
+          "totals": [
+            4717,
+            2883,
+            2651
+          ],
+          "runtimeDependencyTotals": [
+            2882,
+            1560,
+            1440
+          ]
+        },
+        {
+          "name": "Binary program + Wasm interpreter",
+          "route": "bytecode/?mode=wasm",
+          "program": [
+            "bytecode/0.bin"
+          ],
+          "overhead": [
+            "bytecode/wasm.mjs",
+            "bytecode/w.wasm"
+          ],
+          "totals": [
+            5790,
+            3505,
+            3270
+          ],
+          "runtimeDependencyTotals": [
+            3955,
+            2182,
+            2059
+          ]
+        },
+        {
+          "name": "Direct generated JS (experiment)",
+          "route": "bytecode/?mode=generated",
+          "program": [
+            "bytecode/direct-generated.mjs"
+          ],
+          "overhead": [],
+          "totals": [
+            840,
+            449,
+            407
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Direct Rust → Wasm",
+          "route": "bytecode/?mode=direct",
+          "program": [
+            "bytecode/direct.wasm"
+          ],
+          "overhead": [],
+          "totals": [
+            15905,
+            6688,
+            5804
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "TodoMVC",
+      "about": "Both builds run the TodoMVC app. The direct Wasm build runs Rust application state and rendering decisions, with JavaScript adapting DOM events and browser storage. These totals include the app bundle and any bridge it needs but exclude HTML and shared CSS.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "browser/todo/",
+          "program": [
+            "dist/todo-app.mjs"
+          ],
+          "overhead": [],
+          "totals": [
+            79657,
+            17742,
+            15375
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Direct Rust → Wasm",
+          "route": "browser/todo-wasm/",
+          "program": [
+            "dist/todo-rust.wasm"
+          ],
+          "overhead": [
+            "dist/todo-wasm-app.mjs",
+            "dist/dom-checked.mjs"
+          ],
+          "totals": [
+            41122,
+            16356,
+            14069
+          ],
+          "runtimeDependencyTotals": [
+            11451,
+            3552,
+            3081
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "CI log explorer",
+      "about": "Rust reads records across chunks, checks their format and calculates the rollup. JavaScript stores job groups, applies filters and displays the report.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "ci-explorer/?mode=js",
+          "program": [
+            "ci-explorer/kernel-js.mjs"
+          ],
+          "overhead": [
+            "ci-explorer/scalar.mjs"
+          ],
+          "totals": [
+            5159,
+            2279,
+            1964
+          ],
+          "runtimeDependencyTotals": [
+            406,
+            221,
+            181
+          ]
+        },
+        {
+          "name": "Direct Rust → Wasm",
+          "route": "ci-explorer/?mode=wasm",
+          "program": [
+            "ci-explorer/report-kernel.wasm"
+          ],
+          "overhead": [],
+          "totals": [
+            1433,
+            836,
+            765
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Shared binary + JS interpreter",
+          "route": "ci-explorer/?mode=js-vm",
+          "program": [
+            "ci-explorer/ci-explorer.bin"
+          ],
+          "overhead": [
+            "ci-explorer/js-interpreter.mjs"
+          ],
+          "totals": [
+            3649,
+            2189,
+            2008
+          ],
+          "runtimeDependencyTotals": [
+            2746,
+            1488,
+            1372
+          ]
+        },
+        {
+          "name": "Shared binary + Wasm interpreter",
+          "route": "ci-explorer/?mode=wasm-vm",
+          "program": [
+            "ci-explorer/ci-explorer.bin"
+          ],
+          "overhead": [
+            "ci-explorer/wasm-interpreter.mjs",
+            "ci-explorer/interpreter.wasm"
+          ],
+          "totals": [
+            4650,
+            2781,
+            2598
+          ],
+          "runtimeDependencyTotals": [
+            3747,
+            2080,
+            1962
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "Game of Life",
+      "about": "Same finite-board Rust update function, with a shared JavaScript canvas, board allocations and controls. Both interpreters run the same 289-byte bytecode program. Engine payloads below exclude the shared page and controls.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "life/",
+          "program": [
+            "life/emitted.mjs"
+          ],
+          "overhead": [
+            "life/scalar.mjs"
+          ],
+          "totals": [
+            3127,
+            1715,
+            1429
+          ],
+          "runtimeDependencyTotals": [
+            406,
+            221,
+            181
+          ]
+        },
+        {
+          "name": "Direct Rust → Wasm",
+          "route": "life/?mode=wasm",
+          "program": [
+            "life/life.wasm"
+          ],
+          "overhead": [],
+          "totals": [
+            655,
+            411,
+            385
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Binary + JS VM",
+          "route": "life/?mode=js-vm",
+          "program": [
+            "life/life.bin"
+          ],
+          "overhead": [
+            "life/js-vm.mjs"
+          ],
+          "totals": [
+            3285,
+            1855,
+            1714
+          ],
+          "runtimeDependencyTotals": [
+            2996,
+            1622,
+            1492
+          ]
+        },
+        {
+          "name": "Binary + Wasm VM",
+          "route": "life/?mode=wasm-vm",
+          "program": [
+            "life/life.bin"
+          ],
+          "overhead": [
+            "life/wasm-vm.mjs",
+            "life/interpreter.wasm"
+          ],
+          "totals": [
+            4362,
+            2468,
+            2326
+          ],
+          "runtimeDependencyTotals": [
+            4073,
+            2235,
+            2104
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "CommonMark",
+      "about": "Cold worker, parser, data and dependencies, excluding common page and corpus. Same Rust and two reference builds.",
+      "entries": [
+        {
+          "name": "Emitted JS",
+          "route": "commonmark-lab/?mode=emitted",
+          "program": [
+            "commonmark-lab/emitted.mjs"
+          ],
+          "overhead": [
+            "commonmark-lab/worker.mjs",
+            "commonmark-lab/entities.bin"
+          ],
+          "totals": [
+            126451,
+            44808,
+            34978
+          ],
+          "runtimeDependencyTotals": [
+            55778,
+            25964,
+            19096
+          ]
+        },
+        {
+          "name": "Direct Wasm",
+          "route": "commonmark-lab/?mode=direct",
+          "program": [
+            "commonmark-lab/direct.wasm"
+          ],
+          "overhead": [
+            "commonmark-lab/worker.mjs",
+            "commonmark-lab/direct.mjs",
+            "commonmark-lab/entities.bin"
+          ],
+          "totals": [
+            90644,
+            42006,
+            32942
+          ],
+          "runtimeDependencyTotals": [
+            56413,
+            26386,
+            19453
+          ]
+        },
+        {
+          "name": "CM01 + JS VM",
+          "route": "commonmark-lab/?mode=js-vm",
+          "program": [
+            "commonmark-lab/engine.bin"
+          ],
+          "overhead": [
+            "commonmark-lab/worker.mjs",
+            "commonmark-lab/js-vm.mjs",
+            "commonmark-lab/entities.bin",
+            "commonmark-lab/js-runtime.mjs"
+          ],
+          "totals": [
+            109686,
+            52625,
+            42709
+          ],
+          "runtimeDependencyTotals": [
+            58184,
+            27301,
+            20315
+          ]
+        },
+        {
+          "name": "CM01 + Wasm VM",
+          "route": "commonmark-lab/?mode=wasm-vm",
+          "program": [
+            "commonmark-lab/engine.bin"
+          ],
+          "overhead": [
+            "commonmark-lab/worker.mjs",
+            "commonmark-lab/wasm-vm.mjs",
+            "commonmark-lab/entities.bin",
+            "commonmark-lab/wasm-runtime.mjs",
+            "commonmark-lab/vm.wasm"
+          ],
+          "totals": [
+            110663,
+            53256,
+            43298
+          ],
+          "runtimeDependencyTotals": [
+            59161,
+            27932,
+            20904
+          ]
+        },
+        {
+          "name": "commonmark.js 0.31.2",
+          "route": "commonmark-lab/?mode=commonmark",
+          "program": [
+            "commonmark-lab/commonmark.mjs"
+          ],
+          "overhead": [
+            "commonmark-lab/worker.mjs"
+          ],
+          "totals": [
+            152694,
+            48109,
+            39732
+          ],
+          "runtimeDependencyTotals": [
+            282,
+            224,
+            174
+          ]
+        },
+        {
+          "name": "cmark 0.31.1 (Wasm)",
+          "route": "commonmark-lab/?mode=cmark",
+          "program": [
+            "commonmark-lab/cmark.wasm"
+          ],
+          "overhead": [
+            "commonmark-lab/worker.mjs",
+            "commonmark-lab/cmark.mjs"
+          ],
+          "totals": [
+            126521,
+            61467,
+            50419
+          ],
+          "runtimeDependencyTotals": [
+            959,
+            668,
+            558
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "CSV inspector",
+      "about": "Rust identifies CSV fields and malformed records. The same scanner runs in all four builds; Papa Parse is an independent reference. The rows below count the worker and execution files, not the shared page. All five agreed on the timed input. Error recovery is compared separately because the parsers make different choices.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "csv/?backend=emitted",
+          "program": [
+            "csv/assets/emitted.mjs"
+          ],
+          "overhead": [
+            "csv/assets/fields.mjs",
+            "csv/assets/worker.mjs"
+          ],
+          "totals": [
+            1835,
+            1167,
+            1036
+          ],
+          "runtimeDependencyTotals": [
+            1253,
+            788,
+            707
+          ]
+        },
+        {
+          "name": "Direct Rust → Wasm",
+          "route": "csv/?backend=direct",
+          "program": [
+            "csv/assets/direct.wasm"
+          ],
+          "overhead": [
+            "csv/assets/direct.mjs",
+            "csv/assets/fields.mjs",
+            "csv/assets/worker.mjs"
+          ],
+          "totals": [
+            1861,
+            1258,
+            1135
+          ],
+          "runtimeDependencyTotals": [
+            1607,
+            1062,
+            956
+          ]
+        },
+        {
+          "name": "Binary + JS VM",
+          "route": "csv/?backend=jsvm",
+          "program": [
+            "csv/assets/csv.bin"
+          ],
+          "overhead": [
+            "csv/assets/fields.mjs",
+            "csv/assets/jsvm-runtime.mjs",
+            "csv/assets/jsvm.mjs",
+            "csv/assets/worker.mjs"
+          ],
+          "totals": [
+            4417,
+            2642,
+            2405
+          ],
+          "runtimeDependencyTotals": [
+            4289,
+            2503,
+            2273
+          ]
+        },
+        {
+          "name": "Binary + Wasm VM",
+          "route": "csv/?backend=wasmvm",
+          "program": [
+            "csv/assets/csv.bin"
+          ],
+          "overhead": [
+            "csv/assets/fields.mjs",
+            "csv/assets/vm.wasm",
+            "csv/assets/wasmvm-runtime.mjs",
+            "csv/assets/wasmvm.mjs",
+            "csv/assets/worker.mjs"
+          ],
+          "totals": [
+            5497,
+            3279,
+            3048
+          ],
+          "runtimeDependencyTotals": [
+            5369,
+            3140,
+            2916
+          ]
+        },
+        {
+          "name": "Papa Parse 5.5.3",
+          "route": "csv/?backend=papa",
+          "program": [
+            "csv/assets/papa.mjs"
+          ],
+          "overhead": [
+            "csv/assets/worker.mjs"
+          ],
+          "totals": [
+            20865,
+            7932,
+            7201
+          ],
+          "runtimeDependencyTotals": [
+            159,
+            145,
+            120
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "Two-ink image maker",
+      "about": "One Rust ordered-dithering kernel turns an image into two colours. The browser handles decoding, canvas and PNG export. Both VMs run the same 191-byte binary program.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "dither/?engine=js",
+          "program": [
+            "dither/emitted.mjs"
+          ],
+          "overhead": [
+            "dither/scalar.mjs"
+          ],
+          "totals": [
+            2036,
+            1164,
+            1010
+          ],
+          "runtimeDependencyTotals": [
+            406,
+            221,
+            181
+          ]
+        },
+        {
+          "name": "Direct Rust to Wasm",
+          "route": "dither/?engine=wasm",
+          "program": [
+            "dither/dither.wasm"
+          ],
+          "overhead": [],
+          "totals": [
+            293,
+            242,
+            229
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Bytecode in JavaScript VM",
+          "route": "dither/?engine=js-vm",
+          "program": [
+            "dither/dither.bin"
+          ],
+          "overhead": [
+            "dither/js-vm.mjs"
+          ],
+          "totals": [
+            3186,
+            1810,
+            1676
+          ],
+          "runtimeDependencyTotals": [
+            2995,
+            1623,
+            1503
+          ]
+        },
+        {
+          "name": "Bytecode in Wasm VM",
+          "route": "dither/?engine=wasm-vm",
+          "program": [
+            "dither/dither.bin"
+          ],
+          "overhead": [
+            "dither/wasm-vm.mjs",
+            "dither/interpreter.wasm"
+          ],
+          "totals": [
+            4263,
+            2423,
+            2279
+          ],
+          "runtimeDependencyTotals": [
+            4072,
+            2236,
+            2106
+          ]
+        }
+      ]
+    },
+    {
+      "workload": "Point brush",
+      "about": "Drag a rectangle over the same points in six engines. All return the selected IDs, including distinct points that share coordinates. Both VMs use the same 131-byte program.",
+      "entries": [
+        {
+          "name": "Emitted JavaScript",
+          "route": "spatial/?engine=js",
+          "program": [
+            "spatial/emitted.mjs"
+          ],
+          "overhead": [
+            "spatial/scalar.mjs"
+          ],
+          "totals": [
+            1460,
+            899,
+            776
+          ],
+          "runtimeDependencyTotals": [
+            406,
+            221,
+            181
+          ]
+        },
+        {
+          "name": "Direct Rust to Wasm",
+          "route": "spatial/?engine=wasm",
+          "program": [
+            "spatial/brush.wasm"
+          ],
+          "overhead": [],
+          "totals": [
+            261,
+            219,
+            200
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "Bytecode in JavaScript VM",
+          "route": "spatial/?engine=js-vm",
+          "program": [
+            "spatial/brush.bin"
+          ],
+          "overhead": [
+            "spatial/js-vm.mjs"
+          ],
+          "totals": [
+            3064,
+            1729,
+            1601
+          ],
+          "runtimeDependencyTotals": [
+            2933,
+            1588,
+            1466
+          ]
+        },
+        {
+          "name": "Bytecode in Wasm VM",
+          "route": "spatial/?engine=wasm-vm",
+          "program": [
+            "spatial/brush.bin"
+          ],
+          "overhead": [
+            "spatial/wasm-vm.mjs",
+            "spatial/interpreter.wasm"
+          ],
+          "totals": [
+            4116,
+            2344,
+            2209
+          ],
+          "runtimeDependencyTotals": [
+            3985,
+            2203,
+            2074
+          ]
+        },
+        {
+          "name": "Handwritten JavaScript scan",
+          "route": "spatial/?engine=handwritten",
+          "program": [
+            "spatial/handwritten.mjs"
+          ],
+          "overhead": [],
+          "totals": [
+            167,
+            155,
+            128
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "name": "KDBush 4.0.2",
+          "route": "spatial/?engine=kdbush",
+          "program": [
+            "spatial/kdbush.mjs"
+          ],
+          "overhead": [],
+          "totals": [
+            3485,
+            1466,
+            1308
+          ],
+          "runtimeDependencyTotals": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": {
+    "dist/counter.mjs": [
+      790,
+      431,
+      376
+    ],
+    "dist/scalar.mjs": [
+      288,
+      175,
+      146
+    ],
+    "browser/counter.wasm": [
+      90,
+      104,
+      80
+    ],
+    "dist/scanner.mjs": [
+      697,
+      404,
+      358
+    ],
+    "dist/scalar-add.mjs": [
+      116,
+      129,
+      106
+    ],
+    "scanner/scanner.wasm": [
+      281,
+      234,
+      220
+    ],
+    "bytecode/0.bin": [
+      1835,
+      1323,
+      1211
+    ],
+    "bytecode/js.mjs": [
+      2882,
+      1560,
+      1440
+    ],
+    "bytecode/wasm.mjs": [
+      2321,
+      1301,
+      1199
+    ],
+    "bytecode/w.wasm": [
+      1634,
+      881,
+      860
+    ],
+    "bytecode/direct-generated.mjs": [
+      840,
+      449,
+      407
+    ],
+    "bytecode/direct.wasm": [
+      15905,
+      6688,
+      5804
+    ],
+    "dist/todo-app.mjs": [
+      79657,
+      17742,
+      15375
+    ],
+    "ci-explorer/kernel-js.mjs": [
+      4753,
+      2058,
+      1783
+    ],
+    "ci-explorer/scalar.mjs": [
+      406,
+      221,
+      181
+    ],
+    "ci-explorer/index.html": [
+      5959,
+      2608,
+      2062
+    ],
+    "ci-explorer/style.css": [
+      2438,
+      1063,
+      880
+    ],
+    "ci-explorer/page.mjs": [
+      4137,
+      1885,
+      1619
+    ],
+    "ci-explorer/explorer.mjs": [
+      5090,
+      1971,
+      1756
+    ],
+    "ci-explorer/fixture.mjs": [
+      1143,
+      643,
+      575
+    ],
+    "ci-explorer/ci-explorer.bin": [
+      903,
+      701,
+      636
+    ],
+    "ci-explorer/js-interpreter.mjs": [
+      2746,
+      1488,
+      1372
+    ],
+    "ci-explorer/wasm-interpreter.mjs": [
+      2113,
+      1199,
+      1102
+    ],
+    "ci-explorer/interpreter.wasm": [
+      1634,
+      881,
+      860
+    ],
+    "ci-explorer/report-kernel.wasm": [
+      1433,
+      836,
+      765
+    ],
+    "csv/assets/app.mjs": [
+      5015,
+      2482,
+      2228
+    ],
+    "csv/assets/csv.bin": [
+      128,
+      139,
+      132
+    ],
+    "csv/assets/direct.mjs": [
+      354,
+      274,
+      249
+    ],
+    "csv/assets/direct.wasm": [
+      254,
+      196,
+      179
+    ],
+    "csv/assets/emitted.mjs": [
+      582,
+      379,
+      329
+    ],
+    "csv/assets/fields.mjs": [
+      1094,
+      643,
+      587
+    ],
+    "csv/assets/jsvm-runtime.mjs": [
+      2733,
+      1483,
+      1366
+    ],
+    "csv/assets/jsvm.mjs": [
+      303,
+      232,
+      200
+    ],
+    "csv/assets/papa.mjs": [
+      20706,
+      7787,
+      7081
+    ],
+    "csv/assets/style.css": [
+      4278,
+      1606,
+      1371
+    ],
+    "csv/assets/vm.wasm": [
+      1634,
+      881,
+      860
+    ],
+    "csv/assets/wasmvm-runtime.mjs": [
+      2177,
+      1239,
+      1147
+    ],
+    "csv/assets/wasmvm.mjs": [
+      305,
+      232,
+      202
+    ],
+    "csv/assets/worker.mjs": [
+      159,
+      145,
+      120
+    ],
+    "csv/index.html": [
+      5347,
+      2416,
+      1924
+    ],
+    "commonmark-lab/worker.mjs": [
+      282,
+      224,
+      174
+    ],
+    "commonmark-lab/emitted.mjs": [
+      70673,
+      18844,
+      15882
+    ],
+    "commonmark-lab/entities.bin": [
+      55496,
+      25740,
+      18922
+    ],
+    "commonmark-lab/direct.mjs": [
+      635,
+      422,
+      357
+    ],
+    "commonmark-lab/direct.wasm": [
+      34231,
+      15620,
+      13489
+    ],
+    "commonmark-lab/js-vm.mjs": [
+      564,
+      379,
+      327
+    ],
+    "commonmark-lab/engine.bin": [
+      51502,
+      25324,
+      22394
+    ],
+    "commonmark-lab/js-runtime.mjs": [
+      1842,
+      958,
+      892
+    ],
+    "commonmark-lab/wasm-vm.mjs": [
+      566,
+      380,
+      326
+    ],
+    "commonmark-lab/wasm-runtime.mjs": [
+      684,
+      458,
+      398
+    ],
+    "commonmark-lab/vm.wasm": [
+      2133,
+      1130,
+      1084
+    ],
+    "commonmark-lab/commonmark.mjs": [
+      152412,
+      47885,
+      39558
+    ],
+    "commonmark-lab/cmark.mjs": [
+      677,
+      444,
+      384
+    ],
+    "commonmark-lab/cmark.wasm": [
+      125562,
+      60799,
+      49861
+    ],
+    "life/index.html": [
+      3262,
+      1485,
+      1136
+    ],
+    "life/life.css": [
+      2130,
+      1006,
+      825
+    ],
+    "life/main.mjs": [
+      3769,
+      1684,
+      1443
+    ],
+    "life/engine.mjs": [
+      1854,
+      927,
+      847
+    ],
+    "life/emitted.mjs": [
+      2721,
+      1494,
+      1248
+    ],
+    "life/scalar.mjs": [
+      406,
+      221,
+      181
+    ],
+    "life/life.wasm": [
+      655,
+      411,
+      385
+    ],
+    "life/life.bin": [
+      289,
+      233,
+      222
+    ],
+    "life/js-vm.mjs": [
+      2996,
+      1622,
+      1492
+    ],
+    "life/wasm-vm.mjs": [
+      2439,
+      1354,
+      1244
+    ],
+    "life/interpreter.wasm": [
+      1634,
+      881,
+      860
+    ],
+    "dither/index.html": [
+      1943,
+      1000,
+      746
+    ],
+    "dither/print.css": [
+      1669,
+      824,
+      679
+    ],
+    "dither/main.mjs": [
+      3457,
+      1645,
+      1431
+    ],
+    "dither/engine.mjs": [
+      1410,
+      779,
+      692
+    ],
+    "dither/emitted.mjs": [
+      1630,
+      943,
+      829
+    ],
+    "dither/scalar.mjs": [
+      406,
+      221,
+      181
+    ],
+    "dither/dither.wasm": [
+      293,
+      242,
+      229
+    ],
+    "dither/dither.bin": [
+      191,
+      187,
+      173
+    ],
+    "dither/js-vm.mjs": [
+      2995,
+      1623,
+      1503
+    ],
+    "dither/wasm-vm.mjs": [
+      2438,
+      1355,
+      1246
+    ],
+    "dither/interpreter.wasm": [
+      1634,
+      881,
+      860
+    ],
+    "spatial/index.html": [
+      2131,
+      1007,
+      752
+    ],
+    "spatial/style.css": [
+      2301,
+      992,
+      834
+    ],
+    "spatial/main.mjs": [
+      3597,
+      1561,
+      1361
+    ],
+    "spatial/engine.mjs": [
+      2964,
+      1351,
+      1177
+    ],
+    "spatial/emitted.mjs": [
+      1054,
+      678,
+      595
+    ],
+    "spatial/scalar.mjs": [
+      406,
+      221,
+      181
+    ],
+    "spatial/brush.wasm": [
+      261,
+      219,
+      200
+    ],
+    "spatial/js-vm.mjs": [
+      2933,
+      1588,
+      1466
+    ],
+    "spatial/brush.bin": [
+      131,
+      141,
+      135
+    ],
+    "spatial/wasm-vm.mjs": [
+      2351,
+      1322,
+      1214
+    ],
+    "spatial/interpreter.wasm": [
+      1634,
+      881,
+      860
+    ],
+    "spatial/handwritten.mjs": [
+      167,
+      155,
+      128
+    ],
+    "spatial/kdbush.mjs": [
+      3485,
+      1466,
+      1308
+    ]
+  },
+  "runtimeDependencyScope": "A compatible generated caller must obey the inputs prescribed by typed Rust lowering. A browser cache benefit requires the same compatible asset version, URL and bytes. Counter scalar.mjs and scanner scalar-add.mjs are distinct dependencies. Neither helper is a public API for arbitrary JavaScript.",
+  "separateScopes": {
+    "workload": "CI log explorer",
+    "commonCode": {
+      "files": [
+        "ci-explorer/index.html",
+        "ci-explorer/style.css",
+        "ci-explorer/page.mjs",
+        "ci-explorer/explorer.mjs",
+        "ci-explorer/fixture.mjs"
+      ],
+      "totals": [
+        18481,
+        8060,
+        6805
+      ]
+    },
+    "locallyGeneratedFixture": {
+      "generatedRecords": 18000,
+      "downloadBytes": 0,
+      "totals": [
+        616400,
+        85819,
+        74178
+      ]
+    },
+    "sharedProgramOnly": {
+      "file": "ci-explorer/ci-explorer.bin",
+      "totals": [
+        903,
+        701,
+        636
+      ],
+      "runnable": false
+    }
+  }
+}

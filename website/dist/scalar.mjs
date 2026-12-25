@@ -1,0 +1,1 @@
+function a(x,y){const value=x+y;if(value>4294967295)throw new Error("Rust panic");return value}function s(x,y){const value=x-y;if(value<0)throw new Error("Rust panic");return value}function ltU32(x,y){return x<y}function gtU32(x,y){return y<x}export{a as addU32,gtU32,ltU32,s as subU32};

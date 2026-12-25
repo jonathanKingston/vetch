@@ -1,0 +1,41 @@
+[
+  {
+    "name": "Direct Wasm",
+    "mode": "wasm",
+    "files": [
+      "fixed.wasm"
+    ],
+    "raw": 2071,
+    "brotli": 461
+  },
+  {
+    "name": "Emitted JavaScript",
+    "mode": "js",
+    "files": [
+      "emitted.mjs"
+    ],
+    "raw": 5037,
+    "brotli": 1796
+  },
+  {
+    "name": "Bytecode + JS interpreter",
+    "mode": "js-vm",
+    "files": [
+      "fixed-vm.bin",
+      "jsvm.mjs"
+    ],
+    "raw": 7264,
+    "brotli": 2478
+  },
+  {
+    "name": "Bytecode + Wasm interpreter",
+    "mode": "wasm-vm",
+    "files": [
+      "fixed-vm.bin",
+      "wasmvm.mjs",
+      "interpreter.wasm"
+    ],
+    "raw": 8892,
+    "brotli": 3335
+  }
+]

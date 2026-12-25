@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" data-vetch-network="same-origin" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glitch art maker | Vetch</title><link rel="stylesheet" href="../vetch.css"><link rel="stylesheet" href="glitch.css"><link rel="icon" href="../vetch-pod.svg" type="image/svg+xml"></head>
+<body class="vetch-page"><nav aria-label="Site" class="vetch-nav"><a aria-label="Vetch home" class="vetch-wordmark" href="../"><img alt="Vetch" height="26" src="../vetch-wordmark.svg" width="108"></a><div><a href="../#register">Demos</a><a href="../architecture/">Architecture</a><a href="#build">Builds</a></div></nav>
+<main><header><h1>Glitch art maker</h1><p>Pull an image apart, row by row. Split the colours, tear the signal and save the result.</p></header>
+<div class="studio"><section aria-label="Artwork" class="art"><figure><canvas width="640" height="420" id="art" aria-label="Glitch artwork preview"></canvas><figcaption><span id="caption">Glitch preview</span><button id="original" type="button" aria-pressed="false">Show original</button></figcaption></figure></section>
+<section class="controls" aria-label="Glitch controls">
+<div class="presets" aria-label="Presets"><button type="button" data-preset="tape" aria-pressed="true">Bad tape</button><button type="button" data-preset="chroma" aria-pressed="false">Colour bleed</button><button type="button" data-preset="signal" aria-pressed="false">Lost signal</button></div>
+<label>Band size <select id="block"><option value="4">4 px</option><option value="8">8 px</option><option value="16" selected>16 px</option><option value="32">32 px</option></select></label>
+<label>Row tear <output id="tear-v"></output><input id="tear" type="range" min="0" max="100" value="58"></label>
+<label>Colour split <output id="split-v"></output><input id="split" type="range" min="0" max="40" value="13"></label>
+<label>Static <output id="grain-v"></output><input id="grain" type="range" min="0" max="100" value="26"></label>
+<label>Scanlines <output id="scan-v"></output><input id="scan" type="range" min="0" max="80" value="22"></label>
+<div class="seed"><label for="seed">Seed</label><input id="seed" type="number" min="0" max="65520" value="173" inputmode="numeric"><button type="button" id="shuffle">Shuffle</button></div>
+</section></div>
+<section aria-label="Image actions" class="actions"><label>Use your image <input id="upload" type="file" accept="image/png,image/jpeg,image/webp"></label><button type="button" id="sample">Restore sample</button><button type="button" id="save" disabled>Download PNG</button></section>
+<p class="note">Images stay on this device. PNG, JPEG or WebP, up to 12 MiB; output is scaled to at most 720 pixels per side.</p><p id="status" role="status"></p>
+<section id="build" class="build"><h2>Compare builds</h2><label class="mode">Row engine <select id="engine"><option value="wasm">Direct Wasm</option><option value="js">Emitted JavaScript</option><option value="js-vm">Bytecode + JS VM</option><option value="wasm-vm">Bytecode + Wasm VM</option></select></label><p>Rust sets the displacement and colour offsets for each row. The browser decodes and combines the pixels. Switching engines keeps the same artwork and settings.</p><p><a href="glitch.rs">Rust source</a> · <a href="measurements.json">Build sizes</a> · <a href="../dither/">Two-ink print</a></p></section>
+</main><script src="glitch.mjs" type="module"></script></body></html>

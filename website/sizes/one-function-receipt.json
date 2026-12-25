@@ -1,0 +1,148 @@
+{
+  "units": "bytes",
+  "order": [
+    "raw",
+    "gzip-9",
+    "brotli-11"
+  ],
+  "rows": [
+    {
+      "mode": "Direct generated JavaScript",
+      "parts": [
+        "cents-compiler-direct.mjs"
+      ],
+      "total": [
+        840,
+        449,
+        407
+      ]
+    },
+    {
+      "mode": "JS interpreter",
+      "parts": [
+        "cents-js-vm-split.mjs",
+        "amounts.bin"
+      ],
+      "total": [
+        3013,
+        1725,
+        1589
+      ]
+    },
+    {
+      "mode": "Wasm interpreter",
+      "parts": [
+        "cents-wasm-vm-split.mjs",
+        "amounts.bin",
+        "cents-vm.wasm"
+      ],
+      "total": [
+        4093,
+        2339,
+        2199
+      ]
+    },
+    {
+      "mode": "Direct JS + JS fallback",
+      "parts": [
+        "cents-js-hybrid-split.mjs",
+        "amounts.bin"
+      ],
+      "total": [
+        3843,
+        2042,
+        1868
+      ]
+    },
+    {
+      "mode": "Direct JS + Wasm fallback",
+      "parts": [
+        "cents-wasm-hybrid-split.mjs",
+        "amounts.bin",
+        "cents-vm.wasm"
+      ],
+      "total": [
+        4923,
+        2661,
+        2483
+      ]
+    },
+    {
+      "mode": "Direct Rust → Wasm",
+      "parts": [
+        "direct.wasm"
+      ],
+      "total": [
+        15905,
+        6688,
+        5804
+      ]
+    }
+  ],
+  "files": {
+    "cents-compiler-direct.mjs": {
+      "bytes": [
+        840,
+        449,
+        407
+      ],
+      "sha256": "5bf2b6009b7a202e1b2885a13350143ebfab7d27e2e672355d8ac73ea5eedcbe"
+    },
+    "cents-js-vm-split.mjs": {
+      "bytes": [
+        2839,
+        1551,
+        1433
+      ],
+      "sha256": "0cae9859018267e837c2852ca9c3ddea39d23d0c3f723558fb7877383c0c2503"
+    },
+    "amounts.bin": {
+      "bytes": [
+        174,
+        174,
+        156
+      ],
+      "sha256": "18336bc67031d483fd1227639f3efabbbf1503e7a4fc4914c2922a3c8ee7bcbc"
+    },
+    "cents-wasm-vm-split.mjs": {
+      "bytes": [
+        2285,
+        1284,
+        1183
+      ],
+      "sha256": "38e0e24dcbf06abc0a6def60b766275d990c889e767d11d7a99b968742af50ab"
+    },
+    "cents-vm.wasm": {
+      "bytes": [
+        1634,
+        881,
+        860
+      ],
+      "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe"
+    },
+    "cents-js-hybrid-split.mjs": {
+      "bytes": [
+        3669,
+        1868,
+        1712
+      ],
+      "sha256": "fc2ba3d72620383cd34c24465e51baa6793afad070a634bd3b88c1e7f9ecb134"
+    },
+    "cents-wasm-hybrid-split.mjs": {
+      "bytes": [
+        3115,
+        1606,
+        1467
+      ],
+      "sha256": "11a951cb7ad7f031321566b5a4a27d3d06bf26d442c5cefab57a800b4a857c1e"
+    },
+    "direct.wasm": {
+      "bytes": [
+        15905,
+        6688,
+        5804
+      ],
+      "sha256": "07014b4b85eab2b8712ca7f77155665de4a96cdd3c8ad5ca3805820abe170bc6"
+    }
+  }
+}

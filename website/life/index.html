@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta data-vetch-network="same-origin" http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Life, in four engines</title><link rel="stylesheet" href="life.css">
+<main>
+<nav><a href="../">← Rust → JS notebook</a><a href="../sizes/">Size register</a></nav>
+<header><p class="eyebrow">Field notes · Cellular automata</p><h1>Life, in four engines</h1><p>The same Rust rule runs this board in ordinary JavaScript, native Wasm or one bytecode program interpreted by either engine. Change engines mid-run without changing the world.</p></header>
+<section class="instrument" aria-labelledby="board-title">
+<div class="cap"><div><p class="eyebrow" id="board-title">Finite board · no wrapping</p><p id="status" role="status">Loading engine…</p></div><label>Engine<select id="mode"><option value="js">Emitted JavaScript</option><option value="wasm">Direct Rust to Wasm</option><option value="js-vm">JavaScript bytecode VM</option><option value="wasm-vm">Wasm bytecode VM</option></select></label></div>
+<canvas id="board" tabindex="0" aria-label="Game of Life board" aria-describedby="instructions">This demo needs an HTML canvas.</canvas>
+<div class="readout"><span>Generation <output id="generation">0</output></span><span>Alive <output id="population">0</output></span><span id="cursor"></span></div>
+<div class="transport"><button id="run" disabled>Run</button><button id="step" disabled>Step</button><button id="reset">Reset</button><button id="clear">Clear</button></div>
+<div class="options">
+<label>Pattern<select id="pattern"><option value="glider">Glider</option><option value="blinker">Blinker</option><option value="block">Block</option><option value="random">Seeded random</option><option value="empty">Empty</option></select></label>
+<label>Board<select id="size"><option value="24x16">24 × 16</option><option value="40x24">40 × 24</option><option value="64x40">64 × 40</option></select></label>
+<label>Random seed<input id="seed" type="number" min="0" max="4294967295" step="1" value="2026"></label>
+<label>Speed<select id="speed"><option value="400">2.5 steps/sec</option><option value="170" selected>6 steps/sec</option><option value="85">12 steps/sec</option></select></label>
+</div>
+<p id="instructions">Tap a square to toggle it. With the board focused, use arrows to move and Space or Enter to toggle. A live cell survives with two or three neighbours; a dead cell is born with three.</p>
+</section>
+<section class="notes"><h2>What changes between engines?</h2>
+<p>Rust computes up to sixteen next cells per call, with dead edges. JavaScript stores the board, handles input and draws it. Direct Wasm copies the board into memory once per generation; the Wasm bytecode adapter copies input for each 16-cell call. Emitted JS and the JS VM read the JS board without copying it.</p>
+<p>The two interpreters consume the exact same <a href="life.bin" download>binary program</a>. The program is data, not an independently runnable engine. These builds are compared against a reference, not formally proved.</p>
+<p><a href="source.tar.gz" download>Rust and replay sources</a> · <a href="measurements.json">Size and timing receipt</a></p></section>
+</main><script type="module" src="main.mjs"></script></html>

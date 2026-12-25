@@ -1,0 +1,16 @@
+Guitar take
+-----------
+One contiguous 0.00–10.12 s excerpt of Julian-br's GuitarJam test clip 026.
+The artist/uploader declares CC0 1.0. The dry upload is an electric-guitar direct
+input improvisation: an actual human performance without time stretching or
+pitch changes. No part of the requested commercial recording is used.
+
+Dataset: https://huggingface.co/datasets/Julian-br/GuitarJam
+Exact source: https://huggingface.co/datasets/Julian-br/GuitarJam/resolve/2d467bfec90af19301b01123494f4b2ba64c5a3a/guitar_jam/test/026.wav
+Original WAV SHA-256: 700dbfa9399c944ba60bb03d2e598a704d9d28892393665c9433558cb3fe26ab
+Audio licence: CC0-1.0.txt.
+Edits: take the first 10.12 s, set playback headroom, add short edge fades and resample to
+22.05 kHz mono. No time-grid, note splicing, transposition or baked-in effects.
+Rebuild:
+  ffmpeg -i 026.wav -t 10.12 -af "volume=3.5,afade=t=in:d=0.008,afade=t=out:st=9.98:d=0.14" -ar 22050 -ac 1 -c:a pcm_s16le -map_metadata -1 live-take.wav
+Software: take.mjs and the shared voice code are AGPL-3.0-or-later; see ../../LICENSE.txt.

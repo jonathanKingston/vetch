@@ -1,0 +1,85 @@
+{
+  "workload": {
+    "syntheticRecords": 18000,
+    "terminatedPlusTail": 18001,
+    "groups": 168,
+    "rejected": 154,
+    "totals": {
+      "passed": 15551,
+      "failed": 1743,
+      "skipped": 553,
+      "low": 379666254,
+      "high": 1,
+      "peak": 419899,
+      "histogram": [
+        5444,
+        2459,
+        3013,
+        5551,
+        1380
+      ]
+    }
+  },
+  "sizes": {
+    "order": [
+      "raw",
+      "gzip-9",
+      "brotli-11"
+    ],
+    "emittedJs": [
+      5159,
+      2279,
+      1964
+    ],
+    "directWasm": [
+      1433,
+      836,
+      765
+    ],
+    "sharedProgramOnly": [
+      903,
+      701,
+      636
+    ],
+    "jsVM": [
+      3649,
+      2189,
+      2008
+    ],
+    "wasmVM": [
+      4650,
+      2781,
+      2598
+    ],
+    "commonCode": [
+      18481,
+      8060,
+      6805
+    ],
+    "generatedFixtureNotDownloaded": [
+      616400,
+      85819,
+      74178
+    ],
+    "warmNetworkBytesIfAllRequiredAssetsAreAlreadyCached": 0
+  },
+  "parity": "Exact full summaries match at each checked chunk size across all four targets; independent native Rust oracle matched seven inputs for all four, including a >u32 duration total.",
+  "timing": {
+    "host": "Local MacBook, process-only, not browser transfer or rendering; no handwritten baseline",
+    "node": "v26.3.0",
+    "chunkBytes": 113,
+    "iterationsAfterWarmup": 5,
+    "mediansMs": {
+      "js": 21.01316599999973,
+      "wasm": 19.571583000000828,
+      "jsvm": 216.0177079999994,
+      "wasmvm": 140.4520419999999
+    }
+  },
+  "historicalProof": "The unchanged kernel.wasm and proof-replay.zip URLs refer to the earlier 556-byte helper, not this expanded kernel (report-kernel.wasm).",
+  "files": {
+    "expandedDirectWasm": "report-kernel.wasm",
+    "previousHelper": "kernel.wasm",
+    "previousProof": "proof-replay.zip"
+  }
+}

@@ -1,0 +1,54 @@
+:root {
+  color-scheme: light; background: #f3ece1; color: #242a28;
+  --moss: #2f5246; --ink: #242a28; --plum: #633b52; --rule: #c4b6a2;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 76rem; margin: auto; padding: clamp(.85rem, 3.6vw, 2.8rem); }
+nav { display: flex; align-items: center; gap: clamp(.9rem, 3vw, 2rem); border-block: 1px solid var(--rule); padding: .55rem 0; font-size: .87rem; }
+nav a, a { color: var(--moss); font-weight: 700; text-underline-offset: .22em; }
+nav .brand { display: flex; align-items: center; gap: .4rem; margin-right: auto; color: var(--ink); text-decoration: none; font: 1.35rem Georgia, serif; }
+header { padding: clamp(1.1rem, 3vw, 2.2rem) 0 clamp(.9rem, 2vw, 1.3rem); }
+h1,h2 { font: normal 2rem/1.04 Georgia, serif; color: var(--moss); margin: 0; }
+h1 { font-size: clamp(3rem, 7vw, 5.5rem); letter-spacing: -.066em; }
+header p { font: 1.15rem/1.4 Georgia, serif; margin: .35rem 0 0; color: #4d5548; }
+.layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(12rem,14.5rem); gap: 1.55rem; align-items: start; }
+.atlas { min-width: 0; }
+.chart { border: 1px solid #23363a; background: #142329; color: #fcf1da; padding: clamp(.32rem,1.25vw,.75rem); }
+.chart-title { display: flex; justify-content: space-between; align-items: baseline; padding: .1rem .32rem .48rem; font: 1.18rem Georgia, serif; letter-spacing: .015em; }
+.chart-title small { color: #c3d1c9; font: .72rem system-ui, sans-serif; letter-spacing: .14em; text-transform: uppercase; }
+canvas { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; }
+canvas:focus-visible { outline: 2px solid #fcdd9d; outline-offset: -2px; }
+.map-key { display:flex; flex-wrap: wrap; gap: .4rem .85rem; border-top: 1px solid #3b4c4c; padding: .45rem .25rem .1rem; color: #e0eadd; font-size: .76rem; }
+.map-key span { white-space: nowrap; display: inline-flex; align-items: center; gap: .3rem; }
+.key { display: inline-block; height: .42rem; width: .72rem; border-radius: .25rem; }
+.key.moving { background: #d3e8ee; }
+.key.waiting { background: #ffc170; }
+.key.green { background: #6af0ab; height: .16rem; }
+aside { border-top: 1px solid var(--ink); padding: .7rem 0; display:grid; align-content:start; gap:.45rem }
+aside h2 { font-size: 1.45rem; margin-bottom: .45rem; }
+.play { display: grid; grid-template-columns: 1.15fr 1fr 1fr; gap: .35rem; margin-bottom: .85rem; }
+button, select { font: 600 .87rem/1.15 system-ui, sans-serif; color: var(--moss); background: #fbf5e8; border: 1px solid #a89d88; min-height: 2.65rem; padding: .4rem .42rem; }
+button:first-child { background: var(--moss); border-color: var(--moss); color: #fff; }
+button:enabled { cursor: pointer; }
+label { font-weight:650; font-size: .86rem; display:flex; justify-content:space-between; gap:.4rem; }
+label output { color: #614450; font-weight: 600; white-space:nowrap; }
+.tuning { margin-top: .75rem; padding-top: .8rem; border-top: 1px solid var(--rule); display:grid; gap: .25rem; }
+input { width:100%; min-width:0; margin: .08rem 0 .6rem; accent-color: var(--moss); }
+.metrics { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.5rem; margin-top: .8rem; border-block:1px solid var(--rule); color:var(--moss); }
+.metrics p { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:.15rem .4rem; margin:0; padding:.45rem .5rem .48rem 0; border-right: 1px solid var(--rule); font-size:.82rem; }
+.metrics p:last-child { border-right:0; }
+.metrics output { font:1.5rem/1.1 Georgia,serif; font-variant-numeric:tabular-nums; }
+#instructions,#cell { margin:.5rem 0 0; font-size:.8rem; color:#564538; }
+#cell { min-height:1.2rem; }
+#status:empty { display:none; }
+#build { margin-top:1.5rem; border-top:1px dotted var(--rule); padding-top:.85rem; }
+#build p { max-width: 67ch; }
+:focus-visible { outline: 3px solid var(--plum); outline-offset:3px; }
+@media(max-width: 46rem) {
+ .layout { grid-template-columns:minmax(0,1fr); gap:.6rem; }
+ .metrics p { flex-direction:column; }
+ .play { margin-bottom:.45rem; }
+ aside { margin-top:.1rem; }
+}

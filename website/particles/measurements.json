@@ -1,0 +1,68 @@
+{
+  "adapter.mjs": {
+    "raw": 1056,
+    "gzip": 616,
+    "brotli": 576,
+    "sha256": "eb692f67c3220e47ea1c56a115136a3a425788d14f1f8fb574cdd8881676cb84"
+  },
+  "app.mjs": {
+    "raw": 4580,
+    "gzip": 1866,
+    "brotli": 1639,
+    "sha256": "726fa4633f71c4a43620e2a1ab9885cbedf6061f7201c5dbc73ffc0a450e81dd"
+  },
+  "interpreter.wasm": {
+    "raw": 1634,
+    "gzip": 881,
+    "brotli": 860,
+    "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe"
+  },
+  "jsvm.mjs": {
+    "raw": 2816,
+    "gzip": 1503,
+    "brotli": 1388,
+    "sha256": "7562fb92c4be9c27d4feeca55c41221de99bcc08ad45ae373581a3045bc1a2d9"
+  },
+  "particle.bin": {
+    "raw": 1040,
+    "gzip": 645,
+    "brotli": 616,
+    "sha256": "8e6a98120882052695c3f027c0fa32d14667d99ef1d9bfe6887516b763582aa0"
+  },
+  "particles.wasm": {
+    "raw": 717,
+    "gzip": 455,
+    "brotli": 419,
+    "sha256": "02426b056c182019d4a77b50559521d631600b15ab6e94c47f8b946e7712c345"
+  },
+  "reference.mjs": {
+    "raw": 633,
+    "gzip": 325,
+    "brotli": 303,
+    "sha256": "8ce7707f8ed919f4ac0d6212d21d66fb996dca9145edc1a502b61f04318a608e"
+  },
+  "scalar.mjs": {
+    "raw": 406,
+    "gzip": 221,
+    "brotli": 181,
+    "sha256": "07df53f42ac5278b4e66dce07da1d23de65230cff752d1f3abc7432379b2a18f"
+  },
+  "ui.wasm": {
+    "raw": 4413,
+    "gzip": 2447,
+    "brotli": 2156,
+    "sha256": "5a0cea10fcffbf5653c1e55098752a8b2fb55e8b03c1dd6369c7330802b51a0a"
+  },
+  "unsigned.mjs": {
+    "raw": 5719,
+    "gzip": 2471,
+    "brotli": 1945,
+    "sha256": "0cfec77a7c37615450667a1898d2ec537590f8b767e937692bbb8c20e24385ae"
+  },
+  "wasmvm.mjs": {
+    "raw": 3042,
+    "gzip": 1610,
+    "brotli": 1497,
+    "sha256": "80d8a356e630427c2fb740863f2752148459f2b13e8ec7450db4f95c44867597"
+  }
+}

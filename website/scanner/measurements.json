@@ -1,0 +1,130 @@
+[
+  {
+    "mode": "Emitted JavaScript",
+    "bytes": {
+      "raw": 2381,
+      "gzip9": 1227,
+      "brotli11": 1075
+    },
+    "files": {
+      "kernel.mjs": {
+        "raw": 1568,
+        "gzip9": 694,
+        "brotli11": 611,
+        "sha256": "2a753c4d2926947b52547f25dac4420f04e920b74f4c58dbb27c48e6859ddd1f"
+      },
+      "../dist/scanner.mjs": {
+        "raw": 697,
+        "gzip9": 404,
+        "brotli11": 358,
+        "sha256": "412fa7fde7b69659d30183e10112c0ea49a469efc7fafeacb41e809f0901a8eb"
+      },
+      "../dist/scalar-add.mjs": {
+        "raw": 116,
+        "gzip9": 129,
+        "brotli11": 106,
+        "sha256": "8f4b75384714dcfcecfb71877232d69fe421077f55c59b53d516cf27b5a1ca2d"
+      }
+    }
+  },
+  {
+    "mode": "Direct Rust → WebAssembly",
+    "bytes": {
+      "raw": 1849,
+      "gzip9": 928,
+      "brotli11": 831
+    },
+    "files": {
+      "kernel.mjs": {
+        "raw": 1568,
+        "gzip9": 694,
+        "brotli11": 611,
+        "sha256": "2a753c4d2926947b52547f25dac4420f04e920b74f4c58dbb27c48e6859ddd1f"
+      },
+      "scanner.wasm": {
+        "raw": 281,
+        "gzip9": 234,
+        "brotli11": 220,
+        "sha256": "6df56610fccc42c7bd10d16a99eee94de5ee0460836d4edb49f662fb1b861a5b"
+      }
+    }
+  },
+  {
+    "mode": "Shared bytecode in JavaScript",
+    "bytes": {
+      "raw": 4567,
+      "gzip9": 2384,
+      "brotli11": 2161
+    },
+    "files": {
+      "kernel.mjs": {
+        "raw": 1568,
+        "gzip9": 694,
+        "brotli11": 611,
+        "sha256": "2a753c4d2926947b52547f25dac4420f04e920b74f4c58dbb27c48e6859ddd1f"
+      },
+      "scanner-js-vm.mjs": {
+        "raw": 2904,
+        "gzip9": 1580,
+        "brotli11": 1455,
+        "sha256": "0a0e6ffcfcb149b1bdf7365bb4e45415298361c312cc4804d37ae7cfcbe7b57a"
+      },
+      "scanner-kernel.bin": {
+        "raw": 95,
+        "gzip9": 110,
+        "brotli11": 95,
+        "sha256": "795941f064d102aa476cc6e81aa74d34b3a87cfb4d758b102d42084b60462ec9"
+      }
+    }
+  },
+  {
+    "mode": "Shared bytecode in WebAssembly",
+    "bytes": {
+      "raw": 5649,
+      "gzip9": 2997,
+      "brotli11": 2774
+    },
+    "files": {
+      "kernel.mjs": {
+        "raw": 1568,
+        "gzip9": 694,
+        "brotli11": 611,
+        "sha256": "2a753c4d2926947b52547f25dac4420f04e920b74f4c58dbb27c48e6859ddd1f"
+      },
+      "scanner-wasm-vm.mjs": {
+        "raw": 2352,
+        "gzip9": 1312,
+        "brotli11": 1208,
+        "sha256": "7e4b771a010ae5c428dc950991f7c3c62c73e4124f7f32c7da38d8483c21b4e6"
+      },
+      "scanner-vm.wasm": {
+        "raw": 1634,
+        "gzip9": 881,
+        "brotli11": 860,
+        "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe"
+      },
+      "scanner-kernel.bin": {
+        "raw": 95,
+        "gzip9": 110,
+        "brotli11": 95,
+        "sha256": "795941f064d102aa476cc6e81aa74d34b3a87cfb4d758b102d42084b60462ec9"
+      }
+    }
+  },
+  {
+    "mode": "Bytecode alone (not runnable)",
+    "bytes": {
+      "raw": 95,
+      "gzip9": 110,
+      "brotli11": 95
+    },
+    "files": {
+      "scanner-kernel.bin": {
+        "raw": 95,
+        "gzip9": 110,
+        "brotli11": 95,
+        "sha256": "795941f064d102aa476cc6e81aa74d34b3a87cfb4d758b102d42084b60462ec9"
+      }
+    }
+  }
+]

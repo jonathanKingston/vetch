@@ -1,0 +1,14 @@
+:root{color:#2d3029;background:#f4eddd;color-scheme:light;font:17px/1.55 system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0}main{max-width:56rem;margin:auto;padding:1.15rem clamp(.9rem,4vw,2rem) 3rem}
+nav,.cap,.readout{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.35rem 1rem}
+nav{font-size:.85rem;border-bottom:1px solid #a79d86;padding:0 0 .7rem}a{color:#633d5d;text-underline-offset:3px}header{padding:clamp(1.3rem,4vw,3rem) 0 1.05rem}
+h1,h2{font-family:Georgia,serif;line-height:1.02;font-weight:normal;margin:.3rem 0 .7rem;color:#284738}h1{font-size:clamp(2.25rem,8vw,4.7rem)}h2{font-size:clamp(1.65rem,4vw,2.35rem)}p{margin:.55rem 0 .8rem;max-width:65ch}
+.eyebrow{color:#633d5d;font:700 .73rem/1.4 system-ui,sans-serif;letter-spacing:.12em;text-transform:uppercase;margin:0}
+.instrument{border:1px solid #9c927d;background:#fbf5e8;padding:clamp(.65rem,2vw,1rem)}.cap{align-items:end;margin-bottom:.6rem}.cap p:last-child{margin:.15rem 0 .1rem;font-size:.86rem}
+label{display:grid;gap:.16rem;color:#493f3e;font-size:.8rem;font-weight:700;min-width:0}button,select,input{background:#fff9eb;color:#282d27;border:1px solid #958771;border-radius:2px;padding:.43rem .55rem;font:inherit;max-width:100%;min-height:42px}
+button{cursor:pointer}button:disabled{opacity:.55;cursor:default}#run{background:#315744;color:#fff9eb;border-color:#315744}:focus-visible{outline:3px solid #855379;outline-offset:2px}
+canvas{display:block;width:100%;height:auto;cursor:crosshair;background:#fff9eb;outline:1px solid #aa9d83;image-rendering:pixelated}
+.readout{justify-content:flex-start;font-size:.85rem;margin-top:.45rem;color:#534a42;font-variant-numeric:tabular-nums}output{font-weight:800;color:#284738}
+.transport,.options{display:grid;gap:.5rem;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:.7rem}
+#instructions{font-size:.84rem;color:#534a42;margin:.7rem 0 0}.notes{margin-top:1.5rem;border-top:1px solid #a79d86;padding-top:1rem}
+@media(max-width:560px){.options{grid-template-columns:repeat(2,minmax(0,1fr))}.cap label{width:100%}.instrument .transport button{font-size:.9rem;padding:.32rem .2rem}}

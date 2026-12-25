@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/><meta content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'" data-vetch-network="same-origin" http-equiv="Content-Security-Policy"/>
+<meta content="width=device-width,initial-scale=1" name="viewport"/>
+<title>Architecture | Vetch</title>
+<meta content="The target Rust-to-JavaScript architecture, what works today, and what is needed to retire the legacy emitter." name="description"/>
+<link href="../style.css" rel="stylesheet"/>
+<link href="architecture.css" rel="stylesheet"/>
+<link href="../vetch.css" rel="stylesheet"/><link href="../vetch-pod.svg" rel="icon" type="image/svg+xml"/></head>
+<body class="vetch-page"><nav aria-label="Site" class="vetch-nav"><a aria-label="Vetch home" class="vetch-wordmark" href="../"><img alt="Vetch" height="26" src="../vetch-wordmark.svg" width="108"/></a><div><a href="../#register">Demos</a><a href="../architecture/">Architecture</a></div></nav><main class="notebook arch-sheet">
+<p> · <a href="../#register">Demos</a></p>
+<header class="arch-intro">
+<h1>Architecture</h1>
+<p class="intro">One compiler path for browser apps, with checks on the emitted JavaScript.</p>
+<p class="arch-status">Status on <time datetime="2026-12-14">14 December 2026</time>: the shared emitter works for selected builds. The legacy emitter is still the default.</p>
+</header>
+<figure aria-labelledby="map-caption" class="arch-map">
+<p class="lane-label">Build path <span>Solid line</span></p>
+<ol class="arch-flow">
+<li><strong>Rust sources</strong><span>Apps, browser bindings and JS built-ins.</span></li>
+<li><strong>Charon</strong><span>Extracts LLBC: a lower-level view of the Rust crate.</span></li>
+<li><strong>LLBC frontend</strong><span>Specialises generic code for the types the app uses.</span></li>
+<li><strong>Core IR</strong><span>Typed program shared by the emitter and the checker.</span></li>
+<li><strong>JS backend + Oxc</strong><span>Lowers Core IR and prints JavaScript and declarations.</span></li>
+<li><strong>Release gate</strong><span>Check the emitted JavaScript, then ship it. A refusal stops the build.</span></li>
+</ol>
+<p class="lane-label proof-label">Proof path <span>Dashed line</span></p>
+<ol class="arch-proof">
+<li><strong>Aeneas model</strong><span>Starts from the same LLBC and gives Lean a model of the Rust behaviour.</span></li>
+<li><strong>Lean checker</strong><span>Reads Core IR and the emitted JS bytes. Checks that the JS implements the IR and that the IR agrees with the source model.</span></li>
+<li><strong>Verdict to release gate</strong><span>Proof coverage and browser integration tests are separate checks.</span></li>
+</ol>
+<div class="arch-boundary"><strong>Browser boundary</strong><p>Web IDL, browser policy and a JS built-ins table feed binding generation. The Rust wrappers are compiler inputs; generated runtime guards are checked against the boundary contract. The browser and its APIs still sit outside that model.</p></div>
+<figcaption id="map-caption">The end state, not a claim about today’s coverage. All supported production apps use the shared path; the legacy emitter is retired only after parity, verification and rollback.</figcaption>
+</figure>
+<section aria-labelledby="status"><h2 class="section-title" id="status">How far along are we?</h2>
+<dl class="arch-ledger">
+<div><dt>Counter <span>Cutover candidate</span></dt><dd>The shared build and rollback passed a browser replay. Land <a href="https://github.com/jonathanKingston/vetch/pull/323">installer recovery</a>, then verify the <a href="https://github.com/jonathanKingston/vetch/pull/338">counter-only default</a> on current main. No default has changed yet.</dd></div>
+<div><dt>TodoMVC <span>Opt-in</span></dt><dd>The <a href="https://github.com/jonathanKingston/vetch/pull/314">shared build</a> runs today. The default switch still needs deployment and rollback checks, module-load and browser behaviour parity, and comparable size and speed.</dd></div>
+<div><dt>Scanner <span>Opt-in proof merged</span></dt><dd>Lean now checks the emitted <a href="https://github.com/jonathanKingston/vetch/pull/345">compact Aeneas scanner</a>. That is not the shipped scanner. Close the measured cold-performance gap and validate the exact replacement package.</dd></div>
+</dl>
+</section>
+<section aria-labelledby="missing"><h2 class="section-title" id="missing">What still needs to change</h2>
+<ol class="arch-remains">
+<li><strong>Make the shared path handle the production surface.</strong> Finish the Rust constructs and host bindings each app actually uses. Preserve module initialisation, errors and public declarations. Unsupported pieces still need a clear refusal.</li>
+<li><strong>Make the checker an every-build gate for supported modules.</strong> Extend the source-to-IR check and exact-byte JS check beyond selected roots. Keep a clear account of any post-check bundling or minification: the demos currently serve tested minified JS, not Lean-checked minified bytes.</li>
+<li><strong>Finish the browser and JS boundary.</strong> <a href="https://github.com/jonathanKingston/vetch/pull/349">The DOM guard and storage proof draft</a> covers modelled values and has stated assumptions. Broader built-in bindings, host effects, and browser behaviour still need coverage or explicit trust assumptions.</li>
+<li><strong>Switch one app at a time.</strong> Require fresh parity, proof, performance, and rollback evidence for each packaged app. Delete the legacy route only once none depends on it.</li>
+</ol>
+<p class="arch-aside"><strong>Separate track:</strong> the shared bytecode and direct Wasm <a href="../#register">Demos</a> are useful comparisons, but they are not a prerequisite for the JavaScript emitter cutover.</p>
+</section>
+<footer><p>Compiler status checked against <a href="https://github.com/jonathanKingston/vetch/tree/53e019f24aacbfcc10b9c4d8229a5ef08cceeab6">main at <code>53e019f2</code></a>. Follow each demo’s receipt for its own build revision.</p></footer>
+</main></body></html>

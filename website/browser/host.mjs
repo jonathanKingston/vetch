@@ -1,0 +1,1 @@
+import{format}from"d3-format";const decimal=format("d");function formatCount(count){return decimal(count)}function setElementText(id,text){const element=document.getElementById(id);if(!element)throw new Error(`Missing element #${id}`);element.textContent=text}export{formatCount,setElementText};

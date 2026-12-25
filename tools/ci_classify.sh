@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Decide which CI tiers run for this event; see CI.md, "CI tiers".
-# Writes code=true|false and full=true|false to $GITHUB_OUTPUT (stdout otherwise).
+# Writes code=true|false, full=true|false and site=true|false to $GITHUB_OUTPUT (stdout otherwise).
 #   code: anything other than documentation changed, so the quick tier runs.
 #   full: the ~85-minute pinned gate runs (currently whenever code is true).
 set -euo pipefail
@@ -10,9 +10,14 @@ zero=0000000000000000000000000000000000000000
 
 # Markdown and images are documentation, except under crates/: core-ir's
 # README.md is compiled into its rustdoc, so crate docs run doctests.
+is_site_presentation() {
+    [[ $1 =~ ^website/([A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(html|css|svg)$ ]] &&
+        [[ "/$1/" != */source/* && "/$1/" != */vendor/* && "/$1/" != */dist/* ]]
+}
+
 is_docs() {
     case $1 in
-        crates/*) return 1 ;;
+        crates/* | website/*) return 1 ;;
         *.md | *.png | *.jpg | *.svg) return 0 ;;
         *) return 1 ;;
     esac
@@ -53,21 +58,22 @@ case ${EVENT-} in
 esac
 
 code=false
+site=false
 for path in "${changed[@]}"; do
-    if ! is_docs "$path"; then
+    case $path in website/*) site=true ;; esac
+    if ! is_docs "$path" && ! is_site_presentation "$path"; then
         code=true
-        printf 'Non-documentation change: %q\n' "$path"
-        break
+        printf 'Full verification required for: %q\n' "$path"
     fi
 done
 if [[ $code == false ]]; then
-    echo "Only documentation changed (${#changed[@]} files); skipping both tiers."
+    echo "No compiler-affecting changes (${#changed[@]} files)."
 fi
 
 full=$code
-
-echo "code=$code full=$full"
+echo "code=$code full=$full site=$site"
 {
     echo "code=$code"
     echo "full=$full"
+    echo "site=$site"
 } >> "$out"

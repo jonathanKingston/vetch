@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" /><meta data-vetch-network="same-origin" http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; img-src 'self' data: blob:"
+    />
+    <title>Markdown to HTML · Rust renderer lab</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.mjs"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong><span class="logo" aria-hidden="true">M↓</span> Rust renderer lab</strong>
+        <nav aria-label="Lab navigation"><a href="../">Back to the notebook</a><a href="#results">Measurements</a><a href="#source">Source</a></nav>
+      </header>
+      <h1>Markdown <span>→</span> HTML</h1>
+      <p class="intro">
+        Try six renderers on the same text. Compare their HTML with CommonMark 0.31.2, byte for byte.
+      </p>
+      <section class="lab" aria-label="Renderer">
+        <div class="tools">
+          <label>Backend<select id="backend"></select></label>
+          <label>Input<select id="example"></select></label>
+          <button id="next">Inspect limits →</button>
+        </div>
+        <div class="editors">
+          <div>
+            <div class="bar"><label for="input">Markdown</label><small id="size"></small></div>
+            <textarea id="input" aria-label="Markdown" spellcheck="false"></textarea>
+          </div>
+          <div class="output">
+            <div class="bar">HTML source <small id="status" role="status">Loading…</small></div>
+            <pre id="html" tabindex="0"></pre>
+          </div>
+        </div>
+        <details id="expected">
+          <summary>Expected HTML</summary>
+          <pre id="answer"></pre>
+        </details>
+      </section>
+      <div class="foot">
+        <span>Local worker · 16 KiB normalized limit · HTML shown as text only</span>
+        <strong id="pass"></strong>
+      </div>
+      <p class="note">
+        All four Rust routes run the same experimental parser and HTML writer. <b>Inspect limits</b>
+        shows two extra inputs where the Rust output differs from the references. These examples are excluded
+        from spec scores and timings.
+      </p>
+
+      <details>
+        <summary>How input limits work</summary>
+        <p>
+          The four Rust routes accept up to 32,768 raw UTF-8 bytes at the worker boundary. Rust counts up to
+          16,384 bytes after converting CRLF or CR to LF and each NUL to the three-byte replacement character.
+          Indentation tabs count as one byte each, even when expanded to several spaces for parsing. The
+          editor already uses LF line endings and shows the normalized byte count for all six routes.
+        </p>
+      </details>
+
+      <section id="results">
+        <div class="title">
+          <h2>Measurements</h2>
+          <a href="receipt.json" download>Download receipt ↓</a>
+        </div>
+        <p>
+          Only the eight <a href="cases.json">synthetic documents</a> with identical outputs are timed. Spec
+          scores cover all 652 official examples separately. Passing the examples does not establish complete
+          conformance.
+        </p>
+        <div class="controls">
+          <label
+            >Body bytes<select id="cost">
+              <option value="cold">Cold load</option>
+              <option value="vmCached">VM runtime cached</option>
+            </select></label
+          >
+          <button id="verify">Run spec locally</button>
+          <small id="checked" role="status"></small>
+        </div>
+        <div class="scroll" tabindex="0" role="region" aria-label="Measurements">
+          <table>
+            <thead>
+              <tr>
+                <th>Backend</th>
+                <th>Spec pass</th>
+                <th>Raw B</th>
+                <th>Gzip 9 B</th>
+                <th>Brotli 11 B</th>
+                <th>First ms</th>
+                <th>Warm docs/s</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <p id="environment"></p>
+        <details>
+          <summary>What these numbers include</summary>
+          <p>
+            Each cold total includes the minified worker, loader, runtime, program and required Wasm.
+            Compression is per response. All four Rust routes include the same entity and Unicode dictionary
+            (55,496 raw bytes, 25,740 gzip 9 bytes, 18,922 Brotli 11 bytes). Only reusable VM files are cached
+            for the second worker. The dictionary, program, entry and worker still count. Warm throughput
+            reuses a running worker.
+          </p>
+          <p>
+            First result includes worker startup, loopback gzip delivery and rendering “Field notes”. Warm
+            throughput counts complete HTML replies for 20 repetitions of the eight documents in a running
+            worker. Timing columns stay fixed when the byte model changes. The common page, corpus, headers
+            and display are excluded.
+          </p>
+          <p>
+            Both references allow raw HTML and unrestricted links. This page never inserts their output into
+            the DOM as markup. The comparison checks exact strings, including whitespace. These finite tests
+            provide no formal proof.
+          </p>
+        </details>
+      </section>
+      <section id="streaming-sizes"><h2>Streaming renderer sizes</h2><p>Separate browser test of the streaming configurations. Copse and Streamdown update the DOM; this lab renders a complete document to HTML. The sizes include different features and aren’t a ranking of equivalent parsers. The Streamdown cold total includes React and React DOM.</p><div class="scroll" tabindex="0" role="region" aria-label="Streaming renderer sizes"><table><thead><tr><th scope="col">Renderer</th><th scope="col">Cold raw B</th><th scope="col">Cold gzip B</th><th scope="col">Cold Brotli B</th><th scope="col">Brotli with React peers cached</th></tr></thead><tbody><tr><th scope="row">Copse Streaming Markdown 1.8.1</th><td data-name="Raw bytes"><span class="mobile-byte-label" aria-hidden="true">Raw bytes</span>109,977</td><td data-name="Gzip bytes"><span class="mobile-byte-label" aria-hidden="true">Gzip bytes</span>36,402</td><td data-name="Brotli bytes"><span class="mobile-byte-label" aria-hidden="true">Brotli bytes</span>32,429</td><td data-name="Brotli with React cached"><span class="mobile-byte-label" aria-hidden="true">Brotli with React cached</span>Not applicable</td></tr><tr><th scope="row">Streamdown 2.8.3</th><td data-name="Raw bytes"><span class="mobile-byte-label" aria-hidden="true">Raw bytes</span>830,977</td><td data-name="Gzip bytes"><span class="mobile-byte-label" aria-hidden="true">Gzip bytes</span>252,778</td><td data-name="Brotli bytes"><span class="mobile-byte-label" aria-hidden="true">Brotli bytes</span>217,413</td><td data-name="Brotli with React cached"><span class="mobile-byte-label" aria-hidden="true">Brotli with React cached</span>164,737</td></tr></tbody></table></div><p>Totals include modules and styles requested during the matched trace, but not test harness HTML. <a href="streaming-sizes.json" download>Size receipt</a></p></section><section id="source">
+        <h2>Inside the renderer</h2>
+        <p>
+          Rust handles block structure, inline delimiters, references, entities and HTML output. The project
+          emitter translates the parser to JavaScript. Its host provides only word storage, UTF-8 transport
+          and checked scalar operations. Direct Wasm uses rustc. Both VMs run the same CM01 program assembled
+          from the same Charon output. They extend the interpreters from
+          <a
+            href="https://github.com/jonathanKingston/vetch/tree/62c16beb92b83f68c9924c5bb05eff1d684e1c0a/experiments/shared-bytecode"
+            >#328</a
+          >
+          with recursive calls, memory, literals and arithmetic. CM01 is incompatible with stock #328, which
+          cannot compile this parser.
+        </p>
+        <details open>
+          <summary>engine.rs · Parser and HTML writer</summary>
+          <pre id="rust" tabindex="0"></pre>
+        </details>
+        <details>
+          <summary>renderer.rs · Block and inline scanner</summary>
+          <pre id="writer" tabindex="0"></pre>
+        </details>
+      </section>
+      <footer>
+        <p>
+          <a href="https://spec.commonmark.org/0.31.2/">CommonMark spec</a> by John MacFarlane and
+          contributors · <a href="spec.json">Unmodified examples</a> ·
+          <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>
+        </p>
+        <p>
+          <a href="https://github.com/commonmark/commonmark.js/tree/0.31.2">commonmark.js 0.31.2</a> ·
+          <a href="https://github.com/commonmark/cmark/tree/0.31.1">cmark 0.31.1</a> ·
+          <a href="licenses.txt">Licenses</a>
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,53 @@
+{
+  "algorithm": "SHA-256",
+  "notes": "Original raw bytes are in raw-emitted.tar.gz. The browser serves the minified assets at the listed paths. Hashes identify bytes, not proof coverage; the minified assets are browser-tested, not re-certified.",
+  "files": {
+    "dist/counter.mjs": {
+      "sha256": "101ff5f1f9727991868e21e16d818aa7207707f5f219320659861e83a4b46e0f",
+      "bytes": 1183,
+      "servedOriginal": false,
+      "servedSha256": "1a5833ab4297709ec4a103ee38c6e058f1e15db085812f89aed275fd37cdf0b6",
+      "servedBytes": 790
+    },
+    "dist/host.mjs": {
+      "sha256": "cf383b9d1f0f10d147ca9641bddff27679f638872aa105d3f0513898318b41c4",
+      "bytes": 1167,
+      "servedOriginal": false,
+      "servedSha256": "d867db17e995186c1dab4778981115fb048cf571fc1c282410c56924d4f32203",
+      "servedBytes": 886
+    },
+    "dist/scalar-add.mjs": {
+      "sha256": "6b8e36bbff2cbf49a803625f525524e504e21fc57e386efe5b7302fd82d61fec",
+      "bytes": 182,
+      "servedOriginal": false,
+      "servedSha256": "8f4b75384714dcfcecfb71877232d69fe421077f55c59b53d516cf27b5a1ca2d",
+      "servedBytes": 116
+    },
+    "dist/scalar.mjs": {
+      "sha256": "07df53f42ac5278b4e66dce07da1d23de65230cff752d1f3abc7432379b2a18f",
+      "bytes": 406,
+      "servedOriginal": false,
+      "servedSha256": "f03829d35a4f79578f54e0e2970e25d03018623d37b1ad529a93e86203f3aeea",
+      "servedBytes": 288
+    },
+    "dist/scanner.mjs": {
+      "sha256": "6119d910169423da293418b9bb1601edc86a2a1df9b394a1f6cd31b038394c61",
+      "bytes": 1085,
+      "servedOriginal": false,
+      "servedSha256": "412fa7fde7b69659d30183e10112c0ea49a469efc7fafeacb41e809f0901a8eb",
+      "servedBytes": 697
+    },
+    "dist/todo-app.mjs": {
+      "sha256": "1de8f761e66bbbd7eccfe412297b62e449ed5a57174baa74f761389ef4cae466",
+      "bytes": 103256,
+      "servedOriginal": false,
+      "servedSha256": "f70a48c0b176eb035401f0b15db335a16bacf774f7753663747a19e9e34caccf",
+      "servedBytes": 79657
+    }
+  },
+  "sourceRevision": "f7cadceff95ba28f4b5f42b4a5666de71837b506",
+  "rawArchive": {
+    "path": "raw-emitted.tar.gz",
+    "sha256": "b8cb7e6db8b8b605fd9e5b6bae63d9c12f1f3f457f83b9d38d1a85c5ab8ca130"
+  }
+}

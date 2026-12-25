@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta data-vetch-network="same-origin" http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"><title>Lean proof explorer · Vetch</title><link rel="icon" href="../vetch-pod.svg"><link rel="stylesheet" href="proof.css"></head>
+<body><main><nav><a href="../" class="brand"><img src="../vetch-pod.svg" alt="" width="23" height="23">Vetch</a><a href="../#register">Demos</a><a href="#import">Open a trace</a></nav>
+<header><h1>Lean proof explorer</h1><p>Step through a proof and see what Lean still needs you to show.</p></header>
+<div class="examples" aria-label="Proof examples"><button id="ex-sets" data-example="sets" aria-pressed="true">Set intersection</button><button id="ex-induction" data-example="induction" aria-pressed="false">Induction</button><button id="ex-divides" data-example="divides" aria-pressed="false">Divisibility</button></div>
+<section class="proof" aria-labelledby="name">
+<div class="proof-head"><div><h2 id="name">Set intersection</h2><p id="subtitle"></p></div><p id="version" class="stamp"></p></div>
+<div class="grid"><div class="figure" id="figure"><svg id="diagram" viewBox="0 0 600 310" role="img" aria-labelledby="figure-caption"></svg><p id="figure-caption"></p><p class="diagram-note">Diagram explains the idea; it is not proof evidence.</p></div>
+<div class="inspect" id="inspect" tabindex="0" aria-label="Proof trace. Use Left and Right arrows to change the step.">
+<div class="step-head"><h3>Proof state</h3><span id="position"></span></div>
+<div id="progress" class="progress" aria-label="Select a proof step"></div>
+<pre id="state" tabindex="0" aria-live="polite">Loading the checked trace…</pre>
+<div class="transport"><button type="button" id="previous">Previous</button><button type="button" id="next">Next</button></div></div></div>
+<div id="source-box"><h3>Lean source</h3><pre id="source" tabindex="0"></pre><a id="download" download>Download .lean file</a></div>
+</section>
+<section id="import"><h2>Open your own trace</h2><p>Run Lean locally on a file you trust. Add <code>trace_state</code> at the proof steps you want, then save Lean’s diagnostic output:</p><pre><code>lake env lean --json MyProof.lean &gt; goals.jsonl</code></pre><p><a href="https://lean-lang.org/doc/reference/latest/Tactic-Proofs/Tactic-Reference/#debugging-utilities">Lean’s tactic reference</a>. This page reads the selected file locally. It does not run Lean, upload the file or verify imported proofs.</p><label class="import-input">Select a Lean JSONL trace<input type="file" id="file" accept=".jsonl,.ndjson,.json,application/json,text/plain"></label><p id="import-status" role="status"></p></section>
+<noscript><p>JavaScript is needed to step through a trace. Read the <a href="proofs.json">recorded proof states</a> or the Lean source for <a href="sets.lean">set intersection</a>, <a href="induction.lean">induction</a> and <a href="divides.lean">divisibility</a>.</p></noscript>
+</main><script src="proof.mjs" type="module"></script></body></html>

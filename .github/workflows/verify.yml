@@ -35,6 +35,7 @@ jobs:
     outputs:
       code: ${{ steps.classify.outputs.code }}
       full: ${{ steps.classify.outputs.full }}
+      site: ${{ steps.classify.outputs.site }}
     steps:
       - name: Check out history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,6 +58,20 @@ jobs:
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.sha }}
         run: bash tools/ci_classify.sh
+
+  site:
+    name: Website checks
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the tested tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check static pages and assets
+        run: python3 tools/check_website.py website
 
   quick:
     name: Quick checks
@@ -152,16 +167,13 @@ jobs:
       - name: Test the Aeneas fixture scheduler
         run: python3 -m unittest discover -s tools -p 'test_certify_fixture_parallel.py' -v
 
-      - name: Test the Aeneas fixture scheduler
-        run: python3 -m unittest discover -s tools -p 'test_certify_fixture_parallel.py' -v
-
       - name: Run tooling unit tests
         run: node --test tools/*.test.mjs
 
   areas:
     name: Proof area (browser-proofs)
     needs: [changes, quick]
-    if: needs.changes.outputs.code == 'true' && needs.quick.result == 'success' && needs.quick.outputs.route == 'browser-proofs'
+    if: needs.changes.outputs.code == 'true' && needs.quick.result == 'success' && needs.quick.outputs.route == 'browser-proofs' && needs.changes.outputs.site == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -217,10 +229,11 @@ jobs:
     name: Pinned Linux verification
     outputs:
       stores: ${{ steps.stores.outputs.digest }}
-    needs: [changes, quick]
-    # Docs-only changes skip this expensive job. The separate merge verdict
-    # checks the classification and both job conclusions explicitly.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && needs.quick.outputs.route != 'browser-proofs')) }}
+    needs: [changes, quick, site]
+    # Docs-only changes skip this expensive job. If classification or the
+    # website check fails, retain the full diagnostic job. The separate merge
+    # verdict checks the classification and every job conclusion explicitly.
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && (needs.quick.outputs.route != 'browser-proofs' || needs.changes.outputs.site == 'true')) || (needs.changes.outputs.site == 'true' && needs.site.result != 'success')) }}
     runs-on: ubuntu-24.04
     # Run 50447180532 reached four hours during the vector checks.
     # Allow slower runners to finish the remaining proofs, browser checks
@@ -234,6 +247,10 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
+      - name: Require website checks to pass when the site changes
+        if: needs.changes.outputs.site == 'true' && needs.site.result != 'success'
+        run: exit 1
+
       - name: Require change classification and quick checks to pass first
         if: needs.changes.result != 'success' || needs.quick.result != 'success'
         env:
@@ -631,10 +648,10 @@ jobs:
     name: Pinned Linux certificates
     outputs:
       stores: ${{ steps.stores.outputs.digest }}
-    needs: [changes, quick]
+    needs: [changes, quick, site]
     # The certificate half of the full gate (VETCH_BUILD_SHARD=certs in
     # tools/build.sh): runs beside "Pinned Linux verification" whenever it runs.
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && needs.quick.outputs.route != 'browser-proofs')) }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && (needs.quick.outputs.route != 'browser-proofs' || needs.changes.outputs.site == 'true')) || (needs.changes.outputs.site == 'true' && needs.site.result != 'success')) }}
     runs-on: ubuntu-24.04
     # Main run 49659454926 reached the 180-minute limit while tests were
     # still passing. Leave headroom for the full suite; individual proof and
@@ -760,7 +777,7 @@ jobs:
 
   merge-gate:
     name: Vetch merge gate
-    needs: [changes, quick, areas, verify, certs]
+    needs: [changes, quick, areas, verify, certs, site]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -782,4 +799,6 @@ jobs:
           STORE_CERTS: ${{ needs.certs.outputs.stores }}
           ROUTE: ${{ needs.quick.outputs.route }}
           AREA_RESULT: ${{ needs.areas.result }}
-        run: bash tools/ci_merge_gate.sh "$CLASSIFIED" "$CODE" "$FULL" "$QUICK" "$PINNED" "$ROUTE" "$AREA_RESULT" "$CERTS" "$STORE_READS" "$STORE_CERTS"
+          SITE: ${{ needs.changes.outputs.site }}
+          WEBSITE: ${{ needs.site.result }}
+        run: bash tools/ci_merge_gate.sh "$CLASSIFIED" "$CODE" "$FULL" "$QUICK" "$PINNED" "$ROUTE" "$AREA_RESULT" "$CERTS" "$STORE_READS" "$STORE_CERTS" "$SITE" "$WEBSITE"

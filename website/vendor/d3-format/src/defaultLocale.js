@@ -1,0 +1,1 @@
+import formatLocale from"./locale.js";var locale,format,formatPrefix;defaultLocale({thousands:",",grouping:[3],currency:["$",""]});function defaultLocale(definition){return locale=formatLocale(definition),format=locale.format,formatPrefix=locale.formatPrefix,locale}export{defaultLocale as default,format,formatPrefix};

@@ -1018,6 +1018,15 @@ class ProofAreaTests(unittest.TestCase):
             self.assertEqual(ci_areas.select(["proof/BrowserBoundary.lean"]), (True, []))
             self.assertEqual(ci_areas.select(["tools/ci_areas.py"]), (True, []))
 
+    def test_website_changes_cannot_hide_in_a_proof_area(self):
+        with patch.object(ci_areas, "lean_importers", return_value={}) as imports:
+            for path in ("website/logo.svg", "website/source/README.md",
+                         "website/vendor/icon.svg", "website/dist/banner.png"):
+                with self.subTest(path=path):
+                    self.assertEqual(ci_areas.select(["proof/BrowserRuntime.lean", path]),
+                                     (True, []))
+            imports.assert_not_called()
+
     def test_a_new_importer_outside_the_area_needs_the_full_gate(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stderr(io.StringIO()):
             root = Path(folder)

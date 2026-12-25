@@ -1,0 +1,63 @@
+{
+  "workload": {
+    "syntheticRecords": 18000,
+    "terminatedPlusTail": 18001,
+    "groups": 168,
+    "rejected": 154,
+    "totals": {
+      "passed": 15551,
+      "failed": 1743,
+      "skipped": 553,
+      "low": 379666254,
+      "high": 1,
+      "peak": 419899,
+      "histogram": [
+        5444,
+        2459,
+        3013,
+        5551,
+        1380
+      ]
+    }
+  },
+  "sizes": {
+    "order": [
+      "raw",
+      "gzip-9",
+      "brotli-11"
+    ],
+    "emittedJs": [
+      5747,
+      1646,
+      1340
+    ],
+    "directWasm": [
+      556,
+      414,
+      378
+    ],
+    "commonCode": [
+      15517,
+      7100,
+      5964
+    ],
+    "generatedFixtureNotDownloaded": [
+      616400,
+      85819,
+      74178
+    ],
+    "warmNetworkBytesIfAllRequiredAssetsAreAlreadyCached": 0
+  },
+  "parity": "Exact full summaries match at each checked chunk size across JS and Wasm; independent native Rust oracle matched six inputs for both paths, including a >u32 duration total.",
+  "timing": {
+    "host": "Local MacBook, process-only, not browser transfer or rendering; no handwritten baseline",
+    "node": "v26.3.0",
+    "chunkBytes": 113,
+    "iterationsAfterWarmup": 13,
+    "mediansMs": {
+      "js": 18.150749999999903,
+      "wasm": 17.17487499999993
+    }
+  },
+  "commonCodeRevision": "UI files including proof notes; the optional proof download is not included."
+}

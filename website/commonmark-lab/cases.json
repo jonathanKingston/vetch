@@ -1,0 +1,42 @@
+[
+  {
+    "name": "Field notes",
+    "markdown": "# Field notes\n\nThe *first* crossing was **quiet**. We took the [north path](/trails).\n\n- Compass\n- Map\n- Water\n",
+    "html": "<h1>Field notes</h1>\n<p>The <em>first</em> crossing was <strong>quiet</strong>. We took the <a href=\"/trails\">north path</a>.</p>\n<ul>\n<li>Compass</li>\n<li>Map</li>\n<li>Water</li>\n</ul>\n"
+  },
+  {
+    "name": "Tide table",
+    "markdown": "Tide table\n==========\n\n> Leave before noon.\n> Check the wind.\n\n---\n\n1. Low tide\n2. High tide\n",
+    "html": "<h1>Tide table</h1>\n<blockquote>\n<p>Leave before noon.\nCheck the wind.</p>\n</blockquote>\n<hr />\n<ol>\n<li>Low tide</li>\n<li>High tide</li>\n</ol>\n"
+  },
+  {
+    "name": "Code & escapes",
+    "markdown": "## Small examples\n\nUse `x < 3` & \\*literal\\* stars.\n\n```rust\nlet sea = a && b;\n```\n",
+    "html": "<h2>Small examples</h2>\n<p>Use <code>x &lt; 3</code> &amp; *literal* stars.</p>\n<pre><code class=\"language-rust\">let sea = a &amp;&amp; b;\n</code></pre>\n"
+  },
+  {
+    "name": "Unicode",
+    "markdown": "## Îles du Nord\n\nCafé &amp; thé  \n東京 🌊\n\n<https://example.org/trips>\n",
+    "html": "<h2>Îles du Nord</h2>\n<p>Café &amp; thé<br />\n東京 🌊</p>\n<p><a href=\"https://example.org/trips\">https://example.org/trips</a></p>\n"
+  },
+  {
+    "name": "References",
+    "markdown": "![A blue tent](tent.png)\n\nRead the [log][day].\n\n[day]: /log \"Tuesday\"\n",
+    "html": "<p><img src=\"tent.png\" alt=\"A blue tent\" /></p>\n<p>Read the <a href=\"/log\" title=\"Tuesday\">log</a>.</p>\n"
+  },
+  {
+    "name": "HTML source",
+    "markdown": "A <b>short</b> note.\n\n<div>Stored as text &amp; never mounted.</div>\n",
+    "html": "<p>A <b>short</b> note.</p>\n<div>Stored as text &amp; never mounted.</div>\n"
+  },
+  {
+    "name": "Nested blocks",
+    "markdown": "> ## Packing\n>\n> - Stove\n> - Cups\n\n    kettle < mug\n",
+    "html": "<blockquote>\n<h2>Packing</h2>\n<ul>\n<li>Stove</li>\n<li>Cups</li>\n</ul>\n</blockquote>\n<pre><code>kettle &lt; mug\n</code></pre>\n"
+  },
+  {
+    "name": "Longer paragraph",
+    "markdown": "A **blue** line marks the trail, with _dotted_ paths on either side. Walk east for `500 m`, then turn [left](/west).\nA **blue** line marks the trail, with _dotted_ paths on either side. Walk east for `500 m`, then turn [left](/west).\nA **blue** line marks the trail, with _dotted_ paths on either side. Walk east for `500 m`, then turn [left](/west).\nA **blue** line marks the trail, with _dotted_ paths on either side. Walk east for `500 m`, then turn [left](/west).\nA **blue** line marks the trail, with _dotted_ paths on either side. Walk east for `500 m`, then turn [left](/west).\n",
+    "html": "<p>A <strong>blue</strong> line marks the trail, with <em>dotted</em> paths on either side. Walk east for <code>500 m</code>, then turn <a href=\"/west\">left</a>.\nA <strong>blue</strong> line marks the trail, with <em>dotted</em> paths on either side. Walk east for <code>500 m</code>, then turn <a href=\"/west\">left</a>.\nA <strong>blue</strong> line marks the trail, with <em>dotted</em> paths on either side. Walk east for <code>500 m</code>, then turn <a href=\"/west\">left</a>.\nA <strong>blue</strong> line marks the trail, with <em>dotted</em> paths on either side. Walk east for <code>500 m</code>, then turn <a href=\"/west\">left</a>.\nA <strong>blue</strong> line marks the trail, with <em>dotted</em> paths on either side. Walk east for <code>500 m</code>, then turn <a href=\"/west\">left</a>.</p>\n"
+  }
+]

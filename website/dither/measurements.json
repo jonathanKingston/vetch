@@ -1,0 +1,149 @@
+{
+  "units": "bytes",
+  "method": "Body bytes summed per file. Gzip level 9 and Brotli level 11. Cold adds common UI files once; ignores headers and browser caching.",
+  "common": {
+    "files": [
+      "index.html",
+      "print.css",
+      "main.mjs",
+      "engine.mjs"
+    ],
+    "raw": 8479,
+    "gzip": 4248,
+    "brotli": 3548
+  },
+  "variants": {
+    "Emitted JavaScript": {
+      "files": [
+        "emitted.mjs",
+        "scalar.mjs"
+      ],
+      "kernelAndRuntime": {
+        "raw": 2036,
+        "gzip": 1164,
+        "brotli": 1010
+      },
+      "coldWithUi": {
+        "raw": 10515,
+        "gzip": 5412,
+        "brotli": 4558
+      }
+    },
+    "Direct Rust to Wasm": {
+      "files": [
+        "dither.wasm"
+      ],
+      "kernelAndRuntime": {
+        "raw": 293,
+        "gzip": 242,
+        "brotli": 229
+      },
+      "coldWithUi": {
+        "raw": 8772,
+        "gzip": 4490,
+        "brotli": 3777
+      }
+    },
+    "Bytecode in JavaScript VM": {
+      "files": [
+        "dither.bin",
+        "js-vm.mjs"
+      ],
+      "kernelAndRuntime": {
+        "raw": 3186,
+        "gzip": 1810,
+        "brotli": 1676
+      },
+      "coldWithUi": {
+        "raw": 11665,
+        "gzip": 6058,
+        "brotli": 5224
+      }
+    },
+    "Bytecode in Wasm VM": {
+      "files": [
+        "dither.bin",
+        "wasm-vm.mjs",
+        "interpreter.wasm"
+      ],
+      "kernelAndRuntime": {
+        "raw": 4263,
+        "gzip": 2423,
+        "brotli": 2279
+      },
+      "coldWithUi": {
+        "raw": 12742,
+        "gzip": 6671,
+        "brotli": 5827
+      }
+    }
+  },
+  "files": {
+    "index.html": {
+      "raw": 1943,
+      "gzip": 1000,
+      "sha256": "1fa799be14c77ca0b9a4725b8acc5a8ed3693a587dbb3da8e3e18e0cf401856b",
+      "brotli": 746
+    },
+    "print.css": {
+      "raw": 1669,
+      "gzip": 824,
+      "sha256": "227c298e94209cbf0a00a3bc25325243ed29dae2ab0b70b2287a4acd5f0a1dec",
+      "brotli": 679
+    },
+    "main.mjs": {
+      "raw": 3457,
+      "gzip": 1645,
+      "sha256": "cb0bc983039240d46e467c7c57a5eaaae9434d36f725dbc3fb2178eafd020a6d",
+      "brotli": 1431
+    },
+    "engine.mjs": {
+      "raw": 1410,
+      "gzip": 779,
+      "sha256": "fc50c0b8c6461ff2c1285af858982e6ac0d5e695f7c4cb40dfd3763eb839e490",
+      "brotli": 692
+    },
+    "emitted.mjs": {
+      "raw": 1630,
+      "gzip": 943,
+      "sha256": "32bf21c8da0c3ff0266f3b6ebf1a29a5b887e51ec4c092126c7b3f620ce2283f",
+      "brotli": 829
+    },
+    "scalar.mjs": {
+      "raw": 406,
+      "gzip": 221,
+      "sha256": "07df53f42ac5278b4e66dce07da1d23de65230cff752d1f3abc7432379b2a18f",
+      "brotli": 181
+    },
+    "dither.wasm": {
+      "raw": 293,
+      "gzip": 242,
+      "sha256": "86ed89a712d93d6ae6225120df87c38bef8f99e1b2c6dca6832c712d7a06d291",
+      "brotli": 229
+    },
+    "dither.bin": {
+      "raw": 191,
+      "gzip": 187,
+      "sha256": "2b17c6b3011976858cbe37f804810b2c9456ca4104c4c9e94f0b99ef77099f05",
+      "brotli": 173
+    },
+    "js-vm.mjs": {
+      "raw": 2995,
+      "gzip": 1623,
+      "sha256": "505fdd6d717b455b05a230436bf3b4e7a678b6b345fb85ae68e59e4024d084a1",
+      "brotli": 1503
+    },
+    "wasm-vm.mjs": {
+      "raw": 2438,
+      "gzip": 1355,
+      "sha256": "0a894aa7b7b99ac5150d0255b7361dc6be3cdb6e18d781eeb3406e5a99c067e4",
+      "brotli": 1246
+    },
+    "interpreter.wasm": {
+      "raw": 1634,
+      "gzip": 881,
+      "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe",
+      "brotli": 860
+    }
+  }
+}

@@ -54,8 +54,8 @@ AREAS = {
 }
 
 def is_docs(path):
-    """Mirror of is_docs in tools/ci_classify.sh."""
-    if path.startswith("crates/"):
+    """Website assets need their own checks, even with a docs suffix."""
+    if path.startswith(("crates/", "website/")):
         return False
     return path.endswith((".md", ".png", ".jpg", ".svg"))
 

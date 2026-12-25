@@ -1,0 +1,1 @@
+var{instance:o}=await WebAssembly.instantiateStreaming(fetch(new URL("direct.wasm",import.meta.url))),{a:s,b:a,c}=o.exports,m=new Uint8Array(s.buffer,c,4096);function r(t,n,i){n===0&&m.set(t);let e=a(t.length,n,i);return{end:e>>>5,state:e>>>3&3,kind:e&7}}import{inspect as f}from"./fields.mjs";function x(t,n){return f(r,t,n)}export{x as run,r as scan};

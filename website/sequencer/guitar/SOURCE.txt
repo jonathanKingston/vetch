@@ -1,0 +1,15 @@
+Bridge Pickup: recorded electric guitar
+====================================
+The instrument uses 12 isolated direct-input notes from FreePats' FSBS Electric
+Guitar Direct (bridge pickup), version 2022-09-11. The upstream release dedicates
+the recordings to the public domain under CC0 1.0. See CC0-1.0.txt.
+
+Project: https://freepats.zenvoid.org/ElectricGuitar/clean-electric-guitar.html
+Source: https://github.com/freepats/electric-guitar-FSBS-direct/tree/4c1d54601836c3e1a262b0bb0f3dea0c0a881ad3
+Inputs: input-blobs.json lists the exact original Git blob IDs.
+Changes: leading silence trimmed, mono downsampled to 22.05 kHz, short boundary
+fades and peak normalization. Alternate takes remain distinct. No effects are
+baked in. The demo's melody and beat are original; no song audio is included.
+
+Build: python3 build-bank.py /path/to/freepats-checkout > bridge-bank.wav
+Software: build-bank.py and voice.mjs are AGPL-3.0-or-later. See ../../LICENSE.txt.

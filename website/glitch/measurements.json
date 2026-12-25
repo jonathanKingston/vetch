@@ -1,0 +1,92 @@
+{
+  "scope": "Rust row plan, runtimes and shared page separately; excludes navigation assets and headers. Same bytecode feeds both runtimes. No formal proof claimed.",
+  "assets": {
+    "directWasm": [
+      {
+        "file": "glitch.wasm",
+        "raw": 252,
+        "gzip": 227,
+        "brotli": 223,
+        "sha256": "f8ac1c774246832ff1b287203ac0acc5280107793ed895c844db344f172477b2"
+      }
+    ],
+    "emittedJs": [
+      {
+        "file": "emitted.mjs",
+        "raw": 1763,
+        "gzip": 731,
+        "brotli": 655,
+        "sha256": "0f35ae7d834e1b10bbacbeec37759dd8cffed23dee0a4b4f4f325c3ad570367f"
+      },
+      {
+        "file": "scalar.mjs",
+        "raw": 406,
+        "gzip": 221,
+        "brotli": 181,
+        "sha256": "07df53f42ac5278b4e66dce07da1d23de65230cff752d1f3abc7432379b2a18f"
+      }
+    ],
+    "bytecodeJsVm": [
+      {
+        "file": "glitch.bin",
+        "raw": 315,
+        "gzip": 256,
+        "brotli": 235,
+        "sha256": "f6a5c6b32803afe6947bb02b1e4b6ecde88f98d0177a88c83966af24539e56b2"
+      },
+      {
+        "file": "../sequencer/clock/jsvm.mjs",
+        "raw": 2816,
+        "gzip": 1503,
+        "brotli": 1388,
+        "sha256": "7562fb92c4be9c27d4feeca55c41221de99bcc08ad45ae373581a3045bc1a2d9"
+      }
+    ],
+    "bytecodeWasmVm": [
+      {
+        "file": "glitch.bin",
+        "raw": 315,
+        "gzip": 256,
+        "brotli": 235,
+        "sha256": "f6a5c6b32803afe6947bb02b1e4b6ecde88f98d0177a88c83966af24539e56b2"
+      },
+      {
+        "file": "../sequencer/clock/wasmvm.mjs",
+        "raw": 3042,
+        "gzip": 1610,
+        "brotli": 1497,
+        "sha256": "80d8a356e630427c2fb740863f2752148459f2b13e8ec7450db4f95c44867597"
+      },
+      {
+        "file": "../sequencer/clock/interpreter.wasm",
+        "raw": 1634,
+        "gzip": 881,
+        "brotli": 860,
+        "sha256": "d265d9d7b6459c439cdc6e2ab874a49e0cb74b63f5f2a345d8c7953902c06dbe"
+      }
+    ],
+    "sharedPage": [
+      {
+        "file": "index.html",
+        "raw": 3752,
+        "gzip": 1527,
+        "brotli": 1224,
+        "sha256": "7ad9b845d00e1310b511ed26cae2dacf530a08a09d82cbff073c7436c51c7855"
+      },
+      {
+        "file": "glitch.css",
+        "raw": 2749,
+        "gzip": 1122,
+        "brotli": 947,
+        "sha256": "824d446dc9ea43d5a64a588b32da0b068a6a1e3146b87b878f21cce3dbb96741"
+      },
+      {
+        "file": "glitch.mjs",
+        "raw": 7554,
+        "gzip": 3349,
+        "brotli": 2932,
+        "sha256": "68089aa65da443efb87cd77c88e12ca7c81bc956b3e887ce329547cb79eb53be"
+      }
+    ]
+  }
+}
