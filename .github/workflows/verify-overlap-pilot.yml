@@ -1,0 +1,155 @@
+name: Vetch CI overlap pilot
+
+# One shadow run on the pilot PR. Not a required check; the existing serial
+# Verify compiler workflow still runs on the exact same pull request merge ref.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vetch-ci-overlap-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  overlap:
+    name: Shadow verification (TodoMVC proof overlap)
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/ci-overlap-todo-proof'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CI: "true"
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      # The full gate now fills the runner's ~14 GB of free disk; drop
+      # preinstalled SDKs this workflow never uses before anything is built.
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+
+      - name: Check out a clean source tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the original opt-in TodoMVC revision
+        id: original-todo
+        shell: bash
+        run: echo "ref=$(cat tools/fixtures/original-todo-revision)" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the pinned original TodoMVC source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.original-todo.outputs.ref }}
+          path: target/original-todo-repo
+          persist-credentials: false
+
+      - name: Fetch the production comparison compiler
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 3769bd9cf01e5d05ab036a0cef144ded7c1ea92b
+          path: target/production-oracle
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.1
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.12.12
+
+      - name: Install Chromium system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            ca-certificates curl unzip fonts-liberation libasound2t64 \
+            libatk-bridge2.0-0 libatk1.0-0 libcups2 libdrm2 libgbm1 \
+            libnspr4 libnss3 libx11-6 libxcb1 libxcomposite1 libxdamage1 \
+            libxext6 libxfixes3 libxkbcommon0 libxrandr2
+
+      # Download caches only: no target/, dist/, .olean or successful-check cache.
+      - name: Restore pinned toolchain archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/compiler-toolchains/downloads
+          key: toolchain-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/setup_ci.sh', 'rust-toolchain.toml', 'lean-toolchain') }}
+
+      - name: Restore Cargo dependency downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-downloads-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
+
+      - name: Install pinned compiler and browser toolchains
+        run: bash tools/setup_ci.sh "$RUNNER_TEMP/compiler-toolchains"
+
+      - name: Fetch locked dependencies for the offline production comparison
+        run: bash tools/cli_equivalence/prefetch_oracle.sh
+
+      - name: Check Rust formatting and lints
+        run: bash tools/lint_rust.sh
+
+      - name: Install locked npm dependencies and prepare Lean dependencies
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          npm ci --include=dev
+          python3 tools/prepare_proof.py "$AENEAS_DIR"
+
+      - name: Test validation tooling
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          python3 -m unittest discover -s tools -p 'test_validation_tooling.py' -v
+
+      - name: Check overlap worker joins and failure handling
+        run: bash tools/test_ci_overlap.sh
+
+      - name: Run the complete verification suite
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          export LLBC_ORIGINAL_TODO_REPO="$GITHUB_WORKSPACE/target/original-todo-repo"
+          export AENEAS_TODO_PROOF_MODE=overlap
+          git rev-parse HEAD HEAD^{tree} > "$RUNNER_TEMP/overlap-checkout.txt"
+          getconf _NPROCESSORS_ONLN
+          free -h
+          export VALIDATION_PROFILE_JSONL="$RUNNER_TEMP/certificate-timings.jsonl"
+          python3 tools/verify.py --aeneas-dir "$AENEAS_DIR" \
+            --chrome "$CHROME" --chrome-no-sandbox --aeneas-todo \
+            --timings-json "$RUNNER_TEMP/validation-timings.json" \
+            2>&1 | tee "$RUNNER_TEMP/compiler-verification.log"
+
+      - name: Check generated proof artifacts are reproducible
+        run: |
+          git diff --exit-code -- proof/generated
+          test -z "$(git ls-files --others --exclude-standard -- proof/generated)"
+
+      - name: Preserve shadow timings and evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiler-overlap-evidence
+          path: |
+            ${{ runner.temp }}/overlap-checkout.txt
+            ${{ runner.temp }}/compiler-verification.log
+            ${{ runner.temp }}/validation-timings.json
+            ${{ runner.temp }}/certificate-timings.jsonl
+            target/browser-fixtures/todo-shared-aeneas/run-*/proof/report.json
+            target/browser-fixtures/todo-shared-aeneas/run-*/proof.overlap.log
+            target/browser-fixtures/todo-shared-aeneas/run-*/browser/build.json
+            target/browser-fixtures/todo-shared-aeneas/run-*/browser/chromium/*/result.json
+          if-no-files-found: ignore
+          retention-days: 7

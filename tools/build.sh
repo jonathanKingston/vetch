@@ -21,6 +21,15 @@ if [[ $# != 1 ]]; then
     exit 2
 fi
 aeneas=$(cd -- "$1" && pwd)
+case ${AENEAS_TODO_PROOF_MODE:-serial} in
+    serial) ;;
+    overlap)
+        if [[ -z ${AENEAS_TODO_SHARED_BROWSER_OUTPUT:-} || -z ${AENEAS_TODO_PROOF_OUTPUT:-} ]]; then
+            echo "Overlap requires the full TodoMVC proof and browser outputs." >&2
+            exit 2
+        fi ;;
+    *) echo "AENEAS_TODO_PROOF_MODE must be serial or overlap." >&2; exit 2 ;;
+esac
 case ${VETCH_BUILD_SHARD:-all} in
     all | main | certs) ;;
     *) echo "VETCH_BUILD_SHARD must be all, main or certs" >&2; exit 2 ;;
@@ -1141,10 +1150,22 @@ time (
         check lean -j1 -M4096 -DElab.async=false -DwarningAsError=true --root="$2/proof" -o "$1/AeneasFunctionalLoops.olean" "$2/proof/AeneasFunctionalLoops.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/AeneasScalarTactics.olean" "$2/proof/AeneasScalarTactics.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ExportAeneasScalar.olean" "$2/proof/ExportAeneasScalar.lean"
+        source "$2/tools/ci_overlap.sh"
+        trap overlap_stop EXIT
+        trap "exit 143" TERM
+        trap "exit 130" INT
         if on_main; then
             if [[ -n ${AENEAS_TODO_SHARED_BROWSER_OUTPUT:-} ]]; then
-                check node "$2/tools/verify_aeneas_todo_clean.mjs" "$1" "$1/original-todo" "$3" \
-                    "$(command -v lean)" "$2/target/emitter" "$AENEAS_TODO_PROOF_OUTPUT"
+                todo_check=(check node "$2/tools/verify_aeneas_todo_clean.mjs" "$1" "$1/original-todo" "$3"
+                    "$(command -v lean)" "$2/target/emitter" "$AENEAS_TODO_PROOF_OUTPUT")
+                # The shared Lean objects are now ready. The worker writes only its
+                # fresh proof directory and original-todo/todo-shared-aeneas; its
+                # browser fixture is not consumed until after the join below.
+                if [[ ${AENEAS_TODO_PROOF_MODE:-serial} == overlap ]]; then
+                    overlap_start "$AENEAS_TODO_PROOF_OUTPUT.overlap.log" "${todo_check[@]}"
+                else
+                    "${todo_check[@]}"
+                fi
             fi
             check node "$2/tools/verify_aeneas_ordered.mjs" "$1" "$3" \
                 "$(command -v lean)" "$2/target/emitter"
@@ -1406,6 +1427,7 @@ time (
                 exit 1
             fi
         fi
+        overlap_join
 
     ' _ "$staged" "$app" "$aeneas"
 )
