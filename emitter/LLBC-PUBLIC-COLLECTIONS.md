@@ -14,8 +14,9 @@ and [indexed_removal.rs](src/scalar_core/vectors/bounded_map/indexed_removal.rs)
 require the original method identities, field and loan provenance, bounds
 checks, checked cursor increment, control flow and cleanup. Function names
 do not select the algorithm. The root must be public and explicitly exported.
-The standalone bindings file must contain exactly
-`{"imports":{},"host_signatures":{}}`.
+The flagless LLBC command can select the standalone external route.
+The explicit external route for these updates requires exactly
+`{"imports":{},"host_signatures":{}}` in the bindings file.
 
 The wrapper checks the caller's record before any Boolean argument. Each
 iteration captures the guard vector, then captures the index vector again.
@@ -33,7 +34,6 @@ Todo module and scalar dependency, and the native executable built from
 
 ```sh
 node tools/llbc_public_collections.mjs "$EMITTER" "$TODO_LLBC" "$TODO_JS" "$TODO_NATIVE" "$TSC"
-lean -j1 proof/LlbcPublicCollections.lean
 ```
 
 The script selects each operation separately and both together with
@@ -41,11 +41,13 @@ The script selects each operation separately and both together with
 It compares ordinary histories against Rust and the legacy module and
 compares live alias, getter and exception histories against legacy JS.
 It checks strict declarations, repeated bytes, malformed source and host
-policies, and refusal without external admission. The existing
-`fresh_set_all` tests also exercise the public Core entry on a second layout.
+policies, and refusal with only `--wire-views` and the empty host table.
+Each single export must also produce identical JavaScript and declarations
+when compiled without flags. The `fresh_set_all` tests exercise the public
+Core entry on a second layout.
 
-The [Lean model](../proof/LlbcPublicCollections.lean) proves ordered
-results and change flags for stable lists, plus guard order, identity and
-failure facts for an effect model. It does not establish correspondence of
-the source matcher or emitted bytes with that model. Standalone dispatch,
-text edits, read-only projections and restore still need separate admission.
+The former hand-written model of public collections is in Git history.
+It did not establish correspondence with the source matcher or emitted bytes.
+The separate
+[LLBC inventory](../tools/retirement.json) covers standalone dispatch,
+text edits, read-only projections and restore for `src/todo.rs`.

@@ -67,13 +67,18 @@ compare the receipts before accepting the combined run.
 
 ## Proof areas
 
-A pull request whose every non-documentation change belongs to the browser
-proof area can use its standalone checks instead of the full gate. The quick
+A PR or a forward push to `main` whose every non-documentation change belongs
+to the browser proof area can run its standalone checks instead of the full gate. The quick
 tier runs first and uses the pinned Lean parser to read the headers of all
 tracked Lean sources, including nested and generated files. An outside
 importer, an unowned or removed path, an unreadable dependency graph, or a
-mixed/compiler change selects full verification. The fast path does not
-apply to pushes or manual runs; their existing routing stays unchanged.
+mixed/compiler change selects full verification. Pushes inspect the whole event
+before/after diff and require an ancestor before SHA, a matching checkout, and
+an unchanged area runner. Uncertain history and manual runs always use full
+verification. The main-only TodoMVC replays still run on full main pushes,
+including any change to their generated browser substrate, fixture pins, or
+verification tooling; area-owned files have no outside consumers (checked by
+the validation tooling tests).
 
 The named merge verdict requires successful quick checks and the exact
 selected job to succeed. A failed, cancelled or unexpectedly skipped area
@@ -216,6 +221,9 @@ cache is safe to reuse or that an export is certified.
   (`proof/JsCore.lean`) with Node on 3,000 random programs, the shipped counter
   and scanner modules, 200 calls of the shared LLBC counter, seven dense-array
   controls and 51 programs it must reject.
+- `tools/rust_js_differential.mjs` runs 40 random crates in the supported Rust
+  subset natively and through the default emitter (and 12 small ones through
+  the shared backend), each with six boundary-value probe exports, and fails on any difference in value, type or panic.
 - The JsCore symbolic executor (`proof/JsCoreSym.lean`) is proved sound once
   (`proof/JsCoreSymSound.lean`). For each counter build (LLBC with `scalar.mjs`,
   Core/Oxc, Aeneas scalar unit, shared two-root LLBC unit) the kernel parses

@@ -1,6 +1,7 @@
 //! The source manifest selects public roots, never callback targets. Only the
 //! independent checked table grants registration authority. No direct caller
 //! can provide its own route graph, state layout or trusted host mapping.
+pub mod functional;
 use super::{checked_llbc, checked_manifest};
 use crate::sha256_hex;
 use crate::{
@@ -73,7 +74,16 @@ pub fn compile(input: &[u8], manifest: &[u8], policy: &[u8]) -> Result<Unit> {
         return Err("named callbacks require the checked scalar boundary".into());
     }
     let (source, profile) = checked_llbc(input, &manifest)?;
-    let public = public(&source)?;
+    validate(&source, profile, manifest, policy).map(|(unit, _, _)| unit)
+}
+
+fn validate(
+    source: &l::Source,
+    profile: core_ir::PointerWidth,
+    manifest: super::Manifest,
+    policy: &[u8],
+) -> Result<(Unit, l::callback_routes::Callbacks, usize)> {
+    let public = public(source)?;
     let roots = manifest
         .roots
         .iter()
@@ -89,8 +99,8 @@ pub fn compile(input: &[u8], manifest: &[u8], policy: &[u8]) -> Result<Unit> {
             "named callbacks require the complete constructor and handle projection".into(),
         );
     }
-    let callbacks = llbc_callback_targets::resolve(&source, policy)?;
-    let hosts = llbc_host_capabilities::resolve(&source, policy)?
+    let callbacks = llbc_callback_targets::resolve(source, policy)?;
+    let hosts = llbc_host_capabilities::resolve(source, policy)?
         .into_iter()
         .map(|h| {
             if h.readonly_regions != 0 || h.parameters.len() != 1 {
@@ -117,12 +127,16 @@ pub fn compile(input: &[u8], manifest: &[u8], policy: &[u8]) -> Result<Unit> {
         .iter()
         .find(|&&id| id != callbacks.state_export)
         .ok_or("missing handle projection")?;
-    let app = named::check(&source, &callbacks, accessor, &hosts)?;
-    Ok(Unit {
-        app,
-        profile,
-        exports,
-    })
+    let app = named::check(source, &callbacks, accessor, &hosts)?;
+    Ok((
+        Unit {
+            app,
+            profile,
+            exports,
+        },
+        callbacks,
+        accessor,
+    ))
 }
 impl Unit {
     pub fn emit(&self) -> Result<(String, String)> {

@@ -63,7 +63,6 @@ done
 LLBC_STANDALONE="$SOURCES/todo.llbc" LLBC_STANDALONE_JSON="$SOURCES/todo_json_fixture.llbc" \
   cargo test --manifest-path emitter/Cargo.toml --locked -j 1 --target-dir "$target" \
     --test llbc_standalone -- --ignored --test-threads=1
-lean -j1 -M2048 -DElab.async=false -DwarningAsError=true proof/LlbcStandaloneCollections.lean
 ```
 
 For a fresh extraction use the two inputs from `verify_todo` in
@@ -77,18 +76,12 @@ The legacy executable supplies a differential oracle only.
 
 The main integration should run the fresh driver alongside
 `tools/llbc_public_collections.mjs`, include both explicitly ignored interpreter
-tests with their extraction paths, and add the Lean file to the focused proof
-checks. Keep all existing native profiles, add-only negative controls, browser
+tests with their extraction paths. Keep all existing native profiles, add-only negative controls, browser
 and production gates. This branch leaves those entry points unchanged.
 
 ## Evidence boundary
 
-`proof/LlbcStandaloneCollections.lean` proves properties of abstract effect
-schedules, including failed reads, alias updates, ordered staged copies,
-first matching dispatch, append before overflow, preservation of a guarded
-identity and publication of optional values. The proofs take getters,
-setters, trims, checks, parsing and arithmetic as parameters or hypotheses.
-The Lean file establishes no correspondence from Rust or LLBC to Core or
-from Core to the printed JavaScript. Native and Core execution, strict
+A hand-written Lean model of abstract effect schedules
+(`proof/LlbcStandaloneCollections.lean`) was removed in the December 2026 proof cleanup because it was not tied to the Rust source, LLBC or emitted JavaScript; it is in git history. Native and Core execution, strict
 TypeScript, refusal tests and byte comparisons are separate executable checks.
 There is no browser or end-to-end artifact certificate here.

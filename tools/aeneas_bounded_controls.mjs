@@ -102,7 +102,7 @@ export function checkClaims(f,out,index,unit,certificate) {
 
 // These edits parse and elaborate. Require the kernel to reject the
 // symbolic export or checker equality, exactly as for the compact scanner.
-export function checkEdits(f,out,name,js) {
+export function checkEdits(f,out,name,js,...additional) {
   const source = read(join(out,js));
   const edits = name === 'read_byte' ? [
     ['$s6_value >= $s4_argument.length','$s6_value > $s4_argument.length'],
@@ -113,6 +113,7 @@ export function checkEdits(f,out,name,js) {
     ['$J[$K]','$J[$F]'],
     ['if ($K >= $J.length) {\n\t\t\tthrow new Error("Rust panic");','if ($K >= $J.length) {\n\t\t\treturn [$E, $F];'],
   ];
+  edits.push(...additional);
   for (const [i,[old,value]] of edits.entries()) {
     assert.equal(source.split(old).length,2);
     const file = 'edit'+i+'.mjs';
@@ -135,8 +136,8 @@ export function checkMixedExits(f,out) {
   const selection = load(join(out,'selection.json'));
   const source = read(join(out,'compact.mjs'));
   const edits = [
-    ['guard_order','$Z = $2;\n\t\t\tbreak','$Z = $0;\n\t\t\tbreak'],
-    ['other_slice','$19 = $25;\n\t\t\tbreak','$19 = $19;\n\t\t\tbreak'],
+    ['guard_order','$R = $U;\n\t\t\tbreak','$R = $S;\n\t\t\tbreak'],
+    ['other_slice','$7 = $13;\n\t\t\tbreak','$7 = $7;\n\t\t\tbreak'],
   ];
   for (const [i,[name,from,to]] of edits.entries()) {
     assert.equal(source.split(from).length,2);

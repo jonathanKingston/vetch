@@ -11,8 +11,12 @@ fn pack_twice(value: &str) -> Vec<String> {
     out
 }
 
-pub fn single(value: &str) -> Vec<String> {
+fn relay(value: &str) -> Vec<String> {
     pack(value)
+}
+
+pub fn single(value: &str) -> Vec<String> {
+    relay(value)
 }
 pub fn again(value: &str) -> Vec<String> {
     pack(value)

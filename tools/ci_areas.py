@@ -1,12 +1,12 @@
-"""Choose which proof areas a pull request needs instead of the full gate.
+"""Choose when a PR or main push needs only the browser proof area.
 
 See docs/ci.md, "Proof areas". The pinned full gate (tools/verify.py) checks every
 proof in one ~2-hour pipeline. A proof area is a group of proofs and their
 checkers that can be built and checked on its own in minutes. A pull request
 whose every non-documentation change belongs to proof areas runs only those
 areas; anything else (the emitter, crates, build scripts, CI itself, any file
-no area claims) still runs the full gate. Pushes to main always run the full
-gate, so an area that misses something is caught on main.
+no area claims) still runs the full gate. Main pushes require a forward Git
+range ending at the checkout and may not change the area runner itself.
 
 A file belongs to an area only if:
 - the area lists it in AREAS below;
@@ -17,8 +17,8 @@ A file belongs to an area only if:
   tools/test_validation_tooling.py, so a new consumer elsewhere fails CI
   until it is added to the area or the file leaves it).
 
-Usage: python3 tools/ci_areas.py PATH...      (paths changed by the PR)
-Prints `full=true|false` and `areas=<JSON list>`.
+Usage: python3 tools/ci_areas.py EVENT BASE HEAD
+Prints `full` or `browser-proofs`. For a push, BASE and HEAD are before/after.
 """
 import json
 import re
@@ -126,7 +126,8 @@ def select(paths, root=ROOT, areas=AREAS):
     if not paths:
         return False, []
     empty_graph = {}
-    if any(not (root / path).is_file() or area_of(path, empty_graph, areas) is None
+    if any((root / path).is_symlink() or not (root / path).is_file() or
+           area_of(path, empty_graph, areas) is None
            for path in paths):
         return True, []
     try:
@@ -139,17 +140,36 @@ def select(paths, root=ROOT, areas=AREAS):
     return (True, []) if None in chosen else (False, sorted(chosen))
 
 
-def workflow_plan(event, base, head):
-    if event != "pull_request" or not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (base, head)):
+def workflow_plan(event, base, head, root=ROOT):
+    zero = "0" * 40
+    if event not in ("pull_request", "push") or not all(
+        re.fullmatch(r"[0-9a-f]{40}", sha) and sha != zero for sha in (base, head)
+    ):
         return "full"
+
+    def git(*args):
+        return subprocess.run(
+            ["git", *args], cwd=root, check=True, capture_output=True, timeout=30,
+        ).stdout
+
     try:
-        changed = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}...{head}", "--"],
-            cwd=ROOT, check=True, capture_output=True,
-        ).stdout.decode("utf-8").strip("\0").split("\0")
+        if event == "push":
+            # The area graph below is read from the actual pushed tree, not
+            # from a stale checkout. A missing history or non-forward update
+            # must not reduce verification, even when its diff appears narrow.
+            if base == head or git("rev-parse", "--verify", "HEAD").decode().strip() != head:
+                return "full"
+            git("merge-base", "--is-ancestor", base, head)
+            revs = (base, head)
+        else:
+            revs = (f"{base}...{head}",)
+        changed = git("diff", "--no-renames", "--name-only", "-z", *revs, "--")
+        paths = changed.decode("utf-8").strip("\0").split("\0")
     except (OSError, ValueError, subprocess.SubprocessError):
         return "full"
-    full, areas = select(changed)
+    if event == "push" and AREAS["browser-proofs"]["script"] in paths:
+        return "full"
+    full, areas = select(paths, root)
     return "browser-proofs" if not full and areas == ["browser-proofs"] else "full"
 
 

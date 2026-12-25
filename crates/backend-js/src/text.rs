@@ -49,10 +49,32 @@ pub(crate) fn trim_helper(
     let plus = |left: &Symbol, right: &Symbol| {
         Expr::binary(Binary::Add, Expr::local(left), Expr::local(right))
     };
+    let mut body = Vec::new();
+    if cfg!(feature = "compact-control") {
+        // A nonempty primitive whose two edge units are not Rust whitespace
+        // is already trimmed. Neither half of a surrogate pair is whitespace.
+        // Never probe an empty string or introduce reads on a host object.
+        let clear = |unit| Expr::logical_not(Expr::call(Expr::local(&whitespace), vec![unit]));
+        let unchanged = Expr::logical_or(
+            Expr::binary(Binary::Equal, Expr::local(&input), Expr::string("")),
+            Expr::logical_and(
+                clear(Expr::record_field(Expr::local(&input), 0)?),
+                clear(Expr::text_last_unit(&input)),
+            ),
+        );
+        body.push(Stmt::if_else(
+            Expr::logical_and(
+                Expr::typeof_is(Expr::local(&input), js_tooling::Typeof::String),
+                unchanged,
+            ),
+            vec![Stmt::return_(Expr::local(&input))],
+            vec![],
+        ));
+    }
     // Keep whitespace only once a later character proves it was interior.
     // Every whitespace scalar is a single UTF-16 unit; neither half of a
     // surrogate pair matches the predicate, so pairs survive intact.
-    let body = vec![
+    body.extend([
         Stmt::mutable(&kept, Expr::string("")),
         Stmt::mutable(&pending, Expr::string("")),
         Stmt::for_each_index(
@@ -80,7 +102,7 @@ pub(crate) fn trim_helper(
             ],
         ),
         Stmt::return_(Expr::local(&kept)),
-    ];
+    ]);
     declarations.push(Stmt::function(&function, vec![input], body));
     Ok(function)
 }

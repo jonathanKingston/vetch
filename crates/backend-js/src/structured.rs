@@ -108,7 +108,7 @@ struct Loop<'a> {
     function: &'a ValidatedFunction,
     bounds: Option<BoundsReuse<'a>>,
     word_offsets: bool,
-    helpers: &'a BTreeMap<bool, Symbol>,
+    helpers: &'a BTreeMap<unsigned::Checked, Symbol>,
     header: usize,
     slots: Vec<Symbol>,
     exit: Option<(js_tooling::Label, usize)>,
@@ -201,9 +201,13 @@ impl Loop<'_> {
                     continue;
                 }
                 Operation::Binary {
-                    op, left, right, ..
+                    ty,
+                    op,
+                    left,
+                    right,
+                    ..
                 } => Expr::call(
-                    Expr::local(&self.helpers[&matches!(op, Arithmetic::Sub)]),
+                    Expr::local(&self.helpers[&unsigned::Checked::kind(ty, op)]),
                     vec![read(left), read(right)],
                 ),
                 Operation::Compare {
@@ -317,7 +321,7 @@ pub(super) fn lower(
     m: &mut ModuleBuilder,
     function: &ValidatedFunction,
     header: usize,
-    helpers: &BTreeMap<bool, Symbol>,
+    helpers: &BTreeMap<unsigned::Checked, Symbol>,
     entry: &Symbol,
     bounds: Option<BoundsReuse<'_>>,
     word_offsets: bool,

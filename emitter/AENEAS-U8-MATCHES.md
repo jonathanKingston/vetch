@@ -44,7 +44,7 @@ hash-verified and71 output companion paths bound. One fresh-profile Chrome158
 correctness document passed all2,054 cases; no timings.101 Node and52 Python tests
 and syntax checks passed.
 
-The [durable scoped receipt](AENEAS-U8-MATCHES-SCOPED-ACCEPTANCE.json) binds the
+The scoped receipt `AENEAS-U8-MATCHES-SCOPED-ACCEPTANCE.json` (removed in the December 2026 proof cleanup as no code read it; see git history) bound the
 exact source, reused/fresh phases, actual streams and prior output comparisons.
 Invalid attempt01 (expected5 instead of actual6 closed functions) and incomplete
 attempt02 (wrong textual decoder-fixture spelling before mutation) remain separate,

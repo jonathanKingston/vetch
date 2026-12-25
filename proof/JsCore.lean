@@ -14,7 +14,7 @@ labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
 `return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
 `Uint8Array` length and indexing,
 `+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
-`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
+`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Object.keys` on ordinary records, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
 
@@ -33,8 +33,16 @@ particular:
   a method call on a non-string receiver stuck.
 * Locals may not shadow one another, so block scoping is the prefix of the
   local list that existed when the block started.
-* The globals `undefined`, `Number`, `Uint8Array`, `Error`, `TypeError` and
+* The globals `undefined`, `Number`, `Array`, `Uint8Array`, `Error`, `TypeError` and
   `RangeError` are assumed to be the unmodified built-ins.
+* `Array.isArray` observes the array brand of modeled dense arrays only. Proxies
+  (including revoked proxies), exotic objects and host mutation of intrinsics
+  are outside the model. It does not inspect array properties or prototypes.
+* `Object.keys` models ordinary records with distinct own enumerable string
+  data properties in creation order. It sorts array-index keys before the
+  other names. It does not model coercions, proxy traps, getters, non-enumerable
+  properties, symbols, or host mutation of intrinsics. Other object kinds
+  are stuck rather than assigned an incomplete enumeration.
 
 Early (load-time) errors that JavaScript reports for this syntax are checked
 statically by `Program.wellFormed`, so the model never runs a module an engine
@@ -127,6 +135,15 @@ inductive Expr where
   `len` copies of `value`, for a length that is an array index count
   (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
   | arrayFill (value len : Expr)
+  /-- `void Array.prototype.sort.call(array, (a, b) => a - b)`: sorts a dense
+  array of numbers in place, ascending, and gives `undefined`. ES2019 requires
+  a stable sort; for numbers a stable sort's result is the ascending order, and
+  the comparator's `a - b` has the sign of the comparison for every finite
+  number. Other contents (holes, non-numbers) are not modeled. With
+  `descending`, the comparator is `(a, b) => b - a`. -/
+  | sortNumbers (descending : Bool) (array : Expr)
+  /-- The unmodified `Object.keys(arg)`, on an ordinary modelled record. -/
+  | ownKeys (arg : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -287,9 +304,13 @@ def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
   match v with
   | .str s => if key == "length" then .ok (.num (utf16 s).length) else .error .stuck
   | .ref a => match h[a]? with
-    | some (.record fields) | some (.dense fields) => match fields.lookup key with
+    | some (.record fields) => match fields.lookup key with
       | some v => .ok v
       | none => .error .stuck
+    -- A dense array's slots are `"0"`, `"1"`, ..., so its `length` is how many.
+    | some (.dense fields) => match fields.lookup key with
+      | some v => .ok v
+      | none => if key == "length" then .ok (.num fields.length) else .error .stuck
     | some (.bytes contents) =>
         if key == "length" then .ok (.num contents.length) else
         -- The parser represents a literal numeric subscript as its property
@@ -328,6 +349,10 @@ def getIndex (h : Heap) (v i : Value) : Except Fault Value :=
           | some x => .ok (.num x)
           | none => .ok .undef
         else .ok .undef
+    -- A dense array's slot `i`, `undefined` past its end (no hole and no
+    -- inherited index property is modeled).
+    | some (.dense fields) =>
+        if 0 ≤ i then .ok ((fields.lookup (toString i.toNat)).getD .undef) else .error .stuck
     | _ => .error .stuck
   | .undef, _ | .null, _ => .error .thrown
   | _, _ => .error .stuck
@@ -346,6 +371,48 @@ def isBytesValue (h : Heap) : Value → Bool
     | some (.bytes _) => true
     | _ => false
   | _ => false
+
+/-- ECMAScript array index key: a canonical decimal integer below 2^32−1. -/
+def ownArrayIndex (key : Name) : Option Nat :=
+  let digits := key.toList
+  if digits.isEmpty || !(digits.all (fun c => '0' ≤ c && c ≤ '9')) then none else
+  let n := decimalValue digits
+  if n < 4294967295 && toString n == key then some n else none
+
+def orderedRecordKeys (keys : List Name) : List Name :=
+  let indices := keys.filterMap (fun k => (ownArrayIndex k).map (fun n => (n, k)))
+  let others := keys.filter (fun k => (ownArrayIndex k).isNone)
+  (indices.mergeSort (fun x y => x.1 ≤ y.1)).map Prod.snd ++ others
+
+def recordOwnKeys (h : Heap) : Value → Except Fault (List Name)
+  | .ref a => match h[a]? with
+    | some (.record fs) =>
+        let keys := fs.map Prod.fst
+        if keys.Nodup && !keys.contains "__proto__" then .ok (orderedRecordKeys keys) else .error .stuck
+    | _ => .error .stuck
+  | .null | .undef => .error .thrown
+  | _ => .error .stuck
+/-- Insert `x` after the elements not greater than it: a stable insertion. -/
+def insertNum (x : Int) : List Int → List Int
+  | [] => [x]
+  | y :: ys => if x < y then x :: y :: ys else y :: insertNum x ys
+
+/-- The ascending order of a list of numbers (insertion sort). -/
+def sortNums (l : List Int) : List Int := l.foldl (fun acc x => insertNum x acc) []
+
+/-- What sorting with `(a, b) => a - b` (or `b - a` when `descending`) leaves. -/
+def orderNums (descending : Bool) (ns : List Int) : List Int :=
+  if descending then (sortNums ns).reverse else sortNums ns
+
+/-- A dense array's slots `"0"`, `"1"`, ... holding these numbers. -/
+def numSlots (ns : List Int) : List (Name × Value) :=
+  ns.zipIdx.map fun (n, i) => (toString i, .num n)
+
+/-- The numbers a dense array's slots hold, when they are `"0"`, `"1"`, ...
+in order and each holds a number. -/
+def slotNums (fs : List (Name × Value)) : Option (List Int) := do
+  let ns ← fs.mapM fun (_, v) => match v with | .num n => some n | _ => none
+  if fs.map (·.1) = (List.range fs.length).map toString then some ns else none
 
 /-- Only ordinary arrays are arrays. Typed arrays are distinct. -/
 def arrayValue (h : Heap) : Value → Bool
@@ -616,6 +683,21 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
             .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
           else .error .stuck
         | _ => .error .stuck
+    | .sortNumbers d a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .ref r => match h[r]? with
+          | some (.dense fs) => match slotNums fs with
+            | some ns => return (.undef, h.set r (.dense (numSlots (orderNums d ns))))
+            | none => .error .stuck
+          | _ => .error .stuck
+        | _ => .error .stuck
+
+    | .ownKeys a => do
+        let (v, h) ← evalExpr f p path ls h a
+        let keys ← recordOwnKeys h v
+        let fields := keys.zipIdx.map (fun (k, i) => (toString i, Value.str k))
+        return (.ref h.length, h ++ [.dense fields])
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)
   | 0, _, _, _, _, _ => .error .fuel
