@@ -13,6 +13,10 @@ pub(crate) fn external_section(unit: &CompilationUnit) -> Result<String, String>
     declarations(unit, false, "$External")
 }
 
+pub(crate) fn external_partition(unit: &CompilationUnit, ordinal: usize) -> Result<String, String> {
+    declarations(unit, false, &format!("$External{ordinal}_"))
+}
+
 fn declarations(
     unit: &CompilationUnit,
     record_options: bool,

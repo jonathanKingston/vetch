@@ -201,6 +201,8 @@ pub(crate) fn bind(
         }
     }
     let mut symbols = BTreeMap::new();
+    // Only used after validation. The error contract is fixed by supports().
+    let mut decoders: Vec<(Type, Symbol)> = vec![];
     let mut callbacks = crate::callbacks::Bindings::default();
     for &index in &used {
         let Some(import) = mappings.get(&index) else {
@@ -235,12 +237,17 @@ pub(crate) fn bind(
             }
             ty if primitive(ty) => Target::Import(host),
             Type::Result(layout) if host_result::supports(layout, unit.records()) => {
-                let decode = module.symbol("checkedResult")?;
-                declarations.push(host_result::decoder(
-                    module,
-                    &decode,
-                    layout.payload(core_ir::ResultArm::Ok),
-                )?);
+                let ok = layout.payload(core_ir::ResultArm::Ok);
+                let decode = if let Some((_, code)) = decoders.iter().find(|(ty, _)| *ty == ok) {
+                    code.clone()
+                } else {
+                    let code = module.symbol("checkedResult")?;
+                    declarations.push(host_result::decoder(module, &code, ok)?);
+                    if cfg!(feature = "compact-control") {
+                        decoders.push((ok, code.clone()));
+                    }
+                    code
+                };
                 Target::CheckedResultImport { host, decode }
             }
             _ => return Err(LoweringError::UnsupportedHostSignature(import.capability)),

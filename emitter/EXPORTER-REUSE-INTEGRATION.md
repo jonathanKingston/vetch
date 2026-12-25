@@ -74,7 +74,7 @@ closed-owner preflight message. Strict guards stopped them; their raw artifacts
 remain, and fresh corrected probes passed. No compiler/proof source or budget
 changed. These are not semantic rejections or observed compiler regressions.
 
-The compact `EXPORTER-REUSE-ACCEPTANCE.json` binds current source/model/driver/
+The compact `EXPORTER-REUSE-ACCEPTANCE.json` (removed in the December 2026 proof cleanup as no code read it; see git history) bound current source/model/driver/
 binary hashes and a fully content-verified1704-file archive separately from the
 unchanged historical fixture. The main capture saved transient source/main
 .olean files but not every .server/.private companion; persistent stage outputs
@@ -132,7 +132,7 @@ The reviewed source `b1581ed9882deedc20f9035e7b6acd0f0f124d11`, tree
 `8440aac7c3d9846ac7a24a3250a3e8398a442b80`, passed fresh Studio acceptance.
 This supersedes the preparation-only status above; the older 27a receipt and
 its unprinted-single-ledger/import-companion limitations remain historical.
-`EXPORTER-REUSE-CURRENT-ACCEPTANCE.json` binds this separate cohort and archive.
+`EXPORTER-REUSE-CURRENT-ACCEPTANCE.json` (removed in the December 2026 proof cleanup as no code read it; see git history) bound this separate cohort and archive.
 
 Fresh current compiler binaries, all 21 models (including CoreScalarJs and
 CoreUnsignedValues), and one staged exporter compilation passed. Every genuine

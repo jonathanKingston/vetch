@@ -123,6 +123,7 @@ impl Typeof {
 pub struct Expr(ExprKind);
 #[derive(Debug, Clone)]
 enum ExprKind {
+    NamedFunction(Box<Stmt>),
     Record(Vec<Expr>),
     RecordField(Box<Expr>, u64),
     SchemaPathRead(Symbol, Vec<SchemaField>),
@@ -165,6 +166,13 @@ enum ExprKind {
     Call(Box<Expr>, Vec<Expr>),
 }
 impl Expr {
+    /// A regular, constructable callback. The name is local to its body.
+    pub fn named_function(symbol: &Symbol, parameters: Vec<Symbol>, body: Vec<Stmt>) -> Self {
+        Self(ExprKind::NamedFunction(Box::new(Stmt::function(
+            symbol, parameters, body,
+        ))))
+    }
+
     /// Dense private record storage. No holes, spreads or arbitrary member access.
     pub fn record(fields: Vec<Self>) -> Self {
         Self(ExprKind::Record(fields))
@@ -1334,6 +1342,14 @@ impl Validator<'_> {
     }
     fn expr(&mut self, expr: &Expr, visible: &BTreeSet<usize>) -> Result<(), BuildError> {
         match &expr.0 {
+            ExprKind::NamedFunction(decl) => {
+                // Reuse the declaration checks without leaking its binding.
+                self.statements(
+                    std::slice::from_ref(decl.as_ref()),
+                    &mut visible.clone(),
+                    false,
+                )
+            }
             ExprKind::Record(fields) => {
                 for field in fields {
                     self.expr(field, visible)?;
@@ -1739,6 +1755,13 @@ fn text_call<'a, const N: usize>(
 
 fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
     match &expr.0 {
+        ExprKind::NamedFunction(decl) => {
+            let Statement::FunctionDeclaration(mut function) = lower_statement(decl, ast) else {
+                unreachable!("named_function constructs a function declaration")
+            };
+            function.r#type = FunctionType::FunctionExpression;
+            Expression::FunctionExpression(function)
+        }
         ExprKind::Record(fields) => Expression::new_array_expression(
             SPAN,
             ArenaVec::from_iter_in(
