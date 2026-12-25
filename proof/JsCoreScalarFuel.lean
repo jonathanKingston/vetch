@@ -13,6 +13,7 @@ namespace JsCore.Scalar
 def Outcome.stuck? : Outcome → Bool
   | .stuck => true
   | .wrote _ _ _ o => o.stuck?
+  | .cell _ _ o => o.stuck?
   | _ => false
 
 theorem evalE_fuel (ps : Ctx) (g : Nat) (ls : List Value) (e : SExpr) :
@@ -56,6 +57,7 @@ theorem iterate_mono {s s' a a' : List Value → Outcome}
     | obj _ => simp [hv, Outcome.stuck?] at h
     | wrote _ _ _ _ => simp [hv, Outcome.stuck?] at h
     | dense _ => simp [hv, Outcome.stuck?] at h
+    | cell _ _ _ => simp [hv, Outcome.stuck?] at h
     | panic => rw [hs vs (by simp [hv, Outcome.stuck?]), hv]
     | next vs' =>
       rw [hs vs (by simp [hv, Outcome.stuck?]), hv]
@@ -115,6 +117,12 @@ theorem evalT_fuel (ps : Ctx) (g : Nat) (le : ps.fuel ≤ g) :
     simp only [evalT, evalE_fuel] at h ⊢
     split at h
     · exact ih _ h
+    · simp [Outcome.stuck?] at h
+  | cell i e body ih =>
+    intro ls h
+    simp only [evalT, evalE_fuel] at h ⊢
+    split at h
+    · simp only [Outcome.stuck?] at h; rw [ih ls h]
     · simp [Outcome.stuck?] at h
 
 end JsCore.Scalar

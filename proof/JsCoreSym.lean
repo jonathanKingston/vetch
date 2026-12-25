@@ -209,6 +209,8 @@ inductive SVal where
   /-- What `$parse_decimal(text, signed)` returned: the integer `text` reads
   as, or `undefined`. -/
   | parsed (signed : Bool) (text : SExpr)
+  /-- The cell record passed as argument `param` (Rust's `&mut String`). -/
+  | pcell (param : Nat)
   deriving DecidableEq, Repr
 
 structure Slot where
@@ -237,6 +239,8 @@ a caller's `Map`. -/
 structure SHeap where
   objs : List SObject
   log : Option MapLog
+  /-- The cell argument the code wrote, and the string it now holds. -/
+  cell : Option (Nat × SExpr)
   deriving DecidableEq, Repr
 
 structure St where
@@ -338,6 +342,13 @@ def _root_.JsCore.Scalar.Ty.concat (a b : Ty) : Prop :=
 
 instance (a b : Ty) : Decidable (a.concat b) := by unfold JsCore.Scalar.Ty.concat; exact inferInstance
 
+/-- The string cell argument `i` holds: the last one written, else its own
+(none after a write to another cell). -/
+def cellNow (sh : SHeap) (i : Nat) : Option SExpr :=
+  match sh.cell with
+  | some (j, e) => if j = i then some e else none
+  | none => some (.pfield i "value")
+
 def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
   | .var x => lookupS env x
   | .lit (.num n) => if 0 ≤ n ∧ n ≤ u32Max then some (.scalar (.lit n.toNat) .u32) else none
@@ -350,8 +361,11 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
     | some (.ref a) => match sh.objs[a]? with
       | some r => r.fields.lookup k
       | none => none
-    | some (.bytes i) => if k = "length" then some (.scalar (.byteLen i) .u32) else none
-    | some (.pobj i fs) => (fs.lookup k).map fun t => .scalar (.pfield i k) t.slotTy
+    -- Other caller objects are read only while no cell has been written.
+    | some (.bytes i) => if k = "length" ∧ sh.cell = none then some (.scalar (.byteLen i) .u32) else none
+    | some (.pobj i fs) => if sh.cell = none then (fs.lookup k).map fun t => .scalar (.pfield i k) t.slotTy
+      else none
+    | some (.pcell i) => if k = "value" then (cellNow sh i).map (.scalar · .text) else none
     | _ => none
   | .not a => match pureE env sh a with
     | some (.scalar s .bool) => some (.scalar (.not s) .bool)
@@ -419,10 +433,10 @@ def logWrites (sh : SHeap) (s i : Nat) : Option (List (Nat × Nat)) :=
 store and the token's argument. -/
 def mapRefOf (p : Program) (path : String) (env : SEnv) (sh : SHeap) : Expr → Option (Nat × Nat)
   | .mapCall .get (.field (.global "$maps") "u32") [tok] => match pureE env sh tok with
-    | some (.ptoken r s i) => if mapsRec? p path = some r then some (s, i) else none
+    | some (.ptoken r s i) => if mapsRec? p path = some r ∧ sh.cell = none then some (s, i) else none
     | _ => none
   | .var x => match lookupS env x with
-    | some (.pmap s i) => some (s, i)
+    | some (.pmap s i) => if sh.cell = none then some (s, i) else none
     | _ => none
   | _ => none
 
@@ -588,7 +602,8 @@ def MapLog.below (b : Nat) (l : MapLog) : Bool :=
   l.writes.all fun (k, v) => decide (k < b) && decide (v < b)
 
 def SHeap.below (b : Nat) (sh : SHeap) : Bool :=
-  (sh.objs.all fun o => o.fields.all fun (_, v) => SVal.below b v) && (sh.log.all (MapLog.below b))
+  (sh.objs.all fun o => o.fields.all fun (_, v) => SVal.below b v) && (sh.log.all (MapLog.below b)) &&
+    (sh.cell.all fun (_, e) => SExpr.below b e)
 
 /-- The first `return` a symbolic tree reaches, if any. -/
 def firstRet : STree Out → Option (SVal × SHeap)
@@ -652,6 +667,55 @@ def pinned (body : Stmt) : List Name :=
   let es := copiesIn body
   keepCopies es (es.length + 1) (es.map (·.1))
 
+/-- A string, as a symbolic expression. -/
+def textOf : Option SVal → Option SExpr
+  | some (.scalar t .text) => some t
+  | some (.str s) => some (.str s)
+  | _ => none
+
+/-- A string the code holds: symbolic text or a literal. -/
+def isText : Option SVal → Bool
+  | some (.scalar _ .text) => true
+  | some (.str _) => true
+  | _ => false
+
+/-- A guard in an inlined callee that passes on what the caller handed it:
+`if (!$text(q)) throw ...` on a string, and the string cell guard on a fresh
+record whose `value` is a string. -/
+def guardPasses (p : Program) (path : String) (st : St) : Expr → Bool
+  | .not (.call g [.var q]) => match resolve p (p.length + 1) path g with
+    | some (_, fn) => textGuard? fn && isText (lookupS st.env q)
+    | none => false
+  | .or (.or (.bin .strictEq (.var q1) .null) (.bin .strictNe (.typeOf (.var q2)) (.lit (.str "object"))))
+      (.not (.call g [.field (.var q3) "value"])) =>
+    match resolve p (p.length + 1) path g, lookupS st.env q1 with
+    | some (_, fn), some (.ref a) => match st.heap.objs[a]? with
+      | some r => textGuard? fn && q1 == q2 && q2 == q3 && r.kind == .record && isText (r.fields.lookup "value")
+      | none => false
+    | _, _ => false
+  | _ => false
+
+/-- `cell.value = e` for cell argument `i`. -/
+def cellWrite (st : St) (i : Nat) (key : Name) (e : Expr) : Option (STree Out) := do
+  let t ← textOf (pureE st.env st.heap e)
+  if key = "value" ∧ (st.heap.cell.all fun (j, _) => j = i) then
+    return .leaf (.next { st with heap := { st.heap with cell := some (i, t) } })
+  else none
+
+/-- `o.key = e`: a field of a fresh object, or the cell argument's `value`. -/
+def fieldAssign (st : St) (o : Expr) (key : Name) (e : Expr) : Option (STree Out) :=
+  match pureE st.env st.heap o with
+  -- `cell.value = text`: the only write to a caller's object.
+  | some (.pcell i) => cellWrite st i key e
+  | _ => do
+    let .ref a ← pureE st.env st.heap o | none
+    let r ← st.heap.objs[a]?
+    let v ← pureE st.env st.heap e
+    if r.kind = .record ∨ (r.fields.lookup key).isSome = true then
+      let updated := { r with fields := setFieldS r.fields key v }
+      return .leaf (.next { st with heap := { st.heap with objs := st.heap.objs.set a updated } })
+    else none
+
 /-- A loop whose body `sym` reads, from state `st`, with the locals `pin` pinned. -/
 def symLoop (sym : St → Option (STree Out)) (st : St) (label : Option Name) (c : Expr) (as : List Name)
     (pin : List Name) : Option (STree Out) := do
@@ -695,13 +759,13 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
       | _, some op, [.scalar a .u64, .scalar b .u64] =>
         some (.bind op a b (.leaf (.scalar (.local n) .u64, sh, n + 1)))
       | _, _, [.pmap s i, .scalar key .text, .scalar val .u32] =>
-        if mapInsert? p path' fn = true then do
+        if mapInsert? p path' fn = true ∧ sh.cell = none then do
           let w ← logWrites sh s i
           let log : MapLog := ⟨s, i, w ++ [(n, n + 1)]⟩
           return .let_ key (.let_ val (.branch (.mapHas s i w (.local n))
             (.let_ (.mapGet s i w (.local n))
               (.leaf (.ref sh.objs.length,
-                ⟨sh.objs ++ [⟨.record, [("value", .scalar (.local (n + 2)) .u32)]⟩], some log⟩, n + 3)))
+                ⟨sh.objs ++ [⟨.record, [("value", .scalar (.local (n + 2)) .u32)]⟩], some log, sh.cell⟩, n + 3)))
             (.leaf (.null, { sh with log := some log }, n + 2))))
         else none
       | _, _, _ =>
@@ -744,6 +808,7 @@ def symRhs : Nat → Program → String → St → Expr → Option (STree VOut)
     | .index o i => do
       let .bytes j ← pureE st.env st.heap o | none
       let .scalar s .u32 ← pureE st.env st.heap i | none
+      if st.heap.cell.isSome then none
       return .let_ (.byteAt j s) (.leaf (.scalar (.local st.n) .u32, st.heap, st.n + 1))
     -- `c ? y : n` with a Boolean `c`: each arm on its own path.
     | .cond c y n => do
@@ -792,14 +857,7 @@ def symStmt : Nat → Program → String → St → Stmt → Option (STree Out)
       let .scalar b .u32 ← pureE st.env st.heap e | none
       let env ← storeS st.env x (.scalar (.local st.n) .u32)
       return .let_ (.plus a b) (.leaf (.next ⟨env, st.heap, st.n + 1⟩))
-    | .assign (.field o key) .set e => do
-      let .ref a ← pureE st.env st.heap o | none
-      let r ← st.heap.objs[a]?
-      let v ← pureE st.env st.heap e
-      if r.kind = .record ∨ (r.fields.lookup key).isSome = true then
-        let updated := { r with fields := setFieldS r.fields key v }
-        return .leaf (.next { st with heap := { st.heap with objs := st.heap.objs.set a updated } })
-      else none
+    | .assign (.field o key) .set e => fieldAssign st o key e
     | .eval e => do
       let t ← symRhs k p path st e
       t.graft fun (_, sh, n) => some (.leaf (.next ⟨st.env, sh, n⟩))
@@ -824,12 +882,14 @@ def symStmt : Nat → Program → String → St → Stmt → Option (STree Out)
         -- A payload enum argument: the yes side has the variant's fields, the
         -- no side one variant fewer (none left: unreachable for typed arguments).
         let .ppay i vars ← lookupS st.env q | none
+        if st.heap.cell.isSome then none
         let y ← symStmt k p path ⟨refineS st.env q (tagYes i vars name), st.heap, st.n⟩ yes
         let n ← match no with
           | some no => symStmt k p path ⟨refineS st.env q (tagNo i vars name), st.heap, st.n⟩ no
           | none => some (.leaf (.next ⟨refineS st.env q (tagNo i vars name), st.heap, st.n⟩))
         return .branch (.tagIs i name) y n
-      | none => do
+      | none =>
+        if isThrow yes && no.isNone && guardPasses p path st c then some (.leaf (.next st)) else do
         let .scalar s .bool ← pureE st.env st.heap c | none
         match litBool s with
         | some true => symStmt k p path st yes
@@ -923,6 +983,16 @@ def checkGuards (p : Program) (path : String) (seen : List Name) :
     | some (_, fn) =>
       if q' = q ∧ textGuard? fn = true ∧ isThrow yes = true then checkGuards p path seen qs ts rest else none
     | none => none
+  -- `if (q === null || typeof q !== "object" || !$text(q.value)) throw ...`
+  | q :: qs, .cell :: ts,
+      .branch (.or (.or (.bin .strictEq (.var q1) .null) (.bin .strictNe (.typeOf (.var q2)) (.lit (.str "object"))))
+        (.not (.call g [.field (.var q3) "value"]))) yes none :: rest =>
+    match resolve p (p.length + 1) path g with
+    | some (_, fn) =>
+      if q1 = q ∧ q2 = q ∧ q3 = q ∧ textGuard? fn = true ∧ isThrow yes = true then
+        checkGuards p path seen qs ts rest
+      else none
+    | none => none
   -- `if (!$maps.u32.has(q)) throw ...`
   | q :: qs, .mapToken r _ :: ts,
       .branch (.not (.mapCall .has (.field (.global "$maps") "u32") [.var q'])) yes none :: rest =>
@@ -938,6 +1008,7 @@ def initialSlots : Nat → List Name → List Ty → SEnv
   | i, q :: qs, .obj fs :: ts => ⟨q, false, .pobj i fs⟩ :: initialSlots (i + 1) qs ts
   | i, q :: qs, .pay vs :: ts => ⟨q, false, .ppay i vs⟩ :: initialSlots (i + 1) qs ts
   | i, q :: qs, .mapToken r s :: ts => ⟨q, false, .ptoken r s i⟩ :: initialSlots (i + 1) qs ts
+  | i, q :: qs, .cell :: ts => ⟨q, false, .pcell i⟩ :: initialSlots (i + 1) qs ts
   | i, q :: qs, t :: ts => ⟨q, false, .scalar (.param i) t⟩ :: initialSlots (i + 1) qs ts
   | _, _, _ => []
 
@@ -976,7 +1047,7 @@ def finishRet : Out → Option Tree
   | _ => none
 
 /-- `finishRet`, and with the writes to a caller's `Map`, if any. -/
-def finishLeaf (o : Out) : Option Tree := do
+def finishMap (o : Out) : Option Tree := do
   let t ← finishRet o
   match o with
   | .ret _ sh _ => match sh.log with
@@ -995,17 +1066,33 @@ def fillTail? (body : List Stmt) : Option (List Stmt × Name × Expr × Expr) :=
 /-- How the statements before such a tail end: normally, with no caller `Map`
 written, `x` a non-constant local, `a` a scalar and `b` a `u32`. -/
 def fillLeaf (x : Name) (a b : Expr) : Out → Option Tree
-  | .next st => match st.heap.log with
-    | some _ => none
-    | none => do
+  | .next st => match st.heap.log, st.heap.cell with
+    | none, none => do
       let _ ← lookupS st.env x
       let _ ← storeS st.env x .havoc
       let .scalar sa _ ← pureE st.env st.heap a | none
       let .scalar sb .u32 ← pureE st.env st.heap b | none
       some (.fill sa sb)
+    | _, _ => none
+  | _ => none
+
+/-- `finishMap`, and with the string a cell argument now holds, if it was written. -/
+def finishLeaf (o : Out) : Option Tree := do
+  let t ← finishMap o
+  match o with
+  | .ret _ sh _ => match sh.cell with
+    | none => some t
+    | some (i, e) => some (.cell i e t)
   | _ => none
 
 def finishTree : STree Out → Option Tree := finishWith finishLeaf
+
+/-- At most one cell argument, and then every other argument a primitive:
+written cells are never read as other arguments. -/
+def cellsAlone (tys : List Ty) : Bool :=
+  !tys.contains .cell ||
+    ((tys.filter (· = .cell)).length = 1 &&
+      tys.all fun t => t = .cell ∨ t = .u32 ∨ t = .bool ∨ t = .u8 ∨ t = .i32 ∨ t = .u64 ∨ t = .text)
 
 /-- The tree computed by the function `path` exports as `exported`, whose
 parameters are guarded to `tys`. -/
@@ -1013,14 +1100,14 @@ def symExport (k : Nat) (p : Program) (path : String) (exported : Name) (tys : L
   let m ← p.lookup path
   let (localName, _) ← m.exports.find? (·.2 == exported)
   let fn ← m.function? localName
-  if fn.params.length = tys.length ∧ distinct fn.params = true then
+  if fn.params.length = tys.length ∧ distinct fn.params = true ∧ cellsAlone tys = true then
     let rest ← checkGuards p path fn.params fn.params tys fn.body
     match fillTail? rest with
     | some (pre, x, a, b) =>
-      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ pre
+      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none, none⟩, 0⟩ pre
       finishWith (fillLeaf x a b) t
     | none =>
-      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none⟩, 0⟩ rest
+      let t ← symList k p path ⟨initialSlots 0 fn.params tys, ⟨[], none, none⟩, 0⟩ rest
       finishTree t
   else none
 

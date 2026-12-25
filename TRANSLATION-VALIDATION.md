@@ -22,7 +22,9 @@ result as a claim about browser execution assumes:
   `Array.isArray`, `Object.hasOwn`, the error constructors).
 - Rust, Charon and Aeneas faithfully produce the checked source model. The
   validators compare against the model generated in the current build, not a
-  handwritten replacement for it.
+  handwritten replacement for it. Nothing proves this; it is tested instead:
+  `tools/rust_js_differential.mjs` (below) runs random crates natively and as
+  emitted JavaScript and compares the results.
 - Lean's kernel and the standard axioms reported by `#print axioms` are sound.
 
 The certificates do not cover `host.mjs`, TypeScript declarations, the event
@@ -42,6 +44,47 @@ The build compiles the models and validators, generates and kernel-checks every
 artifact certificate, and runs the mutation tests below.
 `python3 tools/verify.py --aeneas-dir ... --chrome ...` runs this build plus the
 existing scalar, native differential, TypeScript, rejection and browser checks.
+
+### Random crates against native Rust
+
+A proof shows that code matches its specification, not that the specification
+says what Rust does. Here the specifications are the Lean model of JavaScript
+(fuzzed against Node by `tools/js_core_fuzz.mjs`) and the Charon/Aeneas reading
+of Rust, which every certificate trusts. `tools/rust_js_differential.mjs` tests
+the second end to end. It generates random crates in the subset that
+[RUST-SUPPORT.md](RUST-SUPPORT.md) lists (`u8`, `u32`, `i32`, `u64`, `f64` and
+`bool`, checked and wrapping arithmetic, `checked_*` with `Option` combinators
+and closures, casts, integer `match`, payload enums, records with `&mut self`
+methods, `Result` with `?`, `for`/`while` loops with `break`/`continue`, arrays,
+generics and closures), compiles each one natively with `rustc` (overflow checks
+on) and with Charon and `llbc-emit-js`, calls every export on edge and random
+inputs in both, and requires the same value, JavaScript type and panics.
+
+```sh
+node tools/rust_js_differential.mjs --aeneas BUNDLE --emitter target/emitter/debug/llbc-emit-js \
+    --scalar dist/scalar.mjs --seed 1 --programs 40 [--shared --depth 1 --types u32,bool --without ...]
+node tools/rust_js_differential.mjs ... --crate my_crate.rs   # one hand-written crate on random inputs
+```
+
+A disagreement is shrunk automatically (statements, items and subexpressions
+are replaced while the failure persists) and printed as a small crate. A crate
+the default emitter refuses also fails the run, because the generator only uses
+listed constructs. `--mutants` injects plausible emitter bugs into the emitted
+modules and reports how many runs catch each.
+
+Random programs rarely reach an off-by-one guard, so each crate also gets
+`--probes` (default 6) exports that apply one operation (arithmetic, a shift,
+a `checked_*` or `wrapping_*` method, or a cast) straight to their parameters,
+called on every combination of boundary values such as 0, 31, 32, `u32::MAX`,
+`i32::MIN`, -1, -0, NaN and the float-to-int saturation edges. With them, all
+19 mutants are caught on the 40 default crates; without them, three never were
+(negative zero, `i32::MIN / -1` and the checked `i32` add bound). `verify.py` runs 40 crates with
+the default emitter, 12 small `u32`/`bool` crates that the shared backend also
+compiles (it refuses most larger ones), and the regression crates in
+`tools/fixtures/differential/`.
+
+Known differences are not generated: `usize` is 32-bit in JavaScript, so
+`usize` values stay small.
 
 ## Complete scalar units from Aeneas
 
@@ -425,6 +468,20 @@ the ordinary uncompressed build are outside this extra theorem.
 byte certificates, negative controls, native histories and strict
 declaration checks. Chromium checks the same emitted artifacts.
 
+The synthetic `guard-body-use` case inserts a temporary before a loop test
+and consumes it in the body. Its two added assignments have only a
+`kind` field. The readable emitter still consumes that original input.
+The [Aeneas test](tools/aeneas_guard_body.mjs) supplies two fresh IDs,
+the enclosing loop span and empty comment lists in a separate copy.
+It erases those additions and checks equality with the original document
+before using the copy. The extraction and compact byte certificates bind
+the annotated input. This test compares the readable emitter and compact
+Aeneas output on 4,247 histories. The empty input preserves the initial
+count, an ordinary byte sets it to nine and a heading can increment it to
+ten. The JavaScript mutation changes the nine in that increment. This
+fixture has no native Rust oracle of its own. The original scanner keeps
+its native comparisons, proof inputs and size limits.
+
 In `tools/guard_order.rs`, the final unsuccessful loop test still increments
 the tick counter. A different loop has two exits that return different
 offsets. The compact emitter assigns the computed scalar to a carried
@@ -804,6 +861,24 @@ arguments refer to the very same heap object. Another theorem covers
 rejected JsCore inputs. An accessor can change a
 value between reads or throw. Those effects remain outside the stable
 source theorem and have separate runtime checks.
+
+#### Direct live field reads
+
+Use `--only Projections` for the [by-value and borrowed
+reads](tools/aeneas_word_projection.rs). Each live wrapper decodes a flat
+record of two `u32` fields and passes the same object to a unary worker.
+The [projection checker](proof/JsCoreRecordChoice.lean) resolves the
+export, decoder, worker and observer and checks their bodies. It verifies
+the selected key and the returned value. Substituting the other field,
+rejecting zero, changing the receiver, replacing the result with zero or
+skipping the decoder must fail the boundary theorem for each export.
+
+The [agreement proof](proof/AeneasJsCorePaths.lean) uses the extracted
+source equation on stable own data properties. The successful call leaves
+the modeled heap unchanged. A second theorem covers arguments rejected
+by the two-field JsCore guard. The ordinary record argument proof remains
+separate. Changing getters, reentry and exception identity require runtime
+comparisons.
 
 #### Conditional and nested field reads
 

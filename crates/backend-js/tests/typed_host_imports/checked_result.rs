@@ -503,3 +503,83 @@ assert.equal(run(false, true), 2);
         String::from_utf8_lossy(&checked.stderr)
     );
 }
+
+#[test]
+fn compact_decoders_share_only_equal_success_types_and_still_read_each_result() {
+    let number = OptionPayload::UInt(UInt::U32);
+    let capabilities = [
+        ("first", number),
+        ("second", number),
+        ("flag", OptionPayload::Bool),
+    ];
+    let module = build(
+        Function {
+            parameters: vec![COUNT],
+            result: COUNT,
+            blocks: vec![Block {
+                parameters: vec![(ValueId(0), COUNT)],
+                instructions: (0..3).map(|i| step(i + 1, i, 0)).collect(),
+                terminator: Terminator::Return(ValueId(0)),
+            }],
+        },
+        capabilities
+            .iter()
+            .map(|&(name, payload)| HostCapability {
+                name: name.into(),
+                parameters: vec![COUNT],
+                result: Type::Result(layout(ResultPayload::Value(payload))),
+            })
+            .collect(),
+        vec![RecordLayout {
+            fields: vec![RecordField {
+                name: "name".into(),
+                ty: Type::String,
+            }],
+        }],
+    );
+    let host = data_module("export const first=()=>read(1), second=()=>read(2), flag=()=>read(3);");
+    let imports: Vec<_> = capabilities
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| binding(i, &host, name))
+        .collect();
+    let generated = lower_unit_with_host_imports(&module, &imports).unwrap();
+    let source = generated.source();
+    let decoders = source
+        .lines()
+        .filter(|s| s.starts_with("function ") && s.contains("_checkedResult("))
+        .count();
+    assert_eq!(
+        decoders,
+        if cfg!(feature = "compact-control") {
+            2
+        } else {
+            3
+        }
+    );
+    let script = r#"
+import assert from 'node:assert/strict';
+const {run} = await import('data:text/javascript,' + encodeURIComponent(process.argv[1]));
+const marker = {}, calls = [];
+let bad = 0;
+globalThis.read = i => ({get ok() {
+    calls.push(i);
+    if (bad === -i) throw marker;
+    if (bad === i) return i === 3 ? 0 : false;
+    return i === 3 ? false : 0;
+}});
+assert.equal(run(7), 7);
+assert.deepEqual(calls.splice(0), [1,2,3]);
+for (bad of [1,2,3,-1,-2,-3]) {
+    assert.throws(() => run(7), bad > 0 ? TypeError : e => e === marker);
+    assert.deepEqual(calls.splice(0), [1,2,3].slice(0,Math.abs(bad)));
+}
+"#;
+    assert!(
+        Command::new("node")
+            .args(["--input-type=module", "-e", script, source])
+            .status()
+            .unwrap()
+            .success()
+    );
+}

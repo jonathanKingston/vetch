@@ -5,16 +5,20 @@ use super::*;
 use crate::scalar_core::owned_text::projected_mut::{edits::action, schedule::Schedule};
 use std::collections::BTreeMap;
 
+pub(crate) mod functional;
+
 pub(in crate::llbc_unit) struct Plan {
     pub(super) model: l::Id,
+    selector: l::Id,
     workers: BTreeMap<l::Id, change::Change>,
     arms: Vec<(u32, Arm)>,
 }
 
 enum Arm {
-    Append(Schedule, l::Id),
+    Append(Schedule, l::Id, l::Id),
     Search(l::Id, change::Wrapper),
     Set {
+        callee: l::Id,
         field: usize,
         nominal: l::Id,
         tags: Vec<u32>,
@@ -29,6 +33,7 @@ impl Plan {
     ) -> Result<Self> {
         let graph = Graph::new(source)?;
         let action::Dispatch {
+            selector,
             model,
             arms: source_arms,
         } = action::check(source, root, records)?;
@@ -36,7 +41,7 @@ impl Plan {
         let mut arms = Vec::new();
         for (tag, arm) in source_arms {
             let arm = match arm {
-                action::Arm::Append { plan, row } => Arm::Append(plan, row),
+                action::Arm::Append { callee, plan, row } => Arm::Append(plan, row, callee),
                 action::Arm::ById(id) => {
                     let wrapper = graph.get(id)?;
                     let worker = private_callee(&graph, wrapper)?.def_id;
@@ -54,10 +59,12 @@ impl Plan {
                     Arm::Search(worker, w)
                 }
                 action::Arm::Set {
+                    callee,
                     field,
                     nominal,
                     tags,
                 } => Arm::Set {
+                    callee,
                     field,
                     nominal,
                     tags,
@@ -66,6 +73,7 @@ impl Plan {
             arms.push((tag, arm));
         }
         Ok(Self {
+            selector,
             model,
             workers,
             arms,
@@ -104,7 +112,7 @@ impl Plan {
         for (tag, arm) in &self.arms {
             effects.function = c::FunctionId(unit.functions.len());
             let (body, arg) = match arm {
-                Arm::Append(plan, row) => {
+                Arm::Append(plan, row, _) => {
                     let row = *unit.records.ids.get(row).ok_or("missing append layout")?;
                     (model_append::lower(plan, model, row, &mut effects), 3)
                 }
@@ -113,6 +121,7 @@ impl Plan {
                     2,
                 ),
                 Arm::Set {
+                    callee: _,
                     field,
                     nominal,
                     tags,

@@ -178,6 +178,37 @@ fn private_codec_against_native() {
             valid.trim_end_matches('}').to_owned(),
         ]);
     }
+    // Vary the integer immediately before the task fields and keep the title
+    // spelling intact, including inputs that a general JSON parser would change.
+    for id in [
+        "0",
+        "109",
+        "4294967295",
+        "",
+        "01",
+        "1e2",
+        "4294967296",
+        "42949672950",
+    ] {
+        cases.push(format!(
+            r#"{{"version":1,"next_id":2,"tasks":[{{"id":{id},"completed":false,"title":"a\n\"b😀"}}]}}"#
+        ));
+    }
+    for title in [
+        "\n",
+        "\0",
+        r"\/",
+        r"\u000a",
+        r"\u000A",
+        r"\n",
+        r"\ud83d\ude00",
+        "😀",
+        r"\u0000",
+    ] {
+        cases.push(format!(
+            r#"{{"version":1,"next_id":2,"tasks":[{{"id":10,"completed":false,"title":"A{title}B"}}]}}"#
+        ));
+    }
     let expected = native(&cases, true);
     assert!(expected.iter().flatten().count() >= 12);
     let mut node_cases = vec![];

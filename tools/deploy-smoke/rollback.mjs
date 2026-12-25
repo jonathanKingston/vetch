@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
 import {copyFile, cp, mkdir, mkdtemp, readFile, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
@@ -7,17 +9,20 @@ import {count} from "./interact.mjs";
 import {serve, sha, withBrowser} from "./server.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
-const [input, option] = process.argv.slice(2);
-const withAeneas = option === "--aeneas";
-const stale = withAeneas ? undefined : option;
+const [input, ...options] = process.argv.slice(2);
+const withAeneas = options.includes("--aeneas");
+const withInstaller = options.includes("--installer");
+const negative = options.filter(x => !["--aeneas", "--installer"].includes(x));
+const [stale] = negative;
 const sequence = ["legacy", "shared", "legacy"];
 if (withAeneas) sequence.push("aeneas", "legacy");
 else console.log("UNVERIFIED Aeneas counter (supply --aeneas with a full compiler build)");
 const js = "dist/counter.mjs";
 const declarations = "dist/counter.d.mts";
 const pair = [js, declarations];
-if (!input || process.argv.length > 4 || (stale && !pair.includes(stale))) {
-  throw Error("Usage: npm run rollback -- /absolute/path/to/legacy-dist [--aeneas|dist/counter.mjs|dist/counter.d.mts]");
+if (!input || options.length !== new Set(options).size || negative.length > 1 ||
+    (stale && !pair.includes(stale)) || (withAeneas && (stale || withInstaller))) {
+  throw Error("Usage: npm run rollback -- /absolute/path/to/legacy-dist [--installer] [--aeneas|dist/counter.mjs|dist/counter.d.mts]");
 }
 const dist = resolve(process.env.INIT_CWD ?? ".", input);
 const modules = {legacy: "counter", shared: "counter-shared-llbc", aeneas: "counter-aeneas"};
@@ -34,7 +39,40 @@ for (const backend of new Set(sequence)) {
 }
 for (const file of pair) assert.notEqual(expected.legacy[file], expected.shared[file], file);
 
-const site = await mkdtemp(join(tmpdir(), "vetch-rollback-"));
+const work = await mkdtemp(join(tmpdir(), "vetch-rollback-"));
+const site = join(work, "site");
+const stage = join(work, "stage");
+const installerFiles = ["host.mjs", "scalar.mjs", "counter.mjs", "counter.d.mts",
+  "counter-shared-llbc.mjs", "counter-shared-llbc.d.mts"];
+const run = promisify(execFile);
+
+async function prepareInstaller() {
+  await mkdir(join(stage, "dist/default"), {recursive: true});
+  await mkdir(join(stage, "proof"), {recursive: true});
+  for (const file of installerFiles) await copyFile(join(dist, file), join(stage, "dist", file));
+  for (const file of ["counter.mjs", "scalar.mjs"]) {
+    await copyFile(join(stage, "dist", file), join(stage, "dist/default", file));
+  }
+  // These tracked files exercise publication and rollback only;
+  // this focused replay does not regenerate or kernel-check certificates.
+  await cp(join(root, "proof/generated"), join(stage, "proof/generated"), {recursive: true});
+  await copyFile(join(root, "proof/generated/Counter.lean"), join(stage, "Counter.lean"));
+}
+
+async function publish(backend) {
+  if (!withInstaller) {
+    for (const file of pair) await copyFile(artifact(backend, file), join(site, file));
+    return;
+  }
+  await run("python3", [join(root, "tools/install_backend.py"),
+    backend === "shared" ? "counter" : "default", site, stage, join(work, "unused"), ...installerFiles]);
+  for (const file of ["host.mjs", "scalar.mjs"]) {
+    assert.equal(sha(await readFile(join(site, "dist", file))), sha(await readFile(join(dist, file))));
+  }
+  const fallback = join(site, "dist/default/counter.mjs");
+  if (backend === "shared") assert.equal(sha(await readFile(fallback)), expected.legacy[js]);
+  else await assert.rejects(readFile(fallback), {code: "ENOENT"});
+}
 
 function policy(file) {
   // Keep stable dependencies warm. Mutable URLs need revalidation at each visit.
@@ -51,7 +89,7 @@ async function cycle(browser, base, requests) {
   page.on("pageerror", error => errors.push(error.message));
   page.on("requestfailed", request => errors.push(request.url()));
   for (const [i, backend] of sequence.entries()) {
-    for (const file of pair) await copyFile(artifact(backend, file), join(site, file));
+    await publish(backend);
     requests.length = 0;
     // Capture the import itself. Refetching the URL could hide stale executed JS.
     const [module] = await Promise.all([
@@ -84,14 +122,19 @@ async function cycle(browser, base, requests) {
 }
 
 try {
-  await mkdir(join(site, "dist"));
+  await mkdir(join(site, "dist"), {recursive: true});
+  if (withInstaller) await prepareInstaller();
   await mkdir(join(site, "browser"));
   for (const file of ["index.html", "main.mjs", "host.mjs"]) {
     await copyFile(join(root, "browser", file), join(site, "browser", file));
   }
   for (const file of ["host.mjs", "scalar.mjs"]) await copyFile(join(dist, file), join(site, "dist", file));
   await cp(join(root, "node_modules/d3-format"), join(site, "node_modules/d3-format"), {recursive: true});
-  await withBrowser(browser => serve(site, "/vetch/", (base, requests) => cycle(browser, base, requests), policy));
+  await withBrowser(async browser => {
+    for (const prefix of ["/", "/vetch/"]) {
+      await serve(site, prefix, (base, requests) => cycle(browser, base, requests), policy);
+    }
+  });
 } finally {
-  await rm(site, {recursive: true, force: true});
+  await rm(work, {recursive: true, force: true});
 }

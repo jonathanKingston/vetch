@@ -103,13 +103,16 @@ fn suffix_loop_and_prefix_search() {
         }
     }
     node(&unit, cases);
-    let p = lower(&source, "leading_digit").unwrap();
-    assert!(
-        p.functions[0]
-            .blocks
+    // Include callees so splitting out a second digit scan is caught too.
+    let p = lower(&source, "decode_number").unwrap();
+    assert_eq!(
+        p.functions
             .iter()
+            .flat_map(|f| &f.blocks)
             .flat_map(|b| &b.instructions)
-            .any(|i| matches!(i.operation, c::Operation::StrStripPrefix { .. }))
+            .filter(|i| matches!(i.operation, c::Operation::StrStripPrefix { .. }))
+            .count(),
+        1
     );
 }
 

@@ -96,6 +96,8 @@ noncomputable def evalCalls (calls : CallResolver) (params locals : List Value) 
       | none => .fail .undef
   | .vectorRepeat element value count =>
     evalVectorRepeat element (evalExpr params locals value) (evalExpr params locals count)
+  | .stringEdit op target operand =>
+    evalStringEdit op (evalExpr params locals target) (evalExpr params locals operand)
 noncomputable def evalStepCalls (calls : CallResolver) (params locals : List Value) :
     LoopStep → Result (ControlFlow (List Value) Value)
   | .cont values => match evalArguments params locals values with

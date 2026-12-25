@@ -32,8 +32,19 @@ have no pass threshold.
 
 ## Network regression
 
-Run these against either the Pages bundle or the larger preview. The full
-`site` command above requires the preview inventory.
+Use the default `site` inventory for the gallery with per-demo size cards
+and Streaming Markdown. Use `--pages` for the public layout with the central
+size matrix. Both inventories check duplicates and unavailable entries.
+Neither accepts the other layout as a fallback. To reproduce the Pages run
+use a checkout with an up-to-date `origin/gh-pages` ref.
+
+```sh
+pages=$(mktemp -d)
+git archive origin/gh-pages | tar -x -C "$pages"
+npm --prefix tools/deploy-smoke run site -- "$pages" --pages
+```
+
+Run the following against either static bundle.
 
 ```sh
 npm --prefix tools/deploy-smoke test
@@ -52,17 +63,26 @@ navigation locally. A navigation request alone never proves user intent.
 
 The `network` command visits every static index on both mounts, checks for
 a connection policy that allows only the page's own origin or nothing,
-performs the listed demo actions and switches engines in place, including the CSV and Markdown worker implementations.
+performs the listed demo actions and switches engines in place, including
+the CSV and Markdown worker implementations.
+The root mount uses the desktop viewport. The project mount uses 375 × 812
+CSS pixels and checks for horizontal document overflow. Each selector is
+tested from a fresh default load with each alternative, except for the decimal
+parser where all builds start loaded and the test switches to the Wasm VM.
 Each switch observes the selected input, newly requested engine where
 applicable, and visible interaction result. It observes another 500 ms after
-the action. This is a bounded Chromium check. It makes no assumptions about
+the action. For the same input and viewport, it compares CSV cells, rendered
+Markdown, Life and point brush canvases, exported Glitch and Dither PNGs,
+and each sound demo’s filtered waveform across its engines. Image tests
+also reject corrupt uploads and check that the rendered image survives.
+This is a bounded Chromium check. It makes no assumptions about
 worker response headers. The test uses two loopback origins to prove a page
 fetch and an independent worker fetch are blocked before the second server
 receives anything, and also checks rejection by a page CSP.
 
-`.github/workflows/deployment-origin.yml` runs the controls and the network
-check against a separate checkout of `gh-pages` on manual dispatch and PRs
-touching this harness. It never deploys. Run against freshly packaged assets
+`.github/workflows/deployment-origin.yml` runs the controls, network check
+and Pages link inventory against a separate checkout of `gh-pages` on manual
+dispatch and PRs touching this harness. It never deploys. Run against freshly packaged assets
 before publishing as well. The warm-cache replay below deliberately omits
 routing because Playwright routing disables the HTTP cache.
 
@@ -84,24 +104,29 @@ experimental across these demos.
 | Decimal parser | Experimental | Yes | Experimental | Experimental | Parse 12.34 |
 | CI explorer | Yes | Yes | Experimental | Experimental | Filter out all groups |
 | CI report model | Not built | Yes | Not built | Not built | Filter out all groups |
-| Life | Yes | Yes | Experimental | Experimental | Step one generation |
-| CommonMark lab | Experimental | Experimental | Experimental | Experimental | Render a custom heading |
-| CSV inspector | Experimental | Experimental | Experimental | Experimental | Load a new two-row file |
-| Glitch art | Yes | Yes | Experimental | Experimental | Change preset and verify that the canvas changes |
-| Dither | Yes | Yes | Experimental | Experimental | Print a different image |
+| Life | Yes | Yes | Experimental | Experimental | Step a blinker twice |
+| CommonMark lab | Experimental | Experimental | Experimental | Experimental | Render an escaped heading and list |
+| CSV inspector | Experimental | Experimental | Experimental | Experimental | Parse quoted UTF-8 fields |
+| Glitch art | Yes | Yes | Experimental | Experimental | Change preset, import and save PNG |
+| Dither | Yes | Yes | Experimental | Experimental | Print and save an uploaded image |
 | Point brush | Yes | Yes | Experimental | Experimental | Change the point count |
 | Island Routes | Not built | Yes | Not built | Not built | Generate another island |
 | Particles | Yes | Yes | Experimental | Experimental | Resume and pause |
 | Floating-point sound | Yes | Yes | Not built | Not built | Change cutoff and check waveform |
 | Fixed-point sound | Yes | Yes | Experimental | Experimental | Change cutoff and check waveform |
 | Sequencer clock | Yes | Yes | Experimental | Experimental | Play, observe step advance, stop |
+| City traffic | Not built | Yes | Not built | Not built | Advance one tick |
 | Pinboard | Not built | Yes | Not built | Not built | Drop 12 balls |
 
 Counter, scanner and decimal parser remain accessible through the size index.
 Glitch Art uses a selector. The test opens its three additional modes directly
 and the network check also switches to them in place. Two-ink Dither opens
 from Glitch Art. Music Visualizer imports a generated PCM tone and checks a
-gain change. It is a Web Audio app outside the compiler matrix.
+gain change, a non-silent WAV export, a muted export and invalid audio.
+It is a Web Audio app outside the compiler matrix. Other host-only checks
+advance a captured Lean proof, open a step of the recorded Mathlib primes
+proof, select a Streaming Markdown frame in the gallery and toggle dry
+playback while Guitar Take advances.
 Fixed-point sound opens from floating-point sound. The links for commonmark.js,
 cmark, Papa Parse, handwritten point selection, KDBush and handwritten particle
 motion are comparisons outside the four columns. The harness checks disabled
@@ -159,9 +184,15 @@ npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.mjs
 npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.d.mts
 ```
 
-The local smoke stages pairs directly. Before a default change, qualify the
-real installer recovery and counter-only selection from #323 and #338 (or
-their merged equivalents), including interrupted publication, and repeat
-against the deployed cache policy with the final served bytes. A full
-shared TodoMVC build and the opt-in Aeneas scanner require their own package
-checks. Retain the legacy replay while that backend is supported.
+Pass `--installer` after the arguments to `build-counter.sh` to use the real
+counter-only installer for the warm-cache replay at both `/` and `/vetch/`.
+It verifies the installed legacy fallback, unchanged host and scalar runtime,
+and fallback removal on rollback. The focused replay stages the tracked proof
+files to check publication; it does not regenerate or certify them.
+`tools/test_install_backend.py` covers the installer's own interrupt and
+rollback cases without a browser.
+
+Before a default change, qualify the full package and proofs on the exact
+integration tree, and repeat against the deployed cache policy with the final
+served bytes. Shared TodoMVC and the Aeneas scanner need separate qualification.
+Retain the legacy replay while that backend is supported.

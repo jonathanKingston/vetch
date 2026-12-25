@@ -1,0 +1,289 @@
+[
+  {
+    "def_id": 6,
+    "item_meta": {
+      "name": [
+        {
+          "Ident": [
+            "core",
+            0
+          ]
+        },
+        {
+          "Ident": [
+            "num",
+            0
+          ]
+        },
+        {
+          "Impl": {
+            "Ty": {
+              "params": {
+                "regions": [],
+                "types": [],
+                "const_generics": [],
+                "trait_clauses": [],
+                "outlives": [],
+                "trait_type_constraints": []
+              },
+              "skip_binder": {
+                "Untagged": {
+                  "Scalar": {
+                    "Integer": {
+                      "Unsigned": "U32"
+                    }
+                  }
+                }
+              },
+              "kind": "InherentImplBlock"
+            }
+          }
+        },
+        {
+          "Ident": [
+            "MAX",
+            0
+          ]
+        }
+      ],
+      "attr_info": {
+        "public": true
+      },
+      "is_local": false,
+      "started_from": false,
+      "is_extern": false,
+      "opacity": "Foreign",
+      "lang_item": null,
+      "diagnostic_item": null,
+      "has_errors": false
+    },
+    "generics": {
+      "regions": [],
+      "types": [],
+      "const_generics": [],
+      "trait_clauses": [],
+      "outlives": [],
+      "trait_type_constraints": []
+    },
+    "ty": {
+      "Untagged": {
+        "Scalar": {
+          "Integer": {
+            "Unsigned": "U32"
+          }
+        }
+      }
+    },
+    "size": {
+      "chosen": {
+        "Untagged": {
+          "Constant": {
+            "Untagged": {
+              "kind": {
+                "SizeOf": {
+                  "Untagged": {
+                    "Scalar": {
+                      "Integer": {
+                        "Unsigned": "U32"
+                      }
+                    }
+                  }
+                }
+              },
+              "ty": {
+                "Untagged": {
+                  "Scalar": {
+                    "Integer": {
+                      "Unsigned": "Usize"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "guarantee": null
+    },
+    "align": {
+      "chosen": {
+        "Untagged": {
+          "Constant": {
+            "Untagged": {
+              "kind": {
+                "AlignOf": {
+                  "Untagged": {
+                    "Scalar": {
+                      "Integer": {
+                        "Unsigned": "U32"
+                      }
+                    }
+                  }
+                }
+              },
+              "ty": {
+                "Untagged": {
+                  "Scalar": {
+                    "Integer": {
+                      "Unsigned": "Usize"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "guarantee": null
+    },
+    "ptr_metadata": {
+      "Untagged": {
+        "kind": {
+          "Adt": [
+            null,
+            []
+          ]
+        },
+        "ty": {
+          "Untagged": {
+            "Adt": {
+              "id": 0,
+              "generics": {
+                "regions": [],
+                "types": [],
+                "const_generics": [],
+                "trait_refs": []
+              },
+              "builtin": "Tuple"
+            }
+          }
+        }
+      }
+    },
+    "src": "Normal",
+    "global_kind": "NamedConst",
+    "value": {
+      "Untagged": {
+        "kind": {
+          "Call": [
+            {
+              "kind": {
+                "Fun": 25
+              },
+              "generics": {
+                "regions": [],
+                "types": [],
+                "const_generics": [],
+                "trait_refs": []
+              }
+            },
+            []
+          ]
+        },
+        "ty": {
+          "Untagged": {
+            "Scalar": {
+              "Integer": {
+                "Unsigned": "U32"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "def_id": 25,
+    "item_meta": {
+      "name": [
+        {
+          "Ident": [
+            "core",
+            0
+          ]
+        },
+        {
+          "Ident": [
+            "num",
+            0
+          ]
+        },
+        {
+          "Impl": {
+            "Ty": {
+              "params": {
+                "regions": [],
+                "types": [],
+                "const_generics": [],
+                "trait_clauses": [],
+                "outlives": [],
+                "trait_type_constraints": []
+              },
+              "skip_binder": {
+                "Untagged": {
+                  "Scalar": {
+                    "Integer": {
+                      "Unsigned": "U32"
+                    }
+                  }
+                }
+              },
+              "kind": "InherentImplBlock"
+            }
+          }
+        },
+        {
+          "Ident": [
+            "MAX",
+            0
+          ]
+        }
+      ],
+      "attr_info": {
+        "public": true
+      },
+      "is_local": false,
+      "started_from": false,
+      "is_extern": false,
+      "opacity": "Foreign",
+      "lang_item": null,
+      "diagnostic_item": null,
+      "has_errors": false
+    },
+    "generics": {
+      "regions": [],
+      "types": [],
+      "const_generics": [],
+      "trait_clauses": [],
+      "outlives": [],
+      "trait_type_constraints": []
+    },
+    "signature": {
+      "is_unsafe": false,
+      "abi": "Rust",
+      "is_variadic": false,
+      "inputs": [],
+      "output": {
+        "Untagged": {
+          "Scalar": {
+            "Integer": {
+              "Unsigned": "U32"
+            }
+          }
+        }
+      }
+    },
+    "src": {
+      "GlobalInitializer": {
+        "id": 6,
+        "generics": {
+          "regions": [],
+          "types": [],
+          "const_generics": [],
+          "trait_refs": []
+        }
+      }
+    },
+    "body": "Opaque"
+  }
+]

@@ -135,7 +135,6 @@ fn unchanged_source_inventory() {
     };
     for (name, counts) in [
         ("encode_number", [0, 0, 0, 0, 3, 1]),
-        ("leading_digit", [1, 0, 0, 0, 0, 0]),
         ("decode_number", [1, 0, 0, 0, 0, 0]),
         ("encode_text", [0, 0, 0, 1, 3, 0]),
         ("escapes_next", [0, 1, 0, 0, 0, 0]),
