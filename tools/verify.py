@@ -64,6 +64,8 @@ def verify_browser(chrome, no_sandbox, profile, retirement):
                 ("browser/core-events-test.html", "CORE EVENTS PASS", "Chromium passed stable private handler identity, live state, queued dispatch and stop with the checked DOM host."),
                 ("browser/core-cycles-test.html", "CORE CYCLES PASS", "Chromium passed stack-safe cyclic Core control, simultaneous transfers, private calls and boundary checks."),
                 ("browser/empty-records-test.html", "EMPTY RECORDS PASS", "Chromium passed nominal empty records, true Unit, nested values and preserved checks."),
+                ("browser/shared-u8-test.html", "SHARED BYTE ARITHMETIC PASS",
+                 "Chromium matched 5,916 byte values and guards across the default, LLBC, Aeneas and packaged routes."),
                 ("browser/aeneas-word-bits-test.html", "WORD BITS PASS AND LIVE COMPANIONS PASS AND MIXED READS PASS AND OPTION INPUTS PASS AND ENUM RESULTS PASS AND SCALAR RESULTS PASS AND PRODUCT SECTIONS PASS AND ENUM CONSTRUCTORS PASS AND TAGGED READS PASS AND OPTION SUMS PASS AND WORD METHODS PASS AND PAYLOAD MAPS PASS AND PAYLOAD PAIRS PASS AND COPY PROJECTIONS PASS AND ENUM HELPERS PASS AND MIXED RESULT READS PASS AND MIXED TEXT READS PASS AND BORROWED WRITES PASS AND PAYLOAD RECORDS PASS AND PAYLOAD OBSERVERS PASS AND SIGNED COPY RECORDS PASS AND SIGNED CLASSIFICATION PASS AND SIGNED OPERATIONS PASS AND WORD CASTS AND GUARDED REMAINDER PASS",
                  "Chromium checked signed literal matches, scalar Copy choices, word operations, signed and linked negation, independent checked offsets with vector reads, live Option matches, enum conversions, record reads and edits, scalar Result returns and propagation, wrapping, checked methods, chained Option handling, mixed Result, text and vector reads, borrowed pushes and field copies, construction and observation of records containing payload enums, and public Option results against native Rust, the frozen emitter, LLBC and Aeneas."),
                 ("browser/aeneas-records-test.html", "AENEAS RECORDS PASS AND FIELD PATHS AND OWNED DROPS PASS", "Chromium passed freshly extracted Aeneas records, original promoted UTF-8 choices and fresh owned strings, nested updates, private calls, signed casts, scalar Option results and live record updates."),
@@ -167,6 +169,19 @@ def verify_shared_todo_browser(chrome, no_sandbox, fixture, frontend="llbc"):
             thread.join()
     print(f"Chromium passed the original {frontend} TodoMVC browser replay and all 13 ABI comparisons "
           f"against the existing emitter. CDP evidence at {evidence}", flush=True)
+
+
+def check_revised_full_input(revised_todo, revised_aeneas, full_input):
+    # Both extractions must independently reproduce the same program.
+    # Only the full extraction shares its Charon document with LLBC.
+    full = json.loads((full_input / "receipt.json").read_text())
+    scoped = json.loads((revised_aeneas / "receipt.json").read_text())
+    llbc = json.loads((revised_todo / "build.json").read_text())
+    if (not full["declarationSelection"]["omitted"] or full["original"] != llbc["source"]
+            or full["bindings"] != llbc["bindings"] or full["hashes"] != scoped["hashes"]
+            or any(full["hashes"][name] != llbc["files"][f"dist/{name}"]
+                   for name in ("todo-dom.mjs", "todo-dom.d.mts"))):
+        raise SystemExit("Revised full-input Aeneas and LLBC programs disagree")
 
 
 @timed("revised TodoMVC browser")
@@ -378,6 +393,42 @@ def verify_quickstart(bundle, rust_env, temp):
     run([*compile_crate, quickstart], env=rust_env)
     run(["node", "examples/quickstart/check.mjs", quickstart])
 
+    # Exercise opt-in features through the documented entry point.
+    vectors = ROOT / "examples/byte-vectors"
+    module = temp / "bytes" / "bytes.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, vectors, vectors / "bindings.json", module],
+        env=rust_env)
+    run(["node", vectors / "check.mjs", module])
+
+    copies = ROOT / "examples/fixed-array-copies"
+    copy_module = temp / "copies" / "copy.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, copies, copies / "bindings.json", copy_module],
+        env=rust_env)
+    run(["node", copies / "check.mjs", copy_module])
+
+    for fixture in ["mono-bytes", "llbc-byte-builder"]:
+        crate = ROOT / "examples" / fixture
+        output = temp / fixture / "entry.mjs"
+        run(["bash", "tools/compile_crate.sh", bundle, crate, crate / "bindings.json", output],
+            env=rust_env)
+        run(["node", crate / "check.mjs", output])
+
+    example = ROOT / "examples/rustcrypto-sha256"
+    digest = temp / "crypto" / "sha256.mjs"
+    run(["bash", "tools/compile_crate.sh", bundle, example, example / "digest.json", digest],
+        env=rust_env)
+    for suffix in [".ll", ".blocks.mjs", ".blocks.llbc"]:
+        if digest.with_suffix(suffix).exists():
+            raise SystemExit(f"Unexpected hybrid artifact for LLBC digest: {suffix}")
+    run(["node", example / "check-llbc.mjs", digest])
+    run(["node", example / "check-digest.mjs", digest])
+
+    hybrid = digest.with_name("hybrid.mjs")
+    run(["bash", "tools/compile_crate.sh", bundle, example, example / "hybrid.json", hybrid],
+        env=rust_env)
+    run(["node", example / "check.mjs", hybrid.with_suffix(".blocks.mjs")], env=rust_env)
+    run(["node", example / "check-digest.mjs", hybrid, "--hybrid"])
+
 
 def verify_certify_crate(bundle, rust_env, temp):
     """`compile_crate.sh --certify`: certified exports come from checked modules, the rest are reported."""
@@ -479,6 +530,16 @@ def verify_compare_not(bundle, rust_env, temp):
     run(["node", "tools/compare_not.mjs", native, output])
 
 
+@timed("decimal step")
+def verify_decimal_step(bundle, rust_env, temp):
+    output = emit_fixture("decimal_step", bundle, rust_env, temp)
+    native = temp / "decimal-step-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/decimal_step_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/decimal_step.mjs", native, output])
+
+
 @timed("scalar const items")
 def verify_const_items(bundle, rust_env, temp):
     output = emit_fixture("const_items", bundle, rust_env, temp)
@@ -520,6 +581,52 @@ def verify_collections(bundle, rust_env, temp):
          "tools/collections_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/collections.mjs", native, output])
 
+    output = emit_fixture("vec_macro", bundle, rust_env, temp)
+    native = temp / "vec-macro-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_macro_native.rs", "-o", native], env=rust_env)
+    cases = subprocess.check_output([native], text=True)
+    run(["node", "--input-type=module", "-e", """
+        import assert from 'node:assert/strict';
+        import { readFileSync } from 'node:fs';
+        import { pathToFileURL } from 'node:url';
+        const {list, repeated, empty} = await import(pathToFileURL(process.argv[1]));
+        for (const row of readFileSync(0, 'utf8').trim().split('\\n')) {
+            const [a, n, ...expected] = JSON.parse(row);
+            const make = () => [list(a, n), repeated(a, n), empty()];
+            const first = make();
+            assert.deepEqual(first, expected);
+            for (const values of first) values.push(42);
+            assert.deepEqual(make(), expected);
+        }
+    """, output], input=cases, text=True)
+    output = emit_fixture("mut_string", bundle, rust_env, temp)
+    native = temp / "mut-string-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/mut_string_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/mut_string.mjs", native, output])
+
+
+@timed("opaque string-keyed definition maps")
+def verify_text_maps(bundle, rust_env, temp):
+    bindings = temp / "text-map-bindings.json"
+    bindings.write_text('{"owned_collections":true}')
+    output = temp / "text_maps.mjs"
+    native = temp / "text-maps-native"
+    llbc = extract_fixture("text_maps", bundle, rust_env, temp)
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, output, bindings])
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/text_maps_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/text_maps.mjs", native, output])
+    for name, diagnostic in [
+        ("text_map_order", 'foreign Rust call "first_key_value"'),
+        ("text_map_value", "unsupported: unsupported owned record"),
+        ("text_map_owned_input", "public map parameters must be borrowed"),
+        ("text_map_alias", "only one borrowed opaque map is allowed"),
+    ]:
+        verify_rejection(name, diagnostic, bundle, rust_env, temp, bindings=bindings)
+
 
 @timed("integer to_string")
 def verify_integer_to_string(bundle, rust_env, temp):
@@ -540,6 +647,42 @@ def verify_integer_to_string(bundle, rust_env, temp):
         assert.throws(() => api.signed_decimal(2147483648), RangeError);
         assert.throws(() => api.unsigned_decimal(-1), RangeError);
     """, output], input=cases, text=True, check=True)
+
+
+@timed("stable numeric Vec sort")
+def verify_vec_sort(bundle, rust_env, temp):
+    output = emit_fixture("vec_sort", bundle, rust_env, temp)
+    native = temp / "vec-sort-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, text=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/vec_sort_native.rs", "-o", native], env=rust_env)
+    cases = []
+    for name, lo, hi in [("sorted", 0, 2**32 - 1), ("sorted_signed", -(2**31), 2**31 - 1)]:
+        sample = [lo, 2, 10, hi]
+        cases.extend((name, values) for length in range(5) for values in product(sample, repeat=length))
+        cases.append((name, list(reversed(sample)) * 32))
+    lines = "".join(" ".join(map(str, [name, *values])) + "\n" for name, values in cases)
+    expected = run([native], input=lines, capture_output=True).stdout.splitlines()
+    if len(expected) != len(cases):
+        raise SystemExit("incomplete native Vec sort output")
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const js = await import(pathToFileURL(process.argv[1]));
+        for (const [name, values, expected] of JSON.parse(readFileSync(0, "utf8"))) {
+            assert.deepEqual(js[name](values), expected);
+            assert.deepEqual(values, expected);
+        }
+    """, output], input=json.dumps([[*case, json.loads(row)] for case, row in zip(cases, expected)]))
+    print(f"Rust and JavaScript agree on {len(cases)} Vec sort cases.")
+    for name, ty, method, refusal in [
+        ("sort_bool", "bool", "sort()", "mutable Vec dereference requires Vec<u32> or Vec<i32>"),
+        ("sort_custom", "u32", "sort_by(u32::cmp)", "custom slice sort comparators and keys are unsupported"),
+    ]:
+        source = temp / f"{name}.rs"
+        source.write_text(f"pub fn probe(mut xs: Vec<{ty}>) {{ xs.{method}; }}")
+        verify_rejection(name, refusal, bundle, rust_env, temp, source=source)
 
 
 @timed("closures and Option combinators")
@@ -572,6 +715,44 @@ def verify_payload_enum(bundle, rust_env, temp):
     run(["node", "tools/payload_enum.mjs", native, output])
 
 
+@timed("str::parse")
+def verify_str_parse(bundle, rust_env, temp):
+    output = emit_fixture("str_parse", bundle, rust_env, temp)
+    native = temp / "str-parse-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, text=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/str_parse_native.rs", "-o", native], env=rust_env)
+    texts = ["", "+", "-", "+-1", "-+2", "++3", "--4", " 1", "1 ", "1\n", "1\r\n",
+             "1_0", "0x10", "2.0", "3e5", "１２", "١", "1🍃", "9" * 400, "0" * 400 + "1"]
+    for number in (0, 1, 17, 2**31 - 1, 2**31, 2**31 + 1, 2**32 - 1, 2**32, 2**53 + 1):
+        texts.extend(prefix + str(number) for prefix in ("", "+", "-", "00", "+00", "-00"))
+    expected = run([native, *texts], stdout=subprocess.PIPE).stdout
+    actual = run(["node", "--input-type=module", "-e", """
+        import { pathToFileURL } from "node:url";
+        import { readFileSync } from "node:fs";
+        import assert from "node:assert/strict";
+        const {parse_u32, parse_i32} = await import(pathToFileURL(process.argv[1]));
+        for (const text of JSON.parse(readFileSync(0, "utf8"))) {
+          for (const fallback of [0, 17]) {
+            const unsigned = parse_u32(text, fallback);
+            const signed = parse_i32(text, fallback === 0 ? 0 : -fallback);
+            assert(!Object.is(signed, -0));
+            console.log(unsigned, signed);
+          }
+        }
+    """, output], input=json.dumps(texts), stdout=subprocess.PIPE).stdout
+    if actual != expected:
+        raise AssertionError("str::parse disagrees with native Rust")
+    unsupported = temp / "parse_bool.rs"
+    unsupported.write_text('pub fn parse_bool(s: &str) -> bool { s.parse::<bool>().unwrap_or(false) }')
+    verify_rejection("parse_bool", 'parse_bool: foreign Rust call "parse"',
+                     bundle, rust_env, temp, source=unsupported)
+    exposed = temp / "expose_parse_error.rs"
+    exposed.write_text('pub fn expose(s: &str) -> Result<u32, std::num::ParseIntError> { s.parse() }')
+    verify_rejection("expose_parse_error", "expose: owned records must be local",
+                     bundle, rust_env, temp, source=exposed)
+
+
 @timed("Result and ?")
 def verify_result_try(bundle, rust_env, temp):
     output = emit_fixture("result_try", bundle, rust_env, temp)
@@ -580,6 +761,23 @@ def verify_result_try(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/result_try_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/result_try.mjs", native, output])
+
+
+@timed("random crates against native Rust")
+def verify_differential(bundle, rust_env, temp):
+    """Random crates in the supported subset, run natively and as emitted JS (tools/rust_js_differential.mjs).
+
+    The proofs relate emitted JS to the Lean/Aeneas models; this checks the models against rustc.
+    """
+    run = partial(subprocess.run, cwd=ROOT, check=True, env=rust_env)
+    common = ["node", "tools/rust_js_differential.mjs", "--aeneas", bundle,
+              "--emitter", ROOT / "target/emitter/debug/llbc-emit-js", "--scalar", temp / "scalar.mjs"]
+    for fixture in sorted((ROOT / "tools/fixtures/differential").glob("*.rs")):
+        run([*common, "--crate", fixture])
+    run([*common, "--seed", "1", "--programs", "40"])
+    # The shared backend accepts only small u32/bool programs, so it gets its own profile.
+    run([*common, "--seed", "5000", "--programs", "12", "--shared", "--depth", "1", "--types", "u32,bool",
+         "--without", "generic,generic-closure,closure,closure-mut,option-closure,array,usize,enum,result,record,checked,for"])
 
 
 @timed("generics")
@@ -599,6 +797,27 @@ def verify_generics(bundle, rust_env, temp):
         ("dyn_trait", "dyn_trait::measure: dyn Trait is outside the subset"),
     ]:
         verify_rejection(name, diagnostic, bundle, rust_env, temp)
+
+
+@timed("format macro")
+def verify_format_macro(bundle, rust_env, temp):
+    output = emit_fixture("format_macro", bundle, rust_env, temp)
+    native = temp / "format-macro-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "tools/format_macro_native.rs", "-o", native], env=rust_env)
+    cases = run([native], text=True, capture_output=True).stdout
+    run(["node", "--input-type=module", "-e", r"""
+        import { strictEqual } from "node:assert";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const {format_label} = await import(pathToFileURL(process.argv[1]));
+        const cases = readFileSync(0, "utf8").trimEnd().split("\n");
+        strictEqual(cases.length, 144);
+        for (const line of cases) {
+            const [n, count, active, name, expected] = line.split("\t");
+            strictEqual(format_label(+n, +count, active === "true", name), expected);
+        }
+    """, output], input=cases, text=True)
 
 
 @timed("branching")
@@ -1044,8 +1263,10 @@ def verify_all(args):
         aeneas_runs.mkdir(parents=True, exist_ok=True)
         aeneas_todo = Path(tempfile.mkdtemp(prefix="run-", dir=aeneas_runs))
         revised_aeneas = Path(tempfile.mkdtemp(prefix="revised-", dir=aeneas_runs))
+        full_input = Path(tempfile.mkdtemp(prefix="full-input-", dir=aeneas_runs))
         build_env.update(AENEAS_TODO_SHARED_BROWSER_OUTPUT=str(aeneas_todo / "browser"),
                          AENEAS_REVISED_BROWSER_OUTPUT=str(revised_aeneas),
+                         AENEAS_REVISED_FULL_OUTPUT=str(full_input),
                          AENEAS_TODO_PROOF_OUTPUT=str(aeneas_todo / "proof"))
     run(["bash", "tools/build.sh", args.aeneas_dir.resolve()], env=build_env)
     print("Lean checked scalar emission, LLBC checked addition, scalar branching, Rust model proofs, "
@@ -1088,18 +1309,24 @@ def verify_all(args):
         verify_bit_ops(bundle, native_env, temp)
         verify_wrapping_checked(bundle, native_env, temp)
         verify_compare_not(bundle, native_env, temp)
+        verify_decimal_step(bundle, native_env, temp)
         verify_u8_ops(bundle, native_env, temp)
         verify_u64_ops(bundle, native_env, temp)
         verify_const_items(bundle, native_env, temp)
         verify_ranges(bundle, native_env, temp)
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
+        verify_format_macro(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
+        verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)
+        verify_vec_sort(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
+        verify_str_parse(bundle, native_env, temp)
         verify_generics(bundle, native_env, temp)
+        verify_differential(bundle, native_env, temp)
         verify_scanner(bundle, native_env, temp)
         with TIMINGS.stage("compact scanners, exact bytes and browser replays"):
             verify_compact_scanner(bundle, temp / "scanner.llbc", retirement / "compact",
@@ -1146,6 +1373,13 @@ def verify_all(args):
         with TIMINGS.stage("packaged CLI, production reference and scanner certificates"):
             run(["bash", "tools/cli_equivalence/verify.sh", bundle, ROOT / "target/cli-package",
                  retirement / "cli", retirement / "compact/replay"])
+        with TIMINGS.stage("functional CLI refusal and byte control checks"):
+            run(["bash", "tools/cli_equivalence/aeneas_features/verify_admission.sh",
+                 bundle, retirement / "functional-stage", retirement / "cli/build", retirement / "cli",
+                 args.chrome, retirement / "functional-cli",
+                 *(["--chrome-no-sandbox"] if args.chrome_no_sandbox else [])])
+        run(["node", "tools/aeneas_u8_compare.mjs", call_fixtures / "aeneas-u8",
+             retirement / "cli/build/package", temp / "u8-ops-native"])
         run(["node", "tools/aeneas_word_bits_compare.mjs",
              call_fixtures / "aeneas-word-bits", retirement / "cli/build/package",
              retirement / "cli/target-reference/debug/llbc-emit-js"])
@@ -1185,6 +1419,9 @@ def verify_all(args):
         run(["node", "tools/aeneas_word_bits_compare.mjs",
              call_fixtures / "aeneas-checked-neg", retirement / "cli/build/package",
              retirement / "cli/target-reference/debug/llbc-emit-js", "--checked-neg"])
+        run(["node", "tools/aeneas_named_factory_compare.mjs",
+             call_fixtures / "aeneas-named-factories", retirement / "cli/build/package",
+             retirement / "cli/target-reference/debug/llbc-emit-js"])
         run(["node", "tools/aeneas_fixed_operations_compare.mjs",
              call_fixtures, retirement / "cli/build/package",
              retirement / "cli/target-reference/debug/llbc-emit-js"])
@@ -1233,6 +1470,8 @@ def verify_all(args):
         if args.aeneas_todo:
             verify_shared_todo_browser(args.chrome, args.chrome_no_sandbox, aeneas_todo / "browser", "aeneas")
             verify_revised_todo_browser(args.chrome, args.chrome_no_sandbox, revised_aeneas, "aeneas")
+            check_revised_full_input(revised_todo, revised_aeneas, full_input)
+            verify_revised_todo_browser(args.chrome, args.chrome_no_sandbox, full_input, "aeneas")
 
 
 if __name__ == "__main__":

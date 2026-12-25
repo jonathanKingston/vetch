@@ -14,7 +14,7 @@ labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
 `return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
 `Uint8Array` length and indexing,
 `+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
-`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
+`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Object.keys` on ordinary records, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
 
@@ -33,8 +33,16 @@ particular:
   a method call on a non-string receiver stuck.
 * Locals may not shadow one another, so block scoping is the prefix of the
   local list that existed when the block started.
-* The globals `undefined`, `Number`, `Uint8Array`, `Error`, `TypeError` and
+* The globals `undefined`, `Number`, `Array`, `Uint8Array`, `Error`, `TypeError` and
   `RangeError` are assumed to be the unmodified built-ins.
+* `Array.isArray` observes the array brand of modeled dense arrays only. Proxies
+  (including revoked proxies), exotic objects and host mutation of intrinsics
+  are outside the model. It does not inspect array properties or prototypes.
+* `Object.keys` models ordinary records with distinct own enumerable string
+  data properties in creation order. It sorts array-index keys before the
+  other names. It does not model coercions, proxy traps, getters, non-enumerable
+  properties, symbols, or host mutation of intrinsics. Other object kinds
+  are stuck rather than assigned an incomplete enumeration.
 
 Early (load-time) errors that JavaScript reports for this syntax are checked
 statically by `Program.wellFormed`, so the model never runs a module an engine
@@ -79,6 +87,11 @@ inductive ObjectKind where
   | record | dense
   deriving DecidableEq, Repr
 
+/-- The `Map` and `WeakMap` methods modeled. -/
+inductive MapOp where
+  | get | has | set
+  deriving DecidableEq, Repr
+
 inductive Expr where
   | lit (value : Lit)
   | bool (b : Bool)
@@ -109,6 +122,28 @@ inductive Expr where
   /-- `Math.floor(left / right)`, the only use of `/` modeled: for a
   non-negative integer `left` and positive integer `right` it is integer division. -/
   | floorDiv (left right : Expr)
+  /-- A module-level `const`, read from the module's instance. -/
+  | global (name : Name)
+  /-- `new Map()`, or `new WeakMap()` when `weak`. -/
+  | newMap (weak : Bool)
+  /-- `receiver.get(..)`, `.has(..)` or `.set(..)` on a `Map` or `WeakMap`. -/
+  | mapCall (op : MapOp) (receiver : Expr) (args : List Expr)
+  /-- `receiver.charCodeAt(index)`: the UTF-16 code unit of a string at an
+  index inside it (outside, JavaScript gives `NaN`, which is not modeled). -/
+  | charCodeAt (receiver index : Expr)
+  /-- `((v, n) => Array(n).fill(v))(value, len)`: a fresh dense array of
+  `len` copies of `value`, for a length that is an array index count
+  (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
+  | arrayFill (value len : Expr)
+  /-- `void Array.prototype.sort.call(array, (a, b) => a - b)`: sorts a dense
+  array of numbers in place, ascending, and gives `undefined`. ES2019 requires
+  a stable sort; for numbers a stable sort's result is the ascending order, and
+  the comparator's `a - b` has the sign of the comparison for every finite
+  number. Other contents (holes, non-numbers) are not modeled. With
+  `descending`, the comparator is `(a, b) => b - a`. -/
+  | sortNumbers (descending : Bool) (array : Expr)
+  /-- The unmodified `Object.keys(arg)`, on an ordinary modelled record. -/
+  | ownKeys (arg : Expr)
   deriving Repr
 
 inductive AssignOp where
@@ -136,6 +171,28 @@ inductive Stmt where
   | labeled (label : Name) (body : Stmt)
   deriving Repr
 
+inductive Value where
+  | num (n : Int)
+  | bool (b : Bool)
+  | str (s : String)
+  | undef
+  | null
+  | ref (address : Nat)
+  /-- A BigInt. -/
+  | big (n : Int)
+  deriving DecidableEq, Repr
+
+inductive Obj where
+  | record (fields : List (Name × Value))
+  | dense (fields : List (Name × Value))
+  | bytes (contents : List Nat)
+  | error (ctor : Ctor)
+  /-- A `Map`: its entries in insertion order, with distinct keys. -/
+  | map (entries : List (Value × Value))
+  /-- A `WeakMap`: object keys (heap addresses), in insertion order. -/
+  | weakMap (entries : List (Nat × Value))
+  deriving Repr
+
 structure Function where
   name : Name
   params : List Name
@@ -153,30 +210,16 @@ structure Module where
   functions : List Function
   /-- Pairs of local name and exported name. -/
   exports : List (Name × Name)
+  /-- Module-level `const` declarations, in order. -/
+  consts : List (Name × Expr) := []
+  /-- Their values once the module is instantiated (`instantiate`). -/
+  globals : List (Name × Value) := []
   deriving Repr
 
 /-- Modules keyed by the exact import specifier that names them. -/
 abbrev Program := List (String × Module)
 
 /-! ## Values and state -/
-
-inductive Value where
-  | num (n : Int)
-  | bool (b : Bool)
-  | str (s : String)
-  | undef
-  | null
-  | ref (address : Nat)
-  /-- A BigInt. -/
-  | big (n : Int)
-  deriving DecidableEq, Repr
-
-inductive Obj where
-  | record (fields : List (Name × Value))
-  | dense (fields : List (Name × Value))
-  | bytes (contents : List Nat)
-  | error (ctor : Ctor)
-  deriving Repr
 
 def ObjectKind.make : ObjectKind → List (Name × Value) → Obj
   | .record => Obj.record
@@ -249,12 +292,25 @@ def store : Locals → Name → Value → Except Fault Locals
 canonical round trip. This fold, unlike String.toNat?, reduces in the kernel. -/
 def decimalValue (ds : List Char) : Nat := ds.foldl (fun n c => n * 10 + (c.toNat - '0'.toNat)) 0
 
+/-- A string's UTF-16 code units, as JavaScript indexes it: one unit for a
+scalar below `0x10000`, a surrogate pair otherwise. -/
+def utf16Units (c : Char) : List Nat :=
+  if c.toNat < 0x10000 then [c.toNat]
+  else [0xD800 + (c.toNat - 0x10000) / 0x400, 0xDC00 + (c.toNat - 0x10000) % 0x400]
+
+def utf16 (s : String) : List Nat := s.toList.flatMap utf16Units
+
 def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
   match v with
+  | .str s => if key == "length" then .ok (.num (utf16 s).length) else .error .stuck
   | .ref a => match h[a]? with
-    | some (.record fields) | some (.dense fields) => match fields.lookup key with
+    | some (.record fields) => match fields.lookup key with
       | some v => .ok v
       | none => .error .stuck
+    -- A dense array's slots are `"0"`, `"1"`, ..., so its `length` is how many.
+    | some (.dense fields) => match fields.lookup key with
+      | some v => .ok v
+      | none => if key == "length" then .ok (.num fields.length) else .error .stuck
     | some (.bytes contents) =>
         if key == "length" then .ok (.num contents.length) else
         -- The parser represents a literal numeric subscript as its property
@@ -262,6 +318,7 @@ def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
         let i := decimalValue key.toList
         if toString i == key then .ok ((contents[i]?.map (fun n => Value.num n)).getD .undef)
         else .error .stuck
+    | some (.map entries) => if key == "size" then .ok (.num entries.length) else .error .stuck
     | _ => .error .stuck
   -- Reading a property of `undefined` or `null` throws a `TypeError`.
   | .undef | .null => .error .thrown
@@ -292,6 +349,10 @@ def getIndex (h : Heap) (v i : Value) : Except Fault Value :=
           | some x => .ok (.num x)
           | none => .ok .undef
         else .ok .undef
+    -- A dense array's slot `i`, `undefined` past its end (no hole and no
+    -- inherited index property is modeled).
+    | some (.dense fields) =>
+        if 0 ≤ i then .ok ((fields.lookup (toString i.toNat)).getD .undef) else .error .stuck
     | _ => .error .stuck
   | .undef, _ | .null, _ => .error .thrown
   | _, _ => .error .stuck
@@ -310,6 +371,48 @@ def isBytesValue (h : Heap) : Value → Bool
     | some (.bytes _) => true
     | _ => false
   | _ => false
+
+/-- ECMAScript array index key: a canonical decimal integer below 2^32−1. -/
+def ownArrayIndex (key : Name) : Option Nat :=
+  let digits := key.toList
+  if digits.isEmpty || !(digits.all (fun c => '0' ≤ c && c ≤ '9')) then none else
+  let n := decimalValue digits
+  if n < 4294967295 && toString n == key then some n else none
+
+def orderedRecordKeys (keys : List Name) : List Name :=
+  let indices := keys.filterMap (fun k => (ownArrayIndex k).map (fun n => (n, k)))
+  let others := keys.filter (fun k => (ownArrayIndex k).isNone)
+  (indices.mergeSort (fun x y => x.1 ≤ y.1)).map Prod.snd ++ others
+
+def recordOwnKeys (h : Heap) : Value → Except Fault (List Name)
+  | .ref a => match h[a]? with
+    | some (.record fs) =>
+        let keys := fs.map Prod.fst
+        if keys.Nodup && !keys.contains "__proto__" then .ok (orderedRecordKeys keys) else .error .stuck
+    | _ => .error .stuck
+  | .null | .undef => .error .thrown
+  | _ => .error .stuck
+/-- Insert `x` after the elements not greater than it: a stable insertion. -/
+def insertNum (x : Int) : List Int → List Int
+  | [] => [x]
+  | y :: ys => if x < y then x :: y :: ys else y :: insertNum x ys
+
+/-- The ascending order of a list of numbers (insertion sort). -/
+def sortNums (l : List Int) : List Int := l.foldl (fun acc x => insertNum x acc) []
+
+/-- What sorting with `(a, b) => a - b` (or `b - a` when `descending`) leaves. -/
+def orderNums (descending : Bool) (ns : List Int) : List Int :=
+  if descending then (sortNums ns).reverse else sortNums ns
+
+/-- A dense array's slots `"0"`, `"1"`, ... holding these numbers. -/
+def numSlots (ns : List Int) : List (Name × Value) :=
+  ns.zipIdx.map fun (n, i) => (toString i, .num n)
+
+/-- The numbers a dense array's slots hold, when they are `"0"`, `"1"`, ...
+in order and each holds a number. -/
+def slotNums (fs : List (Name × Value)) : Option (List Int) := do
+  let ns ← fs.mapM fun (_, v) => match v with | .num n => some n | _ => none
+  if fs.map (·.1) = (List.range fs.length).map toString then some ns else none
 
 /-- Only ordinary arrays are arrays. Typed arrays are distinct. -/
 def arrayValue (h : Heap) : Value → Bool
@@ -388,6 +491,9 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .add, .str x, .str y => .ok (.str (x ++ y))
   | .add, .str x, .num n => if n.natAbs ≤ 9007199254740992 then .ok (.str (x ++ intDecimal n)) else .error .stuck
   | .add, .num n, .str y => if n.natAbs ≤ 9007199254740992 then .ok (.str (intDecimal n ++ y)) else .error .stuck
+  -- A Boolean operand is converted to "true" or "false".
+  | .add, .str x, .bool b => .ok (.str (x ++ toString b))
+  | .add, .bool b, .str y => .ok (.str (toString b ++ y))
   | _, _, _ => .error .stuck
 
 def combine : AssignOp → Value → Value → Except Fault Value
@@ -409,6 +515,35 @@ def switchFrom (clauses : List (Option Lit × List Stmt)) (subject : Value) : Li
   | none => match clauses.findIdx? (·.1.isNone) with
     | some i => (clauses.drop i).flatMap (·.2)
     | none => []
+
+/-- A fresh `WeakMap` when `weak`, otherwise a fresh `Map`. -/
+def Obj.newMap (weak : Bool) : Obj := if weak then .weakMap [] else .map []
+
+/-- `set` on a `Map` or `WeakMap`: an existing key keeps its place. -/
+def setEntry {α : Type} [BEq α] : List (α × Value) → α → Value → List (α × Value)
+  | [], k, v => [(k, v)]
+  | (k', v') :: rest, k, v => if k' == k then (k', v) :: rest else (k', v') :: setEntry rest k v
+
+/-- A `Map` or `WeakMap` method. Keys compare by SameValueZero, which is
+structural equality on the modeled values (there is no `NaN` or `-0`). A
+`WeakMap` key must be an object: reading with another key misses, and
+setting one throws a `TypeError`. -/
+def mapCall (h : Heap) (op : MapOp) (receiver : Value) (args : List Value) : Except Fault (Value × Heap) :=
+  match receiver with
+  | .ref a => match h[a]?, op, args with
+    | some (.map es), .get, [k] => .ok ((es.lookup k).getD .undef, h)
+    | some (.map es), .has, [k] => .ok (.bool (es.lookup k).isSome, h)
+    | some (.map es), .set, [k, v] => .ok (.ref a, h.set a (.map (setEntry es k v)))
+    | some (.weakMap es), .get, [.ref k] => .ok ((es.lookup k).getD .undef, h)
+    | some (.weakMap _), .get, [_] => .ok (.undef, h)
+    | some (.weakMap es), .has, [.ref k] => .ok (.bool (es.lookup k).isSome, h)
+    | some (.weakMap _), .has, [_] => .ok (.bool false, h)
+    | some (.weakMap es), .set, [.ref k, v] => .ok (.ref a, h.set a (.weakMap (setEntry es k v)))
+    | some (.weakMap _), .set, [_, _] => .error .thrown
+    | _, _, _ => .error .stuck
+  -- Calling a method of `undefined` or `null` throws a `TypeError`.
+  | .undef | .null => .error .thrown
+  | _ => .error .stuck
 
 /-! ## Linking -/
 
@@ -521,6 +656,48 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         -- floor of JavaScript's `/` is the exact integer quotient.
         | .num x, .num y => if 0 ≤ x ∧ x ≤ exactLimit ∧ 0 < y then return (.num (x / y), h) else .error .stuck
         | _, _ => .error .stuck
+    | .global n => match p.lookup path with
+      | some m => match m.globals.lookup n with
+        | some v => .ok (v, h)
+        | none => .error .stuck
+      | none => .error .stuck
+    | .newMap weak => .ok (.ref h.length, h ++ [Obj.newMap weak])
+    | .mapCall op r args => do
+        let (rv, h) ← evalExpr f p path ls h r
+        let (vs, h) ← evalList f p path ls h args
+        mapCall h op rv vs
+    | .charCodeAt a i => do
+        let (x, h) ← evalExpr f p path ls h a
+        let (y, h) ← evalExpr f p path ls h i
+        match x, y with
+        | .str s, .num n => match (utf16 s)[n.toNat]? with
+          | some u => if 0 ≤ n then return (.num u, h) else .error .stuck
+          | none => .error .stuck
+        | _, _ => .error .stuck
+    | .arrayFill a n => do
+        let (x, h) ← evalExpr f p path ls h a
+        let (y, h) ← evalExpr f p path ls h n
+        match y with
+        | .num k =>
+          if 0 ≤ k ∧ k < 4294967296 then
+            .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
+          else .error .stuck
+        | _ => .error .stuck
+    | .sortNumbers d a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .ref r => match h[r]? with
+          | some (.dense fs) => match slotNums fs with
+            | some ns => return (.undef, h.set r (.dense (numSlots (orderNums d ns))))
+            | none => .error .stuck
+          | _ => .error .stuck
+        | _ => .error .stuck
+
+    | .ownKeys a => do
+        let (v, h) ← evalExpr f p path ls h a
+        let keys ← recordOwnKeys h v
+        let fields := keys.zipIdx.map (fun (k, i) => (toString i, Value.str k))
+        return (.ref h.length, h ++ [.dense fields])
 
 def evalList : Nat → Program → String → Locals → Heap → List Expr → Except Fault (List Value × Heap)
   | 0, _, _, _, _, _ => .error .fuel
@@ -690,6 +867,29 @@ def callExport (fuel : Nat) (p : Program) (path : String) (exported : Name)
   let (vs, h) := allocateAll [] args
   callFunction fuel p path localName vs h
 
+/-- Evaluate a module's `const` declarations in order, recording each value
+in the module's `globals`. -/
+def instConsts (fuel : Nat) (path : String) : Program → Heap → List (Name × Expr) →
+    Except Fault (Program × Heap)
+  | p, h, [] => .ok (p, h)
+  | p, h, (n, e) :: rest => do
+      let (v, h) ← evalExpr fuel p path [] h e
+      let p := p.map fun (q, m) => if q == path then (q, { m with globals := m.globals ++ [(n, v)] }) else (q, m)
+      instConsts fuel path p h rest
+
+/-- Instantiate every module, in program order, from an empty heap. -/
+def instantiate (fuel : Nat) (p : Program) : Except Fault (Program × Heap) :=
+  p.foldlM (fun (acc : Program × Heap) (path, m) => instConsts fuel path acc.1 acc.2 m.consts) (p, [])
+
+/-- Call an export of an instantiated program whose state is the heap `h`:
+the arguments are allocated after it. -/
+def callExportIn (fuel : Nat) (p : Program) (h : Heap) (path : String) (exported : Name)
+    (args : List Input) : Except Fault (Value × Heap) := do
+  let some m := p.lookup path | .error .stuck
+  let some (localName, _) := m.exports.find? (·.2 == exported) | .error .stuck
+  let (vs, h) := allocateAll h args
+  callFunction fuel p path localName vs h
+
 /-! ## Load-time (early) errors -/
 
 def distinct : List Name → Bool
@@ -745,6 +945,28 @@ def stmtsOk : Nat → Context → List Stmt → Bool
   | f + 1, cx, s :: rest => stmtOk f cx s && stmtsOk f cx rest
 end
 
+/- No statement declares any of `names`, at any depth. The parser reads
+these names as module constants, so a local of the same name may not
+shadow one. -/
+mutual
+/-- `s` declares none of `names`. -/
+def stmtAvoids (names : List Name) : Nat → Stmt → Bool
+  | 0, _ => false
+  | f + 1, s =>
+    match s with
+    | .decl _ bindings => bindings.all fun (n, _) => !names.contains n
+    | .assign _ _ _ | .eval _ | .ret _ | .throw _ | .brk _ | .cont _ => true
+    | .block body => stmtsAvoid names f body
+    | .branch _ yes no => stmtAvoids names f yes && (match no with | some n => stmtAvoids names f n | none => true)
+    | .loop _ _ body => stmtAvoids names f body
+    | .switch _ clauses => stmtsAvoid names f (clauses.flatMap (·.2))
+    | .labeled _ body => stmtAvoids names f body
+def stmtsAvoid (names : List Name) : Nat → List Stmt → Bool
+  | 0, _ => false
+  | _ + 1, [] => true
+  | f + 1, s :: rest => stmtAvoids names f s && stmtsAvoid names f rest
+end
+
 def Function.wellFormed (fn : Function) : Bool :=
   distinct fn.params &&
   fn.params.all (fun n => !(declaredIn fn.body).contains n) &&
@@ -754,7 +976,9 @@ def Module.localNames (m : Module) : List Name :=
   m.functions.map (·.name) ++ m.imports.flatMap (·.names.map (·.2))
 
 def Module.wellFormed (m : Module) : Bool :=
-  distinct m.localNames &&
+  let consts := m.consts.map (·.1)
+  distinct (m.localNames ++ consts) &&
+  m.functions.all (fun fn => fn.params.all (!consts.contains ·) && stmtsAvoid consts 100000 fn.body) &&
   m.exports.all (fun (l, _) => m.localNames.contains l) &&
   distinct (m.exports.map (·.2)) &&
   m.functions.all Function.wellFormed

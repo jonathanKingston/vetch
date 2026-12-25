@@ -95,6 +95,8 @@ function encode(v, depth = 8) {
   if (v instanceof Uint8Array) return { t: 'bytes', v: [...v] };
   if (Array.isArray(v)) return { t: 'array', v: v.map(x => encode(x, depth - 1)) };
   if (v instanceof Error) return { t: 'error' };
+  if (v instanceof Map) return { t: 'map', v: [...v].map(([k, x]) => [encode(k, depth - 1), encode(x, depth - 1)]) };
+  if (v instanceof WeakMap) return { t: 'weakmap' };
   if (typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
     return { t: 'record', v: Object.keys(v).map(k => [k, encode(v[k], depth - 1)]) };
   }
@@ -694,6 +696,10 @@ const dense = [
   // String concatenation with strings and safe integers (Number::toString).
   'return ["" + 5, "" + -3, "a" + "b", -7 + "", "x" + a[0], a[1] + "y", "" + 9007199254740992, "" + -9007199254740992, "" + 0, "" + (0 - 0)];',
   'return ["" + 2147483647, "" + -2147483648, "" + 4294967295, ("" + a[0]) + a[1], "" + a[0] + a[1], a[0] + a[1] + ""];',
+  // String length and charCodeAt count UTF-16 code units (str::parse).
+  'const s = "a" + "😀" + "b"; return [s.length, "".length, "x".length, s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2), s.charCodeAt(3), "+12".charCodeAt(a[0] - 4) - 48];',
+  // Booleans in string concatenation (format! of a bool), and a format! chain.
+  'return ["" + true, "" + false, "x" + (a[0] < a[1]), (a[0] > a[1]) + "y", "" + "s" + " {" + -3 + "} × " + 7 + ": " + true + "!"];',
   ...bitwiseGrid(),
 ].map(body => ({
   modules: [['main.mjs', 'function put(b) { b[0] = 3; return void 0; }\n' + wrap(body)]],
@@ -708,8 +714,46 @@ for (const args of [[], ...['', 'A\0b', 'e\u0301', '中', '🙂'].map(v => [{t: 
     entry: 'main.mjs', export: 'entry', args, fuel: 1000});
 }
 
-// 2. Shipped modules on random inputs.
 const shipped = [];
+// Map and WeakMap methods, `size`, and module-level constants shared by calls.
+const MAP_MODULE = `const $store = { all: new WeakMap() };
+const $first = new Map();
+function $make() {
+  const token = {};
+  $store.all.set(token, new Map());
+  return token;
+}
+function $f(a) {
+  const t = $make();
+  const m = $store.all.get(t);
+  const old = m.get(a);
+  m.set(a, 1);
+  m.set("k", 2);
+  m.set(a, 3);
+  $first.set(0, a);
+  const w = new WeakMap();
+  return [old === undefined, m.get(a), m.has("k"), m.has(t), m.size, $store.all.has(t), $store.all.has({}),
+    $store.all.get(5) === undefined, w.has(a), $store.all.has(a), $first.get(0), $first.size, m];
+}
+function $g(a) {
+  $store.all.set(a, 1);
+  return 0;
+}
+function $h(a) {
+  return a.get(1);
+}
+export { $f as entry, $g as weak, $h as method };
+`;
+for (const args of [[{t: 'str', v: 'x'}], [{t: 'str', v: 'k'}], [{t: 'num', v: 7}], [{t: 'bool', v: true}],
+  [{t: 'null'}], [{t: 'record', v: []}]]) {
+  dense.push({modules: [['main.mjs', MAP_MODULE]], entry: 'main.mjs', export: 'entry', args, fuel: 1000});
+}
+// A primitive WeakMap key throws; a method of undefined throws.
+for (const [name, args] of [['weak', [{t: 'num', v: 1}]], ['weak', [{t: 'str', v: 'a'}]], ['method', [{t: 'undef'}]]]) {
+  shipped.push({modules: [['main.mjs', MAP_MODULE]], entry: 'main.mjs', export: name, args, fuel: 1000});
+}
+
+// 2. Shipped modules on random inputs.
 if (options.counter) {
   const counter = readFileSync(options.counter, 'utf8');
   for (let i = 0; i < 200; i++) {

@@ -1,4 +1,5 @@
 import JsCore
+import TextParse
 
 /-!
 # Scalar trees
@@ -42,6 +43,13 @@ inductive Ty where
   | u64
   /-- A string (Rust's `String`). -/
   | text
+  /-- A token object: a key of the `WeakMap` at heap address `store`, whose
+  value is a `Map` (Rust's `&mut BTreeMap<String, u32>`). The module's
+  `$maps` record, at address `rec`, holds the store as its `u32` field. -/
+  | mapToken (rec store : Nat)
+  /-- A record whose `value` field holds a string, which the code may
+  overwrite (Rust's `&mut String`). -/
+  | cell
   deriving DecidableEq, Repr
 
 /-- The type a field of an object argument has. -/
@@ -132,6 +140,18 @@ inductive SExpr where
   /-- JavaScript `left + right` where an operand is a string: concatenation,
   converting an integral Number operand to its decimal text. -/
   | concat (left right : SExpr)
+  /-- Whether the `Map` of the token argument `param` (in the `WeakMap` at
+  `store`), after the writes `writes` (pairs of locals: key, value), has `key`. -/
+  | mapHas (store param : Nat) (writes : List (Nat × Nat)) (key : SExpr)
+  /-- That map's value for `key` (a `u32` number), or `undefined`. -/
+  | mapGet (store param : Nat) (writes : List (Nat × Nat)) (key : SExpr)
+  /-- That map's `size`, when it is at most `u32::MAX`. -/
+  | mapSize (store param : Nat) (writes : List (Nat × Nat))
+  /-- `$parsed_or($parse_decimal(text, signed), fallback)`: the integer Rust's
+  `str::parse` reads from the string `text` (`TextParse.parse` on its UTF-16
+  units), or `fallback` where it fails. Undefined for a text of `2^53` units or
+  more, where JavaScript's index arithmetic is no longer exact. -/
+  | parseOr (signed : Bool) (text fallback : SExpr)
   deriving DecidableEq, Repr
 
 inductive Cond where
@@ -177,6 +197,16 @@ inductive Tree where
   | let_ (e : SExpr) (body : Tree)
   /-- Return a fresh record whose fields may be fresh records. -/
   | obj (fields : RFields)
+  /-- `body`'s result, where the map of token argument `param` (in the
+  `WeakMap` at `store`) has had the writes `writes`. -/
+  | wrote (store param : Nat) (writes : List (Nat × Nat)) (body : Tree)
+  /-- Return a fresh dense array with these slots (`"0"`, `"1"`, ...). -/
+  | dense (fields : List (Name × SExpr))
+  /-- Return a fresh dense array of `len` copies of `value`. -/
+  | fill (value len : SExpr)
+  /-- `body`'s result, where the cell argument `param`'s `value` field now
+  holds the string `text`. -/
+  | cell (param : Nat) (text : SExpr) (body : Tree)
   deriving DecidableEq, Repr
 
 /-! ## Tree semantics -/
@@ -206,6 +236,32 @@ def bytesOf (c : Ctx) (i : Nat) : Option (List Nat) :=
     | some (.bytes cs) => some cs
     | _ => none
   | _ => none
+
+/-- The address of the `Map` that the `WeakMap` at `store` holds for argument `i`. -/
+def mapRef (c : Ctx) (store i : Nat) : Option Nat :=
+  match c.args[i]?, c.heap[store]? with
+  | some (.ref t), some (.weakMap es) => match es.lookup t with
+    | some (.ref m) => some m
+    | _ => none
+  | _, _ => none
+
+/-- The entries of the `Map` that the `WeakMap` at `store` holds for argument `i`. -/
+def mapEntries (c : Ctx) (store i : Nat) : Option (List (Value × Value)) :=
+  match mapRef c store i with
+  | some m => match c.heap[m]? with
+    | some (.map en) => some en
+    | _ => none
+  | none => none
+
+/-- Entries after `Map.prototype.set` with each (key, value) pair of locals, in order. -/
+def applyWrites (locals : List Value) (en : List (Value × Value)) : List (Nat × Nat) → Option (List (Value × Value))
+  | [] => some en
+  | (k, v) :: rest => do applyWrites locals (setEntry en (← locals[k]?) (← locals[v]?)) rest
+
+/-- The map of argument `i` after `w`. -/
+def mapAfter (c : Ctx) (locals : List Value) (store i : Nat) (w : List (Nat × Nat)) :
+    Option (List (Value × Value)) := do
+  applyWrites locals (← mapEntries c store i) w
 
 def compareNum (op : Int → Int → Bool) : Option Value → Option Value → Option Value
   | some (.num x), some (.num y) => some (.bool (op x y))
@@ -276,6 +332,28 @@ def evalE (params : Ctx) (locals : List Value) : SExpr → Option Value
       | .ok (.str s) => some (.str s)
       | _ => none
     | _, _ => none
+  | .mapHas s i w k => do
+    let en ← mapAfter params locals s i w
+    let kv ← evalE params locals k
+    some (.bool (en.lookup kv).isSome)
+  | .mapGet s i w k => do
+    let en ← mapAfter params locals s i w
+    let kv ← evalE params locals k
+    match en.lookup kv with
+    | some (.num x) => if 0 ≤ x ∧ x ≤ u32Max then some (.num x) else none
+    | some _ => none
+    | none => some .undef
+  | .mapSize s i w => do
+    let en ← mapAfter params locals s i w
+    if (en.length : Int) ≤ u32Max then some (.num en.length) else none
+  | .parseOr sg t f => match evalE params locals t with
+    | some (.str s) =>
+      if (utf16 s).length < 9007199254740992 then
+        match TextParse.parse sg (utf16 s) with
+        | some n => some (.num n)
+        | none => evalE params locals f
+      else none
+    | _ => none
 
 def evalAll (params : Ctx) (locals : List Value) : List SExpr → Option (List Value)
   | [] => some []
@@ -313,6 +391,12 @@ inductive Outcome where
   | exit (state : List Value)
   | record (fields : List (Name × Value))
   | obj (fields : RVals)
+  /-- `result`, with the written map's entries now `entries`. -/
+  | wrote (store param : Nat) (entries : List (Value × Value)) (result : Outcome)
+  /-- A fresh dense array with these slots. -/
+  | dense (fields : List (Name × Value))
+  /-- `result`, with cell argument `param`'s `value` field now `text`. -/
+  | cell (param : Nat) (text : String) (result : Outcome)
   deriving Repr
 
 /-- Iterate a loop body at most `fuel` times. -/
@@ -379,5 +463,18 @@ def evalT (params : Ctx) : List Value → Tree → Outcome
   | locals, .obj fs => match evalRF params locals fs with
     | some v => .obj v
     | none => .stuck
+  | locals, .wrote s i w body => match mapAfter params locals s i w with
+    | some en => .wrote s i en (evalT params locals body)
+    | none => .stuck
+  | locals, .dense fs => match evalFieldsE params locals fs with
+    | some vs => .dense vs
+    | none => .stuck
+  | locals, .fill e n => match evalE params locals e, evalE params locals n with
+    | some x, some (.num k) => if 0 ≤ k ∧ k < 4294967296 then .dense ((List.range k.toNat).map fun i => (toString i, x))
+      else .stuck
+    | _, _ => .stuck
+  | locals, .cell i e body => match evalE params locals e with
+    | some (.str t) => .cell i t (evalT params locals body)
+    | _ => .stuck
 
 end JsCore.Scalar

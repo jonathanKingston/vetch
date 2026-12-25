@@ -22,6 +22,13 @@ pub struct AeneasInputs {
 }
 
 impl AeneasInputs {
+    pub(in crate::compilation) fn into_receivers(self) -> Result<Inputs> {
+        if self.offsets.is_some() {
+            return Err("expected only direct Result receivers in this section".into());
+        }
+        Ok(self.receivers)
+    }
+
     pub fn emit(&self) -> Result<(String, String)> {
         let Some(offsets) = &self.offsets else {
             return self.receivers.emit();

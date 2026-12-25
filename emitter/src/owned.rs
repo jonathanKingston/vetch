@@ -9,6 +9,7 @@ pub(super) enum OwnedType {
     F64,
     Bool,
     Text,
+    TextMap,
     NumericEnum(Vec<u32>),
     List(Box<Self>),
     Option(Box<Self>),
@@ -28,6 +29,7 @@ impl OwnedType {
             Self::Byte | Self::Number | Self::I32 | Self::F64 => "number".into(),
             Self::Bool => "boolean".into(),
             Self::Text => "string".into(),
+            Self::TextMap => "{ readonly [$mapKind]: \"u32\" }".into(),
             Self::NumericEnum(tags) => tags
                 .iter()
                 .map(u32::to_string)
@@ -60,6 +62,9 @@ impl OwnedType {
             Self::F64 => "f64".into(),
             Self::Bool => "bool".into(),
             Self::Text => "text".into(),
+            Self::TextMap => {
+                return Err("opaque maps cannot cross the checked host boundary".into());
+            }
             Self::NumericEnum(_) => {
                 return Err("numeric enums cannot cross the checked host boundary".into());
             }
@@ -90,6 +95,16 @@ impl OwnedType {
         }
     }
 
+    pub(super) fn uses_list_helper(&self) -> bool {
+        match self {
+            Self::List(_) => true,
+            Self::Option(item) => item.uses_list_helper(),
+            Self::Result(ok, err) => ok.uses_list_helper() || err.uses_list_helper(),
+            Self::Record(_, fields) => fields.iter().any(|(_, field)| field.uses_list_helper()),
+            _ => false,
+        }
+    }
+
     pub(super) fn predicate(&self, value: &str, depth: usize) -> String {
         match self {
             Self::Byte => {
@@ -104,6 +119,7 @@ impl OwnedType {
             Self::F64 => format!("typeof {value} === \"number\""),
             Self::Bool => format!("typeof {value} === \"boolean\""),
             Self::Text => format!("$text({value})"),
+            Self::TextMap => format!("$maps.u32.has({value})"),
             Self::NumericEnum(tags) => {
                 let matches = tags
                     .iter()
@@ -152,6 +168,51 @@ impl OwnedType {
 }
 
 impl Module {
+    fn single_type(adt: &Adt) -> Option<Type> {
+        let [item] = adt.generics.get("types")?.as_slice() else {
+            return None;
+        };
+        let Untagged::Untagged(inner) = decode(item).ok()?;
+        Some(inner)
+    }
+
+    fn boxed_item(&self, ty: &Type) -> Option<Type> {
+        let Type::Adt(adt) = ty else { return None };
+        if adt.builtin.as_deref() != Some("Box") || !self.std_type(adt, "alloc", "boxed", "Box") {
+            return None;
+        }
+        Self::single_type(adt)
+    }
+
+    // Charon retains a conditional unwind drop of the macro's uninitialised
+    // allocation, even after rewriting its construction to Box::new.
+    pub(super) fn vec_scratch(&self, ty: &Type) -> bool {
+        let Some(Type::Adt(inner)) = self.boxed_item(ty) else {
+            return false;
+        };
+        let Some(decl) = self.records.get(&inner.id) else {
+            return false;
+        };
+        !decl.item_meta.is_local
+            && matches!(decl.item_meta.name.as_slice(), [krate, mem, owner, name]
+                if krate.ident() == Some("core") && mem.ident() == Some("mem")
+                    && owner.ident() == Some("maybe_uninit") && name.ident() == Some("MaybeUninit"))
+            && matches!(Self::single_type(&inner), Some(Type::Array(word, ..)) if word.get().unsigned("U32"))
+    }
+
+    pub(super) fn boxed_word_array(&self, ty: &Type) -> bool {
+        matches!(self.boxed_item(ty), Some(Type::Array(word, ..)) if word.get().unsigned("U32"))
+    }
+
+    pub(super) fn boxed_word_slice(&self, ty: &Type) -> bool {
+        matches!(self.boxed_item(ty), Some(Type::Slice(word, _)) if word.get().unsigned("U32"))
+    }
+
+    fn word_vector(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Adt(adt) if self.std_type(adt, "alloc", "vec", "Vec")
+            && Self::single_type(adt).is_some_and(|item| item.unsigned("U32")))
+    }
+
     pub(super) fn std_type(&self, adt: &Adt, krate: &str, owner: &str, name: &str) -> bool {
         self.records.get(&adt.id).is_some_and(|decl| {
             !decl.item_meta.is_local
@@ -224,7 +285,7 @@ impl Module {
             }))
     }
 
-    fn option_item(&self, adt: &Adt) -> Option<Untagged<Type>> {
+    pub(super) fn option_item(&self, adt: &Adt) -> Option<Untagged<Type>> {
         let [item] = adt.generics.get("types")?.as_slice() else {
             return None;
         };
@@ -236,6 +297,12 @@ impl Module {
     }
 
     pub(super) fn owned_type(&self, ty: &Type) -> Result<OwnedType> {
+        // Only top-level tokens. No nested map aliases in public records or lists.
+        if let Type::Adt(adt) = ty
+            && self.text_map(adt).is_some()
+        {
+            return Ok(OwnedType::TextMap);
+        }
         self.owned_type_at(ty, 8)
     }
 
@@ -336,7 +403,7 @@ impl Module {
     pub(super) fn owned_reference(&self, ty: &Type) -> bool {
         matches!(
             self.owned_type(ty),
-            Ok(OwnedType::List(_) | OwnedType::Record(..))
+            Ok(OwnedType::List(_) | OwnedType::Record(..) | OwnedType::TextMap)
         )
     }
 
@@ -345,6 +412,9 @@ impl Module {
             && self.owned_reference(base.get())
         {
             return self.owned_type(base.get());
+        }
+        if matches!(ty, Type::Adt(adt) if self.text_map(adt).is_some()) {
+            return Err("public map parameters must be borrowed".into());
         }
         // A shared `&[T]` of scalars reads the caller's array like `&Vec<T>`.
         if let Type::Ref(_, base, Mutability::Shared) = ty
@@ -355,6 +425,23 @@ impl Module {
             return Ok(OwnedType::List(Box::new(self.owned_type(item.get())?)));
         }
         self.owned_type(ty)
+    }
+
+    // Only plain numeric slices: their JS representation preserves Rust Ord.
+    pub(super) fn sortable_slice(ty: &Type) -> Option<OwnedType> {
+        let Type::Ref(_, base, Mutability::Mut) = ty else {
+            return None;
+        };
+        let Type::Slice(item, _) = base.get() else {
+            return None;
+        };
+        if item.get().unsigned("U32") {
+            Some(OwnedType::Number)
+        } else if item.get().i32() {
+            Some(OwnedType::I32)
+        } else {
+            None
+        }
     }
 
     fn vector_element(&self, ty: &Type, mutable: bool) -> Option<OwnedType> {
@@ -380,6 +467,31 @@ pub(super) fn vec_push(meta: &ItemMeta) -> bool {
 }
 
 impl FunctionEmitter<'_> {
+    /// Guards for `Vec<u32>` and `Vec<i32>` arguments. A function that sorts
+    /// prints closure-free helpers the Lean checker reads, and its module
+    /// prints the text helpers split; others keep the pinned `$list` guard.
+    pub(super) fn settle_list_guards(
+        &mut self,
+        guards: &[(usize, String, bool)],
+        lines: &mut [String],
+    ) {
+        for (line, arg, signed) in guards {
+            if self.sorts {
+                let (helper, name) = if *signed {
+                    (Helper::I32List, "$i32_list")
+                } else {
+                    (Helper::U32List, "$u32_list")
+                };
+                self.emission.helpers.insert(helper);
+                self.emission.split_text = true;
+                lines[*line] =
+                    format!("  if (!{name}({arg})) throw new TypeError(\"Invalid Rust value\");");
+            } else {
+                self.emission.helpers.insert(Helper::TextList);
+            }
+        }
+    }
+
     pub(super) fn owned_call(
         &mut self,
         meta: &ItemMeta,
@@ -388,12 +500,46 @@ impl FunctionEmitter<'_> {
         args: &[String],
         dest: &Type,
     ) -> Result<Option<String>> {
+        if let Some(code) = self.map_call(meta, name, operands, args, dest) {
+            return Ok(Some(code));
+        }
         let module = self.module;
+        // vec![word; n] evaluates word once, even for zero elements. Only
+        // scalar words are safe to repeat without implementing Clone.
+        if meta.diagnostic_item == "vec_from_elem"
+            && !meta.is_local
+            && let [word, count] = operands
+            && word.ty().unsigned("U32")
+            && count.ty().unsigned("Usize")
+            && module.word_vector(dest)
+        {
+            return Ok(Some(format!(
+                "((v, n) => Array(n).fill(v))({}, {})",
+                args[0], args[1]
+            )));
+        }
         let [root, owner, PathPart::Other(_), _] = meta.name.as_slice() else {
             return Ok(None);
         };
         let borrowed_str = |ty: &Type| matches!(ty, Type::Ref(_, base, Mutability::Shared) if base.get().builtin("Str"));
         let code = match (root.ident(), owner.ident(), name, operands) {
+            // vec![a, b] moves a fresh array into a Box, unsizes it,
+            // then consumes the box. The allocation is already a JS array.
+            (Some("alloc"), Some("boxed"), "new", [value @ Operand::Move(_)])
+                if !meta.is_local
+                    && meta.diagnostic_item == "box_new"
+                    && matches!(value.ty(),Type::Array(word,..) if word.get().unsigned("U32"))
+                    && module.boxed_word_array(dest) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("slice"), "into_vec", [value @ Operand::Move(_)])
+                if !meta.is_local
+                    && module.boxed_word_slice(value.ty())
+                    && module.word_vector(dest) =>
+            {
+                args[0].clone()
+            }
             (Some("alloc"), Some("vec"), "new", [])
                 if matches!(module.owned_type(dest), Ok(OwnedType::List(_))) =>
             {
@@ -404,6 +550,27 @@ impl FunctionEmitter<'_> {
                     && dest.unsigned("Usize") =>
             {
                 format!("{}.length", args[0])
+            }
+            (Some("alloc"), Some("vec"), "deref_mut", [receiver])
+                if Module::sortable_slice(dest).is_some_and(|item| {
+                    module.vector_element(receiver.ty(), true) == Some(item)
+                }) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("vec"), "deref_mut", [_]) => {
+                return Err("mutable Vec dereference requires Vec<u32> or Vec<i32>".into());
+            }
+            (Some("alloc"), Some("slice"), "sort", [receiver])
+                if Module::sortable_slice(receiver.ty()).is_some() && dest.unit() =>
+            {
+                // ES2019 stable sort; subtraction is exact over either 32-bit range.
+                // `void` discards the returned array: Rust mutates the slice and returns ().
+                self.sorts = true;
+                format!(
+                    "void Array.prototype.sort.call({}, (a, b) => a - b)",
+                    args[0]
+                )
             }
             (Some("alloc"), Some("vec"), "push", [receiver, value])
                 if module
@@ -429,8 +596,17 @@ impl FunctionEmitter<'_> {
                             && module.vector_element(receiver.ty(), name == "index_mut")
                                 .is_some_and(|element| module.collection_item(item.get(), 8).is_ok_and(|ty| ty == element))) =>
             {
-                self.emission.helpers.insert(Helper::Index);
-                format!("$index({}, {})", args[0], args[1])
+                if module.bindings.fixed_arrays
+                    && name == "index_mut"
+                    && matches!(dest, Type::Ref(_, item, Mutability::Mut)
+                        if item.get().unsigned("U8") || item.get().unsigned("U32"))
+                {
+                    self.emission.helpers.insert(Helper::Slot);
+                    format!("$slot({}, {})", args[0], args[1])
+                } else {
+                    self.emission.helpers.insert(Helper::Index);
+                    format!("$index({}, {})", args[0], args[1])
+                }
             }
             (Some("alloc"), Some("vec"), "remove", [receiver, offset])
                 if offset.ty().unsigned("Usize")
@@ -440,7 +616,7 @@ impl FunctionEmitter<'_> {
                             module.collection_item(dest, 8).is_ok_and(|ty| ty == item)
                         }) =>
             {
-                self.emission.helpers.insert(Helper::Text);
+                self.emission.helpers.insert(Helper::Remove);
                 format!("$remove({}, {})", args[0], args[1])
             }
             (Some("alloc"), Some("string"), "from", [text])
@@ -547,7 +723,7 @@ impl FunctionEmitter<'_> {
             (Some("core"), Some("str"), "len", [text])
                 if borrowed_str(text.ty()) && dest.unsigned("Usize") =>
             {
-                self.emission.helpers.insert(Helper::Text);
+                self.emission.helpers.insert(Helper::Utf8);
                 format!("$utf8.encode({}).length", args[0])
             }
             // A `&str` pattern: both strings are well formed, so the UTF-16

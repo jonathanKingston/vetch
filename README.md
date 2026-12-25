@@ -5,6 +5,9 @@ and TypeScript declarations, so you can import the result into a JavaScript app.
 
 [Vetch demos](https://vetch.dev/) · [Quickstart](QUICKSTART.md)
 
+[How it works](HOW-IT-WORKS.md) follows one counter click from Rust to the
+generated JavaScript and explains what Lean checks.
+
 ## Compile your own crate
 
 Run the demos to see emitted JavaScript, WebAssembly and shared bytecode side
@@ -25,6 +28,9 @@ and the scanner still use the legacy emitter. Set `JS_BACKEND=default` and
 rebuild with the same pinned bundle to restore the legacy counter.
 
 ## What is checked
+
+[What the proofs prove](PROOFS.md) states the exact claim a Lean certificate
+makes, everything it assumes and what it does not cover.
 
 Lean checks parts of the compiler and selected generated programs, including
 counter and scanner builds. Other paths are covered by comparisons against

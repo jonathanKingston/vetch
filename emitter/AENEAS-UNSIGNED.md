@@ -67,7 +67,7 @@ are **unperformed in this scoped stage**. The unchanged authoritative full Linux
 no repository check was removed or its budget changed. This scoped receipt is
 not a full repository verification or Rust-to-JavaScript preservation proof.
 
-The durable [scoped receipt](AENEAS-UNSIGNED-SCOPED-ACCEPTANCE.json) binds the
+The scoped receipt `AENEAS-UNSIGNED-SCOPED-ACCEPTANCE.json` (removed in the December 2026 proof cleanup as no code read it; see git history) bound the
 source, raw evidence, role/status audit and separate historical cohorts. The
 original4e and failed first-attempt receipts remain unchanged. Publication is
 held on the dependency train landing, actual main merge-tree review and the
