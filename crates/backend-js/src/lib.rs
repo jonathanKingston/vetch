@@ -369,6 +369,32 @@ fn scalar_into(
     links: Option<FunctionLinks<'_>>,
     tables: ScalarTables<'_>,
 ) -> Result<js_tooling::Symbol, LoweringError> {
+    scalar_with_helpers(
+        m,
+        function,
+        decls,
+        links,
+        tables,
+        &mut UnitHelpers::default(),
+    )
+}
+
+// Symbols are private to one lowering section. Never reuse a computed value.
+#[derive(Default)]
+struct UnitHelpers {
+    arithmetic: BTreeMap<unsigned::Checked, Symbol>,
+    trim: Option<Symbol>,
+    append_trapping: Option<Symbol>,
+}
+
+fn scalar_with_helpers(
+    m: &mut ModuleBuilder,
+    function: &ValidatedFunction,
+    decls: &mut Vec<Stmt>,
+    links: Option<FunctionLinks<'_>>,
+    tables: ScalarTables<'_>,
+    shared: &mut UnitHelpers,
+) -> Result<js_tooling::Symbol, LoweringError> {
     let ScalarTables {
         live_checks,
         byte_reads,
@@ -576,7 +602,15 @@ fn scalar_into(
 
     let mut helpers = BTreeMap::new();
     for kind in arithmetic {
-        helpers.insert(kind, kind.declare(m, decls)?);
+        if let Some(code) = shared.arithmetic.get(&kind) {
+            helpers.insert(kind, code.clone());
+            continue;
+        }
+        let f = kind.declare(m, decls)?;
+        if cfg!(feature = "compact-control") {
+            shared.arithmetic.insert(kind, f.clone());
+        }
+        helpers.insert(kind, f);
     }
     let replace_helper = if replace {
         Some(text::replace_helper(m, decls)?)
@@ -584,7 +618,15 @@ fn scalar_into(
         None
     };
     let trim_helper = if trim {
-        Some(text::trim_helper(m, decls)?)
+        if let Some(code) = &shared.trim {
+            Some(code.clone())
+        } else {
+            let code = text::trim_helper(m, decls)?;
+            if cfg!(feature = "compact-control") {
+                shared.trim = Some(code.clone());
+            }
+            Some(code)
+        }
     } else {
         None
     };
@@ -609,9 +651,16 @@ fn scalar_into(
         None
     };
     let vector_append_capacity = if vector_append_capacity {
-        let name = m.symbol("vectorAppendWithCapacityTrap")?;
-        decls.push(vector_append_helper(m, &name, true)?);
-        Some(name)
+        if let Some(code) = &shared.append_trapping {
+            Some(code.clone())
+        } else {
+            let name = m.symbol("vectorAppendWithCapacityTrap")?;
+            decls.push(vector_append_helper(m, &name, true)?);
+            if cfg!(feature = "compact-control") {
+                shared.append_trapping = Some(name.clone());
+            }
+            Some(name)
+        }
     } else {
         None
     };
@@ -2125,6 +2174,7 @@ fn unit_section(
         complete_unit: true,
         byte_reads,
     };
+    let mut shared = UnitHelpers::default();
     let entries = if has_calls {
         // A call to a forward block would otherwise retain an extra JS
         // frame at each recursive step. Keep the original checked call.
@@ -2139,7 +2189,7 @@ fn unit_section(
                 decls.push(text::vector_return(&mut m, &entries[index], producer)?);
                 continue;
             }
-            scalar_into(
+            scalar_with_helpers(
                 &mut m,
                 function,
                 &mut decls,
@@ -2149,6 +2199,7 @@ fn unit_section(
                     entry: &entries[index],
                 }),
                 tables,
+                &mut shared,
             )?;
         }
         entries
@@ -2160,7 +2211,14 @@ fn unit_section(
                 decls.push(text::vector_return(&mut m, &kernel, producer)?);
                 entries.push(kernel);
             } else {
-                entries.push(scalar_into(&mut m, function, &mut decls, None, tables)?);
+                entries.push(scalar_with_helpers(
+                    &mut m,
+                    function,
+                    &mut decls,
+                    None,
+                    tables,
+                    &mut shared,
+                )?);
             }
         }
         entries

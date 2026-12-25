@@ -1241,3 +1241,48 @@ fn loop_guard_observes_each_length_and_coercion_once_even_if_result_is_forwarded
         "",
     );
 }
+
+#[test]
+fn compact_unit_shares_checked_code_but_repeats_checks() {
+    let mut subtract = raw();
+    let Operation::Binary { op, .. } = &mut subtract.blocks[0].instructions[0].operation else {
+        unreachable!()
+    };
+    *op = Arithmetic::Sub;
+    let unit = call_unit(
+        vec![raw(), raw(), subtract],
+        &[("first", 0), ("second", 1), ("minus", 2)],
+    );
+    let generated = backend_js::lower_unit(&unit).unwrap();
+    let source = generated.source();
+    assert_eq!(source, backend_js::lower_unit(&unit).unwrap().source());
+    let declarations = |name: &str| {
+        source
+            .lines()
+            .filter(|s| s.trim_start().starts_with("function ") && s.contains(name))
+            .count()
+    };
+    assert_eq!(
+        declarations("_checkedAddU32("),
+        if cfg!(feature = "compact-control") {
+            1
+        } else {
+            2
+        }
+    );
+    assert_eq!(declarations("_checkedSubU32("), 1);
+    ModuleFile::new(source).run(
+        &format!(
+            r#"{LOAD}
+        import assert from 'node:assert/strict';
+        assert.equal(m.first(2, 1), 3);
+        assert.throws(() => m.second(4294967295, 1), /Rust panic|overflow/);
+        assert.equal(m.second(2, 3), 5);
+        assert.throws(() => m.first(4294967295, 1), /Rust panic|overflow/);
+        assert.equal(m.minus(2, 1), 1);
+        assert.throws(() => m.minus(0, 1), /Rust panic|overflow/);
+    "#
+        ),
+        "",
+    );
+}

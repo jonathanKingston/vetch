@@ -409,10 +409,16 @@ fn checked_bytes_and_words_use_their_own_limits_in_the_same_unit() {
         ));
         names.push("mixed".to_owned());
         let module = backend_js::lower_unit(&unit(functions, names, profile)).unwrap();
+        // compact-control declares each checked helper once per unit, so
+        // its call sites add up on that single declaration.
+        let shared = cfg!(feature = "compact-control");
         for (name, expected) in [
-            ("checkedAddU8", &[1, 1][..]),
-            ("checkedAddU32", &[1, 1]),
-            ("checkedSubU32", &[1, 1, 2]),
+            ("checkedAddU8", if shared { &[2][..] } else { &[1, 1][..] }),
+            ("checkedAddU32", if shared { &[2][..] } else { &[1, 1][..] }),
+            (
+                "checkedSubU32",
+                if shared { &[4][..] } else { &[1, 1, 2][..] },
+            ),
         ] {
             let mut sites: Vec<_> = module
                 .scopes()
