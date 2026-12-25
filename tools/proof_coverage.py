@@ -24,8 +24,9 @@ under `unproved`. That list is a ratchet:
   is not in the base's list fails: new feature functions must ship certified;
 - with `--base REV`, the certified percentage may not drop below the base's.
 
-It also checks that every `dom_*` host import in js-dom has a Lean-guarded
-call in `proof/BrowserBoundary.lean`.
+It also checks that every `dom_*` host import in js-dom is registered in
+the bindings and signatures that `proof/BrowserBoundary.lean` emits (it
+evaluates the registry, so it needs the pinned Lean toolchain on PATH).
 
 A commit between --base and HEAD whose message has a `Proof-exempt: <reason>`
 trailer (or PROOF_EXEMPT=1 in the environment) turns ratchet failures into
@@ -40,13 +41,14 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = "tools/proof_coverage.json"
 PUB_FN = re.compile(r"^pub (?:const )?fn (\w+)", re.M)
 EMIT_FIXTURE = re.compile(r'\bemit_fixture\(\s*"(\w+)"')
 HOST_FN = re.compile(r"\bfn (dom_\w+)\s*\(")
-LEAN_CALL = re.compile(r'⟨"(dom_\w+)"')
+LEAN_IMPORT = re.compile(r"^import\s+(\S+)", re.M)
 
 
 def read(rev, path):
@@ -76,6 +78,60 @@ def feature_sources():
     return sources
 
 
+def proof_dependencies(module):
+    """Local proof modules `module` imports, in an order Lean can compile them."""
+    order, seen = [], set()
+
+    def visit(name):
+        path = ROOT / "proof" / f"{name}.lean"
+        if name in seen or not path.exists():
+            return
+        seen.add(name)
+        for imported in LEAN_IMPORT.findall(path.read_text()):
+            visit(imported)
+        order.append(name)
+
+    visit(module)
+    return order[:-1]
+
+
+def lean_bindings_manifest():
+    """Compile BrowserBoundary's local imports and evaluate its real registry."""
+    proof = ROOT / "proof"
+    with tempfile.TemporaryDirectory(prefix="vetch-host-coverage-") as directory:
+        out = Path(directory)
+        env = dict(os.environ, LEAN_PATH=str(out))
+        lean = ["lean", "-DwarningAsError=true"]
+        try:
+            for name in proof_dependencies("BrowserBoundary"):
+                subprocess.run([*lean, f"--root={proof}", "-o", str(out / f"{name}.olean"),
+                                str(proof / f"{name}.lean")], env=env, cwd=ROOT, check=True,
+                               capture_output=True, text=True)
+            completed = subprocess.run([*lean, "--run", str(proof / "BrowserBoundary.lean"), "bindings"],
+                                       env=env, cwd=ROOT, check=True, capture_output=True, text=True)
+            return json.loads(completed.stdout)
+        except subprocess.CalledProcessError as exc:
+            raise SystemExit(f"Cannot verify the Lean DOM binding registry: {exc.stderr}\n{exc.stdout}") from exc
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Cannot verify the Lean DOM binding registry: {exc}") from exc
+
+
+def guarded_host_names(manifest):
+    """Recognize only entries with the emitted guard module and a signature."""
+    if not isinstance(manifest, dict):
+        raise SystemExit("Invalid Lean DOM binding registry")
+    imports, signatures = manifest.get("imports"), manifest.get("host_signatures")
+    if not isinstance(imports, dict) or not isinstance(signatures, dict) or imports.keys() != signatures.keys():
+        raise SystemExit("Lean DOM binding registry imports and signatures do not match")
+    for name, binding in imports.items():
+        sig = signatures[name]
+        if (binding != ["./dom-checked.mjs", name] or not isinstance(sig, list) or len(sig) != 2
+                or not isinstance(sig[0], list) or not all(isinstance(v, str) for v in sig[0])
+                or not isinstance(sig[1], str)):
+            raise SystemExit(f"Invalid Lean DOM binding registry entry: {name}")
+    return set(imports)
+
+
 def measure():
     certified = certified_exports(read(None, "tools/certify_aeneas_units.py"))
     sources = feature_sources() | {source for source, _ in certified}
@@ -88,7 +144,7 @@ def measure():
     hosts = set()
     for rust in (ROOT / "browser-rust/js-dom/src").glob("*.rs"):
         hosts |= set(HOST_FN.findall(rust.read_text()))
-    guarded = set(LEAN_CALL.findall((ROOT / "proof/BrowserBoundary.lean").read_text()))
+    guarded = guarded_host_names(lean_bindings_manifest())
     return functions, certified, hosts, guarded
 
 
@@ -166,7 +222,7 @@ def main(argv=None):
         if previous is not None and pct < previous:
             ratchet.append(f"certified share fell from {previous}% to {pct}%")
     for host in sorted(hosts - guarded):
-        ratchet.append(f"js-dom host `{host}` has no Lean-guarded call in proof/BrowserBoundary.lean")
+        ratchet.append(f"js-dom host `{host}` is absent from the Lean DOM guard registry")
 
     report = {
         "feature_functions": len(functions),
@@ -179,7 +235,7 @@ def main(argv=None):
         print(json.dumps(report, indent=2))
     else:
         print(f"Lean-certified feature functions: {len(proved)}/{len(functions)} ({pct}%)")
-        print(f"js-dom host calls with Lean-proved guards: {len(hosts & guarded)}/{len(hosts)}")
+        print(f"js-dom host calls registered with Lean guards: {len(hosts & guarded)}/{len(hosts)}")
 
     exempt = os.environ.get("PROOF_EXEMPT") == "1" or (args.base and exemption(args.base))
     for message in errors:

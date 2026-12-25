@@ -80,13 +80,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Enforce Lean proof coverage
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          python3 -m unittest discover -s tools -p 'test_proof_coverage.py'
-          python3 tools/proof_coverage.py ${BASE_SHA:+--base "$BASE_SHA"}
-
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -119,6 +112,15 @@ jobs:
 
       - name: Install pinned Rust and Lean toolchains
         run: bash tools/setup_ci.sh --quick "$RUNNER_TEMP/compiler-toolchains"
+
+      # The DOM host check evaluates the Lean guard registry, so it needs Lean.
+      - name: Enforce Lean proof coverage
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          python3 -m unittest discover -s tools -p 'test_proof_coverage.py'
+          python3 tools/proof_coverage.py ${BASE_SHA:+--base "$BASE_SHA"}
 
       - name: Plan proof verification using pinned Lean
         id: plan
