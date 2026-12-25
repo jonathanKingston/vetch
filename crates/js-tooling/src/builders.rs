@@ -138,6 +138,7 @@ enum ExprKind {
     TextBefore(Symbol, Symbol),
     TextAfter(Symbol, Symbol, Symbol),
     TextCodeUnit(Symbol, NumericIndex),
+    TextLastUnit(Symbol),
     TextStartsWith(Symbol, Symbol),
     TextAfterPrefix(Symbol, Symbol),
     TextEndsWith(Symbol, Symbol),
@@ -230,6 +231,11 @@ impl Expr {
     /// One UTF-16 unit from a checked or controlled-loop index.
     pub fn text_code_unit(text: &Symbol, index: &NumericIndex) -> Self {
         Self(ExprKind::TextCodeUnit(text.clone(), index.clone()))
+    }
+    /// Read the last UTF-16 unit of a nonempty primitive string. The caller
+    /// establishes nonemptiness before this expression is evaluated.
+    pub fn text_last_unit(text: &Symbol) -> Self {
+        Self(ExprKind::TextLastUnit(text.clone()))
     }
     /// Test one literal prefix of a captured, well-formed string.
     pub fn text_starts_with(text: &Symbol, prefix: &Symbol) -> Self {
@@ -1379,6 +1385,11 @@ impl Validator<'_> {
             }
             ExprKind::IndexValue(index) => self.reference(&index.0, visible),
             ExprKind::ByteSliceLength(slice) => self.reference(slice, visible),
+            ExprKind::TextLastUnit(text) => {
+                // Both references in text[text.length - 1] resolve to this binding.
+                self.reference(text, visible)?;
+                self.reference(text, visible)
+            }
             ExprKind::TextCodeUnit(text, index) => {
                 self.reference(text, visible)?;
                 self.reference(&index.0, visible)
@@ -1858,6 +1869,20 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
                 Expr::local(position),
                 Expr::byte_slice_length(pattern),
             )],
+            ast,
+        ),
+        ExprKind::TextLastUnit(text) => Expression::new_computed_member_expression(
+            SPAN,
+            lower_expr(&Expr::local(text), ast),
+            lower_expr(
+                &Expr::binary(
+                    Binary::Sub,
+                    Expr::byte_slice_length(text),
+                    Expr(ExprKind::Number(1)),
+                ),
+                ast,
+            ),
+            false,
             ast,
         ),
         ExprKind::TextCodeUnit(text, index) => {
