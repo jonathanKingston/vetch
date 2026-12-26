@@ -80,6 +80,11 @@ fn reference_text_matches_native_and_target_preserves_code_units() {
         "",
         "\0",
         " \t\r\n",
+        "a\u{0085}b",
+        "🦀 a 🦀",
+        "x\u{3000}",
+        "\u{0085}x",
+        "\u{feff} x \u{feff}",
         "\u{0085}\u{2003}\u{3000}",
         " \0é🦀\t\r\n",
         " \u{feff}\u{0085} ",
@@ -162,6 +167,8 @@ const fail = () => {{throw Error('mutable String prototype was used');}};
 const nativeWhitespace = new Set({native_space:?});
 for (let unit = 0; unit < 65536; unit++) {{
     const ch = String.fromCharCode(unit);
+    check('x'+ch, nativeWhitespace.has(unit) ? 'x' : 'x'+ch);
+    check(ch+'x', nativeWhitespace.has(unit) ? 'x' : ch+'x');
     check(ch+'x'+ch, nativeWhitespace.has(unit) ? 'x' : ch+'x'+ch);
 }}
 {checks}
@@ -277,4 +284,57 @@ fn text_operations_do_not_accept_owned_string_boolean_or_public_str() {
         lower_unit(&unit).unwrap_err(),
         LoweringError::UnsupportedSignature
     );
+}
+
+#[cfg(feature = "compact-control")]
+#[test]
+fn compact_trim_checks_only_the_edges_of_an_already_trimmed_string() {
+    let unit = unit(
+        PointerWidth::Bits64,
+        vec![instructions(Type::String)],
+        &["trim"],
+    );
+    let program = lower_unit_with_host_imports(
+        &unit,
+        &[HostImport {
+            capability: HostCapabilityId(0),
+            specifier: "data:text/javascript,export function read(){return globalThis.fixture()}",
+            exported_name: "read",
+        }],
+    )
+    .unwrap();
+    // Count calls in the test module only. No timing threshold or generated symbol ID.
+    let script = r#"
+import assert from 'node:assert/strict';
+let source = '';
+for await (const part of process.stdin) source += part;
+source = source.replace(/function [\w$]+_rustWhitespace\([^)]*\)\s*\{/, '$&globalThis.probes++;');
+const m = await import('data:text/javascript,' + encodeURIComponent(source));
+const input = '🦀' + 'abc \u0085'.repeat(1000) + '🦀';
+let reads = 0;
+globalThis.fixture = () => {reads++; return input;};
+globalThis.probes = 0;
+assert.equal(m.trim(), input);
+assert.equal(reads, 1);
+assert.equal(globalThis.probes, 2);
+for (const key of ['0', '-1']) {
+    Object.defineProperty(String.prototype, key, {get() {throw Error('out-of-bounds read')}});
+}
+globalThis.fixture = () => '';
+globalThis.probes = 0;
+assert.equal(m.trim(), '');
+assert.equal(globalThis.probes, 0);
+"#;
+    let mut child = Command::new("node")
+        .args(["--input-type=module", "-e", script])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(program.source().as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
 }

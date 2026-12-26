@@ -1,5 +1,5 @@
 // Check the emitted TodoMVC snapshot JSON: encode writes exactly what
-// JSON.stringify writes, and decode reads back only that form.
+// JSON.stringify writes, and decode preserves the existing snapshot grammar.
 // usage: node tools/todo_json.mjs MODULE (emitted from tools/todo_json_fixture.rs)
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
@@ -24,7 +24,18 @@ for (let round = 0; round < 2000; round++) {
 }
 const stored = String.raw`{"version":1,"next_id":3,"tasks":[{"id":1,"completed":false,"title":"a\"b\\"},{"id":2,"completed":true,"title":"\n"}]}`;
 assert.deepEqual(decode(stored).value.tasks.map(task => task.title), ['a"b\\', "\n"]);
+// A matched digit must leave the next field and the original title spelling intact.
+const lastTask = stored.replace('"id":2', '"id":4294967295');
+for (const [raw, title] of [["\\n", "\n"], ["\n", "\n"], ["\0", "\0"], ["\\u0000", "\0"], ["😀", "😀"]]) {
+  const task = decode(lastTask.replace("\\n", raw)).value.tasks[1];
+  assert.deepEqual(task, { id: 4294967295, completed: true, title });
+}
 for (const invalid of [
+  lastTask.replace("4294967295", "42949672950"),
+  lastTask.replace("4294967295", "4294967295x"),
+  lastTask.replace("\\n", "\\/"),
+  lastTask.replace("\\n", "\\u000a"),
+  lastTask.replace("\\n", "\\ud83d\\ude00"),
   "", "{}", stored.slice(0, -1), `${stored} `, ` ${stored}`, JSON.stringify(JSON.parse(stored), null, 1),
   stored.replace('"version":1', '"version":01'),
   stored.replace('"version":1', '"version":4294967296'),
@@ -36,4 +47,4 @@ for (const invalid of [
   stored.replace('"a', "a"),
   stored.replace("}]}", "},]}"),
 ]) assert.equal(decode(invalid), null, invalid);
-console.log("Todo snapshots encode as JSON.stringify does and decode only that form.");
+console.log("Todo snapshot encoding and decoder boundary cases passed.");

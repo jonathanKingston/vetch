@@ -54,7 +54,7 @@ theorem uses normalized identifiers and modeled Number operations. Connecting
 those models to the Rust adapter and concrete JavaScript AST remains open.
 
 The complete mixed counter artifact `dist/counter-core.mjs` is checked by the
-general JsCore symbolic executor (see TRANSLATION-VALIDATION.md). The kernel
+general JsCore symbolic executor (see [translation validation](../docs/translation-validation.md)). The kernel
 parses its exact bytes, runs both exports symbolically, guards and helpers
 included, and checks that they compute the tree Aeneas exported for the counter
 model; the model theorems and the bounds corollary follow from the executor's

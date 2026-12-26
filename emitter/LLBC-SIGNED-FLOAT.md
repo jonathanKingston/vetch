@@ -52,7 +52,6 @@ Cargo target. Build the three binaries from the same checkout.
 ```sh
 cargo build --locked --offline -j 1 --manifest-path emitter/Cargo.toml \
   --target-dir "$TARGET" --bin llbc-emit-js --bin scalar-unit-emit --bin scalar-unit-check
-lean -j1 -M2048 -DElab.async=false -DwarningAsError=true proof/LlbcSignedFloat.lean
 ```
 
 Each of the three existing fixture checks in `tools/verify.py` already has a
@@ -81,14 +80,10 @@ checks two valid source mutations, and requires exact diagnostic refusals
 with neither output for 29 malformed or unsupported source variants. Any
 intentional byte change needs review against the actual new artifact.
 
-`proof/LlbcSignedFloat.lean` checks local arithmetic equations. They assume
-monotone rounding and exact integer thresholds, truncating remainder, and
-finite comparisons described by truncation and the residual sign. The proof
-does not establish IEEE arithmetic, frontend translation, evaluation order,
-the Oxc printer, or the JS engine. The source and byte checks are executable
-regressions. The shared module has no end-to-end JsCore certificate here.
+A hand-written Lean model of local arithmetic equations (`proof/LlbcSignedFloat.lean`)
+was removed in the December 2026 proof cleanup because it was not tied to the Rust source, LLBC or emitted JavaScript; it is in git history. The source and byte checks are executable regressions. The shared module has no end-to-end JsCore certificate here.
 
-For integration, include the model in the pinned Lean checks and the three
+For integration, include the three
 replays alongside the existing fixture checks. Run the full retirement
 inventory, existing source and byte certificates, native suites and browser
 gates on the combined tree. The inventory tracks interface admission alone.

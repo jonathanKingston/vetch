@@ -145,7 +145,7 @@ alter JSON and a matching source witness, and reject unsupported operations/widt
 
 The full Aeneas counter module receives a second exact-byte certificate from
 the general JsCore symbolic executor (`JsCoreSym.lean`, see
-TRANSLATION-VALIDATION.md): the kernel parses the shipped bytes with the shared
+[translation validation](../docs/translation-validation.md)): the kernel parses the shipped bytes with the shared
 parser, checks that both exports compute the exported tree, and derives both
 model theorems and the bounds corollary from one soundness proof. The LLBC and
 Core counter builds are checked the same way, so no counter build keeps a

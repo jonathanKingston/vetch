@@ -1,6 +1,6 @@
 # Ordinary dependency updates. The Rust nightly, Charon, Aeneas and Lean are
 # not here: they move together with an Aeneas release, which
-# .github/workflows/upstream-toolchain-watch.yml tracks. See CI.md,
+# .github/workflows/upstream-toolchain-watch.yml tracks. See docs/ci.md,
 # "Dependency updates".
 #
 # Every update PR runs the full pinned gate (~85 min), so updates are weekly

@@ -1,7 +1,7 @@
 # What the proofs prove
 
 This page says what a Vetch Lean certificate establishes, what it assumes,
-and what it does not cover. [Translation validation](../TRANSLATION-VALIDATION.md)
+and what it does not cover. [Translation validation](translation-validation.md)
 has the full technical detail; this is the short version to read first.
 
 ## The claim
@@ -85,7 +85,7 @@ the certificate. The certified result is still only as good as the following.
 
 | Assumption | What it means | How it is tested |
 | --- | --- | --- |
-| Rust, Charon and Aeneas | The Aeneas Lean model means what the Rust source means. The Rust nightly, Charon and Aeneas are pinned (`rust-toolchain.toml`, [CI](../CI.md)). | Native comparison tests (`tools/*_native.rs`, `tools/compare.mjs`) run the same fixtures as native Rust and as emitted JavaScript. |
+| Rust, Charon and Aeneas | The Aeneas Lean model means what the Rust source means. The Rust nightly, Charon and Aeneas are pinned (`rust-toolchain.toml`, [CI](ci.md)). | Native comparison tests (`tools/*_native.rs`, `tools/compare.mjs`) run the same fixtures as native Rust and as emitted JavaScript. |
 | JsCore semantics | `proof/JsCore.lean` gives the accepted JavaScript subset the meaning a real engine gives it. Numbers are integers, exact up to 2^53. It is stuck where it does not model JavaScript. | Every build runs `tools/js_core_fuzz.mjs`, which compares it with Node on 3,000 random programs and 200 calls of each shipped counter and scanner, and checks 88 programs it must reject. `tools/js_core_mutants.mjs` plants 23 semantic bugs and requires each to be caught; it is run by hand, not in CI. |
 | JsCore parser | `proof/JsCoreParse.lean` reads the bytes as the program a real engine would load. A parser bug would make the theorem about a different program. | Fail-closed by design (explicit semicolons, canonical numerals, escape-free strings, load-time errors). Covered by the same fuzzing. |
 | Page environment | `undefined`, `Number`, `Uint8Array`, `Array.isArray`, `Object.hasOwn` and the error constructors are the unmodified built-ins. Nothing else changes the module's state between calls. | Not tested. Hostile or patched pages are out of scope. |
@@ -108,7 +108,8 @@ These are separate proofs with their own trusted base:
   `tools/browser_guards_diff.mjs`), and that boundary values are plain data
   with no getters, proxies or edited prototypes.
   `tools/proof_coverage.py` requires every `dom_*` host import to have a
-  guarded call in `proof/BrowserBoundary.lean`. All 204 do.
+  matching name in `proof/BrowserBoundary.lean`. This name check does not
+  execute the guards or check their proofs.
 - **Storage.** `BrowserBoundary.Storage.snapshot_roundtrip` proves that every
   snapshot Rust saves reads back the same. Trusted: that the Lean `print` and
   `parse` agree with `JSON.stringify` and `JSON.parse` where they answer
@@ -123,30 +124,35 @@ These are separate proofs with their own trusted base:
 ## Reading the coverage report
 
 From the repository root, run `python3 tools/proof_coverage.py --json`.
-The field labelled `certified` counts registrations. At commit `01248866`,
-**199 of 335 feature functions** (59.4%) were registered for checking.
-The [coverage script](../tools/proof_coverage.py)
-reads the `FIXTURES` list in the [certificate driver](../tools/certify_aeneas_units.py).
-It counts each source file and function name once. At that commit, the default
-emitter had 81 registrations and compact-control had 128, with 10 functions in both.
-The [ledger](../tools/proof_coverage.json) listed the other 136 under `unproved`.
 
-The report runs no Lean checks and reads no certificate results. To see
-what passed for a particular revision:
+**Registered** means the [certificate driver](../tools/certify_aeneas_units.py)
+lists the export in `FIXTURES`. The [coverage script](../tools/proof_coverage.py)
+calls this count `certified`. It counts each source file and function name
+once, even when both emitters are registered. It reads no build results and
+runs no Lean checks.
 
-1. Find the [verification workflow](../.github/workflows/verify.yml) run for
-   the exact commit. Check that **Pinned Linux certificates** ran and passed.
-   A docs-only change can pass the merge gate with this job skipped.
-2. Open the `certificate-shard-log` artifact. Find the fixture and export in
-   `aeneas-fixture-manifest.json` and its matching `certified` line in
-   `certificate-shard.log`. The driver prints that line after Lean accepts
-   the generated certificate. Failed runs can also upload partial logs.
-3. For a deployment, compare the shipped modules byte for byte with the
-   checked files. The manifest lists exports and mutation checks. It cannot
-   establish that a deployed file matches the checked output.
+For example, at [commit 24383a91](https://github.com/jonathanKingston/vetch/commit/24383a915b07fd4d81ffcd571137041a90ceeadf),
+206 of 342 feature functions (60.2%) were registered. The default emitter
+had 86 and compact-control had 130, with 10 in both. The [ledger](../tools/proof_coverage.json)
+listed the remaining 136 under `unproved`. These figures describe the fixture
+corpus. They give no percentage for your crate or for compiler correctness.
 
-The percentage measures fixture registration. It says nothing about how
-much of your crate is proved or whether either emitter is correct in general.
+**Evidence for a particular export** comes from a successful certificate
+check for that revision and emitter. To check a CI result:
+
+1. Find the [verification run](https://github.com/jonathanKingston/vetch/actions/workflows/verify.yml)
+   for the exact commit tested. A pull request may test a temporary merge
+   commit. Check that **Pinned Linux certificates** ran and passed. A green
+   merge gate alone can mean the job was skipped.
+2. In that run's `certificate-shard-log` artifact, find the fixture and
+   export in `aeneas-fixture-manifest.json` and the matching `certified`
+   line in `certificate-shard.log`. Use the driver at that revision to
+   identify the emitter. The driver prints the line after Lean accepts the
+   certificate. A failed job can also upload a partial log.
+3. If the evidence is missing, the registration alone leaves the result
+   unknown. For deployment, compare the shipped modules byte for byte with
+   the checked files. The manifest records export names and mutation checks,
+   not the identity of the deployed files.
 
 ## What is not covered
 
@@ -155,8 +161,6 @@ much of your crate is proved or whether either emitter is correct in general.
   is served from a module written by the compact-control emitter, not the
   default emitter. The facade `OUTPUT.mjs` that re-exports it, the
   TypeScript declarations and every `UNVERIFIED` export are not covered.
-- **`u32::MAX`.** `u32::MAX - x` is refused by the default emitter on `main`
-  (open PR 388 adds it, with no certificate).
 - **Demo apps.** Of the shipped demos, only the counter builds and the
   Markdown scanner are certified. TodoMVC's emitted JavaScript has no
   source-to-JavaScript proof; `proof/TodoInvariants.lean` proves properties

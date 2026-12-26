@@ -23,4 +23,4 @@ bin=target/emitter/debug
 "$bin/llbc-emit-js" "$out/host.llbc" "$out/host.mjs" bindings.json
 "$bin/scalar-unit-emit" llbc "$out/counter.llbc" shared-llbc-counter.json "$out/counter-shared-llbc.mjs"
 cp "$runtime" "$out/scalar.mjs"
-node tools/deploy-smoke/rollback.mjs "$out"
+node tools/deploy-smoke/rollback.mjs "$out" "${@:3}"

@@ -427,6 +427,23 @@ impl Module {
         self.owned_type(ty)
     }
 
+    // Only plain numeric slices: their JS representation preserves Rust Ord.
+    pub(super) fn sortable_slice(ty: &Type) -> Option<OwnedType> {
+        let Type::Ref(_, base, Mutability::Mut) = ty else {
+            return None;
+        };
+        let Type::Slice(item, _) = base.get() else {
+            return None;
+        };
+        if item.get().unsigned("U32") {
+            Some(OwnedType::Number)
+        } else if item.get().i32() {
+            Some(OwnedType::I32)
+        } else {
+            None
+        }
+    }
+
     fn vector_element(&self, ty: &Type, mutable: bool) -> Option<OwnedType> {
         let Type::Ref(_, base, kind) = ty else {
             return None;
@@ -450,6 +467,31 @@ pub(super) fn vec_push(meta: &ItemMeta) -> bool {
 }
 
 impl FunctionEmitter<'_> {
+    /// Guards for `Vec<u32>` and `Vec<i32>` arguments. A function that sorts
+    /// prints closure-free helpers the Lean checker reads, and its module
+    /// prints the text helpers split; others keep the pinned `$list` guard.
+    pub(super) fn settle_list_guards(
+        &mut self,
+        guards: &[(usize, String, bool)],
+        lines: &mut [String],
+    ) {
+        for (line, arg, signed) in guards {
+            if self.sorts {
+                let (helper, name) = if *signed {
+                    (Helper::I32List, "$i32_list")
+                } else {
+                    (Helper::U32List, "$u32_list")
+                };
+                self.emission.helpers.insert(helper);
+                self.emission.split_text = true;
+                lines[*line] =
+                    format!("  if (!{name}({arg})) throw new TypeError(\"Invalid Rust value\");");
+            } else {
+                self.emission.helpers.insert(Helper::TextList);
+            }
+        }
+    }
+
     pub(super) fn owned_call(
         &mut self,
         meta: &ItemMeta,
@@ -509,6 +551,27 @@ impl FunctionEmitter<'_> {
             {
                 format!("{}.length", args[0])
             }
+            (Some("alloc"), Some("vec"), "deref_mut", [receiver])
+                if Module::sortable_slice(dest).is_some_and(|item| {
+                    module.vector_element(receiver.ty(), true) == Some(item)
+                }) =>
+            {
+                args[0].clone()
+            }
+            (Some("alloc"), Some("vec"), "deref_mut", [_]) => {
+                return Err("mutable Vec dereference requires Vec<u32> or Vec<i32>".into());
+            }
+            (Some("alloc"), Some("slice"), "sort", [receiver])
+                if Module::sortable_slice(receiver.ty()).is_some() && dest.unit() =>
+            {
+                // ES2019 stable sort; subtraction is exact over either 32-bit range.
+                // `void` discards the returned array: Rust mutates the slice and returns ().
+                self.sorts = true;
+                format!(
+                    "void Array.prototype.sort.call({}, (a, b) => a - b)",
+                    args[0]
+                )
+            }
             (Some("alloc"), Some("vec"), "push", [receiver, value])
                 if module
                     .vector_element(receiver.ty(), true)
@@ -533,8 +596,17 @@ impl FunctionEmitter<'_> {
                             && module.vector_element(receiver.ty(), name == "index_mut")
                                 .is_some_and(|element| module.collection_item(item.get(), 8).is_ok_and(|ty| ty == element))) =>
             {
-                self.emission.helpers.insert(Helper::Index);
-                format!("$index({}, {})", args[0], args[1])
+                if module.bindings.fixed_arrays
+                    && name == "index_mut"
+                    && matches!(dest, Type::Ref(_, item, Mutability::Mut)
+                        if item.get().unsigned("U8") || item.get().unsigned("U32"))
+                {
+                    self.emission.helpers.insert(Helper::Slot);
+                    format!("$slot({}, {})", args[0], args[1])
+                } else {
+                    self.emission.helpers.insert(Helper::Index);
+                    format!("$index({}, {})", args[0], args[1])
+                }
             }
             (Some("alloc"), Some("vec"), "remove", [receiver, offset])
                 if offset.ty().unsigned("Usize")
