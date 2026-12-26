@@ -8,12 +8,33 @@ import {join,resolve} from 'node:path';
 import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
-import {checkRemainder,expected,inputs,sharedEdges} from './aeneas_guarded_rem_checks.mjs';
+import {checkRemainder,expected,inputs,minimum} from './aeneas_guarded_rem_checks.mjs';
 import {requireKernelFalseClaim} from './lean_rejection.mjs';
 import {falseClaim,mutateProgramCertificate} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {replaceUnique} from './record_rejection_checks.mjs';
 import {Contracts,absent,hash,load,matchPair,moduleAt,pair,read,refusal,root,save} from './cli_parity/checks.mjs';
+
+// Parse each complete shared file in the kernel. The changed guard must
+// return a concrete wrong value, without relying on refusal or timeout.
+async function sharedEdges(file,symbol,checked,guard) {
+  const changed=replaceUnique(read(file('compact.mjs')),'=== -1','=== -3','signed remainder guard');
+  const js=save(file('changed-guard.mjs'),changed);
+  const rem=(await moduleAt(js))[symbol];
+  assert(Object.is(rem(minimum,-1),0));
+  if(checked) assert.equal(rem(minimum,-3),7);
+  else assert.throws(()=>rem(minimum,-3),{name:'Error',message:'Rust panic'});
+
+  const template=name=>read(join(root,'tools/direct_checks',name+'.lean.in'));
+  const modules={Llbc:'llbc.mjs',Ordinary:'ordinary.mjs',Compact:'compact.mjs',Changed:'changed-guard.mjs'};
+  const parsed=Object.entries(modules).map(([name,path])=>
+    template('Parsed').replaceAll('@module@',name).replace('@filename@',path));
+  const proof=read(join(root,'tools/signed_words/GuardedRem.lean.in')).replace('@quote@',template('Quote'))
+    .replace('@parsed@',parsed.join('\n')).replaceAll('@symbol@',symbol)
+    .replace('@guard@',guard).replaceAll('@failure@',checked?'.ok (.num 7)':'.error .thrown');
+  const claims=[...Object.keys(modules).map(name=>name+'.parsed'),'sharedEdges','changedGuard'];
+  return {proof,names:claims.map(name=>'RemEdges.'+name)};
+}
 
 const checked=process.argv[7]==='--checked-method';
 const selected=process.argv[7]==='--selected-i32';

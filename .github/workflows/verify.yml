@@ -90,10 +90,10 @@ jobs:
         with:
           python-version: 3.12.12
 
-      - name: Check TypeScript tooling before proof setup
+      - name: Check TypeScript tooling and browser imports before proof setup
         run: |
           npm ci --include=dev
-          node --test tools/cli_parity/checks.test.mjs tools/typescript_inputs.test.mjs
+          node --test tools/cli_parity/checks.test.mjs tools/typescript_inputs.test.mjs tools/aeneas_browser_imports.test.mjs
 
       - name: Restore pinned toolchain archives
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -236,10 +236,9 @@ jobs:
     # checks the classification and both job conclusions explicitly.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && needs.quick.outputs.route != 'browser-proofs')) }}
     runs-on: ubuntu-24.04
-    # Run 50447180532 reached four hours during the vector checks.
-    # Allow slower runners to finish the remaining proofs, browser checks
-    # and reproducibility step. Individual process limits stay fixed.
-    timeout-minutes: 330
+    # Run 51885346020 needed 322 minutes before the async suite joined
+    # the full migration check. Keep individual process limits unchanged.
+    timeout-minutes: 350
     env:
       CI: "true"
       # This clean job does not reuse Cargo outputs. Avoid debug info and
