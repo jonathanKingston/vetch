@@ -1,0 +1,146 @@
+name: Four-lane comparison
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  serial:
+    name: Serial ${{ matrix.lane }}
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/four-shadow' && github.event.label.name == 'github_actions' && github.event.pull_request.base.sha == 'e3a53e91e81cfa873bd936dbc77ea5b9ae040594'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        mode: [serial]
+        lane: [scanner, todo, cli, fixtures]
+    env: &common
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      LANE: ${{ matrix.lane }}
+      PILOT_MODE: ${{ matrix.mode }}
+    steps: &producer
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.lane != 'fixtures'
+        with:
+          ref: 3769bd9cf01e5d05ab036a0cef144ded7c1ea92b
+          path: target/production-oracle
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: matrix.lane == 'todo' || matrix.lane == 'cli'
+        with:
+          ref: 329ea264c720b72b30c970bcdd857e2c5d38a273
+          path: target/original-todo-repo
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: 3.12.12
+      - name: Prepare the pinned verifier
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$LANE" == todo ]]; then
+            # Same runner-only SDK cleanup as Verify compiler.
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+              /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/share/swift
+          fi
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            ca-certificates curl unzip fonts-liberation libasound2t64 \
+            libatk-bridge2.0-0 libatk1.0-0 libcups2 libdrm2 libgbm1 \
+            libnspr4 libnss3 libx11-6 libxcb1 libxcomposite1 libxdamage1 \
+            libxext6 libxfixes3 libxkbcommon0 libxrandr2
+          bash tools/setup_ci.sh "$RUNNER_TEMP/compiler-toolchains"
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          python3 tools/prepare_proof.py "$AENEAS_DIR"
+          if [[ "$LANE" == todo || "$LANE" == cli ]]; then
+            test "$(git -C target/original-todo-repo rev-parse HEAD)" = "$(cat tools/fixtures/original-todo-revision)"
+            npm ci --include=dev
+          fi
+          if [[ "$LANE" == cli ]]; then
+            cargo fetch --locked --manifest-path emitter/Cargo.toml
+          fi
+          df -h /
+      - name: Run and collect checked bytes
+        env:
+          RUSTUP_TOOLCHAIN: nightly-2026-11-25
+          LLBC_ORIGINAL_TODO_REPO: ${{ github.workspace }}/target/original-todo-repo
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          # The compact replay clears RUSTUP_TOOLCHAIN outside the source tree.
+          export PATH="$(dirname "$(rustup which rustc)"):$PATH"
+          stage="$GITHUB_WORKSPACE/target/shadow-$LANE"
+          if [[ "$LANE" == scanner ]]; then
+            python3 -B tools/scanner_shadow/scanner_shadow.py run "$stage" || {
+              tail -100 "$stage/scanner.log" || true
+              exit 1
+            }
+          elif [[ "$LANE" == fixtures ]]; then
+            python3 -B tools/lane_shadow/fixtures.py run "$stage"
+          else
+            python3 -B tools/lane_shadow/lanes.py run "$LANE" "$stage" || {
+              tail -100 "$stage/run.log" || true
+              exit 1
+            }
+          fi
+          python3 -B tools/lane_shadow/transfer.py export "$LANE" "$stage" "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: four-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.mode }}-${{ matrix.lane }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 3
+
+  parallel:
+    name: Parallel ${{ matrix.lane }}
+    needs: serial
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        mode: [parallel]
+        lane: [scanner, todo, cli, fixtures]
+    env: *common
+    steps: *producer
+
+  join:
+    name: Shadow join
+    needs: [serial, parallel]
+    if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/four-shadow' && github.event.label.name == 'github_actions' && github.event.pull_request.base.sha == 'e3a53e91e81cfa873bd936dbc77ea5b9ae040594'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require successful producers
+        env:
+          SERIAL: ${{ needs.serial.result }}
+          PARALLEL: ${{ needs.parallel.result }}
+        run: test "$SERIAL" = success && test "$PARALLEL" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          pattern: four-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/evidence
+          merge-multiple: false
+      - name: Verify the exact receipts and bytes without running artifact code
+        run: |
+          python3 -B tools/lane_shadow/transfer.py join "$RUNNER_TEMP/evidence"
+          python3 -B tools/lane_shadow/test_transfer.py "$RUNNER_TEMP/evidence"
