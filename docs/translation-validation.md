@@ -62,7 +62,9 @@ inputs in both, and requires the same value, JavaScript type and panics.
 
 ```sh
 node tools/rust_js_differential.mjs --aeneas BUNDLE --emitter target/emitter/debug/llbc-emit-js \
-    --scalar dist/scalar.mjs --seed 1 --programs 40 [--shared --depth 1 --types u32,bool --without ...]
+    --scalar dist/scalar.mjs --seed 1 --programs 40
+node tools/rust_js_differential.mjs --aeneas BUNDLE --emitter target/emitter/debug/llbc-emit-js \
+    --scalar dist/scalar.mjs --shared-ci
 node tools/rust_js_differential.mjs ... --crate my_crate.rs   # one hand-written crate on random inputs
 ```
 
@@ -78,10 +80,16 @@ a `checked_*` or `wrapping_*` method, or a cast) straight to their parameters,
 called on every combination of boundary values such as 0, 31, 32, `u32::MAX`,
 `i32::MIN`, -1, -0, NaN and the float-to-int saturation edges. With them, all
 19 mutants are caught on the 40 default crates; without them, three never were
-(negative zero, `i32::MIN / -1` and the checked `i32` add bound). `verify.py` runs 40 crates with
-the default emitter, 12 small `u32`/`bool` crates that the shared backend also
-compiles (it refuses most larger ones), and the regression crates in
-`tools/fixtures/differential/`.
+(negative zero, `i32::MIN / -1` and the checked `i32` add bound).
+
+`verify.py` runs the regression crates in `tools/fixtures/differential/`, 40
+default crates and the fixed `--shared-ci` profile. All 12 small `u32`/`bool`
+crates must match Rust with the default emitter. For the explicit shared
+emitter, [the profile](../tools/rust_js_shared_profile.mjs) pins the required
+call counts by seed and the exact refusal for each unsupported seed. A newly
+supported seed needs review before moving it into the comparison set.
+For exploratory runs, `--shared` reports refusals and requires at least one
+successful shared comparison.
 
 Known differences are not generated: `usize` is 32-bit in JavaScript, so
 `usize` values stay small.
