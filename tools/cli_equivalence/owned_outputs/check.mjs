@@ -1,5 +1,6 @@
 // Public CLI and existing direct outputs must agree byte for byte.
 // Keep the direct fixture-specific Lean, mutation and native suites as well.
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
@@ -109,7 +110,7 @@ for (const [name,roots] of Object.entries(units)) {
       ?'unsupported shared public signature':'unsupported shared record layout');
     if(name==='vector_new') {
       const altered=load(source);
-      const record=altered.translated.type_decls.find(t=>t?.item_meta.is_local);
+      const record=llbcDecls(altered.translated.type_decls).find(t=>t?.item_meta.is_local);
       const field=record.kind.Struct[0];
       assert.equal(field.name,'title');
       field.name='__proto__';
@@ -173,7 +174,7 @@ for(const width of ['host','wasm32']) {
       s=>{s[7].Drop.on_unwind.statements[0].kind.Drop.fn_ptr.kind.Fun=999;}],
   ]) {
     const doc=load(source);
-    const fn=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='into_record');
+    const fn=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='into_record');
     const steps=fn.body.Structured.body.statements.map(s=>s.kind);
     assert.equal(steps.length,12);
     change(steps);

@@ -1,4 +1,5 @@
 // Check parameter and branch order in a borrowed text Result using native Rust and the frozen CLI.
+import { llbcDecls } from '../llbc.mjs';
 import {requireKernelFalseClaim} from '../lean_rejection.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -101,7 +102,7 @@ for(const width of ['host','wasm32']) {
     ['swapped','order',shape,(_,f)=>{f.signature.inputs.reverse();}],
   ]){
     const doc=load(input);
-    const f=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
+    const f=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     edit(f.body.Structured.body.statements.map(x=>x.kind),f);
     assert.notDeepEqual(doc,load(input));
     const id=width+'-'+label,js=file(id+'.mjs');

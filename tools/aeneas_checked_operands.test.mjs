@@ -3,7 +3,7 @@ import test from 'node:test';
 import {checkedOperands} from './aeneas_checked_operands.mjs';
 
 function sample(){
-  const name=[{Ident:['crate',0]},{Ident:['render',0]}];
+  const name={Untagged:{parent:{Untagged:{parent:null,elem:{Ident:['crate',0]}}},elem:{Ident:['render',0]}}};
   const value='a"b\n';
   const ty={Untagged:{Adt:{builtin:'Str'}}};
   const usize={Untagged:{Scalar:{Integer:{Unsigned:'Usize'}}}};
@@ -11,10 +11,10 @@ function sample(){
     ptr_metadata:{Const:{Untagged:{kind:{Integer:{Unsigned:['Usize','4']}},ty:usize}}}};
   const body={Structured:{body:{statements:[{kind:{Assign:[null,{Ref:ref}]}}]}}};
   const fn={def_id:0,item_meta:{name},body};
-  const g={def_id:0,item_meta:{name:[...name,{Builtin:['PromotedConst',0]}]},
+  const g={def_id:0,item_meta:{name:{Untagged:{parent:structuredClone(name),elem:{Builtin:['PromotedConst',0]}}}},
     value:{Untagged:{kind:{Str:value},ty}}};
-  const input={charon_version:'0.1.336',has_errors:false,translated:{preset:'Aeneas',
-    crate_name:'crate',fun_decls:[fn],global_decls:[g]}};
+  const input={charon_version:'0.1.343',has_errors:false,translated:{preset:'Aeneas',
+    crate_name:'crate',fun_decls:[{Ok:fn}],global_decls:[{Ok:g}]}};
   const source=['def done (i : U32) : Result Bool := do','  ok false','',
     'def render (i : U32) : Result Unit := do','  let flag ← done i',
     '  let empty ← if i = 0#u32','               then ok false','               else ok (i = 1#u32)',
@@ -37,7 +37,7 @@ test('a printed quote uses the original promoted literal and Boolean operands pr
 test('wrong byte count, owner, type, reuse, altered or ambiguous operand cannot reconstruct',()=>{
   for(const [mutate,reason] of [
     [s=>s.ref.ptr_metadata.Const.Untagged.kind.Integer.Unsigned[1]='3',/UTF-8 length/],
-    [s=>s.g.item_meta.name[1]={Ident:['other',0]},/foreign promoted/],
+    [s=>s.g.item_meta.name.Untagged.parent.Untagged.elem={Ident:['other',0]},/foreign promoted/],
     [s=>s.ref.kind='Mut',/Shared/],
     [s=>s.g.value.Untagged.ty={Untagged:{Adt:{builtin:'Other'}}},/Str/],
     [s=>s.fn.body.Structured.body.statements.push(s.fn.body.Structured.body.statements[0]),/reused/],

@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -78,8 +79,8 @@ requireProcessSuccess(spawnSync(process.execPath, [
 
 const source = JSON.parse(readFileSync(llbc, 'utf8'));
 function constructor(document, root) {
-  const option = document.translated.type_decls.find(item => item?.item_meta.lang_item === 'Option');
-  const selected = document.translated.fun_decls.find(item => item?.item_meta.name.at(-1)?.Ident?.[0] === root);
+  const option = llbcDecls(document.translated.type_decls).find(item => item?.item_meta.lang_item === 'Option');
+  const selected = llbcDecls(document.translated.fun_decls).find(item => item?.item_meta.name.Untagged.elem?.Ident?.[0] === root);
   const aggregates = selected.body.Structured.body.statements
     .map(statement => statement.kind.Assign?.[1]?.Aggregate)
     .filter(Boolean);
@@ -198,7 +199,7 @@ assert.equal(readFileSync(join(directory, 'private-match.d.mts'), 'utf8'), [
 ].join('\n'));
 
 function optionalSwitch(document) {
-  const root = document.translated.fun_decls.find(item => item?.item_meta.name.at(-1)?.Ident?.[0] === 'read_editing');
+  const root = llbcDecls(document.translated.fun_decls).find(item => item?.item_meta.name.Untagged.elem?.Ident?.[0] === 'read_editing');
   const dispatch = root.body.Structured.body.statements
     .map(statement => statement.kind.Switch)
     .find(value => value?.data.scrutinee.Discriminant);
@@ -269,8 +270,8 @@ assert.equal(readFileSync(join(directory, 'loops.d.mts'), 'utf8'),
   loopRoots.map(root => `export function ${root}(p0: boolean, p1: number, p2: number): number;\n`).join(''));
 
 function loopSwitch(document, name) {
-  const root = document.translated.fun_decls.find(item =>
-    item?.item_meta.name.at(-1)?.Ident?.[0] === name);
+  const root = llbcDecls(document.translated.fun_decls).find(item =>
+    item?.item_meta.name.Untagged.elem?.Ident?.[0] === name);
   function find(block) {
     for (const [position, statement] of block.statements.entries()) {
       const dispatch = statement.kind.Switch;

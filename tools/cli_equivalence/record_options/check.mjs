@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {join,resolve} from 'node:path';
 import {absent,artifacts,Contracts,hash,load,matchPair,moduleAt,pair,refusal,run,save,success}
@@ -136,14 +137,14 @@ for(const width of ['host','wasm32']){
   for(const [id,bin,policy] of [['shared',shared,config],['bare',reviewed,bare]]){
     reject(bin,width+'-refuse-'+id,src,policy,'unsupported shared public signature');
   }
-  const decl=t=>t.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='opt');
+  const decl=t=>llbcDecls(t.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='opt');
   for(const [id,change,reason] of [
     ['unsafe',t=>{decl(t).signature.is_unsafe=true;},'expected a closed public optional record source'],
     ['copy',t=>{
       const arm=decl(t).body.Structured.body.statements[1].kind.Switch.branches[1].statements;
       arm[2].kind.Assign[1].Use[0].Copy[1].Untagged.kind.TraitImpl.id=99999;
     },'invalid optional record Copy witness'],
-    ['nominal',t=>{t.type_decls.find(d=>d?.item_meta.lang_item==='Option').kind.Enum[1].name='Other';},
+    ['nominal',t=>{llbcDecls(t.type_decls).find(d=>d?.item_meta.lang_item==='Option').kind.Enum[1].name='Other';},
       'invalid standard Option declaration'],
   ]){
     const doc=load(src),label=width+'-wrong-'+id;

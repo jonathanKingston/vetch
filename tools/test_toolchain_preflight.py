@@ -6,6 +6,33 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import upstream_toolchain_watch as watch
+
+
+class ToolchainWatch(unittest.TestCase):
+    def run_watch(self, *flags, after=None):
+        pins = watch.local_pins()
+        newer = dict(pins, charon_version="next")
+        with (
+            mock.patch.object(sys, "argv", ["watch", "--aeneas-tag", "next", *flags]),
+            mock.patch.object(watch, "local_pins", side_effect=[pins, after or newer]),
+            mock.patch.object(watch, "upstream_pins", return_value=newer),
+            mock.patch.object(watch, "apply_bump", return_value=["file"]) as apply,
+            mock.patch.object(sys, "stdout"), mock.patch.object(sys, "stderr"),
+        ):
+            result = watch.main()
+            self.assertEqual(apply.called, "--apply" in flags)
+            return result
+
+    def test_report_signals_update_but_successful_apply_exits_zero(self):
+        self.assertEqual(self.run_watch(), watch.UPDATE_AVAILABLE)
+        self.assertEqual(self.run_watch("--apply"), 0)
+
+    def test_incomplete_apply_still_fails(self):
+        with self.assertRaisesRegex(SystemExit, "pins do not match"):
+            self.run_watch("--apply", after=watch.local_pins())
 
 
 class Preflight(unittest.TestCase):

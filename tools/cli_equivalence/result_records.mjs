@@ -1,4 +1,5 @@
 // Check record Result payloads using native Rust and the frozen CLI.
+import { llbcDecls } from '../llbc.mjs';
 import {requireKernelFalseClaim} from '../lean_rejection.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -212,9 +213,9 @@ for(const width of ['host','wasm32']) {
       s=>{s[3].Assign[1].Use[0].Move.kind.Projection[1].Field[0]=1;}],
   ]){
     const doc=load(input);
-    const f=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='point');
+    const f=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='point');
     const a=f.signature.inputs[0].Untagged.Adt;
-    const [r,t]=[a.id,a.generics.types[0].Untagged.Adt.id].map(id=>doc.translated.type_decls[id]);
+    const [r,t]=[a.id,a.generics.types[0].Untagged.Adt.id].map(id=>doc.translated.type_decls[id].Ok);
     edit(f.body.Structured.body.statements.map(x=>x.kind),r,t);
     const id=width+'-'+label,js=file(id+'.mjs');
     absent(pair(js));

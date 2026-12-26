@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 // Alter the negative discriminant independently in LLBC, source text
 // and the lowered program. Only the final mutation has coherent new bytes.
 import assert from 'node:assert/strict';
@@ -55,7 +56,7 @@ assert.equal(corrected.source, read(join(src, 'bound/Probe.lean')));
 assert.equal(corrected.source, raw.replace('(-1)#iscalar', '4294967295#iscalar'));
 assert.throws(() => signedPatterns(corrected.source, input), /pattern spelling/);
 const wrong = structuredClone(input);
-const sw = wrong.translated.fun_decls.flatMap(d => d?.body?.Structured?.body?.statements ?? [])
+const sw = llbcDecls(wrong.translated.fun_decls).flatMap(d => d?.body?.Structured?.body?.statements ?? [])
   .find(s => s.kind.Switch).kind.Switch;
 sw.data.branches[0][0].Untagged.kind.Integer.Signed[1] = '-2';
 assert.throws(() => signedPatterns(raw, wrong), /pattern spelling/);

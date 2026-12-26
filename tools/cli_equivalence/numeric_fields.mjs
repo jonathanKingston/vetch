@@ -1,4 +1,5 @@
 // Mutate a checked numeric field and observe effects after the setter.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -166,7 +167,7 @@ for(const width of ['host','wasm32']) {
   deny('strict',strict,input,spec,blocked);
   deny('bare',app,input,save(file(width+'-bare.json'),{}),blocked);
   for(const [name,tag,reason,edit] of mutations) {
-    const doc=load(input),d=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name);
+    const doc=load(input),d=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     const s=d.body.Structured.body.statements.map(t=>t.kind);
     const start=JSON.stringify(doc);
     edit(d,s);

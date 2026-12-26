@@ -1,5 +1,6 @@
 // Aeneas keeps the Option private. Only the selected, newly allocated
 // record crosses the public scalar boundary.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync,copyFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -103,7 +104,7 @@ for (const [key,reason,edit] of [
 }
 // A coherent digest cannot authorize a private function as the public root.
 const rust=load(llbc);
-const sourceFn=rust.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1)?.Ident?.[0]==='select');
+const sourceFn=llbcDecls(rust.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem?.Ident?.[0]==='select');
 assert.equal(sourceFn.item_meta.attr_info.public,true);
 sourceFn.item_meta.attr_info.public=false;
 const replacement=save(file('altered.llbc'),rust);

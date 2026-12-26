@@ -1,5 +1,6 @@
 // Exercise the actual checked DOM tables and entry modules from build.sh.
 // Browser behavior and callback proofs stay in the existing application gates.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {buildSync} from 'esbuild';
 import {copyFileSync, mkdirSync, readdirSync} from 'node:fs';
@@ -108,7 +109,7 @@ export async function checkDom({inputs,bin,path,config,old,direct,bridge,compare
         '--wire-views','--external-views']);
     if (!revised) {
       const doc = load(source);
-      doc.translated.fun_decls.find(d=>d?.item_meta.is_extern).signature.is_unsafe = true;
+      llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.is_extern).signature.is_unsafe = true;
       const mutated = save(path('dom-unsafe.llbc'),doc);
       const reason = 'host requires safe nonvariadic Rust signature';
       direct('dom-unsafe',mutated,names,{flags,reason});

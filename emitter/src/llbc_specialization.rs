@@ -113,8 +113,8 @@ pub(super) fn prepare(
     if !needs_specialization(&source, roots) {
         return Ok(source);
     }
-    let mut doc: Value = serde_json::from_slice(input).map_err(|e| e.to_string())?;
-    let t = &mut doc["translated"];
+    let mut doc: llbc::wire::File = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    let t = &mut doc.translated;
     // Reject duplicate, sparse-forged and oversized identities *before*
     // the shared bounded pass indexes or allocates fresh declarations.
     for table in ["fun_decls", "type_decls", "trait_decls", "trait_impls"] {
@@ -148,5 +148,5 @@ pub(super) fn prepare(
     traits::validate(t)?;
     monomorphise::run(t)?;
     readonly::lower(t, &public)?;
-    serde_json::from_value(doc).map_err(|err| format!("specialized LLBC: {err}"))
+    llbc::Source::try_from(doc).map_err(|err| format!("specialized LLBC: {err}"))
 }

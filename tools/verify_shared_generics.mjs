@@ -1,6 +1,7 @@
 // Focused opt-in check. Run with the original Charon extraction, diagnostic
 // Core executor and the unmodified native Rust oracle. An existing legacy
 // module is an optional additional oracle, never an input to emission.
+import { llbcDecls } from './llbc.mjs';
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -28,14 +29,14 @@ const manifest = (name, names) => write(name, {
 const all = manifest("unit", roots);
 const source = JSON.parse(text(llbc));
 const decl = (t, name) => {
-  const found = t.fun_decls.filter(d => d?.item_meta.is_local && d.item_meta.name.at(-1).Ident?.[0] === name);
+  const found = llbcDecls(t.fun_decls).filter(d => d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident?.[0] === name);
   assert.equal(found.length, 1, name);
   return found[0];
 };
 const statements = (t, name) => decl(t, name).body.Structured.body.statements.map(s => s.kind);
 const call = (t, name) => statements(t, name).find(s => s.Call).Call.call.func.Regular;
 const square = t => call(t, "square_total").generics.trait_refs[0].skip_binder.Untagged;
-const impl = t => t.trait_impls[square(t).kind.TraitImpl.id];
+const impl = t => t.trait_impls[square(t).kind.TraitImpl.id].Ok;
 const rejected = (name, pattern, mutate, requested = all) => {
   const original = structuredClone(source);
   mutate(original.translated);
@@ -131,19 +132,19 @@ try {
       impl(t).methods[0].skip_binder.id = impl(t).methods[2].skip_binder.id;
     }],
     ["wrong-default", /default method owner mismatch/, t => {
-      t.trait_decls[impl(t).impl_trait.id].methods[1].skip_binder.default.id = 0;
+      t.trait_decls[impl(t).impl_trait.id].Ok.methods[1].skip_binder.default.id = 0;
     }],
     ["method-signature", /trait slot signature/, t => {
-      t.trait_decls[impl(t).impl_trait.id].methods[0].skip_binder.signature.output.Untagged.Scalar = "Bool";
+      t.trait_decls[impl(t).impl_trait.id].Ok.methods[0].skip_binder.signature.output.Untagged.Scalar = "Bool";
     }],
     ["wrong-parent", /disagree on Self|supertrait implementation mismatch/, t => {
-      const derived = t.trait_impls.find(d => d?.item_meta.is_local && d.implied_trait_refs.length);
+      const derived = llbcDecls(t.trait_impls).find(d => d?.item_meta.is_local && d.implied_trait_refs.length);
       derived.implied_trait_refs[0].skip_binder.Untagged.kind.TraitImpl.id = derived.def_id;
     }],
     ["negative-impl", /unsupported generic trait implementation|trait implementation provenance/, t => {
       impl(t).is_negative = true;
     }],
-    ["compiler-hook", /without compiler hooks/, t => { t.trait_decls[impl(t).impl_trait.id].item_meta.lang_item = "Drop"; }],
+    ["compiler-hook", /without compiler hooks/, t => { t.trait_decls[impl(t).impl_trait.id].Ok.item_meta.lang_item = "Drop"; }],
     ["const-argument", /argument arity/, t => {
       call(t, "pick_bool").generics.const_generics.push(1);
     }],
@@ -162,8 +163,8 @@ try {
       for (let i = 0; i < 513; ++i) {
         const instance = structuredClone(template);
         instance.def_id = t.fun_decls.length;
-        instance.item_meta.name.at(-1).Ident[0] = "extra_pick_" + i;
-        t.fun_decls.push(instance);
+        instance.item_meta.name.Untagged.elem.Ident[0] = "extra_pick_" + i;
+        t.fun_decls.push({Ok: instance});
         const invocation = structuredClone(wrapper[idx]);
         invocation.kind.Call.call.func.Regular.kind.Fun = instance.def_id;
         wrapper.push(invocation);

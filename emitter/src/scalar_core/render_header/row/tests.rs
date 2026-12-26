@@ -216,6 +216,7 @@ pub(super) fn function(input: &mut Value, id: l::Id) -> &mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| decl["def_id"] == id)
         .unwrap()
 }

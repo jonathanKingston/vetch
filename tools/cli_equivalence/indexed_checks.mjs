@@ -1,5 +1,6 @@
 // Shared staging for the two closed vector-read suites. Every selection
 // must survive independent packaged emission, repeat emission and strict TS.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -69,7 +70,7 @@ export async function verifyReads({source,names,stable,history,mutations,modes,n
     }
     for(const [name,label,reason,change] of mutations) {
       const doc=load(input);
-      const decl=doc.translated.fun_decls.find(d=>d?.item_meta.is_local&&d.item_meta.name.at(-1).Ident?.[0]===name);
+      const decl=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.is_local&&d.item_meta.name.Untagged.elem.Ident?.[0]===name);
       const initial=JSON.stringify(doc);
       change(decl,decl.body.Structured.body.statements.map(step=>step.kind));
       assert.notEqual(JSON.stringify(doc),initial,label);

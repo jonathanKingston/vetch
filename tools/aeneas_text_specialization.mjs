@@ -1,6 +1,7 @@
 // Aeneas cannot translate Pattern::Searcher<'a>. Monomorphize only the
 // already-authorized &str instances. Keep the pattern's own lifetime, even
 // though the method result may borrow only the receiver.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -15,7 +16,7 @@ const tables = { Fun:'fun_decls', Type:'type_decls', TraitDecl:'trait_decls',
 function entry(doc, group) {
   const [[tag,{NonRec:id}]] = Object.entries(group);
   assert(Number.isSafeInteger(id) && Object.keys(group).length === 1,'expected nonrecursive declarations');
-  const decl = doc[tables[tag]][id];
+  const decl = doc[tables[tag]][id].Ok;
   assert.equal(decl.def_id,id);
   return {tag,id,decl};
 }
@@ -25,7 +26,7 @@ function retainLive(doc) {
   const removed = Object.fromEntries(Object.keys(tables).map(tag=>[tag,new Set()]));
   const live = doc.ordered_decls.filter(group=>{
     const {tag,id,decl} = entry(doc,group);
-    const parts = decl.item_meta.name.slice(0,3);
+    const parts = llbcPath(decl.item_meta.name).slice(0,3);
     if (!isDeepStrictEqual(parts,['core','str','pattern'].map(s=>({Ident:[s,0]})))) return true;
     assert.equal(decl.item_meta.is_local,false);
     assert.equal(decl.item_meta.opacity,'Foreign');
@@ -49,7 +50,7 @@ function retainLive(doc) {
 export function specializePatterns(doc, authority) {
   const methods = new Map();
   for (const id of Object.values(authority.roles)) {
-    const decl = doc.fun_decls[id];
+    const decl = doc.fun_decls[id].Ok;
     assert.equal(decl.def_id,id);
     assert.equal(decl.body,'Opaque');
     const params = decl.generics;
@@ -97,7 +98,7 @@ export function specializePatterns(doc, authority) {
 // Look up the promoted text rather than interpreting unescaped printer output
 // as Lean syntax. The isolated printer already handles the two markup globals.
 export function repairLiterals(raw, original) {
-  const values = new Set(original.translated.global_decls.map(g=>g?.value?.Untagged?.kind?.Str));
+  const values = new Set(llbcDecls(original.translated.global_decls).map(g=>g?.value?.Untagged?.kind?.Str));
   const literals = new Map();
   for (const value of values) {
     if (!value || value.includes('\n') && value.length > 1) continue;

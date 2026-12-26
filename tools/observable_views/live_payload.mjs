@@ -1,5 +1,6 @@
 // Each invocation owns its objects. Reads after the guard cannot be served
 // from the value observed while validating either public argument.
+import { llbcDecls } from '../llbc.mjs';
 import assert from "node:assert/strict";
 import { probe } from "./payload.mjs";
 import { graph } from "./payload_graph.mjs";
@@ -99,8 +100,8 @@ export function reverseReads(source) {
 }
 
 function statements(source, name) {
-  const f = source.translated.fun_decls.filter(d =>
-    d?.item_meta.is_local && d.item_meta.name.at(-1).Ident?.[0] === name);
+  const f = llbcDecls(source.translated.fun_decls).filter(d =>
+    d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident?.[0] === name);
   assert.equal(f.length, 1);
   return f[0].body.Structured.body.statements;
 }

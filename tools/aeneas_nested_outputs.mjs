@@ -1,4 +1,5 @@
 // Check the caller and each nested constructor against its own source.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -72,8 +73,8 @@ const unsafe = 'payload requires safe monomorphic Rust value calls';
 function changeRust(name, edit) {
   return (d, s, label) => {
     const source = JSON.parse(s.source_artifacts.llbc);
-    const matches = source.translated.fun_decls.filter(fn =>
-      fn?.item_meta.is_local && fn.item_meta.name.at(-1).Ident?.[0] === name);
+    const matches = llbcDecls(source.translated.fun_decls).filter(fn =>
+      fn?.item_meta.is_local && fn.item_meta.name.Untagged.elem.Ident?.[0] === name);
     assert.equal(matches.length, 1);
     edit(matches[0]);
     const replacement = save(file(label + '.llbc'), source);

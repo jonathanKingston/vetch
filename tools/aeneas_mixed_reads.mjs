@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -47,8 +48,8 @@ const vectorError = 'Aeneas vector read disagrees with its Rust declaration';
 function changeRust(name, change) {
   return (u, manifest, label) => {
     const input = JSON.parse(manifest.source_artifacts.llbc);
-    const [decl] = input.translated.fun_decls.filter(d =>
-      d?.item_meta.is_local && d.item_meta.name.at(-1).Ident[0] === name);
+    const [decl] = llbcDecls(input.translated.fun_decls).filter(d =>
+      d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident[0] === name);
     change(decl);
     const changed = save(file(label + '.llbc'), input);
     manifest.source_artifacts.llbc = read(changed);

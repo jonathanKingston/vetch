@@ -1,5 +1,6 @@
 // The success-state pair and the Charon effect schedule are independent
 // requirements. A private product by itself cannot supply a public setter.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {mkdirSync,copyFileSync} from 'node:fs';
@@ -142,7 +143,7 @@ for(const role of pairRoles){
   function forge(tag,reason,mutate){
     change(tag,reason,(u,s)=>{
       const source=JSON.parse(s.source_artifacts.llbc);
-      const f=source.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
+      const f=llbcDecls(source.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
       mutate(f,f.body.Structured.body.statements);
       const bytes=JSON.stringify(source);
       s.source_artifacts.llbc=bytes;

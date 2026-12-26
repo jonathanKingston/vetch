@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 // This deliberately synthetic compiler test uses the original kind-only
 // assignments for the readable CLI. Only the Aeneas copy gets statement
 // metadata. No deserializer or public source admission changes here.
@@ -8,7 +9,7 @@ import {absent, hash, load, matchPair, moduleAt, pair, root, save} from './cli_p
 import {observeScanner} from './scanner_unit_cases.mjs';
 
 function loop(doc) {
-  const local = doc.translated.fun_decls.filter(f => f?.item_meta.is_local);
+  const local = llbcDecls(doc.translated.fun_decls).filter(f => f?.item_meta.is_local);
   assert.equal(local.length, 1);
   const block = local[0].body.Structured.body;
   const loops = block.statements.filter(s => s.kind.Loop);

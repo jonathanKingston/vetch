@@ -1,8 +1,8 @@
 {
-  "scope": "Exact declaration-only excerpt of retained full TodoMVC LLBC; bodies of all28 extern declarations and all type declarations retained exactly. Not a new extraction or source admission cohort. Generated BrowserBoundary bindings retained from existing build; no new Lean generation/check.",
-  "fullInput": "/Volumes/RemoteWork/codex-rust-js-builds/2026-12-10/todo-full-workspace-gap-03/todo-dom.llbc",
-  "fullInputSha256": "079a2d0fa9c6e0ea2f4b9efd59cfb6d1ddbde3ec854da9b47221b26af444aeba",
-  "bindingsInput": "/private/tmp/rust-js-verified-test/todo-full/dom-bindings.json",
+  "scope": "Charon 0.1.343 on aarch64-apple-darwin. All 28 extern slots and the full type table from the original TodoMVC workspace. Bindings retain the original formatting policy.",
+  "fullInput": "tools/stage_original_todo.sh at 329ea264c720b72b30c970bcdd857e2c5d38a273",
+  "fullInputSha256": "93be96721a29e39d31a9f671b1e9e78d7d89d9d763c9130b84bba394750fd30b",
+  "bindingsInput": "dom-bindings.json from the same revision without compact_locals",
   "bindingsSha256": "352088312b288a5566b80afecfc01b9929cb6a2c9538614e985a0e70c31b0280",
   "proofSourceSha256": {
     "proof/BrowserBoundary.lean": "01eb17f4214b5c7afcab6a25c5acc23beb62408813c2619e8a47dd130fb4a7f4",

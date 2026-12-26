@@ -34,23 +34,24 @@ fn run() -> Result<(), String> {
     let output = Path::new(&output);
     let bindings = Path::new(&bindings);
     let read = |path: &Path| fs::read(path).map_err(|err| format!("{}: {err}", path.display()));
-    let mut source: serde_json::Value =
-        serde_json::from_slice(&read(input)?).map_err(|err| format!("LLBC JSON: {err}"))?;
+    let input = read(input)?;
     let config: serde_json::Value =
         serde_json::from_slice(&read(bindings)?).map_err(|err| format!("bindings JSON: {err}"))?;
     let module = if config.get("monomorphic").is_some() {
         if arities.is_some() {
             return Err("--export-arities is not supported for monomorphic bindings".into());
         }
-        let (js, declarations) = mono_llbc::emit(&source, &config)?;
+        let (js, declarations) = mono_llbc::emit(&input, &config)?;
         emitter::EmittedModule {
             js,
             declarations,
             export_arities: Default::default(),
         }
     } else {
-        monomorphise::run(&mut source["translated"])?;
-        let source = serde_json::from_value(source).map_err(|err| format!("LLBC JSON: {err}"))?;
+        let mut source: llbc::wire::File =
+            serde_json::from_slice(&input).map_err(|err| format!("LLBC JSON: {err}"))?;
+        monomorphise::run(&mut source.translated)?;
+        let source = llbc::Source::try_from(source).map_err(|err| format!("LLBC JSON: {err}"))?;
         let bindings =
             serde_json::from_value(config).map_err(|err| format!("bindings JSON: {err}"))?;
         emitter::emit(source, bindings)?

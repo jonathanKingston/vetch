@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {bindCheckedNeg, bindWrappingNeg} from './aeneas_wrapping_neg_binding.mjs';
@@ -43,8 +44,8 @@ export function checkNegationLink(f, file, stage, roots, flag, checked) {
 
 function checkAuthority(text, llbc, width, op, bind) {
   const source = 'axiom core.num.' + width + '.' + op;
-  const items = llbc.translated.fun_decls.filter(d =>
-    d?.item_meta.name.at(-1)?.Ident?.[0] === op &&
+  const items = llbcDecls(llbc.translated.fun_decls).filter(d =>
+    d?.item_meta.name.Untagged.elem?.Ident?.[0] === op &&
     Object.values(d.src.InherentImpl.self_ty.Untagged.Scalar.Integer)[0] === width);
   assert.equal(items.length,1);
   const options = op === 'checked_neg' ? [
@@ -55,14 +56,17 @@ function checkAuthority(text, llbc, width, op, bind) {
   ] : [];
   for (const change of [
     d => d.item_meta.is_local = true, d => d.item_meta.is_extern = true,
-    d => d.item_meta.attr_info.public = false, d => d.item_meta.name[1].Ident[1]++,
+    d => d.item_meta.attr_info.public = false, d => llbcPath(d.item_meta.name)[1].Ident[1]++,
     d => d.src = 'Normal', d => d.def_id++, d => d.body = {},
     d => d.signature.inputs = [], d => d.signature.output = null,
     d => d.generics.types.push(1), ...options
   ]) {
     const bad = structuredClone(llbc);
-    const method = bad.translated.fun_decls[items[0].def_id];
-    change(method,bad.translated.type_decls[method.signature.output.Untagged.Adt?.id]);
+    const method = bad.translated.fun_decls[items[0].def_id].Ok;
+    const option = op === 'checked_neg'
+      ? bad.translated.type_decls[method.signature.output.Untagged.Adt.id].Ok
+      : undefined;
+    change(method, option);
     assert.throws(() => bind(text,bad), {name:'AssertionError'});
   }
   for (const changed of [

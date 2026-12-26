@@ -468,7 +468,7 @@ pub(super) fn validate(t: &Value) -> Result<()> {
         }
         for relation in array(&p["outlives"])? {
             let pair = unbind(relation)?;
-            let i = index(&pair[0]["Lub"]["Untagged"]["TypeVar"]["Free"])?;
+            let i = index(&pair[0]["Llo"]["Untagged"]["TypeVar"]["Free"])?;
             let j = index(&pair[1]["Var"]["Free"])?;
             if array(pair)?.len() != 2 || i >= array(&p["types"])?.len() || j >= bound {
                 return Err("generic region constraint outside its binder".into());

@@ -1,4 +1,5 @@
 // Verify genuine Charon Result constructors, payload binding, and source refusals.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -44,11 +45,11 @@ const expectRefusal = (name, change, expected) => {
   assert(!existsSync(join(output, name + '.mjs')) && !existsSync(join(output, name + '.d.mts')));
 };
 expectRefusal('wrong-formal-parameter', translated => {
-  const result = translated.type_decls.find(decl => decl?.item_meta.diagnostic_item === 'Result');
+  const result = llbcDecls(translated.type_decls).find(decl => decl?.item_meta.diagnostic_item === 'Result');
   result.kind.Enum[1].fields[0].ty.Untagged.TypeVar.Free = 0;
 }, 'invalid standard Result declaration');
 expectRefusal('wrong-success-arm', translated => {
-  const caller = translated.fun_decls.find(decl => decl?.item_meta.name.at(-1).Ident?.[0] === 'branch');
+  const caller = llbcDecls(translated.fun_decls).find(decl => decl?.item_meta.name.Untagged.elem.Ident?.[0] === 'branch');
   const arms = caller.body.Structured.body.statements.find(stmt => stmt.kind.Switch).kind.Switch.data.branches;
   [arms[0][1], arms[1][1]] = [arms[1][1], arms[0][1]];
 }, 'Result branch payload has the wrong variant, source, or type');

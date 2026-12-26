@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import {replaySelection} from './aeneas_selection_replay.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
@@ -46,12 +47,12 @@ assert.deepEqual(corrected.tags, classify ? [-1, 0, 1] : [-1, 0]);
 assert.equal(corrected.source, read(raw).replace('(-1)#iscalar', '4294967295#iscalar'));
 assert.throws(() => signedPatterns(read(raw).replace('(-1)#iscalar', '(-2)#iscalar'), input), /pattern spelling/);
 const over = structuredClone(input);
-const sw = over.translated.fun_decls.flatMap(d => d?.body?.Structured?.body?.statements ?? [])
+const sw = llbcDecls(over.translated.fun_decls).flatMap(d => d?.body?.Structured?.body?.statements ?? [])
   .find(s => s.kind.Switch).kind.Switch;
 sw.data.branches[0][0].Untagged.kind.Integer.Signed[1] = '-2147483649';
 assert.throws(() => signedPatterns(read(raw), over), /i32 range/);
 const duplicate = structuredClone(input);
- const sameSwitch = duplicate.translated.fun_decls.flatMap(d => d?.body?.Structured?.body?.statements ?? [])
+ const sameSwitch = llbcDecls(duplicate.translated.fun_decls).flatMap(d => d?.body?.Structured?.body?.statements ?? [])
    .find(s => s.kind.Switch).kind.Switch;
  sameSwitch.data.branches[1][0].Untagged.kind.Integer.Signed[1] = '-1';
  assert.throws(() => signedPatterns(read(raw), duplicate), /duplicate tag/);

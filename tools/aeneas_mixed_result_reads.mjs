@@ -1,4 +1,5 @@
 // An unchanged two-root module from the original multi-export inventory.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -80,8 +81,8 @@ assert.doesNotMatch(read(js), /\bimport\b/);
 function changeRust(name, change) {
   return (doc, s, label) => {
     const input = JSON.parse(s.source_artifacts.llbc);
-    const items = input.translated.fun_decls.filter(d =>
-      d?.item_meta.is_local && d.item_meta.name.at(-1).Ident[0] === name);
+    const items = llbcDecls(input.translated.fun_decls).filter(d =>
+      d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident[0] === name);
     assert.equal(items.length, 1);
     change(items[0]);
     const replacement = save(file(label + '.llbc'), input);
@@ -90,8 +91,8 @@ function changeRust(name, change) {
     doc.source_target.llbc_bytes = Buffer.byteLength(s.source_artifacts.llbc);
   };
 }
-const matchId = load(llbc).translated.fun_decls.findIndex(d =>
-  d?.item_meta.is_local && d.item_meta.name.at(-1).Ident[0] === 'flag');
+const matchId = llbcDecls(load(llbc).translated.fun_decls).findIndex(d =>
+  d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident[0] === 'flag');
 assert(matchId >= 0);
 for (const [name, edit, message, flag = mode] of [
   ['wrong-mode', () => {}, 'expected independent vector reads and checked scalar offsets', '--mixed-vector-reads'],

@@ -1,5 +1,6 @@
 // Real Charon selection from the existing scalar Option corpus. Its separate
 // function named "some" conflicts with the Option constructor upstream.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync} from 'node:fs';
@@ -107,8 +108,8 @@ matchPair(js, file('repeat.mjs'));
 function changeRaw(name, edit) {
   return (unit, spec) => {
     const doc = JSON.parse(spec.source_artifacts.llbc);
-    const decls = doc.translated.fun_decls.filter(d =>
-      d?.item_meta.is_local && d.item_meta.name.at(-1).Ident?.[0] === name);
+    const decls = llbcDecls(doc.translated.fun_decls).filter(d =>
+      d?.item_meta.is_local && d.item_meta.name.Untagged.elem.Ident?.[0] === name);
     assert.equal(decls.length, 1);
     edit(decls[0]);
     const bytes = JSON.stringify(doc);
@@ -132,7 +133,7 @@ for (const [name, edit, message] of [
   ...names.map(name => ['changed-copy-' + name, changeRaw(name, changeCopy), 'invalid Option input Copy witness']),
   ['private-fn', changeRaw(names[0], d => { d.item_meta.attr_info.public = false; }), publicRoot],
   ['unsafe-fn', changeRaw(names[0], d => { d.signature.is_unsafe = true; }), publicRoot],
-  ['wrong-owner', changeRaw(names[0], d => { d.item_meta.name[0].Ident[0] += '_other'; }), publicRoot],
+  ['wrong-owner', changeRaw(names[0], d => { llbcPath(d.item_meta.name)[0].Ident[0] += '_other'; }), publicRoot],
   ['missing', (_, s) => { delete s.source_artifacts; }, 'pointer-aware Aeneas requires source_artifacts'],
   ['stale-source', (_, s) => { s.source_artifacts.lean_module += ' '; }, 'Aeneas source artifact byte binding mismatch'],
   ['stale-witness', (_, s) => { s.source_artifacts.llbc += ' '; }, 'Aeneas source artifact byte binding mismatch'],
@@ -153,7 +154,7 @@ for (const [name, edit, message] of [
       // Rebind both the discriminant and the payload read to argument one.
       // This is still a well-typed match but observes a different receiver.
       const raw = JSON.parse(s.source_artifacts.llbc);
-      const decl = raw.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === 'either');
+      const decl = llbcDecls(raw.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === 'either');
       const second = decl.body.Structured.body.statements[2].kind.Switch;
       for (const place of [second.data.scrutinee.Discriminant,
         second.branches[1].statements[1].kind.Assign[1].Use[0].Copy[0].kind.Projection[0]]) {
@@ -216,7 +217,7 @@ function wrongOperation(u, s) {
   // Keep the raw witness and its header coherent while changing the Rust
   // computation to a different checked operation on the same captured value.
   const raw = JSON.parse(s.source_artifacts.llbc);
-  const decl = raw.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === 'double');
+  const decl = llbcDecls(raw.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === 'double');
   const statements = decl.body.Structured.body.statements;
   const present = statements.find(s => s.kind.Switch).kind.Switch.branches[1];
   const operations = present.statements.map(s => s.kind.Assign?.[1].BinaryOp).filter(Boolean);

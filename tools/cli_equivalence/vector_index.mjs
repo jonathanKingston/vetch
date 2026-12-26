@@ -1,4 +1,5 @@
 // Checked Vec<u32> reads through both owning and shared-reference receivers.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -144,7 +145,7 @@ for(const width of ['host','wasm32']) {
     ['shared','projection',flow,(_,s)=>{s[5].Assign[1].Use[0].Copy[0].kind.Projection[0].kind.Local=1;}],
   ]) {
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
+    const decl=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     change(decl,decl.body.Structured.body.statements.map(step=>step.kind));
     const id=width+'-bad-'+name+'-'+label;
     const js=file(id+'.mjs'),src=save(file(id+'.llbc'),doc);

@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import {vectorGroups as groups} from './aeneas_module_groups.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
@@ -78,7 +79,7 @@ function alter(i, edit) {
 function changeCopy(edit) {
   return (sections, manifest) => {
     const data = JSON.parse(manifest.source_artifacts.llbc);
-    const source = data.translated.fun_decls.filter(fn => fn?.item_meta.name.at(-1).Ident?.[0] === 'source');
+    const source = llbcDecls(data.translated.fun_decls).filter(fn => fn?.item_meta.name.Untagged.elem.Ident?.[0] === 'source');
     assert.equal(source.length, 1);
     const copies = source[0].body.Structured.body.statements
       .map(s => s.kind.Assign?.[1].Use?.[0].Copy).filter(Boolean);

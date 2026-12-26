@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from '../../llbc.mjs';
 // Prove that the checked exporter never starts on malformed public
 // signatures. Child exit 2 or any process error fails these controls.
 import assert from 'node:assert/strict';
@@ -14,7 +15,7 @@ const report = {command: hash(exe), rejected: {}};
 function check(id, input, wanted, change) {
   const doc = load(join(work, 'inputs', input + '.llbc'));
   const t = doc.translated;
-  const [d] = t.fun_decls.filter(d => d?.item_meta.is_local && d.src === 'Normal');
+  const [d] = llbcDecls(t.fun_decls).filter(d => d?.item_meta.is_local && d.src === 'Normal');
   const [r] = d.signature.inputs;
   change(d, r.Untagged.Ref, t);
   const evidence = file(id + '-proof'), dest = file(id + '.mjs');
@@ -43,9 +44,9 @@ for (const [id, wanted, change] of [
 for (const [id, change] of [
   ['record-identity', decl => { decl.def_id++; }],
   ['record-private', decl => { decl.item_meta.attr_info.public = false; }],
-  ['record-foreign', decl => { decl.item_meta.name[0].Ident[0] = 'other'; }],
+  ['record-foreign', decl => { llbcPath(decl.item_meta.name)[0].Ident[0] = 'other'; }],
   ['field-private', decl => { decl.kind.Struct[0].attr_info.public = false; }],
-]) check(id, 'scanner-wasm32', flat, (d, r, t) => change(t.type_decls[d.signature.output.Untagged.Adt.id]));
+]) check(id, 'scanner-wasm32', flat, (d, r, t) => change(t.type_decls[d.signature.output.Untagged.Adt.id].Ok));
 check('width-leak', 'checked_add', 'expected a 64-bit source target',
   (d, r, t) => { t.target_information[0].value.target_pointer_size = 4; });
 save(file('checked.json'), report);

@@ -1,4 +1,5 @@
 // Replay the pinned String view representation and conditional source proof.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -52,14 +53,14 @@ function run(label, command, argv) {
   return result.stdout;
 }
 report.revision = run('revision', 'git', ['-C', root, 'rev-parse', 'HEAD']).trim();
-assert.equal(run('charon-version', charon, ['version']).trim(), '0.1.336 (e24d723784bbaf54f33165d3b50ef1fe056de168)');
-assert.equal(run('aeneas-version', aeneas, ['-version']).trim(), 'aeneas nightly-2026.12.06-7d2dc39');
+assert.equal(run('charon-version', charon, ['version']).trim(), '0.1.343 (bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9)');
+assert.equal(run('aeneas-version', aeneas, ['-version']).trim(), 'aeneas nightly-2026.12.21-6aaefc2');
 assert.match(run('rust-version', rustc, ['-Vv']), /commit-hash: 739adecd444342128b4ef32cbbd8352856cb1651/);
 const sysroot = run('rust-sysroot', rustc, ['--print', 'sysroot']).trim();
 const rustLibrary = join(sysroot, 'lib/rustlib/src/rust/library/alloc/src/string.rs');
 assert.match(read(rustLibrary),
   /pub const fn as_str\(&self\) -> &str \{[\s\S]{0,250}str::from_utf8_unchecked\(self\.vec\.as_slice\(\)\)/);
-const pin = '7d2dc3990a5947c7769da8ef5e16c028fc49b592';
+const pin = '6aaefc2be07fd1dc53a4074c383c29b33ff369fb';
 const builtin = run('pinned-builtin-map', 'git', ['-C', aeneasSource, 'show', pin + ':src/extract/ExtractBuiltinLean.ml']);
 assert.match(builtin, /mk_type "alloc::string::String" "String"/);
 assert.doesNotMatch(builtin, /String[^"\n]*::as_str|alloc\.string\.String\.as_str/);
@@ -89,8 +90,8 @@ assert.match(read(join(out, 'IncludedMethod.lean')), /def alloc\.string\.String\
 report.extraction = Object.fromEntries(['OwnedView.llbc', 'OwnedView.lean', 'IncludedMethod.llbc', 'IncludedMethod.lean']
   .map(file => [file, sha(join(out, file))]));
 
-const functions = document => document.translated.fun_decls.filter(Boolean);
-const named = (document, name) => functions(document).find(fn => fn.item_meta.name.at(-1).Ident?.[0] === name);
+const functions = document => llbcDecls(document.translated.fun_decls).filter(Boolean);
+const named = (document, name) => functions(document).find(fn => fn.item_meta.name.Untagged.elem.Ident?.[0] === name);
 const method = document => functions(document).find(fn => fn.item_meta.diagnostic_item === 'string_as_str');
 const ownerDecl = fresh => {
   const decl = method(fresh);

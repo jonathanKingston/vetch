@@ -1,5 +1,6 @@
 // The oracle uses the ordinary production bindings and both runtime modules.
 // Keep this regression independent of the Aeneas source-certificate assertions.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -94,7 +95,7 @@ const negatives = [
 for (const [name, reason, change] of negatives) for (const location of ['inside', 'exit']) {
     const label = location + '-' + name;
     const copy = structuredClone(document);
-    const body = copy.translated.fun_decls.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === 'guarded').body.Structured;
+    const body = llbcDecls(copy.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === 'guarded').body.Structured;
     const loop = body.body.statements.find(s => s.kind.Loop).kind.Loop;
     const blocks = [...sites(loop)];
     assert.equal(blocks.length, 1);

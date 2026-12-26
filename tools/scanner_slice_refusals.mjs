@@ -1,5 +1,6 @@
 // Full-LLBC readonly-byte-slice compiler admission controls. This is tooling,
 // not a compiler rewrite, source proof, performance test, or borrow-validity proof.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ const scalar = width => ({Untagged: {Scalar: {Integer: {Unsigned: width}}}});
 const constant = (width, value) => ({Const: {Untagged: {kind: {Integer: {Unsigned: [width, String(value)]}}, ty: scalar(width)}}});
 const boolean = value => ({Untagged: {kind: {Bool: value}, ty: {Untagged: {Scalar: 'Bool'}}}});
 const functionId = call => call.call.func.Regular.kind.Fun;
-const lastIdent = declaration => declaration.item_meta.name.at(-1)?.Ident?.[0];
+const lastIdent = declaration => declaration.item_meta.name.Untagged.elem?.Ident?.[0];
 function walk(block, visitor) {
   for (const [index, statement] of block.statements.entries()) {
     visitor(statement, block, index);
@@ -22,7 +23,7 @@ function walk(block, visitor) {
   }
 }
 function selected(document, manifest) {
-  const declarations = document.translated.fun_decls.filter(Boolean);
+  const declarations = llbcDecls(document.translated.fun_decls).filter(Boolean);
   const roots = manifest.roots.map(root => {
     const found = declarations.filter(d => d.item_meta.is_local && !d.item_meta.is_extern && d.src === 'Normal' && lastIdent(d) === root);
     assert.equal(found.length, 1, `root must resolve uniquely: ${root}`);
@@ -47,9 +48,9 @@ function sites(document, manifest) {
     if (borrow?.kind === 'Shared' && borrow.place?.kind?.Projection?.[1] === 'Deref' && borrow.ptr_metadata?.Read) found.borrow ??= borrow;
     const call = statement.kind?.Call;
     if (!call) return;
-    const declaration = document.translated.fun_decls.find(d => d?.def_id === functionId(call));
+    const declaration = llbcDecls(document.translated.fun_decls).find(d => d?.def_id === functionId(call));
     if (declaration?.item_meta.lang_item === 'SliceLen') found.length ??= {owner, call, declaration};
-    const names = declaration?.item_meta.name.map(p => p.Ident?.[0]);
+    const names = llbcPath(declaration?.item_meta.name).map(p => p.Ident?.[0]);
     if (names?.length === 5 && names[0] === 'core' && names[1] === 'slice' && names[2] === 'index' && names[4] === 'index') {
       const receiver = call.call.args[1]?.Move ?? call.call.args[1]?.Copy?.[0];
       if (receiver?.ty?.Untagged?.Ref?.[1]?.Untagged?.Slice?.[0]?.Untagged?.Scalar?.Integer?.Unsigned === 'U8') {
@@ -61,13 +62,13 @@ function sites(document, manifest) {
   return found;
 }
 function freshId(document) {
-  return Math.max(...document.translated.fun_decls.filter(Boolean).map(d => d.def_id)) + 1;
+  return Math.max(...llbcDecls(document.translated.fun_decls).filter(Boolean).map(d => d.def_id)) + 1;
 }
 function clonedLength(document, manifest) {
   const {length} = sites(document, manifest);
   const declaration = clone(length.declaration);
   declaration.def_id = freshId(document);
-  document.translated.fun_decls.push(declaration);
+  document.translated.fun_decls.push({Ok: declaration});
   return {declaration, length};
 }
 function addDeadLength(document, manifest) {
@@ -96,12 +97,12 @@ export function casesFor(document, manifest) {
     mutation('length-signature', 'byte slice length declaration mismatch', d => { sites(d, manifest).length.declaration.signature.output = scalar('U32'); }),
     mutation('linked-trait-signature', 'byte slice trait index signature mismatch', d => {
       const {declaration} = sites(d, manifest).index;
-      const trait = d.translated.trait_decls.find(t => t?.def_id === declaration.src.TraitImpl.trait_ref.id);
+      const trait = llbcDecls(d.translated.trait_decls).find(t => t?.def_id === declaration.src.TraitImpl.trait_ref.id);
       trait.methods.find(m => m.kind?.TraitMethod?.[1] === 4).skip_binder.signature.output = scalar('U8');
     }),
     mutation('linked-implementation-method', 'byte slice index implementation mismatch', d => {
       const {declaration} = sites(d, manifest).index;
-      const implementation = d.translated.trait_impls.find(t => t?.def_id === declaration.src.TraitImpl.impl_ref.id);
+      const implementation = llbcDecls(d.translated.trait_impls).find(t => t?.def_id === declaration.src.TraitImpl.impl_ref.id);
       implementation.methods.find(m => m.kind?.TraitMethod?.[1] === 4).skip_binder.id = freshId(d);
     }),
     mutation('fat-metadata-wrong-base', 'byte slice pointer metadata base/type mismatch', d => {
@@ -156,7 +157,7 @@ export function run({emitter, input, manifest, outputDir, source}) {
   assert(!fs.existsSync(outputDir), 'refusal output directory must be fresh');
   fs.mkdirSync(outputDir, {recursive: true});
   const bytes = fs.readFileSync(input), document = JSON.parse(bytes);
-  assert(document.translated.files && document.translated.item_names && document.translated.short_names, 'use the full retained/extracted LLBC, not the reduced unit fixture');
+  assert(document.translated.files && document.translated.ordered_decls && document.translated.short_names, 'use the full retained/extracted LLBC, not the reduced unit fixture');
   const manifestBytes = fs.readFileSync(manifest), manifestData = JSON.parse(manifestBytes);
   const report = {valid: false, input: {path: path.resolve(input), sha256: sha(bytes)}, manifest: {path: path.resolve(manifest), sha256: sha(manifestBytes)}, source: source ? {path: path.resolve(source), sha256: sha(fs.readFileSync(source))} : null, emitter: {path: path.resolve(emitter), sha256: sha(fs.readFileSync(emitter))}, runnerSha256: sha(fs.readFileSync(new URL(import.meta.url))), cases: []};
   fs.writeFileSync(path.join(outputDir, 'original.llbc'), bytes);

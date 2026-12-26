@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -39,7 +40,7 @@ const glue = 'wire release requires exact generated drop instantiation';
 function editSource(change) {
   return (u, s) => {
     const src = JSON.parse(s.source_artifacts.llbc);
-    const body = name => src.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name)
+    const body = name => llbcDecls(src.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name)
       .body.Structured.body.statements;
     const steps = body(names[0]), drop = steps[2].kind.Drop;
     change({steps, drop, other: body('consume')});

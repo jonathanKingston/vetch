@@ -1,4 +1,5 @@
 // Same Charon documents, independent reference executable, no hosted authority.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {requireLeanRejection} from '../lean_rejection.mjs';
 import {copyFileSync,mkdirSync} from 'node:fs';
@@ -178,7 +179,7 @@ for(const width of ['host','wasm32']) {
     ['increment','post-return',slot,d=>{const s=d.body.Structured.body.statements;[s[9],s[11]]=[s[11],s[9]];}],
   ]){
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name);
+    const decl=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     change(decl,decl.body.Structured.body.statements.map(s=>s.kind));
     const id=width+'-bad-'+label;
     reject(id,save(file(id+'.llbc'),doc),file(width+'-'+name+'.json'),reason);

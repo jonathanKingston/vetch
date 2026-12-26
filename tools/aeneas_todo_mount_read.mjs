@@ -1,4 +1,5 @@
 // Retained mount storage-read proof and same-browser-boundary controls.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -62,12 +63,12 @@ assert.deepEqual(bindings.imports.dom_read_json, ['./dom-checked.mjs', 'dom_read
 assert.deepEqual(generated.host_signatures.dom_read_json, bindings.host_signatures.dom_read_json);
 assert.deepEqual(generated.imports.dom_read_json, bindings.imports.dom_read_json);
 const source = json(llbc).translated;
-const declarations = source.fun_decls.filter(Boolean).filter(decl => decl.body?.Extern?.symbol === 'dom_read_json');
+const declarations = llbcDecls(source.fun_decls).filter(Boolean).filter(decl => decl.body?.Extern?.symbol === 'dom_read_json');
 assert.equal(declarations.length, 1);
 const [declaration] = declarations;
-const qualified = item => item.item_meta.name.map(part => part.Ident[0]).join('::');
+const qualified = item => llbcPath(item.item_meta.name).map(part => part.Ident[0]).join('::');
 const adt = value => value.Untagged.Adt;
-const nominal = id => source.type_decls.find(decl => decl?.def_id === id);
+const nominal = id => llbcDecls(source.type_decls).find(decl => decl?.def_id === id);
 assert.equal(qualified(declaration), 'todomvc::dom_read_json');
 assert.deepEqual(declaration.body, { Extern: { symbol: 'dom_read_json', definition: 'Unlinked' } });
 const [selector] = declaration.signature.inputs;

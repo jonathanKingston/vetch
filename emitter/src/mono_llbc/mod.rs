@@ -110,19 +110,30 @@ fn literal(x: &V) -> Result<String> {
     }
 }
 
-pub(super) fn emit(source: &V, config: &V) -> Result<(String, String)> {
+// The monomorphic preset requires an explicit error flag and keeps tuples.
+// Share the indexed declaration decoder without running specialization.
+#[derive(Deserialize)]
+struct Input {
+    charon_version: String,
+    has_errors: bool,
+    #[serde(deserialize_with = "crate::llbc::wire::tables")]
+    translated: V,
+}
+
+pub(super) fn emit(input: &[u8], config: &V) -> Result<(String, String)> {
     let Config {
         monomorphic: Selection { entry, include },
     } = serde_json::from_value(config.clone()).map_err(|e| format!("monomorphic bindings: {e}"))?;
-    let t = &source["translated"];
-    if source["charon_version"] != "0.1.336"
-        || source["has_errors"] != false
+    let source: Input = serde_json::from_slice(input).map_err(|e| format!("LLBC JSON: {e}"))?;
+    let t = &source.translated;
+    if source.charon_version != "0.1.343"
+        || source.has_errors
         || !t["preset"].is_null()
         || t["runtime_checks"]["overflow_checks"] != true
         || list(&t["target_information"])?.len() != 1
         || t["target_information"][0]["value"]["target_pointer_size"] != 8
     {
-        return Err("expected checked 64-bit Charon 0.1.336 monomorphic LLBC".into());
+        return Err("expected checked 64-bit Charon 0.1.343 monomorphic LLBC".into());
     }
     let roots: Vec<_> = list(&t["fun_decls"])?
         .iter()

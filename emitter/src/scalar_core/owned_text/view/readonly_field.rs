@@ -40,7 +40,7 @@ impl<'source> Contract<'source> {
     ) -> Result<Self> {
         let signature: l::Signature = serde_json::from_value(declaration.signature.clone())
             .map_err(|_| "private String field requires a decoded signature")?;
-        if source.charon_version != "0.1.336"
+        if source.charon_version != "0.1.343"
             || source.translated.preset != "Aeneas"
             || source.has_errors
             || !ptr::eq(

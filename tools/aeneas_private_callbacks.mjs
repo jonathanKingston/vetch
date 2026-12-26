@@ -2,6 +2,7 @@
 // no retained declaration references. Limit this projection to dormant
 // higher-ranked callback signatures. No body, ID or table slot is rewritten.
 import assert from 'node:assert/strict';
+import {llbcPath} from './llbc.mjs';
 
 function candidate(decl) {
   if (!decl || decl.src !== 'Normal' || !decl.item_meta.is_local) return false;
@@ -42,11 +43,17 @@ function checkReferences(doc, hidden, roots) {
   const found = new Set();
   assert.equal(doc.entry_point, null);
   assert(Array.isArray(doc.fun_decls) && Array.isArray(doc.ordered_decls));
-  for (const [i, decl] of doc.fun_decls.entries()) {
-    if (decl === null) continue;
+  for (const [i, slot] of doc.fun_decls.entries()) {
+    if (!Object.hasOwn(slot, 'Ok')) {
+      assert(['NotUsed', 'Excluded', 'Removed'].includes(slot.Err?.reason), 'invalid callback slot');
+      checkUse(slot, hidden);
+      continue;
+    }
+    const decl = slot.Ok;
+    assert.deepEqual(slot, {Ok:decl});
     assert.equal(decl.def_id, i, 'wrong function slot');
     if (hidden.has(i)) continue;
-    const path = decl.item_meta.name;
+    const path = llbcPath(decl.item_meta.name);
     const name = path.at(-1)?.Ident?.[0];
     if (roots.includes(name) && path.length === 2 && path[0].Ident?.[0] === doc.crate_name) {
       assert.deepEqual(path, [{Ident:[doc.crate_name,0]}, {Ident:[name,0]}]);
@@ -57,21 +64,19 @@ function checkReferences(doc, hidden, roots) {
     }
     checkUse(decl, hidden);
   }
-  for (const key of ['item_names','short_names']) {
-    const seen = new Set();
-    for (const row of doc[key]) {
-      const id = row.key?.Fun;
-      if (!hidden.has(id)) {
-        checkUse(row, hidden);
-        continue;
-      }
-      assert(!seen.has(id), 'duplicate callback name');
-      seen.add(id);
-      const name = doc.fun_decls[id].item_meta.name;
-      assert.deepEqual(row, {key:{Fun:id},value:key === 'item_names' ? name : name.slice(1)});
+  const seen = new Set();
+  for (const row of doc.short_names) {
+    const id = row.key?.Fun;
+    if (!hidden.has(id)) {
+      checkUse(row, hidden);
+      continue;
     }
-    assert.deepEqual(seen, hidden);
+    assert(!seen.has(id), 'duplicate callback name');
+    seen.add(id);
+    const {elem} = doc.fun_decls[id].Ok.item_meta.name.Untagged;
+    assert.deepEqual(row, {key:{Fun:id},value:{Untagged:{parent:null,elem}}});
   }
+  assert.deepEqual(seen, hidden);
   const remaining = doc.ordered_decls.filter(group => {
     const id = group.Fun?.NonRec;
     if (!hidden.has(id)) {
@@ -85,7 +90,7 @@ function checkReferences(doc, hidden, roots) {
   });
   assert.deepEqual(found, hidden, 'missing private callback declaration');
   for (const [key, value] of Object.entries(doc)) {
-    if (!['item_names','short_names','fun_decls','ordered_decls'].includes(key)) checkUse(value, hidden);
+    if (!['short_names','fun_decls','ordered_decls'].includes(key)) checkUse(value, hidden);
   }
   for (const name of roots) {
     assert(targets.has(name),'missing selected root');
@@ -97,7 +102,7 @@ function checkReferences(doc, hidden, roots) {
 
 export function omitUnreferencedCallbacks(original, projection, roots) {
   const a = original.translated, b = projection.translated;
-  assert.equal(original.charon_version, '0.1.336');
+  assert.equal(original.charon_version, '0.1.343');
   assert.equal(original.has_errors, false);
   assert.equal(a.preset, 'Aeneas');
   assert.equal(projection.charon_version, original.charon_version);
@@ -109,12 +114,12 @@ export function omitUnreferencedCallbacks(original, projection, roots) {
   assert.equal(a.fun_decls.length, b.fun_decls.length);
   assert.notEqual(a,b,'expected an independent projection');
   const hidden = new Set();
-  for (const [i, decl] of b.fun_decls.entries()) {
+  for (const [i, {Ok:decl}] of b.fun_decls.entries()) {
     if (!candidate(decl)) continue;
-    assert.deepEqual(decl, a.fun_decls[i], 'callback projection changed a hidden declaration');
-    const name = decl.item_meta.name.at(-1)?.Ident?.[0];
+    assert.deepEqual(decl, a.fun_decls[i].Ok, 'callback projection changed a hidden declaration');
+    const name = decl.item_meta.name.Untagged.elem.Ident?.[0];
     assert(typeof name === 'string' && name.length > 0);
-    assert.deepEqual(decl.item_meta.name, [{Ident:[a.crate_name,0]}, {Ident:[name,0]}]);
+    assert.deepEqual(llbcPath(decl.item_meta.name), [{Ident:[a.crate_name,0]}, {Ident:[name,0]}]);
     assert(!roots.includes(name), 'selected private callback');
     hidden.add(i);
   }
