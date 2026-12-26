@@ -11,15 +11,15 @@
 // Usage:
 //   node tools/rust_js_differential.mjs --aeneas AENEAS_BUNDLE --emitter LLBC_EMIT_JS
 //       --scalar SCALAR_MJS [--programs 20] [--seed 1] [--exports 8] [--inputs 24]
-//       [--shared] [--keep DIR] [--mutants] [--depth 3] [--types LIST] [--without LIST]
+//       [--shared | --shared-ci] [--keep DIR] [--mutants] [--depth 3] [--types LIST] [--without LIST]
 //       [--probes 6]
 //   node tools/rust_js_differential.mjs --crate FILE.rs (same tool options) to
 //       compare one hand-written crate on random inputs.
 //
 // --emitter is a built llbc-emit-js and --scalar the Lean-generated runtime
 // (tools/compile_crate.sh writes both). --shared also compiles every crate with
-// `llbc-emit-js --shared` and compares that output too; a crate the shared
-// backend refuses is counted, not failed, because it supports less.
+// `llbc-emit-js --shared` and requires at least one comparison. --shared-ci
+// runs the fixed profile with required comparisons and exact refusals by seed.
 // --keep DIR keeps every crate; failing crates are always kept in a temporary
 // directory that the report names.
 //
@@ -33,7 +33,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { checkSharedProfile, sharedProfile } from './rust_js_shared_profile.mjs';
 
 // ---------------------------------------------------------------- options
 
@@ -42,9 +42,15 @@ const options = {};
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '');
-    if (['shared', 'verbose', 'mutants', 'reduce-refusals'].includes(key)) options[key] = true;
+    if (['shared', 'shared-ci', 'verbose', 'mutants', 'reduce-refusals'].includes(key)) options[key] = true;
     else options[key] = argv[++i];
   }
+}
+if (options['shared-ci']) {
+  for (const key of ['crate', 'only-generate', ...Object.keys(sharedProfile)]) {
+    if (key in options) throw new Error(`--shared-ci fixes the corpus, cannot use --${key}`);
+  }
+  Object.assign(options, sharedProfile, { shared: true });
 }
 const programs = Number(options.programs ?? 20);
 const exportsPerProgram = Number(options.exports ?? 8);
@@ -850,11 +856,27 @@ function charon(dir) {
 function emit(dir, llbc, backend) {
   const outDir = join(dir, backend);
   mkdirSync(outDir, { recursive: true });
-  copyFileSync(scalar, join(outDir, 'scalar.mjs'));
+  // The shared modules are self-contained. Never supply the historical
+  // printer's runtime or accept its output as a shared admission.
+  if (backend === 'default') copyFileSync(scalar, join(outDir, 'scalar.mjs'));
   const out = join(outDir, 'crate.mjs');
+  const types = join(outDir, 'crate.d.mts');
   const args = backend === 'shared' ? ['--shared', llbc, out, join(dir, 'bindings.json')] : [llbc, out, join(dir, 'bindings.json')];
   const r = run(emitter, args);
-  if (!r.ok) return { error: (r.err || r.out).trim() };
+  if (!r.ok) {
+    // A process failure or a partially published module is never a refusal.
+    if (backend === 'shared' && (r.status !== 1 || r.signal !== null || r.out !== '' ||
+        !r.err.startsWith('LLBC emission failed: ') || existsSync(out) || existsSync(types))) {
+      throw new Error(`invalid shared refusal in ${dir} (${r.status ?? r.signal}): ${r.err}${r.out}`);
+    }
+    return { error: (r.err || r.out).trim() || `emitter failed (${r.status ?? r.signal})`, stderr: r.err };
+  }
+  if (backend === 'shared') {
+    if (!existsSync(out) || !existsSync(types)) throw new Error(`incomplete shared output in ${outDir}`);
+    if (readFileSync(out, 'utf8').startsWith('// Generated from Charon LLBC.')) {
+      throw new Error(`legacy emitter output on the shared path in ${outDir}`);
+    }
+  }
   return { module: out };
 }
 
@@ -877,12 +899,13 @@ function check(dir, body, cases, backend, nativeCache) {
   const llbc = charon(dir);
   if (llbc.error) return { kind: 'invalid', detail: llbc.error, native };
   const out = emit(dir, llbc.llbc, backend);
-  if (out.error) return { kind: 'refused', detail: out.error, key: normalize(out.error), native };
+  if (out.error) return { kind: 'refused', detail: out.error, key: normalize(out.error), stderr: out.stderr, native };
   const js = jsResults(dir, out.module);
   if (js.error) {
     const line = js.error.split('\n').find(l => /^\w*Error\b/.test(l)) ?? 'crash';
     return { kind: 'crash', detail: js.error, key: line.replace(/\$f\d+/g, '$fN'), native };
   }
+  if (js.lines.length !== cases.length) return { kind: 'crash', detail: 'JS output length', native };
   const mismatches = [];
   cases.forEach((c, k) => {
     if (native.lines[k] !== js.lines[k]) mismatches.push({ ...c, expected: native.lines[k], got: js.lines[k] });
@@ -1025,9 +1048,10 @@ if (options.crate) {
   if (!options.keep) rmSync(workRoot, { recursive: true, force: true });
   process.exit(failed ? 1 : 0);
 }
-const totals = { programs: 0, cases: 0, panics: 0, sharedCompared: 0, sharedRefused: 0, invalid: 0 };
+const totals = { programs: 0, cases: 0, panics: 0, invalid: 0 };
 const features = new Map();
 const failures = [];
+const sharedCompared = new Map();
 const sharedRefusals = new Map();
 const mutantTally = new Map();
 
@@ -1045,16 +1069,15 @@ for (let k = 0; k < programs; k++) {
       break;
     }
     if (backend === 'shared' && result.kind === 'refused') {
-      totals.sharedRefused++;
-      sharedRefusals.set(result.key, (sharedRefusals.get(result.key) ?? 0) + 1);
+      sharedRefusals.set(seed, result.stderr);
       if (options['reduce-refusals']) {
         const reduced = reduce(join(workRoot, `seed-${seed}-shared-refusal`), body, cases, backend, result, reduceBudget);
         console.log(`\nseed ${seed}: shared refusal ${result.key}, reduced:\n${tidy(strip(reduced.body))}`);
       }
       continue;
     }
-    if (backend === 'shared') totals.sharedCompared++;
     if (result.kind === 'ok') {
+      if (backend === 'shared') sharedCompared.set(seed, result.cases.length);
       if (backend === 'default') {
         totals.programs++;
         totals.cases += result.cases.length;
@@ -1075,8 +1098,9 @@ console.log(`\n${totals.programs}/${programs} programs compiled and compared wit
   `${totals.cases} calls, ${totals.panics} of them panic natively.`);
 console.log(`features: ${[...features].sort((a, b) => b[1] - a[1]).map(([f, n]) => `${f} ${n}`).join(', ')}`);
 if (options.shared) {
-  console.log(`shared backend: compared ${totals.sharedCompared}, refused ${totals.sharedRefused}`);
-  for (const [msg, n] of [...sharedRefusals].sort((a, b) => b[1] - a[1])) console.log(`  ${n} x ${msg}`);
+  console.log(`shared backend: compared ${sharedCompared.size}, refused ${sharedRefusals.size}`);
+  for (const [seed, calls] of sharedCompared) console.log(`  seed ${seed}: ${calls} calls agree`);
+  for (const [seed, stderr] of sharedRefusals) console.log(`  seed ${seed} refused: ${stderr.trimEnd()}`);
 }
 if (options.mutants) {
   console.log('mutants (caught/applied):');
@@ -1095,5 +1119,7 @@ if (failures.length) {
   }
   process.exit(1);
 }
+if (options['shared-ci']) checkSharedProfile(sharedCompared, sharedRefusals);
+if (options.shared && !sharedCompared.size) throw new Error('no shared programs compared');
 if (!options.keep) rmSync(workRoot, { recursive: true, force: true });
 console.log('Rust and JavaScript agree.');

@@ -221,9 +221,11 @@ cache is safe to reuse or that an export is certified.
   (`proof/JsCore.lean`) with Node on 3,000 random programs, the shipped counter
   and scanner modules, 200 calls of the shared LLBC counter, seven dense-array
   controls and 51 programs it must reject.
-- `tools/rust_js_differential.mjs` runs 40 random crates in the supported Rust
-  subset natively and through the default emitter (and 12 small ones through
-  the shared backend), each with six boundary-value probe exports, and fails on any difference in value, type or panic.
+- `tools/rust_js_differential.mjs` compares native Rust with the default emitter
+  on 40 random crates and 12 small ones, each with six boundary-value probe
+  exports. On the small crates, `--shared-ci` also requires nine specific seeds
+  to match Rust in value, type and panic through the shared emitter. Seeds
+  5001, 5003 and 5010 must give the exact scalar Core block budget refusal.
 - The JsCore symbolic executor (`proof/JsCoreSym.lean`) is proved sound once
   (`proof/JsCoreSymSound.lean`). For each counter build (LLBC with `scalar.mjs`,
   Core/Oxc, Aeneas scalar unit, shared two-root LLBC unit) the kernel parses

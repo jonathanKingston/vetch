@@ -775,9 +775,8 @@ def verify_differential(bundle, rust_env, temp):
     for fixture in sorted((ROOT / "tools/fixtures/differential").glob("*.rs")):
         run([*common, "--crate", fixture])
     run([*common, "--seed", "1", "--programs", "40"])
-    # The shared backend accepts only small u32/bool programs, so it gets its own profile.
-    run([*common, "--seed", "5000", "--programs", "12", "--shared", "--depth", "1", "--types", "u32,bool",
-         "--without", "generic,generic-closure,closure,closure-mut,option-closure,array,usize,enum,result,record,checked,for"])
+    # Fixed u32/bool profile with required shared admissions and exact refusals by seed.
+    run([*common, "--shared-ci"])
 
 
 @timed("generics")
