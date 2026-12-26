@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack, redirect_stdout, redirect_stderr
 import hashlib
+from html.parser import HTMLParser
 import io
 import json
 import os
@@ -379,6 +380,49 @@ class CounterSchedulingTests(unittest.TestCase):
                 self.assertEqual(counter.run_mutations(build, {"a": 1, "b": 2},
                                                       lambda name, files: files), {"a": 1, "b": 2})
                 pool.assert_called_once_with(max_workers=workers)
+
+
+class TodoBrowserSourceTests(unittest.TestCase):
+    def test_only_generated_bundle_drives_todo(self):
+        # TODO-DEMO.md promises one generated startup module. Keep test.html
+        # free to drive the page, and ignore untracked local build products.
+        paths = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", "browser/todo/", "dist/todo-app.mjs"],
+            cwd=validate.ROOT)
+        self.assertEqual([os.fsdecode(p) for p in paths.split(b"\0")
+                          if p.lower().endswith((b".js", b".mjs", b".cjs"))], [])
+
+        scripts = []
+        inline = []
+
+        class Page(HTMLParser):
+            in_script = False
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "script":
+                    self.in_script = True
+                    scripts.append([(k, v) for k, v in attrs if k in ("src", "type")])
+                if tag == "base" and "href" in dict(attrs):
+                    inline.append("redirected bundle base")
+                for name, value in attrs:
+                    if name.startswith("on") or (value or "").lstrip().lower().startswith("javascript:"):
+                        inline.append((tag, name))
+
+            def handle_endtag(self, tag):
+                if tag == "script":
+                    self.in_script = False
+
+            def handle_data(self, data):
+                if self.in_script and data.strip():
+                    inline.append(data[:80])
+
+        page = Page()
+        page.feed((validate.ROOT / "browser/todo/index.html").read_text(encoding="utf-8"))
+        page.close()
+        self.assertFalse(page.in_script)
+        self.assertEqual(len(scripts), 1)
+        self.assertCountEqual(scripts[0], [("src", "../../dist/todo-app.mjs"), ("type", "module")])
+        self.assertEqual(inline, [])
 
 
 class CompactScannerTests(unittest.TestCase):
