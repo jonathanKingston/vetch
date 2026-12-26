@@ -1,4 +1,4 @@
-//! Structured LLBC loops → local-state CFG → block-argument SSA.
+//! Structured LLBC loops and scalar joins → local-state CFG → block-argument SSA.
 //! Source locals remain names until a definite-initialization fixed point has
 //! selected each block's parameters. No uninitialized Core value is invented.
 use super::*;
@@ -44,7 +44,7 @@ struct Graph<'a> {
 }
 impl<'a> Graph<'a> {
     fn add(&mut self, actions: Vec<&'a l::Statement>, end: End<'a>) -> Result<usize> {
-        if self.nodes.len() >= 128 {
+        if self.nodes.len() >= BLOCK_LIMIT {
             return Err("scalar Core block budget exceeded".into());
         }
         let id = self.nodes.len();
@@ -77,6 +77,9 @@ impl<'a> Graph<'a> {
             return self.add(statements.iter().collect(), End::Jump(after));
         };
         let actions = statements[..position].iter().collect();
+        // Charge this block before descending into a long chain of joins.
+        // Core block IDs are assigned later in reachable traversal order.
+        let id = self.add(actions, End::Missing)?;
         let end = match &statements[position].kind {
             l::StatementKind::Return => End::Return,
             l::StatementKind::Panic(site) => {
@@ -157,7 +160,8 @@ impl<'a> Graph<'a> {
             }
             _ => unreachable!("control split"),
         };
-        self.add(actions, end)
+        self.nodes[id].end = end;
+        Ok(id)
     }
 }
 // Only Some initializes the immediate binding and, for a nominal record,
@@ -185,6 +189,25 @@ pub(super) fn contains_loop(block: &l::Block) -> bool {
         _ => false,
     })
 }
+
+/// Lower bound on extra blocks in the loop-free path copier. Each arm
+/// costs one child plus its own copy of the suffix, unless it terminates.
+/// Count each source statement once, ignoring extra integer dispatch tests.
+pub(super) fn cloned_children(block: &l::Block, mut suffix: usize) -> usize {
+    for statement in block.statements.iter().rev() {
+        match &statement.kind {
+            l::StatementKind::Return | l::StatementKind::Panic(_) => suffix = 0,
+            l::StatementKind::Switch(s) => {
+                suffix = s.branches.iter().fold(0, |count, arm| {
+                    (count + 1 + cloned_children(arm, suffix)).min(BLOCK_LIMIT)
+                });
+            }
+            _ => {}
+        }
+    }
+    suffix
+}
+
 type LocalMoves = BTreeMap<*const l::Statement, optional_records::OwnershipMove>;
 
 fn initialized_effect(
@@ -533,7 +556,7 @@ fn switch_end(
     // environment, while all tags for an arm share that arm's single CFG node.
     let mut tests = vec![];
     for _ in 1..cases.len() {
-        if lower.blocks.len() >= 128 {
+        if lower.blocks.len() >= BLOCK_LIMIT {
             return Err("scalar Core block budget exceeded".into());
         }
         let id = lower.blocks.len();

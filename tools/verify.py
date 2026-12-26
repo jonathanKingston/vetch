@@ -830,6 +830,63 @@ def verify_branching(bundle, rust_env, temp):
     run(["node", "tools/branching.mjs", native, output])
     run(["node", "tools/verify_shared_branching.mjs", ROOT / "target/emitter/debug",
          temp / "branching.llbc", native, output, temp / "shared-branching"])
+    verify_scalar_joins(bundle, rust_env, temp)
+
+
+def verify_scalar_joins(bundle, rust_env, temp):
+    """Require the canonical path to share continuations without raising the block limit."""
+    run = partial(subprocess.run, cwd=ROOT, env=rust_env, check=True, capture_output=True, text=True)
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+
+    def budget(llbc, output, bindings, *flags):
+        result = run([emitter, "--shared", llbc, output, bindings, *flags], check=False)
+        message = "LLBC emission failed: scalar Core block budget exceeded"
+        require_rejection(result, "scalar joins", diagnostic=message)
+        if result.stdout or result.stderr != message + "\n":
+            raise AssertionError(f"unexpected refusal: {result!r}")
+        require_no_emitter_outputs(output, "scalar joins")
+
+    for seed, count in [(5001, 752), (5003, 672), (5010, 672)]:
+        work = temp / f"joins-{seed}"
+        run(["node", "tools/rust_js_differential.mjs", "--only-generate", work,
+             "--seed", str(seed), "--depth", "1", "--types", "u32,bool", "--without",
+             "generic,generic-closure,closure,closure-mut,option-closure,array,usize,enum,result,record,checked,for"])
+        llbc = extract_fixture("joins", bundle, rust_env, work, work / "src/lib.rs")
+        output = work / "joined.mjs"
+        bindings = work / "bindings.json"
+        budget(llbc, output, bindings)
+        run([emitter, "--shared", llbc, output, bindings, "--canonical-output"])
+        if (not output.with_suffix(".d.mts").is_file()
+                or output.read_text().startswith("// Generated from Charon LLBC.")):
+            raise AssertionError(f"seed {seed} did not produce a shared module and declarations")
+        run(["rustc", "--edition=2024", "-C", "overflow-checks=on", work / "native.rs", "-o", work / "native"])
+        expected = run([work / "native"]).stdout
+        actual = run(["node", work / "runner.mjs", output, work / "cases.json"]).stdout
+        if len(expected.splitlines()) != count or expected != actual:
+            raise AssertionError(f"seed {seed} must agree with Rust on {count} calls")
+        print(f"Canonical scalar joins: seed {seed}, {count} calls agree.")
+
+    # Each join must pass the last write to the next branch. At 43
+    # switches even the shared graph exceeds the original 128-block cap.
+    bindings = temp / "flip.json"
+    bindings.write_text(json.dumps({"exports": {"flip": "flip"}}))
+    for n in (7, 43):
+        name = f"flip_{n}"
+        source, output = temp / f"{name}.rs", temp / f"{name}.mjs"
+        source.write_text("pub fn flip(mut x: bool) -> bool {\n" +
+                          "if x { x = false; } else { x = true; }\n" * n + "x }\n")
+        llbc = extract_fixture(name, bundle, rust_env, temp, source)
+        if n == 43:
+            budget(llbc, output, bindings, "--canonical-output")
+        else:
+            run([emitter, "--shared", llbc, output, bindings, "--canonical-output"])
+            run(["node", "--input-type=module", "-e", """
+                import assert from 'node:assert/strict';
+                import { pathToFileURL } from 'node:url';
+                const { flip } = await import(pathToFileURL(process.argv[1]));
+                for (const x of [true, false]) assert.equal(flip(x), !x);
+                assert.throws(() => flip(1), TypeError);
+            """, output])
 
 
 SCANNER_PUBLISHED = ("scanner.mjs", "scanner.d.mts", "expected.json", "scanner-cases.mjs", "scanner-types.mts", "legacy-scalar.mjs", "legacy.mjs", "scalar.mjs", "scalar-add.mjs")

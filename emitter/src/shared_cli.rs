@@ -448,6 +448,14 @@ fn compile(
                 .ok_or("unbound host capability")?;
         }
         checked
+    } else if route == Route::Extended
+        && !bindings.checked_add_only
+        && bindings.scalar_core_root.is_none()
+    {
+        (
+            compilation::compile_canonical_llbc(input, manifest.as_bytes())?,
+            vec![],
+        )
     } else {
         (
             compilation::compile("llbc", input, manifest.as_bytes())?,
