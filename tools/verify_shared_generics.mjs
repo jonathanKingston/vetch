@@ -1,6 +1,5 @@
-// Focused opt-in check. Run with the original Charon extraction, diagnostic
-// Core executor and the unmodified native Rust oracle. An existing legacy
-// module is an optional additional oracle, never an input to emission.
+// Compare the original Charon extraction, diagnostic Core executor, native
+// Rust and the optional full public module emitted by the shared CLI.
 import { llbcDecls } from './llbc.mjs';
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -197,7 +196,7 @@ try {
     }],
   ];
   for (const args of controls) rejected(...args);
-  console.log(JSON.stringify({ roots, nativeCoreJs: cases.length, legacy: Boolean(reference),
+  console.log(JSON.stringify({ roots, nativeCoreJs: cases.length, reference: Boolean(reference),
     panics: expected.filter(x => x === "panic").length, refusals: controls.length,
     source: sha(llbc), js: first.js, declarations: first.types }));
 } finally {

@@ -46,6 +46,7 @@ struct Builder<'a, 's> {
     views: Option<&'a mut live::Plan>,
     wire: BTreeSet<Id>,
     mark_result_reads: bool,
+    arg_count: usize,
     locals: Vec<Ty>,
     regions: u64,
     panic: scalar_core::literal_panic::Plan,
@@ -144,6 +145,7 @@ fn lower_using(
         views,
         wire: BTreeSet::new(),
         mark_result_reads,
+        arg_count: params.len(),
         locals,
         regions,
         panic,
@@ -692,6 +694,47 @@ impl Builder<'_, '_> {
         }
     }
     fn write(&mut self, b: &mut Block, p: &l::Place, v: ValueRef) -> Result<()> {
+        // Rebuild an initialized local product from its current private value.
+        // Keep argument identities, aliases, sums and partially moved records
+        // out of the update path. Scalar fields cannot hide a loan or move.
+        if let P::Projection(base, Proj::Field(None, field)) = &p.kind
+            && let P::Local(i) = base.kind
+            && i > self.arg_count
+        {
+            let (path, current) = self.read(b, base)?;
+            let Ty::Owned(Type::Record(layout)) = current.ty else {
+                return Err("payload field update requires a local record".into());
+            };
+            let fields = &self.ctx.records[layout.0].fields;
+            if !b.env.live.contains(&i)
+                || self.wire.contains(&current.id)
+                || b.env.loans.values().any(|owner| *owner == i)
+                || b.env.moved.iter().any(|moved| moved.starts_with(&path))
+                || self.ctx.sums.contains_key(&layout)
+                || !fields
+                    .iter()
+                    .all(|f| matches!(f.ty, WORD | Type::Bool | Type::I32 | Type::F64))
+            {
+                return Err(
+                    "payload field update requires an unborrowed private scalar record".into(),
+                );
+            }
+            if fields.get(*field).map(|f| Ty::Owned(f.ty)) != Some(v.ty)
+                || self.ctx.ty(p.ty.get())? != v.ty
+            {
+                return Err("payload field update index or type mismatch".into());
+            }
+            let id = self.push(
+                b,
+                Op::RecordUpdate {
+                    record: current.id,
+                    field: *field,
+                    value: v.id,
+                },
+            );
+            b.env.values.insert(path, ValueRef { id, ..current });
+            return Ok(());
+        }
         let P::Local(i) = p.kind else {
             return Err("payload requires local destination".into());
         };

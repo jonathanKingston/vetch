@@ -83,7 +83,7 @@ pub(in crate::scalar_core::vectors::bounded_map) fn check(
     )
 }
 
-fn check_declaration(
+pub(crate) fn check_declaration(
     source: &l::Source,
     base: &l::Declaration,
     mutation: &l::Declaration,
@@ -139,6 +139,51 @@ fn check_declaration(
             ),
     )?;
 
+    check_trait(source, base_trait, inherited_trait)?;
+
+    let base_trait_impl = trait_implementation(source, base_impl)?;
+    let mutable_impl = trait_implementation(source, inherited_impl)?;
+    let [method] = array(&base_trait_impl["methods"])? else {
+        return Err(INDEX.into());
+    };
+    let mut methods = method.clone();
+    methods["kind"] = json!({"TraitMethod":[inherited_trait,0]});
+    methods["skip_binder"]["id"] = json!(mutation.def_id);
+    let expected_inherited = json!([{"regions":[],"outlives":[],"skip_binder":tagged(json!({
+        "kind":{"TraitImpl":base_src["impl_ref"]},"trait_decl_ref":base_src["trait_ref"]
+    }))}]);
+    let metadata: l::ItemMeta =
+        serde_json::from_value(mutable_impl["item_meta"].clone()).map_err(|_| INDEX)?;
+    let [alloc, vec, l::PathPart::Other(impl_path)] = metadata.name.as_slice() else {
+        return Err(INDEX.into());
+    };
+    require(
+        !metadata.is_local
+            && !metadata.is_extern
+            && alloc.ident() == Some("alloc")
+            && vec.ident() == Some("vec")
+            && without_span(
+                impl_path.clone(),
+                "/Impl/Trait/impl_trait/Untagged/params/trait_clauses/0",
+            ) == expected_path
+            && mutable_impl["src"] == "Normal"
+            && mutable_impl["is_negative"] == false
+            && mutable_impl["is_unsafe"] == false
+            && mutable_impl["impl_trait"] == source_impl["trait_ref"]
+            && mutable_impl["methods"] == json!([methods])
+            && mutable_impl["types"] == json!([])
+            && mutable_impl["consts"] == json!([])
+            && mutable_impl["implied_trait_refs"] == expected_inherited
+            && without_span(mutable_impl["generics"].clone(), "/trait_clauses/0")
+                == without_span(base_trait_impl["generics"].clone(), "/trait_clauses/0"),
+    )
+}
+
+pub(crate) fn check_trait(
+    source: &l::Source,
+    base_trait: l::Id,
+    inherited_trait: l::Id,
+) -> Result<()> {
     let original = trait_definition(source, base_trait)?;
     let mutable = trait_definition(source, inherited_trait)?;
     let [original_method] = array(original.details.get("methods").ok_or(INDEX)?)? else {
@@ -184,42 +229,7 @@ fn check_declaration(
                 == mutable_signature(&original_method["skip_binder"]["signature"]),
     )?;
 
-    let base_trait_impl = trait_implementation(source, base_impl)?;
-    let mutable_impl = trait_implementation(source, inherited_impl)?;
-    let [method] = array(&base_trait_impl["methods"])? else {
-        return Err(INDEX.into());
-    };
-    let mut methods = method.clone();
-    methods["kind"] = json!({"TraitMethod":[inherited_trait,0]});
-    methods["skip_binder"]["id"] = json!(mutation.def_id);
-    let expected_inherited = json!([{"regions":[],"outlives":[],"skip_binder":tagged(json!({
-        "kind":{"TraitImpl":base_src["impl_ref"]},"trait_decl_ref":base_src["trait_ref"]
-    }))}]);
-    let metadata: l::ItemMeta =
-        serde_json::from_value(mutable_impl["item_meta"].clone()).map_err(|_| INDEX)?;
-    let [alloc, vec, l::PathPart::Other(impl_path)] = metadata.name.as_slice() else {
-        return Err(INDEX.into());
-    };
-    require(
-        !metadata.is_local
-            && !metadata.is_extern
-            && alloc.ident() == Some("alloc")
-            && vec.ident() == Some("vec")
-            && without_span(
-                impl_path.clone(),
-                "/Impl/Trait/impl_trait/Untagged/params/trait_clauses/0",
-            ) == expected_path
-            && mutable_impl["src"] == "Normal"
-            && mutable_impl["is_negative"] == false
-            && mutable_impl["is_unsafe"] == false
-            && mutable_impl["impl_trait"] == source_impl["trait_ref"]
-            && mutable_impl["methods"] == json!([methods])
-            && mutable_impl["types"] == json!([])
-            && mutable_impl["consts"] == json!([])
-            && mutable_impl["implied_trait_refs"] == expected_inherited
-            && without_span(mutable_impl["generics"].clone(), "/trait_clauses/0")
-                == without_span(base_trait_impl["generics"].clone(), "/trait_clauses/0"),
-    )
+    Ok(())
 }
 
 fn parse_statement(row: Row<'_>) -> Result<l::Statement> {

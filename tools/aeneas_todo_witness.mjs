@@ -6,6 +6,8 @@ import {createHash} from 'node:crypto';
 import {copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {basename, delimiter, dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {isMainThread} from 'node:worker_threads';
+import {runIndependentGroups} from './aeneas_parallel.mjs';
 import {requireKernelFalseClaim, requireLeanRejection, requireLeanSuccess, requireProcessSuccess} from './lean_rejection.mjs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
 import {checkedOperands} from './aeneas_checked_operands.mjs';
@@ -14,16 +16,46 @@ import {planClosedReplay} from './aeneas_staged_replay.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const fixtures = join(root, 'tools/fixtures');
 const pins = join(fixtures, 'aeneas-todomvc');
-export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, log = console.log) {
-  mkdirSync(out);
+
+// Only the parent publishes evidence. Preserve both streams and plan order
+// even when a child exits early or the event checks finish before mount.
+export async function prepareTodoGroups({entry, argv, run, report, log, save}) {
+  const prepared = {};
+  const previous = report.checks;
+  const checks = {mount:[], events:[]};
+  const pending = {};
+  await runIndependentGroups({
+    entry, argv, run, keys:Object.keys(checks),
+    onCheckpoint(key, {start, row}) {
+      if (start) {
+        assert(!pending[key], 'Unfinished TodoMVC check');
+        pending[key] = start;
+        return log('Aeneas TodoMVC: ' + start);
+      }
+      assert.equal(row.label, pending[key], 'Mismatched TodoMVC check');
+      delete pending[key];
+      checks[key].push(row);
+      report.checks = [...previous, ...checks.mount, ...checks.events];
+      save();
+    },
+    onFinish(key, result) {
+      assert(checks[key].length && !pending[key], 'Incomplete TodoMVC group ' + key);
+      prepared[key] = result;
+    },
+  });
+  return prepared;
+}
+
+export async function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, log = console.log) {
+  if (isMainThread) mkdirSync(out);
   const work = name => {
     const dir = join(out, name);
     mkdirSync(dir);
     return dir;
   };
-  const scratch = work('scratch');
-  const source = work('source');
-  const linked = work('linked');
+  const scratch = join(out, 'scratch');
+  const source = join(out, 'source');
+  const linked = join(out, 'linked');
   const llbc = join(original, 'todo-dom.llbc');
   const bindings = join(original, 'dom-bindings.json');
   const rust = join(original, 'source/src/todo.rs');
@@ -40,6 +72,8 @@ export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, lo
     ...process.env, ELAN_TOOLCHAIN:read(join(root, 'lean-toolchain')).trim(), TMPDIR:scratch,
     LEAN_PATH:[linked, stage, process.env.LEAN_PATH].filter(Boolean).join(delimiter),
   };
+  // The storage prefix invokes cargo test inside the mount group.
+  if (!isMainThread) env.CARGO_BUILD_JOBS = '1';
   const revision = read(join(original, 'source-revision')).trim();
   assert.equal(revision, read(join(fixtures, 'original-todo-revision')).trim(), 'Original app revision changed');
   assert.equal(stamp(checkedDom).sha256, 'e42f38da5c3cde00d43c9924632f12977168c91ef3b6502ac2b7d41a8c9f261c',
@@ -47,14 +81,17 @@ export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, lo
   const report = {complete:false, revision, inputs:{rust:stamp(rust), llbc:stamp(llbc), bindings:stamp(bindings)}, checks:[]};
   const save = () => writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n');
   const kernel = ['-j1', '-M4096', '-DElab.async=false', '-DwarningAsError=true'];
+  let checkpoint;
   function invoke(label, exe, argv, {cwd=out, extra={}, input}={}) {
-    log('Aeneas TodoMVC: ' + label);
+    if (checkpoint) checkpoint({start:label});
+    else log('Aeneas TodoMVC: ' + label);
     const result = spawnSync(exe, argv, {cwd, env:{...env, ...extra}, input, encoding:'utf8',
       timeout:30*60_000, maxBuffer:32*1024*1024});
     for (const stream of ['stdout', 'stderr'])
       writeFileSync(join(out, label + '.' + stream), result[stream] ?? '', {flag:'wx'});
-    report.checks.push({label,status:result.status, signal:result.signal, error:result.error?.message});
-    save();
+    const row = {label,status:result.status, signal:result.signal, error:result.error?.message};
+    if (checkpoint) checkpoint({row});
+    else { report.checks.push(row); save(); }
     return result;
   }
   function run(label, exe, argv, options) {
@@ -91,55 +128,11 @@ export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, lo
     assert.equal(stamp(output).sha256, expected, patch + ': changed source bytes');
   }
 
-  run('original-translation', join(bundle, 'aeneas'), ['-backend', 'lean', llbc,
-    '-dest', source, '-namespace', 'TodoMvcModel']);
-  const raw = join(source, 'Todo-dom.lean');
-  const repaired = join(source, 'checked', 'TodoDom.lean');
-  mkdirSync(join(source, 'checked'));
-  assert.equal(stamp(raw).sha256, 'a1edc61cdf7ee4ddad3bb0ea9ce6c0ecb0a6db7b68c5f1b28a17d80350900b14',
-    'Unexpected pinned Aeneas printer output');
-  // Keep both reviewed patch results as independent exact byte controls.
-  const operandOracle=join(source,'expected-operands.lean');
-  const externalOracle=join(source,'expected-externals.lean');
-  substitute(raw, 'lean-printer.patch', operandOracle, '5180d8dabf5eb5c98c2f8eca8882eaea62d0e9d1cd53905cc800413f56e88b00');
   const linkedLean = join(linked, 'TodoDomLinked.lean');
-  substitute(operandOracle, 'borrowed-text.patch', externalOracle, '60d4b292dbb785dc396fe15ef772975e9ba53280add9531351b0e6bc849038ac');
-  const operands=checkedOperands(read(raw),json(llbc));
-  assert.deepEqual(operands.counts,{literals:5,calls:13,branches:2});
-  assert.equal(operands.source,read(operandOracle),'derived operands differ from the checked file');
-  writeFileSync(repaired,operands.source,{flag:'wx'});
-  const externalText=bindBorrowedText(operands.source,{ownedView:true});
-  assert.equal(externalText,read(externalOracle),'source-linked text primitives differ from the checked file');
-  writeFileSync(linkedLean,externalText,{flag:'wx'});
-  report.operands={...operands.counts,printed:stamp(raw),repaired:stamp(repaired),linked:stamp(linkedLean)};
-  const fullSourceKernel = ['-j1', '-M8192', '-DElab.async=false', '-DwarningAsError=true'];
-  check('TodoDomLinked', linkedLean, null,
-    {cwd:linked, object:join(linked, 'TodoDomLinked.olean'), flags:fullSourceKernel});
   const linkedObject = join(linked, 'TodoDomLinked.olean');
   const checked = join(source, 'checked');
-  check('check-unlinked-source', repaired, null, {cwd:checked, object:join(checked, 'TodoDom.olean'), flags:fullSourceKernel});
-  const unlinkedCompletion = join(checked, 'Completion.lean');
-  writeFileSync(unlinkedCompletion, [
-    'import TodoDom', '#check TodoMvcModel.mount', '#check TodoMvcModel.on_event',
-    '#check TodoMvcModel.unmount', 'run_cmd Lean.logInfo "Checked original TodoMVC source roots"', '',
-  ].join('\n'), {flag:'wx'});
-  check('unlinked-roots', unlinkedCompletion, 'Checked original TodoMVC source roots',
-    {cwd:checked, object:join(checked, 'Completion.olean'), extra:{LEAN_PATH:[checked, env.LEAN_PATH].join(delimiter)}});
-  write(join(checked, 'input-manifest.json'), {input:stamp(llbc).sha256, generated:stamp(repaired).sha256});
-  write(join(checked, 'accepted.json'), {complete:true, manifest:stamp(join(checked, 'input-manifest.json')).sha256,
-    generated:stamp(repaired).sha256, objects:{TodoDom:stamp(join(checked, 'TodoDom.olean')).sha256}});
-
   const sourceTarget = join(linked, 'source-target.json');
-  const targets = json(llbc).translated.target_information;
-  assert.equal(targets.length, 1);
-  assert.equal(targets[0].value.target_pointer_size, 8);
-  write(sourceTarget, {
-    version:1, module_name:'TodoDomLinked', target_key:targets[0].key, pointer_bytes:8, lean_pointer_bits:64,
-    llbc_sha256:stamp(llbc).sha256, llbc_bytes:stamp(llbc).bytes,
-    lean_sha256:stamp(linkedLean).sha256, lean_bytes:stamp(linkedLean).bytes,
-  });
   const imports = join(out, 'lean-path');
-  writeFileSync(imports, env.LEAN_PATH + '\n', {flag:'wx'});
   const mode = ['--borrowed-text', '--vector-append', '--private-product-results',
     '--private-vector-parameters', '--private-enum-parameters', '--private-optional-u32',
     '--private-vector-length', '--private-enum-result', '--private-enum-match',
@@ -162,23 +155,72 @@ export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, lo
   }
 
   const artifactFile = join(out, 'source-artifacts.json');
-  write(artifactFile, {lean:stamp(linkedLean), leanObject:stamp(linkedObject), llbc:stamp(llbc), bindings:stamp(bindings)});
-  report.source = {linked:stamp(linkedLean), object:stamp(linkedObject), target:stamp(sourceTarget)};
-  save();
+  const receipt = folder => join(folder, 'report.json');
 
-  for (const name of ['BrowserPlatform', 'BrowserBoundary'])
-    compile(name, join(original, 'source/proof', name + '.lean'));
-  compile('CoreHostCall', join(root, 'proof/CoreHostCall.lean'));
+  if (isMainThread) {
+    for (const dir of [scratch, source, linked]) mkdirSync(dir);
+    run('original-translation', join(bundle, 'aeneas'), ['-backend', 'lean', llbc,
+      '-dest', source, '-namespace', 'TodoMvcModel']);
+    const raw = join(source, 'Todo-dom.lean');
+    const repaired = join(source, 'checked', 'TodoDom.lean');
+    mkdirSync(join(source, 'checked'));
+    assert.equal(stamp(raw).sha256, 'a1edc61cdf7ee4ddad3bb0ea9ce6c0ecb0a6db7b68c5f1b28a17d80350900b14',
+      'Unexpected pinned Aeneas printer output');
+    // Keep both reviewed patch results as independent exact byte controls.
+    const operandOracle=join(source,'expected-operands.lean');
+    const externalOracle=join(source,'expected-externals.lean');
+    substitute(raw, 'lean-printer.patch', operandOracle, '5180d8dabf5eb5c98c2f8eca8882eaea62d0e9d1cd53905cc800413f56e88b00');
+    substitute(operandOracle, 'borrowed-text.patch', externalOracle, '60d4b292dbb785dc396fe15ef772975e9ba53280add9531351b0e6bc849038ac');
+    const operands=checkedOperands(read(raw),json(llbc));
+    assert.deepEqual(operands.counts,{literals:5,calls:13,branches:2});
+    assert.equal(operands.source,read(operandOracle),'derived operands differ from the checked file');
+    writeFileSync(repaired,operands.source,{flag:'wx'});
+    const externalText=bindBorrowedText(operands.source,{ownedView:true});
+    assert.equal(externalText,read(externalOracle),'source-linked text primitives differ from the checked file');
+    writeFileSync(linkedLean,externalText,{flag:'wx'});
+    report.operands={...operands.counts,printed:stamp(raw),repaired:stamp(repaired),linked:stamp(linkedLean)};
+    const fullSourceKernel = ['-j1', '-M8192', '-DElab.async=false', '-DwarningAsError=true'];
+    check('TodoDomLinked', linkedLean, null,
+      {cwd:linked, object:join(linked, 'TodoDomLinked.olean'), flags:fullSourceKernel});
+    check('check-unlinked-source', repaired, null, {cwd:checked, object:join(checked, 'TodoDom.olean'), flags:fullSourceKernel});
+    const unlinkedCompletion = join(checked, 'Completion.lean');
+    writeFileSync(unlinkedCompletion, [
+      'import TodoDom', '#check TodoMvcModel.mount', '#check TodoMvcModel.on_event',
+      '#check TodoMvcModel.unmount', 'run_cmd Lean.logInfo "Checked original TodoMVC source roots"', '',
+    ].join('\n'), {flag:'wx'});
+    check('unlinked-roots', unlinkedCompletion, 'Checked original TodoMVC source roots',
+      {cwd:checked, object:join(checked, 'Completion.olean'), extra:{LEAN_PATH:[checked, env.LEAN_PATH].join(delimiter)}});
+    write(join(checked, 'input-manifest.json'), {input:stamp(llbc).sha256, generated:stamp(repaired).sha256});
+    write(join(checked, 'accepted.json'), {complete:true, manifest:stamp(join(checked, 'input-manifest.json')).sha256,
+      generated:stamp(repaired).sha256, objects:{TodoDom:stamp(join(checked, 'TodoDom.olean')).sha256}});
 
-  const unmount = script('aeneas_todo_unmount', [lean, imports, checked, bindings]);
-  const linkedUnmount = join(linked, 'AeneasTodoUnmount.lean');
-  writeFileSync(linkedUnmount, read(join(fixtures, 'AeneasTodoUnmount.lean'))
-    .replace(/^import TodoDom$/m, 'import TodoDomLinked'), {flag:'wx'});
-  compile('AeneasTodoUnmount', linkedUnmount, 'Checked original Vec::remove and dom_unlisten opacity');
-  compile('AeneasVectorRemoveBinding', join(root, 'proof/AeneasVectorRemoveBinding.lean'));
-  compile('AeneasDrainWitness', join(root, 'proof/AeneasDrainWitness.lean'));
-  compile('AeneasDrainLayout', join(root, 'proof/AeneasDrainLayout.lean'));
-  compile('AeneasMountListeners', join(root, 'proof/AeneasMountListeners.lean'));
+    const targets = json(llbc).translated.target_information;
+    assert.equal(targets.length, 1);
+    assert.equal(targets[0].value.target_pointer_size, 8);
+    write(sourceTarget, {
+      version:1, module_name:'TodoDomLinked', target_key:targets[0].key, pointer_bytes:8, lean_pointer_bits:64,
+      llbc_sha256:stamp(llbc).sha256, llbc_bytes:stamp(llbc).bytes,
+      lean_sha256:stamp(linkedLean).sha256, lean_bytes:stamp(linkedLean).bytes,
+    });
+    writeFileSync(imports, env.LEAN_PATH + '\n', {flag:'wx'});
+
+    write(artifactFile, {lean:stamp(linkedLean), leanObject:stamp(linkedObject), llbc:stamp(llbc), bindings:stamp(bindings)});
+    report.source = {linked:stamp(linkedLean), object:stamp(linkedObject), target:stamp(sourceTarget)};
+    save();
+
+    for (const name of ['BrowserPlatform', 'BrowserBoundary'])
+      compile(name, join(original, 'source/proof', name + '.lean'));
+    compile('CoreHostCall', join(root, 'proof/CoreHostCall.lean'));
+
+    const linkedUnmount = join(linked, 'AeneasTodoUnmount.lean');
+    writeFileSync(linkedUnmount, read(join(fixtures, 'AeneasTodoUnmount.lean'))
+      .replace(/^import TodoDom$/m, 'import TodoDomLinked'), {flag:'wx'});
+    compile('AeneasTodoUnmount', linkedUnmount, 'Checked original Vec::remove and dom_unlisten opacity');
+    compile('AeneasVectorRemoveBinding', join(root, 'proof/AeneasVectorRemoveBinding.lean'));
+    compile('AeneasDrainWitness', join(root, 'proof/AeneasDrainWitness.lean'));
+    compile('AeneasDrainLayout', join(root, 'proof/AeneasDrainLayout.lean'));
+    compile('AeneasMountListeners', join(root, 'proof/AeneasMountListeners.lean'));
+  }
 
   function replay(name, variable, modeName, filename, extra, ledger, negatives=[]) {
     const fixture = join(linked, name + '.lean');
@@ -197,34 +239,91 @@ export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, lo
     return output;
   }
 
-  const drain = replay('AeneasDrainWitnessReplay', 'AENEAS_DRAIN_WITNESS', 'AENEAS_DRAIN_MODE', 'drain.json',
-    {AENEAS_DRAIN_ARTIFACTS:artifactFile}, 'Checked actual Aeneas drain source, loop, body, and authorized removed-row host',
-    [['swapped-host',{AENEAS_DRAIN_MODE:'swapped-host'},/host|unlisten/]]);
-  const layout = replay('AeneasDrainLayoutReplay', 'AENEAS_DRAIN_LAYOUT', 'AENEAS_DRAIN_MODE', 'layout.json',
-    {}, 'Checked actual Aeneas drain public declaration layout');
-  const listeners = replay('AeneasMountListenersReplay', 'AENEAS_MOUNT_LISTENERS', 'AENEAS_MOUNT_MODE', 'listeners.json',
-    {AENEAS_MOUNT_ARTIFACTS:artifactFile}, 'Checked original mount registrations, appends, and App return',
-    [['wrong-window',{AENEAS_MOUNT_MODE:'wrong-window'},/listener wrapper argument count differs/]]);
-  const caller = replay('AeneasMountCallerReplay', 'AENEAS_MOUNT_CALLER_WITNESS', 'AENEAS_MOUNT_CALLER_MODE',
-    'caller.json', {AENEAS_MOUNT_CALLER_ARTIFACTS:artifactFile}, 'Checked original mount caller order and rooted listener operands');
-  const owned = replay('AeneasMountOwnedReplay', 'AENEAS_MOUNT_OWNED_WITNESS', 'AENEAS_MOUNT_OWNED_MODE',
-    'owned.json', {AENEAS_MOUNT_OWNED_ARTIFACTS:artifactFile}, 'Checked original first render and scalar-only route and install operands');
+  // Freeze the shared source modules first. The independent -j1 groups write
+  // distinct witnesses and run each child in its own fresh scratch directory.
+  function prepareMount() {
+    const unmount = script('aeneas_todo_unmount', [lean, imports, checked, bindings]);
+    const drain = replay('AeneasDrainWitnessReplay', 'AENEAS_DRAIN_WITNESS', 'AENEAS_DRAIN_MODE', 'drain.json',
+      {AENEAS_DRAIN_ARTIFACTS:artifactFile}, 'Checked actual Aeneas drain source, loop, body, and authorized removed-row host',
+      [['swapped-host',{AENEAS_DRAIN_MODE:'swapped-host'},/host|unlisten/]]);
+    const layout = replay('AeneasDrainLayoutReplay', 'AENEAS_DRAIN_LAYOUT', 'AENEAS_DRAIN_MODE', 'layout.json',
+      {}, 'Checked actual Aeneas drain public declaration layout');
+    const listeners = replay('AeneasMountListenersReplay', 'AENEAS_MOUNT_LISTENERS', 'AENEAS_MOUNT_MODE', 'listeners.json',
+      {AENEAS_MOUNT_ARTIFACTS:artifactFile}, 'Checked original mount registrations, appends, and App return',
+      [['wrong-window',{AENEAS_MOUNT_MODE:'wrong-window'},/listener wrapper argument count differs/]]);
+    const caller = replay('AeneasMountCallerReplay', 'AENEAS_MOUNT_CALLER_WITNESS', 'AENEAS_MOUNT_CALLER_MODE',
+      'caller.json', {AENEAS_MOUNT_CALLER_ARTIFACTS:artifactFile}, 'Checked original mount caller order and rooted listener operands');
+    const owned = replay('AeneasMountOwnedReplay', 'AENEAS_MOUNT_OWNED_WITNESS', 'AENEAS_MOUNT_OWNED_MODE',
+      'owned.json', {AENEAS_MOUNT_OWNED_ARTIFACTS:artifactFile}, 'Checked original first render and scalar-only route and install operands');
 
-  const mount = exportRoots('mount', ['TodoMvcModel.mount'], [...mode, '--host-wire-records'], join(pins, 'mount-hosts.json'));
-  const ownedRestore = exportRoots('restore', ['TodoMvcModel.todo.restore'], [...mode, '--private-nested-optional-record']);
-  const sourceProvenance = join(out, 'source-provenance.json');
-  const provenance = run('restore-source-provenance', process.execPath, [
-    join(root, 'tools/aeneas_todo_wire_restore_provenance.mjs'), llbc, linked, rust, sourceTarget, ownedRestore.document,
-  ]);
-  writeFileSync(sourceProvenance, provenance.stdout, {flag:'wx'});
+    const mount = exportRoots('mount', ['TodoMvcModel.mount'], [...mode, '--host-wire-records'], join(pins, 'mount-hosts.json'));
+    const ownedRestore = exportRoots('restore', ['TodoMvcModel.todo.restore'], [...mode, '--private-nested-optional-record']);
+    const sourceProvenance = join(out, 'source-provenance.json');
+    const provenance = run('restore-source-provenance', process.execPath, [
+      join(root, 'tools/aeneas_todo_wire_restore_provenance.mjs'), llbc, linked, rust, sourceTarget, ownedRestore.document,
+    ]);
+    writeFileSync(sourceProvenance, provenance.stdout, {flag:'wx'});
 
-  const freshHost = join(out, 'fresh-host.json');
-  write(freshHost, {kind:'fresh-original-todomvc', fullAppLlbc:stamp(llbc),
-    approvedBindings:{path:bindings,...stamp(bindings)}, hostModule:{path:checkedDom,...stamp(checkedDom)}});
-  const linkage = join(out, 'linked-source.json');
-  write(linkage, {linkedTodoDom:{leanSourceSha256:stamp(linkedLean).sha256, leanObjectSha256:stamp(linkedObject).sha256}});
-  const storage = script('aeneas_mount_restore_prefix', [lean, imports, linked, llbc, freshHost, mount.document,
-    linkage, cargo, sourceProvenance, rust]);
+    const freshHost = join(out, 'fresh-host.json');
+    write(freshHost, {kind:'fresh-original-todomvc', fullAppLlbc:stamp(llbc),
+      approvedBindings:{path:bindings,...stamp(bindings)}, hostModule:{path:checkedDom,...stamp(checkedDom)}});
+    const linkage = join(out, 'linked-source.json');
+    write(linkage, {linkedTodoDom:{leanSourceSha256:stamp(linkedLean).sha256, leanObjectSha256:stamp(linkedObject).sha256}});
+    const storage = script('aeneas_mount_restore_prefix', [lean, imports, linked, llbc, freshHost, mount.document,
+      linkage, cargo, sourceProvenance, rust]);
+    return {unmount, drain, layout, listeners, caller, owned, mount, storage, sourceProvenance};
+  }
+  function prepareEvents() {
+    const eventHosts = json(join(pins, 'event-hosts.json'));
+    const eventDir = work('event');
+    for (const [name, table] of Object.entries(eventHosts))
+      write(join(eventDir, name + '-hosts.json'), table);
+    // The captured-index driver checks the two unresolved generic export paths.
+    // It needs the original relative output names to prove that refusals emit neither file.
+    const eventDriver = join(eventDir, 'OnEvent.lean');
+    const requested = ['TodoDomLinked', 'TodoMvcModel.on_event', 'on-event.json', 'on-event-proof.lean', 'on-event.json',
+      '--closed-calls', '--source-target64', sourceTarget, llbc, linkedLean, ...mode,
+      '--host-wire-records', '--host-declarations', 'on-event-hosts.json'];
+    writeFileSync(eventDriver, [
+      'import TodoDomLinked', 'import ExportAeneasScalar', 'open Lean Elab Command',
+      'run_cmd do', '  let code ← liftIO (AeneasExport.fromEnvironment (← getEnv) [' +
+        requested.map(argument => JSON.stringify(argument)).join(', ') + '])',
+      '  unless code == 0 do throwError "export failed"', '',
+    ].join('\n'), {flag:'wx'});
+    const eventPrefix = script('aeneas_todo_event_prefix', [lean, imports, checked, linked, llbc]);
+    env.LEAN_PATH = [eventPrefix, env.LEAN_PATH].join(delimiter);
+    const eventImports = join(out, 'event-lean-path');
+    writeFileSync(eventImports, env.LEAN_PATH + '\n', {flag:'wx'});
+    const captured = script('aeneas_todo_captured_index', [lean, eventImports, checked, linked, llbc, eventDriver]);
+    env.LEAN_PATH = [captured, env.LEAN_PATH].join(delimiter);
+    const indexedImports = join(out, 'indexed-lean-path');
+    writeFileSync(indexedImports, env.LEAN_PATH + '\n', {flag:'wx'});
+    const setAll = script('aeneas_todo_live_set_all', [lean, indexedImports, linked, llbc, receipt(captured)]);
+    const change = script('aeneas_todo_change_set_all', [lean, indexedImports, linked, llbc, bindings, receipt(eventPrefix), receipt(setAll)]);
+    const changeApply = script('aeneas_todo_change_apply', [lean, indexedImports, linked, llbc, bindings,
+      receipt(change), eventPrefix, setAll]);
+    const removal = script('aeneas_todo_live_removal', [lean, indexedImports, linked, llbc, receipt(eventPrefix)]);
+    const title = script('aeneas_todo_live_edit', [lean, indexedImports, linked, llbc, receipt(removal)]);
+    return {eventDir, eventPrefix, captured, setAll, change, changeApply, removal, title};
+  }
+
+  const prepared = await prepareTodoGroups({
+    entry:import.meta.url, argv:[stage, original, bundle, lean, cargo, out], report, log, save,
+    run(key, notify) {
+      const initialPath = env.LEAN_PATH;
+      checkpoint = notify;
+      try {
+        return key === 'mount' ? prepareMount() : prepareEvents();
+      } finally {
+        checkpoint = undefined;
+        env.LEAN_PATH = initialPath;
+      }
+    },
+  });
+  if (!isMainThread) return;
+  // Join before the staged replay. It retains both slots for parallel leaves.
+  const {unmount, drain, layout, listeners, caller, owned, mount, storage, sourceProvenance} = prepared.mount;
+  const {eventDir, eventPrefix, captured, setAll, change, changeApply, removal, title} = prepared.events;
 
   // The staged proofs run each check in a new module, retaining both exact bytes
   // and the genuine rejections of the unrestricted loop claims.
@@ -242,38 +341,7 @@ export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, lo
   report.mount = {unmount, drain, layout, listeners, caller, owned, storage, closure};
   save();
 
-  const eventHosts = json(join(pins, 'event-hosts.json'));
-  const eventDir = work('event');
-  for (const [name, table] of Object.entries(eventHosts))
-    write(join(eventDir, name + '-hosts.json'), table);
-  // The captured-index driver checks the two unresolved generic export paths.
-  // It needs the original relative output names to prove that refusals emit neither file.
-  const eventDriver = join(eventDir, 'OnEvent.lean');
-  const requested = ['TodoDomLinked', 'TodoMvcModel.on_event', 'on-event.json', 'on-event-proof.lean', 'on-event.json',
-    '--closed-calls', '--source-target64', sourceTarget, llbc, linkedLean, ...mode,
-    '--host-wire-records', '--host-declarations', 'on-event-hosts.json'];
-  writeFileSync(eventDriver, [
-    'import TodoDomLinked', 'import ExportAeneasScalar', 'open Lean Elab Command',
-    'run_cmd do', '  let code ← liftIO (AeneasExport.fromEnvironment (← getEnv) [' +
-      requested.map(argument => JSON.stringify(argument)).join(', ') + '])',
-    '  unless code == 0 do throwError "export failed"', '',
-  ].join('\n'), {flag:'wx'});
-  const eventPrefix = script('aeneas_todo_event_prefix', [lean, imports, checked, linked, llbc]);
-  env.LEAN_PATH = [eventPrefix, env.LEAN_PATH].join(delimiter);
-  const eventImports = join(out, 'event-lean-path');
-  writeFileSync(eventImports, env.LEAN_PATH + '\n', {flag:'wx'});
-  const receipt = folder => join(folder, 'report.json');
-  const captured = script('aeneas_todo_captured_index', [lean, eventImports, checked, linked, llbc, eventDriver]);
-  env.LEAN_PATH = [captured, env.LEAN_PATH].join(delimiter);
-  const indexedImports = join(out, 'indexed-lean-path');
-  writeFileSync(indexedImports, env.LEAN_PATH + '\n', {flag:'wx'});
-  const setAll = script('aeneas_todo_live_set_all', [lean, indexedImports, linked, llbc, receipt(captured)]);
-  const change = script('aeneas_todo_change_set_all', [lean, indexedImports, linked, llbc, bindings, receipt(eventPrefix), receipt(setAll)]);
-  const changeApply = script('aeneas_todo_change_apply', [lean, indexedImports, linked, llbc, bindings,
-    receipt(change), eventPrefix, setAll]);
-  const removal = script('aeneas_todo_live_removal', [lean, indexedImports, linked, llbc, receipt(eventPrefix)]);
-  const title = script('aeneas_todo_live_edit', [lean, indexedImports, linked, llbc, receipt(removal)]);
-  env.LEAN_PATH = [changeApply, change, setAll, env.LEAN_PATH].join(delimiter);
+  env.LEAN_PATH = [changeApply, change, setAll, captured, eventPrefix, env.LEAN_PATH].join(delimiter);
 
   function eventProof(name, ledger, replacements=[]) {
     let text = read(join(fixtures, name + '.lean'));
@@ -485,3 +553,8 @@ export function deriveBrowserRoles(stage, original, bundle, lean, cargo, out, lo
   return {application, exactMount, linkedLean, pins, replayEnv, report, root, run, save,
     sourceTarget, stamp, work, write};
 }
+
+// Re-enter only this verifier's own workers. The caller has already prepared
+// the immutable source, and only that caller may update the root report.
+if (!isMainThread && process.argv[1] === import.meta.filename)
+  await deriveBrowserRoles(...process.argv.slice(2));

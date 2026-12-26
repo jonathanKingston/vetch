@@ -1,3 +1,4 @@
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {checkTransfers} from './aeneas_named_transfers.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
@@ -126,7 +127,7 @@ for (const repeated of [false,true]) {
     const js=path('aeneas.mjs'), llbc=path('llbc.mjs'), legacy=path('legacy.mjs');
     copyFileSync(runtime,path('scalar.mjs'));
     copyFileSync(join(probes,platform),path(platform));
-    f.run(profile+'-legacy',join(bin,'llbc-emit-js'),[original,legacy,bindings]);
+    f.run(profile+'-legacy',legacyReference(bin),[original,legacy,bindings]);
     f.run(profile+'-llbc',emit,invoke('llbc',original,manifest,llbc));
     for (const n of ['aeneas','repeat']) f.run(profile+'-'+n,emit,invoke('aeneas',unit,spec,path(n+'.mjs')));
     matchPair(js,path('repeat.mjs'));

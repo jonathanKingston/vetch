@@ -19,6 +19,7 @@ pub(super) fn check_declaration(id: l::Id, d: &l::Declaration) -> Result<()> {
 pub(super) enum StandardVecMethod {
     Len,
     Remove,
+    Pop(l::Id),
 }
 
 pub(super) fn check_standard_vec_method(
@@ -35,6 +36,11 @@ pub(super) fn check_standard_vec_method(
             "len",
             json!([{"Untagged":{"Ref":[{"Var":{"Free":0}},ty,"Shared"]}}]),
             usize_type,
+        ),
+        StandardVecMethod::Pop(option) => (
+            "pop",
+            json!([{"Untagged":{"Ref":[{"Var":{"Free":0}},ty,"Mut"]}}]),
+            json!({"Untagged":{"Adt":{"id":option,"generics":super::args(var),"builtin":null}}}),
         ),
         StandardVecMethod::Remove => (
             "remove",

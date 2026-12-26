@@ -53,11 +53,18 @@ impl Results {
 }
 
 pub fn compile_string_results(input: &[u8], spec: &[u8]) -> Result<Option<Results>> {
+    super::super::LlbcInput::new(input).string_results(spec)
+}
+
+pub(in crate::compilation) fn compile_input(
+    decoded: &super::super::LlbcInput<'_>,
+    spec: &[u8],
+) -> Result<Option<Results>> {
     let manifest = checked_manifest(spec)?;
     if !matches!(manifest.boundary, BoundarySpec::Scalars) {
         return Ok(None);
     }
-    let (source, profile) = checked_llbc(input, &manifest)?;
+    let (source, profile) = decoded.checked(&manifest)?;
     checked(source, profile, manifest, None)
 }
 
@@ -81,7 +88,7 @@ pub fn compile_aeneas_text_results(input: &[u8], spec: &[u8]) -> Result<Results>
     )?;
     manifest.roots = super::super::payloads::result_roots(&manifest.roots)?;
     checked(
-        source,
+        &source,
         core_ir::PointerWidth::Bits64,
         manifest,
         Some(&plans),
@@ -90,15 +97,15 @@ pub fn compile_aeneas_text_results(input: &[u8], spec: &[u8]) -> Result<Results>
 }
 
 fn checked(
-    source: l::Source,
+    source: &l::Source,
     profile: core_ir::PointerWidth,
     manifest: super::super::Manifest,
     plans: Option<&[Plan]>,
 ) -> Result<Option<Results>> {
-    let Some(decl) = l::result_schema::identify(&source)? else {
+    let Some(decl) = l::result_schema::identify(source)? else {
         return Ok(None);
     };
-    let mut text = Intrinsics::identify(&source)?;
+    let mut text = Intrinsics::identify(source)?;
     let t = &source.translated;
     let root = |f: &l::Declaration| {
         f.item_meta.is_local
@@ -132,7 +139,7 @@ fn checked(
         });
         let d = matches.next().ok_or(SHAPE)?;
         if matches.next().is_some()
-            || !std::ptr::eq(nominals::function(&source, d.def_id)?, d)
+            || !std::ptr::eq(nominals::function(source, d.def_id)?, d)
             || !nominals::closed_local(d)
             || !d.item_meta.attr_info.public
             || !matches!(d.item_meta.name.as_slice(),[l::PathPart::Ident{ident:(krate,k)},l::PathPart::Ident{ident:(_,n)}] if krate==&t.crate_name && k==0 && n==0)
@@ -147,12 +154,12 @@ fn checked(
             if plans.is_some() {
                 return Err(SHAPE.into());
             }
-            optional::lower(&source, d, &mut text, layout)?
+            optional::lower(source, d, &mut text, layout)?
         } else {
             let plan = plans
                 .map(|p| p.get(index).copied().ok_or(SHAPE))
                 .transpose()?;
-            checked_borrowed(&source, d, &mut text, layout, plan)?
+            checked_borrowed(source, d, &mut text, layout, plan)?
         };
         functions.push(ir);
     }

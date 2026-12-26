@@ -1,6 +1,6 @@
 # Checked lookup in a private u32 array
 
-The opt-in LLBC scalar unit admits the expression in [indexed_value](../src/host.rs)
+The shared LLBC scalar unit admits the expression in [indexed_value](../src/host.rs)
 and [palette](../tools/llbc_fixed_array_fixture.rs). For example, the former
 returns 7 for index 0 and 11 for index 1. Input 2 is a valid u32 and raises
 `Error("Rust panic")` at the bounds check. Input -1 fails earlier with
@@ -63,11 +63,14 @@ bytes, signed zero, invalid JS values, and 21 mutated LLBC inputs. Each mutation
 must exit normally with status 1 and its expected diagnostic, leaving both
 output files absent. A timeout or signal fails the test.
 
-[The local tests](../tools/verify_llbc_local_arrays.mjs) extract ten functions
-for each target width and compare 201 inputs per width with native Rust,
-the production output pinned to `3769bd9c`, reference execution and the
-opt-in CLI. They check failure order, strict TypeScript in both directions,
-repeated bytes and sixteen malformed sources.
+[The local tests](../tools/verify_llbc_local_arrays.mjs) extract ten local
+array functions and five temporary array functions on each target. For
+each width, 201 local and 160 temporary cases compare native Rust,
+the reference pinned to `3769bd9c`, the Core interpreter, the no-flag
+compiler and the compatibility adapter with canonical output. They
+check failure order, strict TypeScript in both directions and repeated
+bytes. Both CLI policies reject 16 malformed local and 15 malformed
+temporary array inputs with exact diagnostics and no files.
 
 [The Lean model](../proof/LlbcFixedArray.lean) proves lookup agreement for
 u32 inputs, agreement between 32- and 64-bit profiles and stopping on

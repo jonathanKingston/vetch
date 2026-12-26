@@ -53,7 +53,7 @@ if (fixture === "signed_float") {
   assert.equal(hash(readFileSync(new URL("./signed_float.rs", import.meta.url))),
     "4a2d4b596c09ec1ac8690f3b3eb6240ed88b59dddff2b1d96ee82c7094821788");
   assert.deepEqual(hashes, {
-    mjs: "226d74d2cf50d66965860b38317c0f1ffc04b4dbf8965699937729fb566e9eb9",
+    mjs: "2d24a12998c74b4d8d5741df335a9dcf8f55afc11f2ed6dee8b84c9a35935fde",
     "d.mts": "30a60b118bc56f3b11873cd291e7ab739c86feee70b49c6760078170168b1a2f",
   });
 }
@@ -167,6 +167,9 @@ if (fixture === "signed_float") {
   for (const m of [old, live]) {
     assert(Object.is(m.u32_to_f64(-0), -0));
     assert(Object.is(m.u32_to_i32(-0), 0));
+    assert(Object.is(m.mul_i32(0, -1), 0));
+    assert(Object.is(m.mul_i32(-1, 0), 0));
+    assert.throws(() => m.mul_i32(min, -1), /Rust panic/);
     assert.throws(() => m.make_point("bad", -0), TypeError);
     assert.throws(() => m.make_point(1, -0), RangeError);
     assert.throws(() => m.div_i32(-0, 0), RangeError);

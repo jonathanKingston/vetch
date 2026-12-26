@@ -3,7 +3,49 @@
 //! or typed decoding. The original bytes remain the authority for certificates.
 use super::Source;
 use serde::{Deserialize, de::Error};
-use serde_json::Value;
+use serde_json::{Value, json};
+
+/// Charon no longer supplies a full item-name table. Retain exact paths
+/// (including disambiguators and impl binders) from the indexed declarations.
+/// Short names are only available for a subset of the crate's definitions.
+#[derive(Default)]
+pub(crate) struct Paths(Vec<(Value, usize, Value)>);
+
+impl Paths {
+    pub(crate) fn collect(krate: &Value) -> Self {
+        let mut paths = Vec::new();
+        for (table, kind) in [
+            ("fun_decls", "Fun"),
+            ("type_decls", "Type"),
+            ("global_decls", "Global"),
+            ("trait_decls", "TraitDecl"),
+            ("trait_impls", "TraitImpl"),
+        ] {
+            if let Some(slots) = krate[table].as_array() {
+                for (index, decl) in slots.iter().enumerate() {
+                    if let Some(id) = decl.get("def_id") {
+                        paths.push((json!({(kind):id}), index, decl["item_meta"]["name"].clone()));
+                    }
+                }
+            }
+        }
+        Self(paths)
+    }
+
+    pub(crate) fn get(&self, key: &Value) -> Option<&Value> {
+        let mut matches = self.0.iter().filter(|(k, _, _)| k == key);
+        let (_, index, path) = matches.next()?;
+        let id = key.as_object()?.values().next()?;
+        (id == *index && path.is_array() && matches.next().is_none()).then_some(path)
+    }
+
+    /// Only the specified slots may carry this path. A global and its
+    /// initializer are permitted to share a name.
+    pub(crate) fn identifies(&self, keys: &[Value], path: &Value) -> bool {
+        keys.iter().all(|k| self.get(k) == Some(path))
+            && self.0.iter().all(|(k, _, p)| p != path || keys.contains(k))
+    }
+}
 
 #[derive(Deserialize)]
 pub(crate) struct File {
@@ -17,10 +59,13 @@ pub(crate) struct File {
 impl TryFrom<File> for Source {
     type Error = serde_json::Error;
     fn try_from(file: File) -> Result<Self, Self::Error> {
+        let paths = Paths::collect(&file.translated);
+        let mut translated: super::Translated = serde_json::from_value(file.translated)?;
+        translated.paths = paths;
         Ok(Self {
             charon_version: file.charon_version,
             has_errors: file.has_errors,
-            translated: serde_json::from_value(file.translated)?,
+            translated,
         })
     }
 }
@@ -68,6 +113,13 @@ fn declaration(slot: Value) -> serde_json::Result<Value> {
             }
             if let Some(name) = decl.pointer_mut("/item_meta/name") {
                 *name = path(name.take())?;
+            }
+            if let Some(methods) = decl.get_mut("methods").and_then(Value::as_array_mut) {
+                for method in methods {
+                    if let Some(name) = method.pointer_mut("/skip_binder/item_meta/name") {
+                        *name = path(name.take())?;
+                    }
+                }
             }
             Ok(decl)
         }

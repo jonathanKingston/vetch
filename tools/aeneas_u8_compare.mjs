@@ -23,12 +23,13 @@ for (const [id, config] of [['packaged', join(root, 'bindings.json')], ['bare', 
 matchPair(file('owned.mjs'), file('packaged.mjs'));
 matchPair(file('bare.mjs'), file('packaged.mjs'));
 const contracts = new Contracts(out);
-const original = file('legacy.mjs');
+const original = file('default.mjs');
+success(run(process.execPath, [join(root, 'tools/u8_ops.mjs'), native, original]), 'default native');
 const reference = await moduleAt(original);
 const names = Object.keys(reference);
 const signatures = await contracts.surface(original, names);
 const apis = [];
-for (const id of ['llbc', 'aeneas', 'packaged']) {
+for (const id of ['llbc', 'aeneas', 'packaged', 'legacy']) {
   const js = file(id + '.mjs');
   success(run(process.execPath, [join(root, 'tools/u8_ops.mjs'), native, js]), id + ' native');
   contracts.compare(signatures, await contracts.surface(js, names), Object.fromEntries(names.map(n => [n,n])));
@@ -36,4 +37,4 @@ for (const id of ['llbc', 'aeneas', 'packaged']) {
 }
 contracts.check();
 assert.equal(checkBytes(reference, apis), 5916);
-console.log('Byte arithmetic matched native, default, LLBC, Aeneas and reviewed CLI with strict declarations.');
+console.log('Byte arithmetic matched native Rust, the shared default, both frontends, the reviewed CLI and the historical reference with strict declarations.');

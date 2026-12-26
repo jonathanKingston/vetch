@@ -6,7 +6,7 @@ use crate::scalar_core::{RecordContext, owned_text::prefix};
 const RESULT: &str = "expected an exact returned text view";
 const REPLACE: &str = "expected the original str replacement and literal loans";
 
-fn literal(
+pub(in crate::compilation) fn literal(
     records: &RecordContext<'_>,
     step: &Value,
     dest: &Value,

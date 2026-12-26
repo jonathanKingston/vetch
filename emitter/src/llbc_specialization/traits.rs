@@ -239,6 +239,45 @@ fn method(t: &Value, imp: &Value, role: &Value, entry: &Value, i: usize) -> Resu
     Ok(target)
 }
 
+// A targeted extraction can retain the trait's default body even when every
+// included impl overrides it. Validate that declaration against the trait's
+// own binder. It is never a dispatch target for the overriding impl.
+fn overridden_default(t: &Value, trait_: &Value, role: &Value, i: usize) -> Result<usize> {
+    let descriptor = &role["skip_binder"];
+    let default = &descriptor["default"];
+    let target = index(&default["id"])?;
+    let d = &t["fun_decls"][target];
+    let args = &default["generics"];
+    args_shape(args, &d["generics"])?;
+    let mut generics = empty_generics();
+    generics["types"] = json!([{"Untagged":{"TypeVar":{"Free":0}}}]);
+    let owner = json!({"id":trait_["def_id"],"generics":generics});
+    let regions: Vec<_> = (0..array(&role["params"]["regions"])?.len())
+        .map(|j| json!({"Var":{"Bound":[0,j]}}))
+        .collect();
+    generics["regions"] = json!(regions);
+    generics["trait_refs"] = json!([{"regions":[],"outlives":[],"skip_binder":{
+        "Untagged":{"kind":"SelfId","trait_decl_ref":owner}}}]);
+    let clause = &d["generics"]["trait_clauses"][0];
+    if !local(d)
+        || d["item_meta"]["name"] != descriptor["item_meta"]["name"]
+        || d["src"] != json!({"TraitDefault":{"trait_ref":owner,"item_id":i}})
+        || d["generics"]["types"] != trait_["generics"]["types"]
+        || clause["origin"] != "TraitSelf"
+        || unbind(&clause["trait_"])? != &owner
+        || args != &generics
+        || substitute(&d["signature"], &Arguments::from_value(args)?, false)?
+            != substitute(
+                &descriptor["signature"],
+                &Arguments::from_value(&empty_generics())?,
+                true,
+            )?
+    {
+        return Err("overridden trait default does not match its slot".into());
+    }
+    Ok(target)
+}
+
 fn implementation(t: &Value, d: &Value, methods: &mut BTreeSet<usize>) -> Result<()> {
     checked_item(d)?;
     params(&d["generics"])?;
@@ -309,7 +348,12 @@ fn implementation(t: &Value, d: &Value, methods: &mut BTreeSet<usize>) -> Result
         reference(t, r, &d["generics"])?;
     }
     for (i, (role, entry)) in roles.iter().zip(entries).enumerate() {
-        methods.insert(method(t, d, role, entry, i)?);
+        let selected = method(t, d, role, entry, i)?;
+        methods.insert(selected);
+        let default = &role["skip_binder"]["default"];
+        if !default.is_null() && default["id"] != selected {
+            methods.insert(overridden_default(t, trait_, role, i)?);
+        }
     }
     Ok(())
 }

@@ -1,6 +1,9 @@
+from llbc import llbc_decls, llbc_path
 import hashlib
 import verify_live_payloads
 import verify_cli_package
+import verify_procedures
+from collections import Counter
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from itertools import product
@@ -11,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
@@ -23,6 +27,18 @@ from validation_timing import TIMINGS, timed
 from test_typed_host import verify_typed_host
 from test_host_callbacks import verify_host_callbacks
 from verify_generated_scalars import verify as verify_generated_scalars
+from verify_char_ascii import verify as verify_char_ascii
+from verify_shared_vectors import verify_shared_vectors
+from verify_byte_predicates import verify as verify_byte_predicates
+from shared_range_rejections import verify_range_adapters, verify_shared_ranges
+from shared_slice_rejections import verify_shared_slices
+from shared_observation_rejections import verify_word_observations
+from verify_closures_shared import verify_shared_closures
+from verify_example_crates import verify as verify_examples
+from verify_string_builders import verify as verify_string_builders
+from verify_text_expressions import verify as verify_text_expressions
+from verify_char_predicates import verify_char_iteration, verify_char_loops
+from crate_parity import verify as verify_crates
 from verify_scalar_core import verify as verify_scalar_core, verify_calls
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -249,33 +265,33 @@ def verify_revised_todo_browser(chrome, no_sandbox, fixture, frontend="llbc"):
 
 @timed("backend size and speed comparison")
 def benchmark_backends(chrome, no_sandbox, revised, retirement):
-    """Keep the historical JS_BACKEND=default row independent of the installed backend."""
+    """Compare the historical 'default' snapshot with the installed shared artifacts."""
     dist = ROOT / "dist"
     baseline = retirement / "benchmark-default"
+    oracle = ROOT / "target/legacy-reference/dist"
     selected = (baseline / "selected-backend").read_text().strip()
-    fallback = dist / "default"
-    if selected not in ("default", "counter", "shared") or fallback.exists() != (selected != "default"):
+    if selected != "shared" or os.path.lexists(dist / "default"):
         raise SystemExit("Unexpected benchmark backend layout")
     legacy = {}
     for name in ("todo-app.mjs", "scanner.mjs", "scalar-add.mjs", "counter.mjs", "scalar.mjs"):
         source = baseline / name
-        saved = ((selected != "default" and name in ("counter.mjs", "scalar.mjs"))
-                 or (selected == "shared" and name == "todo-app.mjs"))
-        if source.read_bytes() != ((fallback if saved else dist) / name).read_bytes():
-            raise SystemExit(f"Changed JS_BACKEND=default benchmark input: {name}")
+        if source.read_bytes() != (oracle / name).read_bytes():
+            raise SystemExit(f"Changed historical benchmark input: {name}")
         legacy[name] = source
-    if selected != "default":
-        for ext in ("mjs", "d.mts"):
-            if (dist / f"counter.{ext}").read_bytes() != (dist / f"counter-shared-llbc.{ext}").read_bytes():
-                raise SystemExit(f"Installed counter.{ext} differs from the shared counter")
-    print(f"Installed JS_BACKEND={selected}. Benchmark rows: default (legacy), shared (synthetic).")
+    checked = {"todo-app.mjs": revised / "dist/todo-app.mjs",
+               "scalar.mjs": oracle / "scalar.mjs", "scalar-add.mjs": oracle / "scalar-add.mjs"}
+    for ext in ("mjs", "d.mts"):
+        checked[f"counter.{ext}"] = dist / f"counter-shared-llbc.{ext}"
+        checked[f"scanner.{ext}"] = retirement / f"compact/replay/scanner-llbc.{ext}"
+    for name, source in checked.items():
+        if (dist / name).read_bytes() != source.read_bytes():
+            raise SystemExit(f"Installed {name} differs from the checked shared artifact")
+    print("Benchmark rows: default (historical reference), shared (installed).")
     output = ROOT / "target/bench"
     shutil.rmtree(output, ignore_errors=True)
     variants = {
         "default": legacy,
-        "shared": {"todo-app.mjs": revised / "dist/todo-app.mjs",
-                   "scanner.mjs": retirement / "scanner-unit-llbc.mjs",
-                   "counter.mjs": dist / "counter-shared-llbc.mjs"},
+        "shared": {name: dist / name for name in ("todo-app.mjs", "scanner.mjs", "counter.mjs")},
     }
     command = ["node", ROOT / "tools/bench/run.mjs", "--chrome", chrome, "--rounds", "7",
                "--json", output / "report.json", "--markdown", output / "report.md"]
@@ -290,7 +306,7 @@ def benchmark_backends(chrome, no_sandbox, revised, retirement):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as out:
-            out.write("## Legacy (JS_BACKEND=default) vs synthetic shared backend\n\n" + (output / "report.md").read_text())
+            out.write("## Historical reference vs installed shared backend\n\n" + (output / "report.md").read_text())
 
 
 def run_llbc_source_stage(bundle, native_env, script, directory, extra=(), inputs=()):
@@ -340,12 +356,14 @@ def verify_llbc_u8_switches(bundle, native_env):
 
 
 
-def extract_fixture(name, bundle, rust_env, temp, source=None):
+def extract_fixture(name, bundle, rust_env, temp, source=None, *, edition="2024", rust_flags=(),
+                    start_from=()):
     llbc = temp / f"{name}.llbc"
     subprocess.run(
         [bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default",
-         "--no-dedup-serialized-ast", f"--dest-file={llbc}", "--",
-         "--crate-type=lib", "--edition=2024", "-C", "overflow-checks=on",
+         "--no-dedup-serialized-ast", *(f"--start-from=crate::{root}" for root in start_from),
+         f"--dest-file={llbc}", "--",
+         "--crate-type=lib", f"--edition={edition}", "-C", "overflow-checks=on", *rust_flags,
          source if source is not None else ROOT / "tools" / f"{name}.rs"],
         cwd=ROOT, check=True, env=rust_env,
     )
@@ -359,7 +377,19 @@ def require_no_emitter_outputs(output, label):
 
 def verify_rejection(name, diagnostic, bundle, rust_env, temp, bindings="bindings.json", source=None):
     llbc = extract_fixture(name, bundle, rust_env, temp, source)
-    output = temp / f"{name}.mjs"
+    verify_llbc_rejection(llbc, diagnostic, bindings)
+    print(f"Emitter rejected {diagnostic}.")
+
+
+def verify_malformed_llbc(temp, name, document, diagnostic):
+    """Only the intended diagnostic, without either output, is a successful refusal."""
+    llbc = temp / f"{name}.llbc"
+    llbc.write_text(json.dumps(document))
+    verify_llbc_rejection(llbc, diagnostic)
+
+
+def verify_llbc_rejection(llbc, diagnostic, bindings="bindings.json"):
+    name, output = llbc.stem, llbc.with_suffix(".mjs")
     require_no_emitter_outputs(output, name)
     result = subprocess.run(
         [ROOT / "target/emitter/debug/llbc-emit-js", llbc, output, ROOT / bindings],
@@ -367,7 +397,6 @@ def verify_rejection(name, diagnostic, bundle, rust_env, temp, bindings="binding
     )
     require_rejection(result, f"Emitter refusal {name}", diagnostic=diagnostic)
     require_no_emitter_outputs(output, name)
-    print(f"Emitter rejected {diagnostic}.")
 
 
 def emit_fixture(name, bundle, rust_env, temp):
@@ -378,20 +407,55 @@ def emit_fixture(name, bundle, rust_env, temp):
     return output
 
 
+@timed("feature compositions")
+def verify_compositions(root, bundle, rust_env, temp, chrome=None, no_sandbox=False):
+    flags = ["--chrome", chrome] if chrome else []
+    if no_sandbox:
+        flags.append("--chrome-no-sandbox")
+    subprocess.run(["python3", "tools/check_feature_compositions.py",
+                    "--charon", bundle / "charon", "--emitter", root / "target/emitter/debug/llbc-emit-js",
+                    "--out", temp / "compositions", "--summary", *flags],
+                   cwd=root, env=rust_env, check=True)
+
+
+def verify_unsupported(bundle, rust_env, temp):
+    """Check the documented refusals with the same diagnostics in local and full runs."""
+    verify_rejection("unsupported", "scalar Core requires local normal callees",
+                     bundle, rust_env, temp)
+    verify_rejection("closure_callback",
+                     "unapproved static-text import table or source crate",
+                     bundle, rust_env, temp)
+    verify_rejection("unsupported_match", "record/scalar frontend refuses reference or unsupported type",
+                     bundle, rust_env, temp)
+    verify_rejection("owned_drop", "scalar Core refuses statement/effect",
+                     bundle, rust_env, temp, "todo-bindings.json")
+    verify_rejection("result_unwrap", "unsupported opaque call in payload unit",
+                     bundle, rust_env, temp)
+
+
 def verify_quickstart(bundle, rust_env, temp):
     """The README's "Compile your own crate" walkthrough, run as an outside user would."""
     run = partial(subprocess.run, cwd=ROOT, check=True)
     quickstart = temp / "quickstart" / "quickstart.mjs"
     compile_crate = ["bash", "tools/compile_crate.sh", bundle, ROOT / "examples/quickstart",
                      ROOT / "examples/quickstart/bindings.json"]
-    runtime = quickstart.with_name("scalar.mjs")
-    collision = subprocess.run([*compile_crate, runtime], cwd=ROOT, env=rust_env,
-                               text=True, capture_output=True)
-    if collision.returncode != 2 or "scalar.mjs is reserved" not in collision.stderr:
-        raise SystemExit(f"Expected reserved runtime name refusal: {collision.stderr}")
-    require_no_emitter_outputs(runtime, "Reserved runtime name")
     run([*compile_crate, quickstart], env=rust_env)
+    if quickstart.with_name("scalar.mjs").exists():
+        raise SystemExit("shared crate compiler emitted a legacy runtime")
     run(["node", "examples/quickstart/check.mjs", quickstart])
+    # The documented selected compile reuses the unfiltered rename table.
+    clamp = quickstart.with_name("clamp.mjs")
+    run(["bash", "tools/compile_crate.sh", "--start-from", "crate::clamp_add",
+         *compile_crate[2:], clamp], env=rust_env)
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["clampAdd"]);
+        assert.equal(api.clampAdd(3, 5, 7), 7);
+    """, clamp.as_uri()])
+    if re.findall(r"^export function (\w+)\(", clamp.with_suffix(".d.mts").read_text(), re.M) != ["clampAdd"]:
+        raise AssertionError("Unselected declarations leaked into the quickstart module")
+    verify_selected_roots(bundle, rust_env, temp)
 
     # Exercise opt-in features through the documented entry point.
     vectors = ROOT / "examples/byte-vectors"
@@ -430,31 +494,214 @@ def verify_quickstart(bundle, rust_env, temp):
     run(["node", example / "check-digest.mjs", hybrid, "--hybrid"])
 
 
+def verify_selected_roots(bundle, rust_env, temp):
+    """Extract two roots. Keep a public callee internal and omit an unrelated generic."""
+    crate = temp / "selected"
+    crate.mkdir()
+    (crate / "Cargo.toml").write_text(
+        '[package]\nname="selected"\nversion="0.1.0"\nedition="2024"\n[lib]\npath="api.rs"\n'
+        '[workspace]\nmembers=["other"]\ndefault-members=["other"]\n')
+    # Cargo would choose the sibling by default. The command names this package.
+    other = crate / "other"
+    other.mkdir()
+    (other / "Cargo.toml").write_text('[package]\nname="other"\nversion="0.1.0"\nedition="2024"\n[lib]\npath="lib.rs"\n')
+    (other / "lib.rs").write_text("pub fn score(_: u32) -> u32 { 99 }\n")
+    source = crate / "api.rs"
+    source.write_text((ROOT / "tools/cli_equivalence/public_roots.rs").read_text() + """
+mod hidden { pub fn identity(x: u32) -> u32 { x } }
+pub use hidden::identity as passthrough;
+pub fn score(x: u32) -> u32 { passthrough(twice(arithmetic::bump(x))) }
+pub fn unrelated<T>(x: T) -> T { x }
+""")
+    bindings = crate / "bindings.json"
+    bindings.write_text('{"exports":{"score":"points"}}')
+    # The full crate has a renamed re-export, so the implicit flat export
+    # set lacks same-name evidence. Explicitly selecting the polymorphic
+    # item must fail independently, even without the re-export.
+    verify_rejection("whole_public_roots", "missing public module or same-name re-export evidence",
+                     bundle, rust_env, temp, bindings=bindings, source=source)
+    generic = crate / "generic.json"
+    generic.write_text('{"export_only":["unrelated"]}')
+    verify_llbc_rejection(temp / "whole_public_roots.llbc",
+                          "generic units require public monomorphic roots", generic)
+    module = crate / "selected.mjs"
+    run = partial(subprocess.run, cwd=ROOT, env=rust_env, check=True)
+    run(["bash", "tools/compile_crate.sh", "--start-from", "crate::score",
+         "--start-from", "crate::arithmetic::bump", bundle, crate, bindings, module])
+    declarations = module.with_suffix(".d.mts").read_text()
+    if sorted(re.findall(r"^export function (\w+)\(", declarations, re.M)) != ["bump", "points"]:
+        raise AssertionError(f"Wrong declaration selection:\n{declarations}")
+    native = crate / "native.rs"
+    native.write_text("""
+pub mod api;
+fn main() {
+    for x in [0, 1, 3, 2147483646] {
+        println!("{} {} {}", x, api::arithmetic::bump(x), api::score(x));
+    }
+}
+""")
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", native, "-o", crate / "native"])
+    expected = run([crate / "native"], stdout=subprocess.PIPE).stdout
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import {readFileSync} from "node:fs";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["bump", "points"]);
+        for (const row of readFileSync(0, "utf8").trim().split("\\n")) {
+            const [x, bump, points] = row.split(" ").map(Number);
+            assert.equal(api.bump(x), bump);
+            assert.equal(api.points(x), points);
+        }
+        assert.throws(() => api.points(2147483647), /^Error: Rust panic$/);
+    """, module.as_uri()], input=expected)
+
+    # Reuse this exact LLBC for negative controls. No extra Lean runs.
+    rejected = crate / "rejected.mjs"
+    llbc = module.with_suffix(".llbc")
+
+    def reject(roots, config, reason, fixture=llbc):
+        bindings.write_text(json.dumps(config))
+        result = subprocess.run([ROOT / "target/emitter/debug/llbc-emit-js", fixture, rejected, bindings,
+                                 "--selected-roots", *roots], text=True, capture_output=True)
+        require_rejection(result, f"Selected roots {roots}", diagnostic=reason)
+        require_no_emitter_outputs(rejected, reason)
+
+    for roots, config, reason in [
+        (["crate::missing"], {}, "missing or ambiguous public root"),
+        (["crate::score"] * 2, {}, "duplicate starting name"),
+        (["crate::bump"], {}, "expected an exported function at the requested path"),
+        (["crate::hidden::identity"], {}, "missing public module or same-name re-export evidence"),
+        (["crate::score"], {"export_only": ["twice"]}, "export_only conflicts"),
+        (["crate::score"], {"exports": {"score": "then"}}, "unsafe then export"),
+    ]:
+        reject(roots, config, reason)
+    inconsistent = crate / "missing-names.llbc"
+    raw = json.loads(llbc.read_bytes())
+    raw["translated"]["short_names"] = []
+    inconsistent.write_text(json.dumps(raw))
+    reject(["crate::score"], {}, "expected an exported function at the requested path", inconsistent)
+
+    # Charon retains the definition path. Only a live Cargo selection may
+    # discover and resolve the public spelling of an actual re-export.
+    reject(["crate::twice"], {}, "expected an exported function at the requested path")
+    alias = crate / "reexport.mjs"
+    run(["bash", "tools/compile_crate.sh", "--start-from", "crate::twice", bundle, crate, bindings, alias])
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["twice"]);
+        assert.equal(api.twice.length, 1);
+        assert.equal(api.twice(21), 42);
+        assert.throws(() => api.twice(2147483648), /^Error: Rust panic$/);
+    """, alias.as_uri()])
+
+    # A macro can emit a private module with an alias at exactly the
+    # same LLBC path and span as the feature-gated public definition.
+    # Only the live compiler job may establish that this guard held.
+    manifest = crate / "Cargo.toml"
+    features = manifest.read_text() + '\n[features]\ncalc=[]\n'
+    manifest.write_text(features + 'default=["calc"]\n')
+    source.write_text("""
+#[cfg(feature="calc")] pub mod calc;
+#[cfg(not(feature="calc"))]
+macro_rules! hidden { () => { mod calc; pub use calc::score as alias; } }
+#[cfg(not(feature="calc"))] hidden!();
+""")
+    (crate / "calc.rs").write_text("pub fn score(x: u32) -> u32 { x + 1 }\n")
+    guarded = crate / "guarded.mjs"
+    path = "crate::calc::score"
+    command = ["bash", "tools/compile_crate.sh", "--start-from", path, bundle, crate, bindings, guarded]
+    run(command)
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["score"]);
+        assert.equal(api.score.length, 1);
+        assert.equal(api.score(41), 42);
+    """, guarded.as_uri()])
+    reason = "missing public module or same-name re-export evidence"
+    reject([path], {}, reason, guarded.with_suffix(".llbc"))
+
+    # A name accepted by Cargo must not substitute for the exact package ID.
+    report = crate / "wrong.json"
+    result = subprocess.run(
+        [ROOT / "target/emitter/debug/llbc-emit-js", rejected.with_suffix(".llbc"), rejected, bindings,
+         "--cargo-roots", bundle / "charon", "selected", "--locked", "--offline", "--export-arities",
+         report, path], cwd=crate, env=rust_env, text=True, capture_output=True)
+    require_rejection(result, "wrong Cargo package", diagnostic="expected one selected Cargo library")
+    if report.exists() or rejected.with_suffix(".llbc").exists():
+        raise AssertionError("Rejected package left evidence")
+    require_no_emitter_outputs(rejected, "wrong Cargo package")
+
+    manifest.write_text(features)
+    old = {p: p.read_bytes() for p in (guarded, guarded.with_suffix(".llbc"), guarded.with_suffix(".d.mts"))}
+    result = run(command, check=False, capture_output=True, text=True)
+    require_rejection(result, "disabled public module", diagnostic=reason)
+    if any(path.read_bytes() != data for path, data in old.items()) or list(crate.glob(".vetch-build.*")):
+        raise AssertionError("Disabled feature changed a previous publication or left staging files")
+
+
 def verify_certify_crate(bundle, rust_env, temp):
-    """`compile_crate.sh --certify`: certified exports come from checked modules, the rest are reported."""
+    """Check source identity, the exact shared module and the selected export claims."""
+    def check_report(module, certified, unverified):
+        evidence = module.with_suffix(".certified")
+        report = json.loads((evidence / "report.json").read_text())
+        javascript = module.read_bytes()
+        if (report["module_sha256"] != hashlib.sha256(javascript).hexdigest()
+                or report["llbc_sha256"] != hashlib.sha256(module.with_suffix(".llbc").read_bytes()).hexdigest()
+                or len(report["certified"]) != len(certified)
+                or {row["rust"]: row["export"] for row in report["certified"]} != certified
+                or [row["export"] for row in report["unverified"]] != unverified
+                or list(evidence.rglob("*.mjs"))):
+            raise SystemExit(f"Unexpected shared module certificate inventory: {report}")
+        for row in report["certified"]:
+            rust, js = row["rust"], row["export"]
+            proof = (evidence / row["certificate"]).read_text().splitlines()
+            for line in [f'def javascript0 : String := {json.dumps(javascript.decode())}',
+                         f'theorem bytes_match0 : javascript0 = include_str "../../{module.name}" := by rfl',
+                         f'#print axioms G{rust}.e0_{js}_agrees',
+                         f'#print axioms G{rust}.e0_{js}_rejects']:
+                if line not in proof:
+                    raise SystemExit(f"Missing exact module or boundary evidence for {rust} as {js}")
+        return report
+
     fixture = ROOT / "tools/fixtures/certify-crate"
     output = temp / "certify-crate" / "fixture.mjs"
     compile_crate = ["bash", "tools/compile_crate.sh", "--certify", bundle, fixture, fixture / "bindings.json", output]
     subprocess.run(compile_crate, cwd=ROOT, env=rust_env, check=True)
-    report = json.loads(output.with_suffix(".certified").joinpath("report.json").read_text())
-    certified = sorted(entry["export"] for entry in report["certified"])
-    unverified = [entry["export"] for entry in report["unverified"]]
-    if certified != ["flip", "rotate"] or unverified != ["area"]:
-        raise SystemExit(f"Unexpected certify report: {report}")
-    facade = output.read_text()
-    for line in ['export { rotate } from "./fixture.certified/rotate.mjs";',
-                 'export { area } from "./fixture.unverified.mjs";']:
-        if line not in facade:
-            raise SystemExit(f"Certified facade lacks {line!r}:\n{facade}")
+    check_report(output, {"flip": "flip", "rotate": "rotate", "area": "area"}, [])
     check = ("const m = await import(process.argv[1]);"
              "if (m.rotate(3, 1, 2) !== 2 || m.flip(3, false) !== true || m.area(6, 7) !== 42) process.exit(1);"
+             "try { m.area(0xffffffff, 2); process.exit(1); } catch (e) { if (e.message !== 'Rust panic') process.exit(1); }"
              "try { m.rotate(-1, 1, 2); process.exit(1); } catch (e) { if (!(e instanceof RangeError)) process.exit(1); }")
     subprocess.run(["node", "--input-type=module", "-e", check, output.as_uri()], check=True)
-    required = subprocess.run(["bash", "tools/compile_crate.sh", "--certify=require", bundle, fixture,
-                               fixture / "bindings.json", output], cwd=ROOT, env=rust_env, text=True,
+    # Exercise a real path refusal alongside a renamed export. A rename for a
+    # filtered-out function must not hide the implicit, nested export.
+    mixed = output.parent / "mixed"
+    (mixed / "src").mkdir(parents=True)
+    for file in ["Cargo.toml", "Cargo.lock"]:
+        shutil.copyfile(fixture / file, mixed / file)
+    (mixed / "src/lib.rs").write_text((fixture / "src/lib.rs").read_text()
+                                      + "\npub mod extra { pub fn keep(x: u32) -> u32 { x } }\n")
+    subset = output.with_name("subset.mjs")
+    bindings = output.with_name("subset.json")
+    bindings.write_text('{"exports":{"rotate":"spin","flip":"flip"},"export_only":["rotate","keep"]}')
+    required = subprocess.run(["bash", "tools/compile_crate.sh", "--certify=require", bundle, mixed,
+                               bindings, subset], cwd=ROOT, env=rust_env, text=True,
                               capture_output=True)
-    if required.returncode == 0 or "some exports are unverified" not in required.stderr:
+    if required.returncode != 1 or "some exports are unverified" not in required.stderr:
         raise SystemExit(f"--certify=require accepted an unverified export:\n{required.stdout}\n{required.stderr}")
+    report = check_report(subset, {"rotate": "spin"}, ["keep"])
+    refusal = report["unverified"][0]
+    if refusal["rust"] != "keep" or "not a plain crate-level public function" not in refusal["reason"]:
+        raise SystemExit(f"Expected a nested-path refusal: {refusal}")
+    subprocess.run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        const api = await import(process.argv[1]);
+        assert.deepEqual(Object.keys(api), ["keep", "spin"]);
+        assert.equal(api.spin(3, 1, 2), 2);
+        assert.equal(api.keep(37), 37);
+    """, subset.as_uri()], check=True)
 
 
 def verify_shared_numeric(output, native, temp):
@@ -500,6 +747,52 @@ def verify_wrapping_checked(bundle, rust_env, temp):
          temp / "wrapping_checked.llbc", native, output, temp / "shared-methods"])
 
 
+def verify_u64_witnesses(temp, original):
+    """A native result is useful only when LLBC proves the selected operation."""
+    source = json.loads(original)
+    t = source["translated"]
+
+    def statements(name):
+        f = next(d for d in llbc_decls(t["fun_decls"]) if d and llbc_path(d["item_meta"]["name"])[-1].get("Ident") == [name, 0])
+        return [s["kind"] for s in f["body"]["Structured"]["body"]["statements"]]
+
+    def binary(name):
+        return next(s["Assign"][1]["BinaryOp"] for s in statements(name)
+                    if "Assign" in s and "BinaryOp" in s["Assign"][1])
+
+    def method(name):
+        call = next(s["Call"] for s in statements(name) if "Call" in s)
+        return call, t["fun_decls"][call["call"]["func"]["Regular"]["kind"]["Fun"]]["Ok"]
+
+    byte_call, byte_from = method("byte_from")
+    _, word_from = method("word_from")
+    _, wrap = method("wrapping_mul_u64")
+    site = byte_from["src"]["TraitImpl"]
+    owner = t["trait_decls"][site["trait_ref"]["id"]]["Ok"]
+    impl = t["trait_impls"][site["impl_ref"]["id"]]["Ok"]
+    u32 = {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U32"}}}}
+    bad_from = "invalid standard unsigned widening conversion"
+    unsupported = "scalar Core refuses statement/effect"
+    for label, obj, key, bad, reason in [
+        ("mul-wrap", binary("mul_u64")[0], "Mul", "Wrap", unsupported),
+        ("mul-width", binary("mul_u64")[2]["Copy"][0], "ty", u32, unsupported),
+        ("xor-width", binary("xor_u64")[2]["Move"], "ty", u32, unsupported),
+        ("wrap-source", wrap["src"]["InherentImpl"], "self_ty", u32,
+         "invalid inherent integer method identity"),
+        ("wrap-output", wrap["signature"], "output", u32, "invalid inherent integer method signature or call"),
+        ("from-source", byte_from["signature"], "inputs", [u32], bad_from),
+        ("from-trait", owner["item_meta"], "lang_item", "Other", bad_from),
+        ("from-slot", impl["methods"][0]["skip_binder"], "id", word_from["def_id"], bad_from),
+        ("from-duplicate", t, "trait_impls", t["trait_impls"] + [{"Ok": impl}], bad_from),
+        ("from-unwind", byte_call["on_unwind"]["statements"][-1], "kind", "Return",
+         "scalar Core refuses call unwind effects"),
+    ]:
+        previous = obj[key]
+        obj[key] = bad
+        verify_malformed_llbc(temp, f"wrong-u64-{label}", source, reason)
+        obj[key] = previous
+
+
 @timed("u64 boundary, comparisons and arithmetic")
 def verify_u64_ops(bundle, rust_env, temp):
     output = emit_fixture("u64_ops", bundle, rust_env, temp)
@@ -507,7 +800,41 @@ def verify_u64_ops(bundle, rust_env, temp):
     run = partial(subprocess.run, cwd=ROOT, check=True)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/u64_ops_native.rs", "-o", native], env=rust_env)
-    run(["node", "tools/u64_ops.mjs", native, output])
+    run(["node", "tools/u64_ops.mjs", native, output, ROOT / "target/emitter/debug/scalar-unit-check",
+         output.with_suffix(".llbc"), temp / "u64-roots.json"])
+
+    # Mutate real LLBC so each width check is exercised separately.
+    original = output.with_suffix(".llbc").read_bytes()
+    verify_u64_witnesses(temp, original)
+    u32 = {"Untagged": {"Scalar": {"Integer": {"Unsigned": "U32"}}}}
+    for name, edit, diagnostic in [
+        ("shl_u64", "local", "LLBC place type mismatch"),
+        ("shr_u64", "result", "LLBC scalar signature/locals mismatch"),
+        ("shl_u64", "kind", "mistyped or malformed unsigned literal"),
+        ("shr_u64", "wrap", "scalar Core refuses statement/effect"),
+        ("shl_literal_u64", "64", "i32 shift count literal out of range"),
+        ("shr_literal_u64", "-1", "u64 shift requires a u64 count or an in-range i32 literal"),
+        ("shl_literal_u64", "01", "mistyped or noncanonical i32 literal"),
+        ("shr_literal_u64", "mismatch", "mistyped or noncanonical i32 literal"),
+    ]:
+        source = json.loads(original)
+        body = next(d["body"]["Structured"] for d in llbc_decls(source["translated"]["fun_decls"])
+                    if d and llbc_path(d["item_meta"]["name"])[-1].get("Ident") == [name, 0])
+        dest, rhs = next(s["kind"]["Assign"] for s in body["body"]["statements"]
+                         if "Assign" in s["kind"] and "BinaryOp" in s["kind"]["Assign"][1])
+        op, _, count = rhs["BinaryOp"]
+        if edit in ("local", "result"):
+            place = count["Move"] if edit == "local" else dest
+            body["locals"]["locals"][place["kind"]["Local"]]["ty"] = u32
+        elif edit == "kind":
+            rhs["BinaryOp"][2] = {"Const": {"Untagged": {
+                "kind": {"Integer": {"Unsigned": ["U32", "1"]}}, "ty": count["Move"]["ty"]}}}
+        elif edit == "wrap":
+            op["Shr"] = "Wrap"
+        else:
+            literal = count["Const"]["Untagged"]["kind"]["Integer"]
+            literal["Signed"] = ["I64", "32"] if edit == "mismatch" else ["I32", edit]
+        verify_malformed_llbc(temp, f"wrong-{name}-{edit}", source, diagnostic)
 
 
 @timed("u8 boundary, comparisons and casts")
@@ -518,6 +845,111 @@ def verify_u8_ops(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/u8_ops_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/u8_ops.mjs", native, output])
+
+
+@timed("explicit assertions")
+def verify_assertions(bundle, rust_env, temp):
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+    # A debug assertion is controlled by rustc, independently of overflow checks.
+    # The 2018 literal-message path uses begin_panic in both Assert and Panic.
+    for edition, mode in (("2024", "on"), ("2024", "off"), ("2018", "on")):
+        stem = f"assertions-{edition}-{mode}"
+        flags = ("-C", f"debug-assertions={mode}")
+        llbc = extract_fixture(stem, bundle, rust_env, temp, ROOT / "tools/assertions.rs",
+                               edition=edition, rust_flags=flags)
+        module = llbc.with_suffix(".mjs")
+        native = temp / f"{stem}-native"
+        run([emitter, llbc, module, ROOT / "bindings.json"])
+        run(["rustc", f"--edition={edition}", "-C", "overflow-checks=on", *flags,
+             "tools/assertions_native.rs", "-o", native], env=rust_env)
+        run(["node", "tools/assertions.mjs", native, module, mode, edition])
+
+    # Change one property of a real Assert at a time. No output may be published.
+    for edit, message in (
+        ("condition", "assertion condition must be bool"),
+        ("local", "assertion condition must be bool"),
+        ("message", "assertion message must be a string local"),
+        ("failure", "only explicit panicking assertions are supported"),
+        ("check", "only explicit panicking assertions are supported"),
+        ("target", "unsupported assertion panic target"),
+        ("result", "unsupported assertion panic target"),
+        ("safety", "unsupported assertion panic target"),
+        ("dead", "assertion unwind with cleanup is outside the subset"),
+        ("cleanup", "assertion unwind with cleanup is outside the subset"),
+    ):
+        source = json.loads((temp / "assertions-2024-on.llbc").read_text())
+        functions = llbc_decls(source["translated"]["fun_decls"])
+        fn, = (f for f in functions if f and llbc_path(f["item_meta"]["name"])[-1] == {"Ident": ["assert_below", 0]})
+        site, = (s["kind"]["Assert"] for s in fn["body"]["Structured"]["body"]["statements"]
+                 if "Assert" in s["kind"])
+        call = site["assert"]["call"]
+        target = functions[call["func"]["Regular"]["kind"]["Fun"]]
+        if edit == "condition":
+            site["assert"]["cond"]["Move"]["ty"] = fn["signature"]["inputs"][0]
+        elif edit == "local":
+            site["assert"]["cond"]["Move"]["kind"]["Local"] = 1
+        elif edit == "message":
+            call["args"][0]["Move"]["kind"]["Local"] = 1
+        elif edit == "failure":
+            site["on_failure"] = "UndefinedBehavior"
+        elif edit == "check":
+            site["assert"]["check_kind"] = "Overflow"
+        elif edit == "target":
+            llbc_path(target["item_meta"]["name"])[0]["Ident"][0] = "other"
+        elif edit == "result":
+            target["signature"]["output"] = fn["signature"]["output"]
+        elif edit == "safety":
+            call["safety"] = "Unsafe"
+        elif edit == "dead":
+            site["on_unwind"]["statements"].insert(0, {"kind": {"StorageDead": 1000000}})
+        else:
+            site["on_unwind"]["statements"].insert(0, {"kind": "Return"})
+        verify_malformed_llbc(temp, f"assertion-{edit}", source, message)
+
+    # The short-circuit literal message takes the standalone PanicFmt path.
+    def panic_sites(block):
+        for statement in block["statements"]:
+            kind = statement["kind"]
+            if "Panic" in kind:
+                yield kind["Panic"]
+            elif "Switch" in kind:
+                for branch in kind["Switch"]["branches"]:
+                    yield from panic_sites(branch)
+
+    for edit, message in (
+        ("owner", "literal panic requires the exact standard PanicFmt declaration"),
+        ("output", "literal panic requires the exact standard PanicFmt declaration"),
+        ("type", "literal panic requires the exact standard formatting arguments type"),
+        ("local", "literal panic temporaries must each have exactly one checked use"),
+        ("safety", "literal panic requires exactly typed local and call regions"),
+        ("region", "literal panic requires exactly typed local and call regions"),
+        ("cleanup", "literal panic refuses observable or unclassified unwind effects"),
+    ):
+        source = json.loads((temp / "assertions-2024-on.llbc").read_text())
+        functions = llbc_decls(source["translated"]["fun_decls"])
+        fn, = (f for f in functions if f and llbc_path(f["item_meta"]["name"])[-1] == {"Ident": ["debug_enabled", 0]})
+        site = next(panic_sites(fn["body"]["Structured"]["body"]))
+        call = site["call"]
+        reference = call["func"]["Regular"]
+        target = functions[reference["kind"]["Fun"]]
+        operand = call["args"][0]["Move"]
+        if edit == "owner":
+            llbc_path(target["item_meta"]["name"])[0]["Ident"][0] = "other"
+        elif edit == "output":
+            target["signature"]["output"] = fn["signature"]["output"]
+        elif edit == "type":
+            args = source["translated"]["type_decls"][operand["ty"]["Untagged"]["Adt"]["id"]]["Ok"]
+            args["item_meta"]["lang_item"] = None
+        elif edit == "local":
+            operand["kind"]["Local"] = 1
+        elif edit == "safety":
+            call["safety"] = "Unsafe"
+        elif edit == "region":
+            reference["generics"]["regions"] = []
+        else:
+            site["on_unwind"]["statements"].insert(0, {"kind": "Return"})
+        verify_malformed_llbc(temp, f"panic-fmt-{edit}", source, message)
 
 
 @timed("unsigned ordering and boolean negation")
@@ -544,42 +976,308 @@ def verify_decimal_step(bundle, rust_env, temp):
 def verify_const_items(bundle, rust_env, temp):
     output = emit_fixture("const_items", bundle, rust_env, temp)
     native = temp / "const-items-native"
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/const_items_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/const_items.mjs", native, output])
-    verify_rejection("const_array", "first: const items must be u8, u32, usize, i32, f64 or bool",
-                     bundle, rust_env, temp)
+    # Check the foreign owner, read and initializer independently on Charon output.
+    original = output.with_suffix(".llbc").read_text()
+    for edit in ("crate", "owner", "index", "read", "type", "initializer", "signature"):
+        reads = []
+
+        def collect_reads(node):
+            if "Read" in node:
+                reads.append(node["Read"])
+            return node
+
+        source = json.loads(original, object_hook=collect_reads)
+        crate = source["translated"]
+        limit, = (g for g in llbc_decls(crate["global_decls"]) if g and llbc_path(g["item_meta"]["name"])[-1] == {"Ident": ["MAX", 0]}
+                  and g["ty"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] == "U32")
+        init = crate["fun_decls"][limit["value"]["Untagged"]["kind"]["Call"][0]["kind"]["Fun"]]["Ok"]
+        read, = (ref for ref in reads if ref["kind"]["Global"]["id"] == limit["def_id"])
+        if edit == "initializer":
+            init["src"]["GlobalInitializer"]["id"] += 1
+        elif edit == "signature":
+            init["signature"]["is_unsafe"] = True
+        elif edit == "read":
+            read["kind"]["Global"]["generics"]["types"].append(limit["ty"])
+        elif edit == "type":
+            read["ty"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U8"
+        else:
+            # Mutate one indexed row to break the pairing, or both when
+            # testing the receiver so a mismatch cannot mask the test.
+            for item in ((init,) if edit == "index" else (limit, init)):
+                path = llbc_path(item["item_meta"]["name"])
+                if edit in ("crate", "index"):
+                    path[0]["Ident"][0] = "other"
+                else:
+                    path[2]["Impl"]["Ty"]["skip_binder"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U16"
+        verify_malformed_llbc(temp, f"wrong-constant-{edit}", source,
+                              "invalid scalar const item")
+    verify_rejection("const_array", "const item requires a scalar type", bundle, rust_env, temp)
+
+
+@timed("byte slice emptiness")
+def verify_byte_empty(bundle, rust_env, temp):
+    output = emit_fixture("byte_empty", bundle, rust_env, temp)
+    native = temp / "byte-empty-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/byte_empty_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/byte_empty.mjs", native, output])
+    verify_byte_predicates(ROOT, bundle, rust_env, temp, extract_fixture, verify_llbc_rejection)
+
+    # Keep the method name and independently invalidate its owner, signature,
+    # instantiation, borrow or result on actual Charon output.
+    original = output.with_suffix(".llbc").read_text()
+    declaration = "byte slice is_empty declaration mismatch"
+    receiver = "byte slice is_empty requires a shared local receiver and bool result"
+    for edit, diagnostic in {
+        "owner": "scalar Core refuses generic calls",
+        "binder": declaration,
+        "generic": declaration,
+        "lifetime": "byte slice intrinsic generic signature mismatch",
+        "signature": declaration,
+        "type": "byte slice intrinsic call metadata mismatch",
+        "borrow": receiver,
+        "result": receiver,
+        "region": "invalid readonly byte method region",
+    }.items():
+        calls = []
+
+        def collect_calls(node):
+            if "call" in node:
+                calls.append(node)
+            return node
+
+        source = json.loads(original, object_hook=collect_calls)
+        call, = calls
+        method = call["call"]["func"]["Regular"]
+        decl = source["translated"]["fun_decls"][method["kind"]["Fun"]]["Ok"]
+        path = llbc_path(decl["item_meta"]["name"])
+        if edit == "owner":
+            path[1]["Ident"][0] = "other"
+        elif edit == "binder":
+            path[2]["Impl"]["Ty"]["skip_binder"] = None
+        elif edit == "generic":
+            path[2]["Impl"]["Ty"]["params"]["types"].clear()
+        elif edit == "lifetime":
+            decl["generics"]["regions"].clear()
+        elif edit == "signature":
+            decl["signature"]["is_unsafe"] = True
+        elif edit == "type":
+            method["generics"]["types"][0]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U32"
+        elif edit == "borrow":
+            call["call"]["args"][0]["Move"]["ty"]["Untagged"]["Ref"][2] = "Mut"
+        elif edit == "region":
+            method["generics"]["regions"][0]["Body"] = 4294967295
+        else:
+            call["dest"]["ty"]["Untagged"]["Scalar"] = "Char"
+        verify_malformed_llbc(temp, f"wrong-byte-empty-{edit}", source, diagnostic)
 
 
 @timed("range loops")
 def verify_ranges(bundle, rust_env, temp):
     output = emit_fixture("ranges", bundle, rust_env, temp)
     native = temp / "ranges-native"
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/ranges_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/ranges.mjs", native, output])
+    verify_shared_ranges(ROOT, bundle, rust_env, temp)
 
 
 @timed("iterator loops and Option arms")
 def verify_iterators(bundle, rust_env, temp):
     output = emit_fixture("iterators", bundle, rust_env, temp)
     native = temp / "iterators-native"
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/iterators_native.rs", "-o", native], env=rust_env)
-    run(["node", "tools/iterators.mjs", native, output])
+    # Check pointer-width-specific overflow against a separate wasm32 LLBC unit.
+    wasm = extract_fixture("iterators_wasm", bundle, rust_env, temp, ROOT / "tools/iterators.rs",
+                           rust_flags=("--target=wasm32-unknown-unknown",))
+    bindings = temp / "iterators_wasm.json"
+    bindings.write_text(json.dumps({"export_only": ["usize_mixed", "usize_sum"]}))
+    wasm_output = wasm.with_suffix(".mjs")
+    run([ROOT / "target/emitter/debug/llbc-emit-js", wasm, wasm_output, bindings])
+    run(["node", "tools/iterators.mjs", native, output, wasm_output])
+    verify_range_adapters(ROOT, rust_env, temp)
+    verify_shared_slices(ROOT, rust_env, temp)
+
+
+def _verify_collection_text(output, native, focused):
+    """Replay one Core program per text family and isolate each malformed root."""
+    texts = ["", "a", "aa", "ba", "abc", "é", "日本", "日本語", "😀", "😀x😀", "𝄞", ".*", "^a$", "$&"]
+    # The public JavaScript module composes several independently checked
+    # Core units. Batch inputs within each unit, preserving its export order.
+    for roots in [["same", "different", "copies", "shout", "opens_with"], ["mentions"]]:
+        cases = [(i, args) for i, name in enumerate(roots)
+                 for args in product(texts, repeat=1 if name in {"copies", "shout"} else 2)]
+        requests = "".join("\t".join([roots[i], *args]) + "\n" for i, args in cases)
+        results = subprocess.check_output([native], input=requests, text=True, timeout=60).splitlines()
+        _verify_core_cases(output, roots, [
+            (i, " ".join("str:" + arg.encode().hex() for arg in args), json.loads(value))
+            for (i, args), value in zip(cases, results, strict=True)
+        ])
+
+    originals = {}
+    for root, edit in [
+        ("same", "adapter"), ("same", "provider"), ("same", "loan"),
+        ("different", "default"), ("different", "unwind"),
+        ("copies", "clone"), ("copies", "drop"), ("copies", "move"),
+        ("mentions", "pattern"), ("mentions", "reverse"), ("mentions", "copy"),
+        ("shout", "closure"), ("shout", "cleanup"),
+        ("opens_with", "constructor"), ("opens_with", "projection"),
+    ]:
+        if root not in originals:
+            originals[root] = focused(root).read_bytes()
+        source = json.loads(originals[root])
+        unit = source["translated"]
+        functions = llbc_decls(unit["fun_decls"])
+        f, = (d for d in functions if d and llbc_path(d["item_meta"]["name"])[-1].get("Ident") == [root, 0])
+        steps = [s["kind"] for s in f["body"]["Structured"]["body"]["statements"]]
+        calls = [s["Call"] for s in steps if "Call" in s]
+        assigns = [s["Assign"][1] for s in steps if "Assign" in s]
+        targets = [c["call"]["func"]["Regular"] for c in calls]
+        target = targets[-1]
+        expected = {
+            "clone": "invalid standard text method",
+            "loan": "invalid text value, loan or move",
+            "move": "invalid text value, loan or move",
+            "unwind": "invalid text expression cleanup",
+            "drop": "invalid text expression cleanup",
+            "pattern": "expected the exact literal str pattern instantiation",
+            "reverse": "expected the exact literal str pattern instantiation",
+            "copy": "invalid str pattern Copy witness",
+            "closure": "inconsistent closure call signature",
+            "cleanup": "known empty Option requires exact conditional drop glue",
+            "constructor": "expected an empty test and an owned text Option",
+            "projection": "invalid owned text closure body",
+        }.get(edit, "invalid standard string comparison")
+        if edit in {"clone", "adapter", "default"}:
+            if edit == "clone":
+                target = targets[1]
+            functions[target["kind"]["Fun"]]["signature"]["is_unsafe"] = True
+        elif edit == "provider":
+            witness = target["generics"]["trait_refs"][0]["skip_binder"]["Untagged"]["kind"]
+            impl = unit["trait_impls"][witness["TraitImpl"]["id"]]["Ok"]
+            functions[impl["methods"][0]["skip_binder"]["id"]]["signature"]["is_unsafe"] = True
+        elif edit == "loan":
+            assigns[0]["Ref"]["kind"] = "Mut"
+        elif edit == "unwind":
+            calls[-1]["on_unwind"]["statements"].pop(0)
+        elif edit == "drop":
+            drop = next(s["Drop"] for s in steps if "Drop" in s)
+            drop["fn_ptr"]["kind"]["Fun"] = target["kind"]["Fun"]
+        elif edit == "move":
+            moved = next(a["Use"] for a in assigns if "Use" in a)
+            calls[-1]["call"]["args"][0] = moved[0]
+        elif edit in {"pattern", "reverse"}:
+            target = target if edit == "reverse" else targets[0]
+            target["generics"]["trait_refs"].pop()
+        elif edit == "constructor":
+            producer = functions[targets[0]["kind"]["Fun"]]
+            branch, = (s["kind"]["Switch"] for s in producer["body"]["Structured"]["body"]["statements"]
+                       if "Switch" in s["kind"])
+            branch["data"]["fallback"] = 1
+        elif edit == "cleanup":
+            drop = calls[-1]["on_unwind"]["statements"][0]["kind"]["Drop"]
+            drop["fn_ptr"]["kind"]["Fun"] = target["kind"]["Fun"]
+        elif edit in {"closure", "projection"}:
+            env = calls[1]["call"]["args"][1]["Move"]["ty"]["Untagged"]["Adt"]["id"]
+            info = unit["type_decls"][env]["Ok"]["src"]["Closure"]["info"]
+            body = functions[info["closure_body"]["id"]]
+            if edit == "closure":
+                body["signature"]["is_unsafe"] = True
+            else:
+                assignments = (s["kind"]["Assign"][1] for s in body["body"]["Structured"]["body"]["statements"]
+                               if "Assign" in s["kind"])
+                copy = next(a["Use"][0]["Copy"] for a in assignments if "Copy" in a.get("Use", [{}])[0])
+                field = copy[0]["kind"]["Projection"][0]["kind"]["Projection"][1]["Field"]
+                field[1] = 1
+        else:
+            copy = next(a["Use"][0]["Copy"] for a in assigns if "Copy" in a.get("Use", [{}])[0])
+            copy[1]["Untagged"]["kind"]["TraitImpl"]["id"] = 0
+        llbc = output.parent / f"{root}-{edit}.llbc"
+        llbc.write_text(json.dumps(source, separators=(",", ":")))
+        bindings = llbc.with_suffix(".json")
+        bindings.write_text(json.dumps({"export_only": [root]}))
+        verify_llbc_rejection(llbc, expected, bindings)
 
 
 @timed("String and Vec at the boundary")
 def verify_collections(bundle, rust_env, temp):
     output = emit_fixture("collections", bundle, rust_env, temp)
     native = temp / "collections-native"
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/collections_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/collections.mjs", native, output])
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+
+    def focused(*names, source="collections"):
+        # Keep the full-module comparisons. Each malformed control needs
+        # only the selected call graph. Check the unmodified graph first.
+        llbc = extract_fixture(f"{source}-{names[0]}", bundle, rust_env, temp,
+                               source=ROOT / f"tools/{source}.rs", start_from=names)
+        selection = llbc.with_suffix(".json")
+        selection.write_text(json.dumps({"export_only": names}))
+        run([emitter, llbc, llbc.with_suffix(".mjs"), selection])
+        return llbc
+
+    verify_string_builders(ROOT, focused("byte_length", "greet", "two_lines"), verify_llbc_rejection)
+    verify_word_observations(ROOT, rust_env, focused("indexed", "total", "weighted_slice"))
+    verify_char_iteration(focused("without_spaces"), verify_llbc_rejection)
+    verify_char_ascii(
+        ROOT, rust_env, temp, partial(extract_fixture, bundle=bundle, rust_env=rust_env, temp=temp),
+        verify_llbc_rejection,
+    )
+    verify_char_loops(
+        ROOT, native,
+        extract_fixture("char_loops", bundle, rust_env, temp),
+        extract_fixture("char_loops-wasm", bundle, rust_env, temp,
+                        source=ROOT / "tools/char_loops.rs",
+                        rust_flags=("--target=wasm32-unknown-unknown",)),
+        verify_llbc_rejection, focused,
+    )
+    _verify_collection_text(output, native, focused)
+    verify_text_expressions(
+        ROOT, rust_env, temp, partial(extract_fixture, bundle=bundle, rust_env=rust_env, temp=temp),
+        _verify_core_cases, verify_malformed_llbc,
+    )
+
+    # A mutable borrow selects its slot before later arguments run. IndexMut
+    # checks bounds even if the branch never uses the slot.
+    source = temp / "mutable_slots.rs"
+    fixtures = ROOT / "tools/cli_equivalence"
+    source.write_text((fixtures / "mutable_slot.rs").read_text()
+                      + (fixtures / "mutable_fields.rs").read_text())
+    llbc = extract_fixture("mutable_slots", bundle, rust_env, temp, source=source)
+    output = temp / "mutable_slots.mjs"
+    compact = temp / "mutable_slots_compact.mjs"
+    bindings = temp / "mutable_slots_compact.json"
+    bindings.write_text('{"readable_locals": true, "compact_locals": true}')
+    run([emitter, llbc, output, ROOT / "bindings.json"])
+    run([emitter, llbc, compact, bindings])
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { pathToFileURL } from "node:url";
+        for (const file of process.argv.slice(1)) {
+            const { bump, rebound, append } = await import(pathToFileURL(file));
+            const items = [7, 254];
+            assert.equal(bump(items, 1, false), 0);
+            assert.equal(bump(items, 1, true), 255);
+            assert.throws(() => bump(items, 1, true), /^Error: Rust panic$/);
+            assert.throws(() => bump(items, 2, false), /^Error: Rust panic$/);
+            assert.throws(() => bump(items, 2, true), /^Error: Rust panic$/);
+            assert.deepEqual(items, [7, 255]);
+            assert.equal(rebound(1, 2), 703);
+            assert.throws(() => rebound(1, 0xffffffff), /^Error: Rust panic$/);
+            assert.equal(append("A", "B"), "Ax/B🦀");
+        }
+    """, output, compact])
 
     output = emit_fixture("vec_macro", bundle, rust_env, temp)
     native = temp / "vec-macro-native"
@@ -615,10 +1313,83 @@ def verify_text_maps(bundle, rust_env, temp):
     native = temp / "text-maps-native"
     llbc = extract_fixture("text_maps", bundle, rust_env, temp)
     run = partial(subprocess.run, cwd=ROOT, check=True)
-    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, output, bindings])
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+    run([emitter, llbc, output, bindings])
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/text_maps_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/text_maps.mjs", native, output])
+
+    # The ordinary compiler selects the same closed map boundary from the
+    # public signatures, including when mixed with scalar roots.
+    automatic = temp / "map-auto.json"
+    automatic.write_text('{"exports":{"known":"default"}}')
+    mixed = temp / "map_mixed.rs"
+    mixed.write_text((ROOT / "tools/text_maps.rs").read_text() + """
+pub fn negate(b: bool) -> bool { !b }
+pub fn known(key: &str, index: &BTreeMap<String, u32>) -> bool { index.contains_key(key) }
+pub fn count(index: &BTreeMap<String, u32>) -> usize { index.len() }
+pub fn twice(index: &mut BTreeMap<String, u32>, key: &str, a: u32, b: u32) -> Option<u32> {
+    index.insert(key.to_owned(), a);
+    index.insert(key.to_owned(), b)
+}
+""")
+    extra = extract_fixture("map_mixed", bundle, rust_env, temp, mixed)
+    run([emitter, extra, temp / "map_mixed.mjs", automatic])
+    run(["node", "tools/text_maps.mjs", native, temp / "map_mixed.mjs", "--mixed"])
+    declarations = temp / "text-map-types.mts"
+    declarations.write_text("""import * as a from "./text_maps.mjs";
+import * as b from "./map_mixed.mjs";
+const map = a.definitions();
+const old: null | { value: number } = a.replace(map, "x", 1);
+const n: number = b.count(b.definitions());
+const found: boolean = b.default("x", b.definitions());
+// @ts-expect-error tokens from a separate module carry a different brand
+b.default("x", map);
+// @ts-expect-error callers cannot forge a token with a native JS Map
+a.definition_slot(new Map(), "x", true);
+// @ts-expect-error insertion requires a numeric value
+a.replace(map, "x", false);
+""")
+    run(["node", "node_modules/typescript/bin/tsc", "--noEmit", "--strict",
+         "--lib", "es2024", "--module", "NodeNext", declarations])
+    # Mutate genuine Charon metadata while keeping each method name intact.
+    original = llbc.read_bytes()
+    for edit in ("signature", "allocator", "order", "cleanup", "method", "region", "loan", "metadata", "alias"):
+        document = json.loads(original)
+        functions = llbc_decls(document["translated"]["fun_decls"])
+        replace, = (d for d in functions if d and llbc_path(d["item_meta"]["name"])[-1].get("Ident") == ["replace", 0])
+        steps = [s["kind"] for s in replace["body"]["Structured"]["body"]["statements"]]
+        insert, = (s["Call"] for s in steps if "Call" in s and len(s["Call"]["call"]["args"]) == 3)
+        target = insert["call"]["func"]["Regular"]
+        diagnostic = "invalid BTreeMap method or generic arguments"
+        if edit == "signature":
+            functions[target["kind"]["Fun"]]["signature"]["is_unsafe"] = True
+        elif edit == "method":
+            functions[target["kind"]["Fun"]]["item_meta"]["diagnostic_item"] = "btreemap_contains_key"
+        elif edit == "region":
+            replace["signature"]["inputs"][0]["Untagged"]["Ref"][0]["Var"]["Free"] = 50
+            diagnostic = "invalid standard text map root"
+        elif edit == "allocator":
+            target["generics"]["types"][2] = target["generics"]["types"][0]
+        elif edit == "order":
+            references = target["generics"]["trait_refs"]
+            references[1] = references[0]
+        elif edit == "cleanup":
+            insert["on_unwind"]["statements"][0]["kind"]["Drop"]["kind"] = "Unconditional"
+        else:
+            loan, = (s["Assign"][1]["Ref"] for s in steps
+                     if "Assign" in s and s["Assign"][1].get("Ref", {}).get("kind") == "TwoPhaseMut")
+            if edit == "loan":
+                loan["kind"] = "Shared"
+            elif edit == "metadata":
+                loan["ptr_metadata"]["Extra"] = "unexpected"
+            else:
+                # Move the original receiver instead of the live mutable loan.
+                insert["call"]["args"][0]["Move"] = loan["place"]["kind"]["Projection"][0]
+            diagnostic = "unsupported text map instruction or borrow"
+        bad = temp / f"text-map-{edit}.llbc"
+        bad.write_text(json.dumps(document))
+        verify_llbc_rejection(bad, diagnostic, bindings)
     for name, diagnostic in [
         ("text_map_order", 'foreign Rust call "first_key_value"'),
         ("text_map_value", "unsupported: unsupported owned record"),
@@ -628,6 +1399,59 @@ def verify_text_maps(bundle, rust_env, temp):
         verify_rejection(name, diagnostic, bundle, rust_env, temp, bindings=bindings)
 
 
+def _verify_core_cases(output, roots, cases):
+    """Batch the same native cases through independent reference execution."""
+    manifest = output.with_name(f"{output.stem}-{roots[0]}.roots.json")
+    manifest.write_text(json.dumps({
+        "roots": roots, "boundary": "checked_rust_scalars",
+        "exports": [{"function": i, "name": name} for i, name in enumerate(roots)],
+    }))
+    requests = "".join(f"{i} {args}\n" for i, args, _ in cases)
+    result = subprocess.check_output(
+        [ROOT / "target/emitter/debug/scalar-unit-check", "llbc", output.with_suffix(".llbc"), manifest],
+        input=requests, text=True, timeout=60,
+    )
+    if result.splitlines() != [json.dumps(expected, ensure_ascii=False) for _, _, expected in cases]:
+        raise AssertionError(f"{output.stem} disagrees with Core")
+
+
+def _verify_decimal_refusals(output, root, diagnostic):
+    original = output.with_suffix(".llbc").read_bytes()
+    edits = ["method", "provider", "trait", "borrow", "unwind"]
+    if root == "parse_u32":
+        edits.extend(["fallback", "destructor"])
+    for edit in edits:
+        source = json.loads(original)
+        unit = source["translated"]
+        functions = llbc_decls(unit["fun_decls"])
+        f, = (d for d in functions if d and llbc_path(d["item_meta"]["name"])[-1].get("Ident") == [root, 0])
+        steps = [s["kind"] for s in f["body"]["Structured"]["body"]["statements"]]
+        calls = [s["Call"] for s in steps if "Call" in s]
+        assigns = [s["Assign"] for s in steps if "Assign" in s]
+        target = calls[0]["call"]["func"]["Regular"]
+        witness = target["generics"]["trait_refs"][0]["skip_binder"]["Untagged"]
+        impl = unit["trait_impls"][witness["kind"]["TraitImpl"]["id"]]["Ok"]
+        expected = diagnostic
+        if edit == "method":
+            functions[target["kind"]["Fun"]]["signature"]["is_unsafe"] = True
+        elif edit == "provider":
+            functions[impl["methods"][0]["skip_binder"]["id"]]["signature"]["is_unsafe"] = True
+        elif edit == "trait":
+            impl["is_negative"] = True
+            expected = "expected a closed i32 or u32 decimal conversion"
+        elif edit == "borrow":
+            assigns[0][1]["Ref"]["kind"] = "Mut"
+        elif edit == "unwind":
+            calls[0]["on_unwind"]["statements"][-1]["kind"] = "Return"
+            expected = "expected a closed i32 or u32 decimal conversion"
+        elif edit == "fallback":
+            assigns[1][1]["Use"][0]["Copy"][0]["kind"]["Local"] = 0
+        else:
+            refs = calls[1]["call"]["func"]["Regular"]["generics"]["trait_refs"]
+            refs[0]["skip_binder"]["Untagged"]["kind"]["BuiltinOrAuto"]["builtin_data"] = "Drop"
+        verify_malformed_llbc(output.parent, f"{root}-{edit}", source, expected)
+
+
 @timed("integer to_string")
 def verify_integer_to_string(bundle, rust_env, temp):
     output = emit_fixture("integer_to_string", bundle, rust_env, temp)
@@ -635,6 +1459,11 @@ def verify_integer_to_string(bundle, rust_env, temp):
     subprocess.run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
                     "tools/integer_to_string_native.rs", "-o", native], cwd=ROOT, check=True, env=rust_env)
     cases = subprocess.check_output([native], text=True)
+    roots = ["signed_decimal", "unsigned_decimal"]
+    _verify_core_cases(output, roots, [
+        (roots.index(name), number, expected)
+        for name, number, expected in (line.split() for line in cases.splitlines())
+    ])
     subprocess.run(["node", "--input-type=module", "-e", """
         import assert from "node:assert/strict";
         import { readFileSync } from "node:fs";
@@ -646,7 +1475,12 @@ def verify_integer_to_string(bundle, rust_env, temp):
         }
         assert.throws(() => api.signed_decimal(2147483648), RangeError);
         assert.throws(() => api.unsigned_decimal(-1), RangeError);
+        for (const input of [null, "1", 1n, 1.5, NaN, Infinity, {valueOf(){throw 42;}}]) {
+          assert.throws(() => api.signed_decimal(input), RangeError);
+          assert.throws(() => api.unsigned_decimal(input), RangeError);
+        }
     """, output], input=cases, text=True, check=True)
+    _verify_decimal_refusals(output, "signed_decimal", "expected standard i32 or u32 ToString")
 
 
 @timed("stable numeric Vec sort")
@@ -689,10 +1523,15 @@ def verify_vec_sort(bundle, rust_env, temp):
 def verify_closures(bundle, rust_env, temp):
     output = emit_fixture("closures", bundle, rust_env, temp)
     native = temp / "closures-native"
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    # Both CLI configurations must preserve capture order and the checked ABI.
+    compact = temp / "closures-compact.mjs"
+    bindings = temp / "closures-compact.json"
+    bindings.write_text('{"readable_locals": true, "compact_locals": true}')
+    run([ROOT / "target/emitter/debug/llbc-emit-js", output.with_suffix(".llbc"), compact, bindings])
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/closures_native.rs", "-o", native], env=rust_env)
-    run(["node", "tools/closures.mjs", native, output])
+    run(["node", "tools/closures.mjs", native, output, compact])
 
 
 @timed("unwrap, expect and unwrap_or")
@@ -703,6 +1542,111 @@ def verify_unwrap(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/unwrap_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/unwrap.mjs", native, output])
+    # Keep each call's name intact while invalidating a different part of
+    # its inherent method, substitution, or trait implementation witness.
+    for edit, caller in [
+        ("owner", "half_unwrap"), ("signature", "half_expect"),
+        ("region", "half_expect"), ("destruct", "half_or"),
+        ("type", "checked"), ("debug", "parse_unwrap"),
+        ("clause", "parse_or"),
+    ]:
+        source = json.loads(output.with_suffix(".llbc").read_text())
+        crate = source["translated"]
+        functions = llbc_decls(crate["fun_decls"])
+        public, = (f for f in functions if f and llbc_path(f["item_meta"]["name"])[-1] == {"Ident": [caller, 0]})
+        body = public["body"]["Structured"]
+        target, = (target for statement in body["body"]["statements"]
+                   if "Call" in statement["kind"]
+                   for target in [statement["kind"]["Call"]["call"]["func"]["Regular"]]
+                   if target["generics"]["types"])
+        method = functions[target["kind"]["Fun"]]
+        if edit == "owner":
+            method["src"]["InherentImpl"]["self_ty"]["Untagged"]["Adt"]["id"] += 1
+        elif edit == "signature":
+            method["signature"]["inputs"][1]["Untagged"]["Ref"][2] = "Mut"
+        elif edit == "region":
+            target["generics"]["regions"][0]["Body"] = body["bound_body_regions"]
+        elif edit == "type":
+            target["generics"]["types"][0] = {"Untagged": {"Scalar": "Bool"}}
+        elif edit == "clause":
+            method["generics"]["trait_clauses"][1]["clause_id"] = 0
+        else:
+            kind = target["generics"]["trait_refs"][0]["skip_binder"]["Untagged"]["kind"]
+            if edit == "debug":
+                crate["trait_impls"][kind["TraitImpl"]["id"]]["Ok"]["is_unsafe"] = True
+            else:
+                kind["BuiltinOrAuto"]["builtin_data"] = "Unknown"
+        verify_malformed_llbc(temp, f"unwrap-{edit}", source,
+                              "invalid standard Option or Result extraction")
+
+
+@timed("u32 Ord methods")
+def verify_ord_methods(bundle, rust_env, temp):
+    output = emit_fixture("ord_methods", bundle, rust_env, temp)
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    compact = temp / "ord-methods-compact.mjs"
+    bindings = temp / "ord-methods-compact.json"
+    # Public aliases must not shadow built-ins or the private helpers.
+    bindings.write_text(json.dumps({
+        "readable_locals": True, "compact_locals": True,
+        "exports": {"min_u32": "Math", "max_u32": "max", "clamp_u32": "Error"},
+    }))
+    run([emitter, output.with_suffix(".llbc"), compact, bindings])
+    native = temp / "ord-methods-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/ord_methods_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/ord_methods.mjs", native, output, compact])
+
+    # Keep the name and arity but break one identity link at a time.
+    for edit in ("trait", "method", "impl", "owner", "signature"):
+        source = json.loads(output.with_suffix(".llbc").read_text())
+        crate = source["translated"]
+        minimum, = (f for f in llbc_decls(crate["fun_decls"]) if f and llbc_path(f["item_meta"]["name"])[-1] == {"Ident": ["min", 0]}
+                    and "TraitImpl" in f["src"])
+        target = minimum["src"]["TraitImpl"]
+        trait = crate["trait_decls"][target["trait_ref"]["id"]]["Ok"]
+        impl = crate["trait_impls"][target["impl_ref"]["id"]]["Ok"]
+        if edit == "trait":
+            llbc_path(trait["item_meta"]["name"])[-1]["Ident"][0] = "Other"
+        elif edit == "method":
+            trait["methods"][target["item_id"]]["skip_binder"]["name"] = "max"
+        elif edit == "impl":
+            impl["methods"][target["item_id"]]["skip_binder"]["id"] += 1
+        elif edit == "owner":
+            llbc_path(impl["item_meta"]["name"])[0]["Ident"][0] = "other"
+        else:
+            minimum["signature"]["output"]["Untagged"]["Scalar"]["Integer"]["Unsigned"] = "U8"
+        diagnostic = ("invalid u32 Ord method signature or call"
+                      if edit == "signature" else "invalid u32 Ord method identity")
+        verify_malformed_llbc(temp, f"ord-methods-{edit}", source, diagnostic)
+
+
+@timed("scalar Option predicates and copies")
+def verify_option_predicates(bundle, rust_env, temp):
+    output = emit_fixture("option_predicates", bundle, rust_env, temp)
+    native = temp / "option-predicates-native"
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/option_predicates_native.rs", "-o", native], env=rust_env)
+    run(["node", "tools/option_predicates.mjs", native, output])
+    # An unrelated method with the same name must not become a null test.
+    for edit in ("impl", "signature", "payload"):
+        source = json.loads(output.with_suffix(".llbc").read_text())
+        functions = llbc_decls(source["translated"]["fun_decls"])
+        method, = (f for f in functions if f and llbc_path(f["item_meta"]["name"])[-1] == {"Ident": ["is_some", 0]})
+        if edit == "impl":
+            llbc_path(method["item_meta"]["name"])[2]["Impl"]["Ty"]["skip_binder"]["Untagged"]["Adt"]["id"] += 1
+        elif edit == "signature":
+            method["signature"]["inputs"][0]["Untagged"]["Ref"][2] = "Mut"
+        else:
+            present, = (f for f in functions if f and llbc_path(f["item_meta"]["name"])[-1] == {"Ident": ["present", 0]})
+            calls = (s["kind"]["Call"]["call"]["func"]["Regular"]
+                     for s in present["body"]["Structured"]["body"]["statements"] if "Call" in s["kind"])
+            target, = (call for call in calls if call["kind"]["Fun"] == method["def_id"])
+            target["generics"]["types"][0] = {"Untagged": {"Scalar": "Bool"}}
+        verify_malformed_llbc(temp, f"option-predicate-{edit}", source,
+                              "invalid standard Option predicate")
 
 
 @timed("payload enums")
@@ -727,11 +1671,27 @@ def verify_str_parse(bundle, rust_env, temp):
     for number in (0, 1, 17, 2**31 - 1, 2**31, 2**31 + 1, 2**32 - 1, 2**32, 2**53 + 1):
         texts.extend(prefix + str(number) for prefix in ("", "+", "-", "00", "+00", "-00"))
     expected = run([native, *texts], stdout=subprocess.PIPE).stdout
+    cases = []
+    lines = iter(expected.splitlines())
+    for text in texts:
+        for fallback in (0, 17):
+            unsigned, signed = map(int, next(lines).split())
+            arg = f"str:{text.encode().hex()}"
+            cases.extend([(0, f"{arg} {fallback}", unsigned), (1, f"{arg} {-fallback}", signed)])
+    _verify_core_cases(output, ["parse_u32", "parse_i32"], cases)
     actual = run(["node", "--input-type=module", "-e", """
         import { pathToFileURL } from "node:url";
         import { readFileSync } from "node:fs";
         import assert from "node:assert/strict";
         const {parse_u32, parse_i32} = await import(pathToFileURL(process.argv[1]));
+        for (const parse of [parse_u32, parse_i32]) {
+          for (const text of [null, 1, new String("7"), String.fromCharCode(0xd800), {toString(){throw 42;}}]) {
+            assert.throws(() => parse(text, 17), TypeError);
+          }
+          for (const fallback of [1n, "1", NaN, Infinity, 1.5, {valueOf(){throw 42;}}]) {
+            assert.throws(() => parse("7", fallback), RangeError);
+          }
+        }
         for (const text of JSON.parse(readFileSync(0, "utf8"))) {
           for (const fallback of [0, 17]) {
             const unsigned = parse_u32(text, fallback);
@@ -743,13 +1703,14 @@ def verify_str_parse(bundle, rust_env, temp):
     """, output], input=json.dumps(texts), stdout=subprocess.PIPE).stdout
     if actual != expected:
         raise AssertionError("str::parse disagrees with native Rust")
+    _verify_decimal_refusals(output, "parse_u32", "expected str::parse::<i32/u32>().unwrap_or(integer)")
     unsupported = temp / "parse_bool.rs"
     unsupported.write_text('pub fn parse_bool(s: &str) -> bool { s.parse::<bool>().unwrap_or(false) }')
-    verify_rejection("parse_bool", 'parse_bool: foreign Rust call "parse"',
+    verify_rejection("parse_bool", "expected a closed i32 or u32 decimal conversion",
                      bundle, rust_env, temp, source=unsupported)
     exposed = temp / "expose_parse_error.rs"
     exposed.write_text('pub fn expose(s: &str) -> Result<u32, std::num::ParseIntError> { s.parse() }')
-    verify_rejection("expose_parse_error", "expose: owned records must be local",
+    verify_rejection("expose_parse_error", "expected an exact conditional text Result",
                      bundle, rust_env, temp, source=exposed)
 
 
@@ -763,6 +1724,13 @@ def verify_result_try(bundle, rust_env, temp):
     run(["node", "tools/result_try.mjs", native, output])
 
 
+def check_differential_calls(report, fixture, names, inputs):
+    """Check the calls made for each expected hand-written Rust export."""
+    counts = Counter(case["fn"] for case in report["cases"])
+    if set(report["exports"]) != set(names) or counts != dict.fromkeys(names, inputs):
+        raise ValueError(f"incomplete differential calls for {fixture}: {counts}")
+
+
 @timed("random crates against native Rust")
 def verify_differential(bundle, rust_env, temp):
     """Random crates in the supported subset, run natively and as emitted JS (tools/rust_js_differential.mjs).
@@ -771,10 +1739,33 @@ def verify_differential(bundle, rust_env, temp):
     """
     run = partial(subprocess.run, cwd=ROOT, check=True, env=rust_env)
     common = ["node", "tools/rust_js_differential.mjs", "--aeneas", bundle,
-              "--emitter", ROOT / "target/emitter/debug/llbc-emit-js", "--scalar", temp / "scalar.mjs"]
-    for fixture in sorted((ROOT / "tools/fixtures/differential").glob("*.rs")):
-        run([*common, "--crate", fixture])
+              "--emitter", ROOT / "target/emitter/debug/llbc-emit-js"]
+    # A partial inventory can agree on every call it makes. Check the
+    # expected public names independently of the driver's Charon reader.
+    expected = {
+        "closure_scalars": ("show", "capture"),
+        "function_id_64": ("many", "halve"),
+        "mixed_records": ("increment", "update", "sum_even", "narrow", "high",
+                          "shifted", "to_byte", "to_word", "signed_zero"),
+    }
+    fixtures = sorted((ROOT / "tools/fixtures/differential").glob("*.rs"))
+    if {fixture.stem for fixture in fixtures} != expected.keys():
+        raise ValueError("differential Rust fixture inventory changed")
+    inputs = 24
+    for fixture in fixtures:
+        work = temp / fixture.stem.replace("_", "-")
+        run([*common, "--crate", fixture, "--inputs", str(inputs), "--keep", work])
+        directory = work / "crate-default"
+        report = json.loads((directory / "cases.json").read_text())
+        check_differential_calls(report, fixture.name, expected[fixture.stem], inputs)
+        if fixture.stem == "mixed_records":
+            verify_procedures.verify(directory, verify_llbc_rejection)
     run([*common, "--seed", "1", "--programs", "40"])
+    # Nested loop in an FnMut argument. Its closure already borrows a local.
+    run([*common, "--seed", "104", "--programs", "1"])
+    # A loop accumulator used to shadow an outer u8 parameter at u32 or i32.
+    for seed in ("334", "495"):
+        run([*common, "--seed", seed, "--programs", "1"])
     # Fixed u32/bool profile with required shared admissions and exact refusals by seed.
     run([*common, "--shared-ci"])
 
@@ -783,17 +1774,39 @@ def verify_differential(bundle, rust_env, temp):
 def verify_generics(bundle, rust_env, temp):
     output = emit_fixture("generics", bundle, rust_env, temp)
     native = temp / "generics-native"
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/generics_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/generics.mjs", native, output])
     verify_shared_numeric(output, native, temp)
     run(["node", "tools/verify_shared_generics.mjs", ROOT / "target/emitter/debug/scalar-unit-emit",
          ROOT / "target/emitter/debug/scalar-unit-check", temp / "generics.llbc", native, output])
+    # A single-root extraction retains the trait default alongside its only
+    # selected implementation, which overrides it. Verify dispatch and linkage.
+    isolated = temp / "rect_total.llbc"
+    run([bundle / "charon", "rustc", "--preset=aeneas", "--sysroot=default",
+         "--no-dedup-serialized-ast", "--start-from=crate::rect_total", f"--dest-file={isolated}",
+         "--", "--crate-type=lib", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/generics.rs"], env=rust_env)
+    module = isolated.with_suffix(".mjs")
+    run([ROOT / "target/emitter/debug/llbc-emit-js", isolated, module, ROOT / "bindings.json"])
+    run(["node", "--input-type=module", "-e", """
+        import assert from 'node:assert/strict';
+        import { pathToFileURL } from 'node:url';
+        const api = await import(pathToFileURL(process.argv[1]));
+        assert.deepEqual(Object.keys(api), ['rect_total']);
+        assert.equal(api.rect_total(2, 5), 8);
+        assert.throws(() => api.rect_total(0xffffffff, 0), /^Error: Rust panic$/);
+    """, module])
+    source = json.loads(isolated.read_text())
+    default, = (d for d in llbc_decls(source["translated"]["fun_decls"]) if d and "TraitDefault" in d["src"])
+    default["src"]["TraitDefault"]["item_id"] += 1
+    verify_malformed_llbc(temp, "wrong-overridden-default", source,
+                          "overridden trait default does not match its slot")
     for name, diagnostic in [
-        ("generic_export", "generic_export::identity: public generic functions cannot be exported"),
-        ("const_generic", "const_generic::head: const generics are outside the subset"),
-        ("dyn_trait", "dyn_trait::measure: dyn Trait is outside the subset"),
+        ("generic_export", "generic units require public monomorphic roots"),
+        ("const_generic", "unsupported specialization parameters or const generics"),
+        ("dyn_trait", "dyn Trait dispatch is outside scalar Core"),
     ]:
         verify_rejection(name, diagnostic, bundle, rust_env, temp)
 
@@ -806,7 +1819,7 @@ def verify_format_macro(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "tools/format_macro_native.rs", "-o", native], env=rust_env)
     cases = run([native], text=True, capture_output=True).stdout
     run(["node", "--input-type=module", "-e", r"""
-        import { strictEqual } from "node:assert";
+        import { strictEqual, throws } from "node:assert";
         import { readFileSync } from "node:fs";
         import { pathToFileURL } from "node:url";
         const {format_label} = await import(pathToFileURL(process.argv[1]));
@@ -816,7 +1829,229 @@ def verify_format_macro(bundle, rust_env, temp):
             const [n, count, active, name, expected] = line.split("\t");
             strictEqual(format_label(+n, +count, active === "true", name), expected);
         }
+        throws(() => format_label(-0, 1, true, "x"), RangeError);
+        throws(() => format_label(1, -1, true, "x"), RangeError);
+        throws(() => format_label(1, 1, 0, "x"), TypeError);
+        throws(() => format_label(1, 1, true, String.fromCharCode(0xd800)), TypeError);
     """, output], input=cases, text=True)
+
+    variants = temp / "display_variants.rs"
+    variants.write_text("""
+        pub fn adjacent(x: u32, y: u32) -> String { format!("{x}{y}") }
+        pub fn reordered(x: i32, s: &str) -> String { format!("α {s}-{x}") }
+    """)
+    source = extract_fixture("display_variants", bundle, rust_env, temp, variants)
+    module = source.with_suffix(".mjs")
+    run([ROOT / "target/emitter/debug/llbc-emit-js", source, module, ROOT / "bindings.json"])
+    run(["node", "--input-type=module", "-e", """
+        import { strictEqual } from "node:assert";
+        import { pathToFileURL } from "node:url";
+        const {adjacent, reordered} = await import(pathToFileURL(process.argv[1]));
+        strictEqual(adjacent(12, 34), "1234");
+        strictEqual(reordered(-9, "🦀"), "α 🦀--9");
+    """, module])
+
+    template = "format! requires a UTF-8 template with plain Display placeholders"
+    method = "expected standard format! declarations and Display implementations"
+    malformed = "expected a closed format! of primitive parameters"
+    for change, diagnostic in (
+        ("opcode", template), ("utf8", template), ("arity", template),
+        ("display", method), ("witness", malformed), ("move", malformed),
+        ("unwind", "unexpected format! cleanup"),
+    ):
+        doc = json.loads(output.with_suffix(".llbc").read_text())
+        functions = llbc_decls(doc["translated"]["fun_decls"])
+        root, = (d for d in functions if d and llbc_path(d["item_meta"]["name"])[-1] == {"Ident":["format_label", 0]})
+        steps = [s["kind"] for s in root["body"]["Structured"]["body"]["statements"]]
+        calls = [s["Call"] for s in steps if "Call" in s]
+        first = calls[0]["call"]["func"]["Regular"]
+        if change in {"opcode", "utf8", "arity"}:
+            literals, = (s["Assign"][1]["Aggregate"][1] for s in steps
+                         if "Assign" in s and "Aggregate" in s["Assign"][1]
+                         and "Const" in s["Assign"][1]["Aggregate"][1][0])
+            index, value = {"opcode": (0, "195"), "utf8": (2, "255"), "arity": (-1, "192")}[change]
+            literals[index]["Const"]["Untagged"]["kind"]["Integer"]["Unsigned"][1] = value
+        elif change == "display":
+            functions[first["kind"]["Fun"]]["item_meta"]["is_local"] = True
+        elif change == "witness":
+            first["generics"]["trait_refs"] = []
+        elif change == "move":
+            calls[1]["call"]["args"] = calls[0]["call"]["args"]
+        elif change == "unwind":
+            calls[-1]["on_unwind"]["statements"][0]["kind"]["Drop"]["kind"] = "Normal"
+        verify_malformed_llbc(temp, f"display_{change}", doc, diagnostic)
+
+
+def verify_default_export_names(bundle, rust_env, temp):
+    """Keep raw Rust names, JS export aliases and TypeScript signatures in sync."""
+    source = temp / "default_names.rs"
+    source.write_text("""
+        #![allow(non_snake_case)]
+        pub fn r#default(r#this: u32, r#class: u32) -> bool { r#this == r#class }
+        pub fn renamed(arguments: bool, eval: bool) -> bool { arguments != eval }
+        pub fn mixed(v2: u32, text: &str) -> u32 { if text.is_empty() { 0 } else { v2 } }
+        fn helper_u8(x: u32) -> u32 { x }
+        pub fn byte(rust_helper: u8, rust_helper_u8: u32) -> u32 {
+            helper_u8(rust_helper as u32 + rust_helper_u8)
+        }
+        pub fn repeated(Array: u32, Math: u32) -> Vec<u32> { vec![Math.wrapping_mul(Array); 2] }
+        pub fn numbers(Number: &[i32], Object: u32) -> u32 { Number.len() as u32 + Object }
+        pub fn chars(String: &str, TypeError: bool) -> String {
+            let mut s = String::new();
+            if TypeError { for c in String.chars() { s.push(c); } }
+            s
+        }
+    """)
+    llbc = extract_fixture("default_names", bundle, rust_env, temp, source)
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
+    bindings = temp / "default_names.json"
+    types = temp / "default_names.mts"
+    checks = []
+    modules = []
+    for name in ["plain", "readable", "compact"]:
+        output = temp / f"names_{name}.mjs"
+        bindings.write_text(json.dumps({"exports": {"renamed": "class"}, "readable_locals": name != "plain",
+                                        "compact_locals": name == "compact"}))
+        run([emitter, llbc, output, bindings])
+        modules.append(output)
+        checks.append(f"""
+            import {name}Default, * as {name} from "./{output.name}";
+            const {name}Equal: boolean = {name}Default(1, 1);
+            const {name}Different: boolean = {name}.class(false, true);
+            const {name}Mixed: number = {name}.mixed(7, "x");
+            // @ts-expect-error The first argument is a number, never a TypeScript this parameter.
+            {name}.default(1);
+            // @ts-expect-error Renaming must preserve the argument types.
+            {name}.class(false, 0);
+        """)
+
+    # A callable `then` breaks dynamic import. It may remain an internal Rust
+    # callee or be exported under a safe name. Keep a private ID between roots.
+    fixture = temp / "report_names.rs"
+    fixture.write_text("""
+        pub fn then() -> u32 { 7 }
+        fn hidden(n: u32) -> u32 { n }
+        pub fn pick(first: bool, a: u32, b: u32) -> u32 {
+            if first { hidden(a) } else if b == 0 { then() } else { hidden(b) }
+        }
+    """)
+    report_llbc = extract_fixture("report_names", bundle, rust_env, temp, fixture)
+    decls = llbc_decls(json.loads(report_llbc.read_bytes())["translated"]["fun_decls"])
+    ids = {llbc_path(d["item_meta"]["name"])[-1]["Ident"][0]: i for i, d in enumerate(decls)
+           if d and d["item_meta"]["is_local"]}
+    alias = {"exports": {"then": "ready"}}
+    filtered = {"export_only": ["pick"]}
+    for profile, config, arities in [("aliased", alias, {"ready": 0, "pick": 3}),
+                                      ("filtered", filtered, {"pick": 3})]:
+        bindings.write_text(json.dumps(config))
+        inventory = [[ids["pick"], "pick", "pick"]]
+        if profile == "aliased":
+            inventory.append([ids["then"], "then", "ready"])
+        for kind, expected in [("inventory", sorted(inventory)), ("arities", arities)]:
+            output = temp / f"names_{profile}_{kind}.mjs"
+            report = output.with_suffix(".json")
+            run([emitter, report_llbc, output, bindings, f"--export-{kind}", report])
+            actual = json.loads(report.read_bytes())
+            if actual != expected or (kind == "arities" and any(type(n) is not int for n in actual.values())):
+                raise SystemExit(f"Wrong {profile} export {kind}: {actual!r}")
+        for suffix in ["mjs", "d.mts"]:
+            if ((temp / f"names_{profile}_arities.{suffix}").read_bytes() !=
+                    (temp / f"names_{profile}_inventory.{suffix}").read_bytes()):
+                raise SystemExit(f"Requesting a different report changed {profile} {suffix}")
+    checks.append("""
+        import * as aliased from "./names_aliased_arities.mjs";
+        import * as filtered from "./names_filtered_arities.mjs";
+        const value: number = filtered.pick(false, aliased.ready(), 0);
+        // @ts-expect-error The original unsafe name is absent.
+        aliased.then();
+        // @ts-expect-error An internal callee does not become public.
+        filtered.then();
+        // @ts-expect-error The alias takes no arguments.
+        aliased.ready(1);
+    """)
+    types.write_text("\n".join(checks))
+    run(["node", "node_modules/typescript/bin/tsc", "--noEmit", "--strict", "--module", "NodeNext", types])
+    run(["node", "--input-type=module", "-e", """
+        import assert from "node:assert/strict";
+        import { pathToFileURL } from "node:url";
+        import { readFileSync } from "node:fs";
+        const reference = await import(pathToFileURL(process.argv[1]));
+        for (const name of ["aliased", "filtered"]) {
+            const base = new URL("./names_" + name + "_arities", pathToFileURL(process.argv[1]));
+            const api = await import(base + ".mjs");
+            const lengths = Object.fromEntries(Object.entries(api).map(([key, fn]) => [key, fn.length]));
+            assert.deepEqual(lengths, JSON.parse(readFileSync(new URL(base + ".json"), "utf8")));
+            if (name === "aliased") assert.equal(api.ready(), 7);
+            assert.equal(api.pick(false, 9, 0), 7);
+            assert.equal(api.pick(true, 9, 0), 9);
+        }
+        for (const path of process.argv.slice(2)) {
+            const api = await import(pathToFileURL(path));
+            assert.deepEqual(Object.keys(api), ["byte", "chars", "class", "default", "mixed", "numbers", "repeated"]);
+            for (const x of [0, 1, 0xffffffff]) {
+                assert.equal(api.default(x, 1), reference.equal_u32(x, 1));
+                assert.equal(api.class(!x, false), reference.different_bool(!x, false));
+            }
+            assert.equal(api.mixed(7, "x"), 7);
+            assert.throws(() => api.class(false, 0), TypeError);
+            assert.equal(api.byte(255, 3), 258);
+            assert.throws(() => api.byte(256, 3), RangeError);
+            assert.deepEqual(api.repeated(0xffffffff, 2), [0xfffffffe, 0xfffffffe]);
+            assert.equal(api.numbers([1, -2], 3), 5);
+            assert.throws(() => api.numbers([-0], 3), TypeError);
+            assert.equal(api.chars("a🦀", true), "a🦀");
+            assert.throws(() => api.chars(false, true), {name: "TypeError", message: "Invalid Rust value"});
+        }
+    """, temp / "branching.mjs", *modules])
+
+    # Neither semantic rejection nor an output collision may publish part of
+    # the module/declaration/report triple, or truncate an existing file.
+    dest = temp / "names_refused"
+    dest.mkdir()
+    output, declaration, report = (dest / f"module.{ext}" for ext in ["mjs", "d.mts", "json"])
+    command = [emitter, report_llbc, output, bindings]
+    # Isolate accidental literal filenames such as "--selected-roots".
+    attempt = partial(subprocess.run, cwd=dest, text=True, capture_output=True, timeout=10)
+    for config, diagnostic in [
+        ({}, "unsafe then export for dynamic import"),
+        ({"export_only": ["pick"], "exports": {"pick": "then"}}, "unsafe then export for dynamic import"),
+        ({"exports": {"then": "pick"}}, "invalid or duplicate JS export"),
+        ({"export_only": ["hidden"]}, "missing public selection"),
+        ({"export_only": ["pick", "pick"]}, "empty or duplicate export_only selection"),
+    ]:
+        bindings.write_text(json.dumps(config))
+        result = attempt([*command, "--export-inventory", report])
+        require_rejection(result, "default export names", diagnostic=diagnostic)
+        if any(dest.iterdir()):
+            raise SystemExit(f"Refused export selection left outputs for {config}")
+    bindings.write_text(json.dumps(filtered))
+    for flags in [
+        ["--export-inventory"],
+        ["--export-arities", ""],
+        ["--export-inventory", "--export-arities"],
+        ["--export-arities", "--selected-roots"],
+        ["--export-arities", report, "--export-inventory", report],
+    ]:
+        result = attempt([*command, *flags])
+        require_rejection(result, "default report arguments", diagnostic="usage: llbc-emit-js")
+        if any(dest.iterdir()):
+            raise SystemExit("Invalid report arguments left outputs")
+    for existing, requested in [
+        (output, report), (declaration, report), (report, report),
+        (None, output), (None, declaration), (None, dest / "missing" / "report.json"),
+    ]:
+        if existing:
+            existing.write_bytes(b"preserve")
+        result = attempt([*command, "--export-arities", requested])
+        path = existing or requested
+        if (result.returncode != 1 or result.stdout or
+                not result.stderr.startswith(f"LLBC emission failed: {path}: ")):
+            raise SystemExit(f"Expected a publication error for {path}, got {result!r}")
+        if set(dest.iterdir()) != ({existing} if existing else set()) or (existing and existing.read_bytes() != b"preserve"):
+            raise SystemExit(f"Export report publication clobbered or leaked files at {path}")
+        if existing:
+            existing.unlink()
 
 
 @timed("branching")
@@ -827,8 +2062,66 @@ def verify_branching(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/branching_native.rs", "-o", native], env=rust_env)
     run(["node", "tools/branching.mjs", native, output])
+    verify_default_export_names(bundle, rust_env, temp)
     run(["node", "tools/verify_shared_branching.mjs", ROOT / "target/emitter/debug",
          temp / "branching.llbc", native, output, temp / "shared-branching"])
+    verify_scalar_joins(bundle, rust_env, temp)
+
+
+def verify_scalar_joins(bundle, rust_env, temp):
+    """Require the canonical path to share continuations without raising the block limit."""
+    run = partial(subprocess.run, cwd=ROOT, env=rust_env, check=True, capture_output=True, text=True)
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+
+    def budget(llbc, output, bindings, *flags):
+        result = run([emitter, "--shared", llbc, output, bindings, *flags], check=False)
+        message = "LLBC emission failed: scalar Core block budget exceeded"
+        require_rejection(result, "scalar joins", diagnostic=message)
+        if result.stdout or result.stderr != message + "\n":
+            raise AssertionError(f"unexpected refusal: {result!r}")
+        require_no_emitter_outputs(output, "scalar joins")
+
+    for seed, count in [(5001, 752), (5003, 672), (5010, 672)]:
+        work = temp / f"joins-{seed}"
+        run(["node", "tools/rust_js_differential.mjs", "--only-generate", work,
+             "--seed", str(seed), "--depth", "1", "--types", "u32,bool", "--without",
+             "generic,generic-closure,closure,closure-mut,option-closure,array,usize,enum,result,record,checked,for"])
+        llbc = extract_fixture("joins", bundle, rust_env, work, work / "src/lib.rs")
+        output = work / "joined.mjs"
+        bindings = work / "bindings.json"
+        budget(llbc, output, bindings)
+        run([emitter, "--shared", llbc, output, bindings, "--canonical-output"])
+        if (not output.with_suffix(".d.mts").is_file()
+                or output.read_text().startswith("// Generated from Charon LLBC.")):
+            raise AssertionError(f"seed {seed} did not produce a shared module and declarations")
+        run(["rustc", "--edition=2024", "-C", "overflow-checks=on", work / "native.rs", "-o", work / "native"])
+        expected = run([work / "native"]).stdout
+        actual = run(["node", work / "runner.mjs", output, work / "cases.json"]).stdout
+        if len(expected.splitlines()) != count or expected != actual:
+            raise AssertionError(f"seed {seed} must agree with Rust on {count} calls")
+        print(f"Canonical scalar joins: seed {seed}, {count} calls agree.")
+
+    # Each join must pass the last write to the next branch. At 43
+    # switches even the shared graph exceeds the original 128-block cap.
+    bindings = temp / "flip.json"
+    bindings.write_text(json.dumps({"exports": {"flip": "flip"}}))
+    for n in (7, 43):
+        name = f"flip_{n}"
+        source, output = temp / f"{name}.rs", temp / f"{name}.mjs"
+        source.write_text("pub fn flip(mut x: bool) -> bool {\n" +
+                          "if x { x = false; } else { x = true; }\n" * n + "x }\n")
+        llbc = extract_fixture(name, bundle, rust_env, temp, source)
+        if n == 43:
+            budget(llbc, output, bindings, "--canonical-output")
+        else:
+            run([emitter, "--shared", llbc, output, bindings, "--canonical-output"])
+            run(["node", "--input-type=module", "-e", """
+                import assert from 'node:assert/strict';
+                import { pathToFileURL } from 'node:url';
+                const { flip } = await import(pathToFileURL(process.argv[1]));
+                for (const x of [true, false]) assert.equal(flip(x), !x);
+                assert.throws(() => flip(1), TypeError);
+            """, output])
 
 
 SCANNER_PUBLISHED = ("scanner.mjs", "scanner.d.mts", "expected.json", "scanner-cases.mjs", "scanner-types.mts", "legacy-scalar.mjs", "legacy.mjs", "scalar.mjs", "scalar-add.mjs")
@@ -888,31 +2181,43 @@ def run_scanner_unit_stage(native, unit, baseline, checker, llbc, manifest, outp
 @timed("scanner")
 def verify_scanner(bundle, rust_env, temp):
     llbc = extract_fixture("scanner", bundle, rust_env, temp, ROOT / "src/scanner.rs")
-    baseline = temp / "scanner-baseline.mjs"
     native = temp / "scanner-native"
     run = partial(subprocess.run, cwd=ROOT, check=True)
-    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, baseline, ROOT / "bindings.json"])
+    primary = ROOT / "target/emitter/debug/llbc-emit-js"
+    compact = ROOT / "target/compact-scanner/debug/llbc-emit-js"
+    legacy = ROOT / "target/emitter/debug/llbc-emit-js-legacy-reference"
+    oracle = ROOT / "target/legacy-reference/dist/scanner.mjs"
+    installed = ROOT / "dist/scanner.mjs"
+    stage_scalar_runtimes(temp)
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/scanner_native.rs", "-o", native], env=rust_env)
-    shared = temp / "scanner-shared.mjs"
-    shared_bindings = temp / "shared-bindings.json"
-    shared_bindings.write_text('{"readable_locals": true}')
-    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, shared, shared_bindings])
-    run(["node", "tools/scanner.mjs", native, ROOT / "dist/scanner.mjs", baseline,
-         ROOT / "dist/scalar.mjs", shared, ROOT / "dist/scalar-add.mjs"])
-    # Additional opt-in workload path; retain every legacy scanner assertion.
+    readable = temp / "readable-bindings.json"
+    readable.write_text('{"readable_locals": true}')
+    profiles = [("default", ROOT / "bindings.json"), ("readable", readable)]
+    scanners = []
+    for label, emitter in (("shared", primary), ("legacy", legacy)):
+        for mode, bindings in profiles:
+            output = temp / f"scanner-{label}-{mode}.mjs"
+            run([emitter, llbc, output, bindings])
+            scanners.append(output)
+    # The packaged compact CLI must reproduce the installed scalar-unit pair.
+    cli = temp / "scanner-compact.mjs"
+    run([compact, llbc, cli, ROOT / "scanner-bindings.json"])
+    for suffix in (".mjs", ".d.mts"):
+        if cli.with_suffix(suffix).read_bytes() != installed.with_suffix(suffix).read_bytes():
+            raise SystemExit(f"Installed scanner{suffix} differs from the compact CLI")
+    run(["node", "tools/scanner.mjs", native, installed, oracle, *scanners,
+         ROOT / "dist/scalar.mjs", ROOT / "dist/scalar-add.mjs"])
+    # Keep the ordinary shared profile's certificate and getter comparisons
+    # against the saved add-only scanner, which imports its own scalar runtime.
     unit = temp / "scanner-unit-llbc.mjs"
     manifest = ROOT / "scanner-scalar-unit.json"
     run([ROOT / "target/emitter/debug/scalar-unit-emit", "llbc", llbc, manifest, unit])
-    # Getter observations must match the shipped scanner built with
-    # scanner-bindings.json. The diagnostic baseline above still checks stable inputs.
-    run_scanner_unit_stage(native, unit, ROOT / "dist/scanner.mjs",
-                           ROOT / "target/emitter/debug/scalar-unit-check",
+    run_scanner_unit_stage(native, unit, oracle, ROOT / "target/emitter/debug/scalar-unit-check",
                            llbc, manifest, ROOT / "target/scanner-unit-llbc", run)
     run(["node", "tools/scanner_slice_refusals.mjs", ROOT / "target/emitter/debug/scalar-unit-emit",
          llbc, manifest, temp / "scanner-slice-refusals", ROOT / "src/scanner.rs"])
-    run(["python3", "tools/test_readable_order.py", ROOT / "target/emitter/debug/llbc-emit-js",
-         llbc, shared_bindings, temp])
+    run(["python3", "tools/test_readable_order.py", primary, llbc, readable, temp])
     order_llbc = extract_fixture("guard_order", bundle, rust_env, temp)
     order_native = temp / "guard-order-native"
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
@@ -920,27 +2225,40 @@ def verify_scanner(bundle, rust_env, temp):
     order_outputs = []
     compact_bindings = temp / "compact-bindings.json"
     compact_bindings.write_text('{"readable_locals": true, "compact_locals": true}')
-    for mode, bindings in [("default", ROOT / "bindings.json"), ("readable", shared_bindings),
-                           ("compact", compact_bindings)]:
-        output = temp / f"guard-order-{mode}.mjs"
-        run([ROOT / "target/emitter/debug/llbc-emit-js", order_llbc, output, bindings])
-        order_outputs.append(output)
+    for label, emitter in (("shared", primary), ("control", compact), ("legacy", legacy)):
+        for mode, bindings in [*profiles, ("compact", compact_bindings)]:
+            output = temp / f"guard-order-{label}-{mode}.mjs"
+            run([emitter, order_llbc, output, bindings])
+            order_outputs.append(output)
     run(["node", "tools/guard_order.mjs", order_native, *order_outputs])
+    verify_byte_index(bundle, rust_env, temp)
+
+
+@timed("byte_index")
+def verify_byte_index(bundle, rust_env, temp):
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     index_fixture = emit_fixture("byte_index", bundle, rust_env, temp)
+    compact = temp / "byte-index-compact.mjs"
+    bindings = temp / "byte-index-bindings.json"
+    bindings.write_text('{"readable_locals": true, "compact_locals": true}')
+    run([ROOT / "target/emitter/debug/llbc-emit-js", temp / "byte_index.llbc", compact, bindings])
     run(["node", "--input-type=module", "-e", """
         import assert from 'node:assert/strict';
         import { pathToFileURL } from 'node:url';
+        import { checkByteIndex } from './tools/byte_index_cases.mjs';
         const { read_byte } = await import(pathToFileURL(process.argv[1]));
+        const compact = await import(pathToFileURL(process.argv[2]));
         assert.equal(read_byte(Uint8Array.of(4, 255), 1), 255);
         assert.throws(() => read_byte(Uint8Array.of(4), 1), /^Error: Rust panic$/);
         assert.throws(() => read_byte(Uint8Array.of(), 0xffffffff), /^Error: Rust panic$/);
-    """, index_fixture])
+        checkByteIndex(compact.read_byte, read_byte, assert);
+    """, index_fixture, compact])
 
 
 @timed("numeric_enum")
 def verify_numeric_enum(bundle, rust_env, temp):
     llbc = extract_fixture("numeric_enum", bundle, rust_env, temp)
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     emitter = ROOT / "target/emitter/debug/llbc-emit-js"
     output = temp / "numeric_enum.mjs"
     compact = temp / "numeric_enum_compact.mjs"
@@ -953,42 +2271,25 @@ def verify_numeric_enum(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "--test", source, "-o", native], env=rust_env)
     run([native])
+    oracle = temp / "numeric_enum-oracle"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/aeneas_enum_helpers_native.rs", "-o", oracle], env=rust_env)
     run(["node", "--input-type=module", "-e", """
-        import assert from 'node:assert/strict';
         import { pathToFileURL } from 'node:url';
-        for (const path of process.argv.slice(1)) {
-            const { register, respond, respond_remapped, respond_checked } =
-                await import(pathToFileURL(path));
-            assert.equal(register(false), 8);
-            assert.equal(register(true), 0xffffffff);
-            assert.equal(respond(8), 100);
-            assert.equal(respond(2), 200);
-            assert.equal(respond(0xffffffff), 200);
-            assert.equal(respond(0), 17);
-            assert.equal(respond_remapped(8), 200);
-            assert.equal(respond_remapped(2), 100);
-            assert.equal(respond_checked(8, 9), 10);
-            assert.equal(respond_checked(0, 0xffffffff), 17);
-            assert.throws(() => respond_checked(2, 0xffffffff), /Rust panic/);
+        import { check } from './tools/aeneas_enum_helpers_cases.mjs';
+        import { execFileSync } from 'node:child_process';
+        const native = execFileSync(process.argv[1], {encoding: 'utf8'});
+        for (const path of process.argv.slice(2)) {
+            console.log(check(await import(pathToFileURL(path)), native));
         }
-    """, output, compact])
-    for module, name, expected in [
-        (compact, "respond", 1),
-        (compact, "respond_remapped", 2),
-        (compact, "respond_checked", 2),
-        (ROOT / "dist/todo-app.mjs", "select_filters", 1),
-    ]:
-        body = re.search(rf"^function \$rust_{name}\([^\n]*\) \{{\n(.*?)^\}}",
-                         module.read_text(), re.M | re.S)
-        if body is None or body[1].count("switch (") != expected:
-            raise SystemExit(f"Expected {expected} switch(es) in {module.name}:{name}")
+    """, oracle, output, compact])
     unsupported = temp / "narrow_enum.rs"
     unsupported.write_text(source.read_text()
                            .replace("#[repr(u32)]", "#[repr(u8)]")
                            .replace("4_294_967_295", "255"))
     verify_rejection("narrow_enum", "only local fieldless #[repr(u32)] enums are supported",
                      bundle, rust_env, temp, source=unsupported)
-    print("Enum dispatch uses one switch for matching tags and preserves remapping and panic order.")
+    print("Enum dispatch agrees with native Rust on sparse tags, remapping and panic order.")
 
 
 @timed("try_from_enum")
@@ -1006,31 +2307,23 @@ def verify_try_from_enum(bundle, rust_env, temp):
     source = ROOT / "tools/try_from_enum.rs"
     run(["rustc", "--edition=2024", "--test", source, "-o", native], env=rust_env)
     run([native])
+    oracle = temp / "try_from_enum-oracle"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
+         "tools/aeneas_enum_results_native.rs", "-o", oracle], env=rust_env)
     run(["node", "--input-type=module", "-e", """
-        import assert from 'node:assert/strict';
         import { pathToFileURL } from 'node:url';
-        for (const path of process.argv.slice(1)) {
-            const { classify, remapped } = await import(pathToFileURL(path));
-            assert.equal(classify(8), 100);
-            assert.equal(classify(0), 200);
-            assert.equal(classify(0xffffffff), 200);
-            assert.equal(classify(1), 17);
-            assert.equal(remapped(8), 200);
-            assert.equal(remapped(0), 100);
-            assert.equal(remapped(1), 17);
-            assert.throws(() => remapped(99), /Rust panic/);
+        import { check } from './tools/aeneas_enum_results_cases.mjs';
+        import { execFileSync } from 'node:child_process';
+        const native = execFileSync(process.argv[1], {encoding: 'utf8'});
+        for (const path of process.argv.slice(2)) {
+            console.log(check(await import(pathToFileURL(path)), native));
         }
-    """, output, compact])
-    emitted = compact.read_text()
-    dispatcher = re.search(r"^function \$rust_classify\([^\n]*\) \{\n(.*?)^\}",
-                           emitted, re.M | re.S)
-    if dispatcher is None or dispatcher[1].count("switch (") != 1 or "try_from" in dispatcher[1]:
-        raise SystemExit("Expected one switch and no converter call in the TryFrom dispatcher")
+    """, oracle, output, compact])
     unsupported = temp / "try_from_error.rs"
     unsupported.write_text(source.read_text().replace("type Error = ();", "type Error = u32;")
                            .replace("Err(())", "Err(1)")
                            .replace("Err(check_rejection(code))", "{ check_rejection(code); Err(1) }"))
-    verify_rejection("try_from_error", "only Result<fieldless #[repr(u32)] enum, ()> is supported",
+    verify_rejection("try_from_error", "TryFrom requires u32, an explicit numeric enum and unit error",
                      bundle, rust_env, temp, bindings=bindings, source=unsupported)
     print("TryFrom enum dispatch preserves zero, sparse tags, rejection, and effectful remaps.")
 
@@ -1068,7 +2361,7 @@ def verify_todo(bundle, rust_env, temp):
     json_llbc = extract_fixture("todo_json_fixture", bundle, rust_env, temp)
     for source in (llbc, json_llbc):
         run(["node", "tools/llbc_public_collections.mjs", ROOT / "target/emitter/debug/scalar-unit-emit",
-             source, ROOT / "dist/todo.mjs", native, ROOT / "node_modules/typescript/bin/tsc"])
+             source, ROOT / "target/legacy-reference/dist/todo.mjs", native, ROOT / "node_modules/typescript/bin/tsc"])
     # All currently supported local-output modes, plus the actual shipped module.
     # New output modes should extend this matrix when they land.
     modules = [("shipped", ROOT / "dist/todo.mjs")]
@@ -1086,7 +2379,7 @@ def verify_todo(bundle, rust_env, temp):
             require_no_emitter_outputs(module, name)
             result = subprocess.run(command, text=True, capture_output=True)
             require_rejection(result, f"Todo add-only refusal {name}",
-                              diagnostic="add-only runtime requested for a non-add scalar operation")
+                              diagnostic="add-only requires a complete unhosted module")
             require_no_emitter_outputs(module, name)
             print(f"Emitter rejected unsupported todo output profile: {name}", flush=True)
             continue
@@ -1140,58 +2433,208 @@ def verify_explicit_units(temp, retirement, native_env, bundle):
             run(["cmp", out / f"{name}.{suffix}", comparison / f"{name}.explicit.{suffix}"])
 
 
+def verify_record_proto(bundle, rust_env, temp):
+    """A plain record must own its __proto__ field, even inside an enum."""
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120, text=True)
+    source = temp / "record_proto.rs"
+    schema = """
+        pub struct Row { pub stamp: u32, pub __proto__: u32 }
+        pub enum Input { Row(Row), Empty }
+    """
+    source.write_text(schema + """
+        pub fn make(n: u32) -> Row {
+            let mut row = Row { stamp: n, __proto__: n };
+            row.__proto__ += 1;
+            row
+        }
+        pub fn read(input: Input) -> u32 {
+            match input { Input::Row(row) => row.__proto__, Input::Empty => 0 }
+        }
+    """)
+    llbc = extract_fixture("record_proto", bundle, rust_env, temp, source=source)
+    output = temp / "record_proto.mjs"
+    emitter = ROOT / "target/emitter/debug/llbc-emit-js"
+    run([emitter, llbc, output, ROOT / "bindings.json"])
+    plain = temp / "record_proto_plain.mjs"
+    selection = temp / "record_proto_plain.json"
+    selection.write_text('{"export_only":["make"]}')
+    run([emitter, llbc, plain, selection])
+    native = temp / "record-proto-native"
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", "-", "-o", native],
+        env=rust_env, input=source.read_text() + """
+            fn main() {
+                for n in [0, 1, 17, u32::MAX - 1] {
+                    println!("{} {}", n, read(Input::Row(make(n))));
+                }
+            }
+        """)
+    run(["node", "--input-type=module", "-e", r"""
+        import assert from "node:assert/strict";
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const { make, read } = await import(pathToFileURL(process.argv[1]));
+        const plain = await import(pathToFileURL(process.argv[2]));
+        assert.equal(read({ $tag: "Empty" }), 0);
+        for (const line of readFileSync(0, "utf8").trim().split("\n")) {
+            const [n, expected] = line.split(" ").map(Number);
+            for (const create of [make, plain.make]) {
+                const row = create(n);
+                assert.deepStrictEqual(row, { stamp: n, ["__proto__"]: expected });
+                assert.deepStrictEqual(Object.getOwnPropertyDescriptor(row, "__proto__"),
+                    { value: expected, writable: true, enumerable: true, configurable: true });
+                assert.equal(read({ $tag: "Row", _0: row }), expected);
+                const inherited = Object.assign(Object.create(row), { stamp: n });
+                assert.throws(() => read({ $tag: "Row", _0: inherited }), TypeError);
+                let first = true;
+                assert.throws(() => read({ $tag: "Row", get _0() {
+                    if (!first) return inherited;
+                    first = false;
+                    return row;
+                }}), TypeError);
+                row.__proto__ = n;
+                assert.equal(Object.getPrototypeOf(row), Object.prototype);
+                assert.equal(read({ $tag: "Row", _0: row }), n);
+                assert.equal(create(n).__proto__, expected);
+            }
+        }
+        for (const create of [make, plain.make]) {
+            assert.throws(() => create(0xffffffff), /^Error: Rust panic$/);
+        }
+    """, output, plain], input=run([native], capture_output=True).stdout)
+
+    for label, roots in [("plain", ["make"]), ("enum", ["make", "read"])]:
+        owned = temp / f"record_proto_owned_{label}.json"
+        owned.write_text(json.dumps({"owned_collections": True, "export_only": roots}))
+        refused = owned.with_suffix(".mjs")
+        require_no_emitter_outputs(refused, "owned record __proto__")
+        result = subprocess.run([emitter, llbc, refused, owned], text=True, capture_output=True)
+        require_rejection(result, "owned record __proto__", diagnostic="unsupported record field __proto__")
+        require_no_emitter_outputs(refused, "owned record __proto__")
+
+    for mutation in ("index", "type"):
+        document = json.loads(llbc.read_text())
+        make = next(d for d in llbc_decls(document["translated"]["fun_decls"])
+                    if d and llbc_path(d["item_meta"]["name"])[-1].get("Ident") == ["make", 0])
+        statements = make["body"]["Structured"]["body"]["statements"]
+        [field] = [s["kind"]["Assign"][0] for s in statements
+                   if "Assign" in s["kind"] and "Projection" in s["kind"]["Assign"][0]["kind"]]
+        if mutation == "index":
+            field["kind"]["Projection"][1]["Field"][1] = 99
+        else:
+            field["ty"] = {"Untagged": {"Scalar": "Bool"}}
+        verify_malformed_llbc(temp, f"record_proto_bad_{mutation}", document,
+                              "payload field update index or type mismatch")
+
+    incoming = temp / "record_proto_incoming.rs"
+    incoming.write_text(schema + """
+        pub fn update(input: Input) -> u32 {
+            match input {
+                Input::Row(mut row) => { row.__proto__ += 1; row.__proto__ }
+                Input::Empty => 0,
+            }
+        }
+    """)
+    verify_rejection("record_proto_incoming",
+                     "payload field update requires an unborrowed private scalar record",
+                     bundle, rust_env, temp, source=incoming)
+
+
 @timed("records")
 def verify_records(bundle, native_env, temp):
-    run = partial(subprocess.run, cwd=ROOT, check=True)
+    run = partial(subprocess.run, cwd=ROOT, check=True, timeout=120)
     call_fixtures = ROOT / "target/browser-fixtures"
     call_fixtures.mkdir(parents=True, exist_ok=True)
     records = call_fixtures / "records.mjs"
-    run(["cargo", "run", "--quiet", "--locked", "--manifest-path", "emitter/Cargo.toml", "--target-dir", ROOT / "target/lint", "--example", "record-fixture", "--", records])
+    run(["cargo", "run", "--quiet", "--locked", "--manifest-path", "emitter/Cargo.toml",
+         "--target-dir", ROOT / "target/lint", "--example", "record-fixture", "--", records])
+
+    # Keep the reference runtime out of the production module directory.
+    binaries = ROOT / "target/emitter/debug"
+    compiler = binaries / "llbc-emit-js"
+    reference = binaries / "llbc-emit-js-legacy-reference"
+    if compiler.samefile(reference):
+        raise SystemExit("Record comparisons require separate compiler and legacy reference binaries")
+    shared, legacy = temp / "record-shared", temp / "record-legacy"
+    shared.mkdir()
+    legacy.mkdir()
+    stage_scalar_runtimes(legacy)
+
+    def emit(source, stem, names):
+        manifest = temp / f"{stem}.json"
+        exports = [{"name": name, "function": i} for i, name in enumerate(names)]
+        manifest.write_text(json.dumps({"roots": names, "exports": exports, "boundary": "checked_rust_scalars"}))
+        bindings = temp / f"{stem}-bindings.json"
+        bindings.write_text(json.dumps({"owned_collections": True, "export_only": names}))
+        filename = f"{stem}.mjs"
+        direct = call_fixtures / filename
+        run([binaries / "scalar-unit-emit", "llbc", source, manifest, direct])
+        run([compiler, source, shared / filename, bindings])
+        run([reference, source, legacy / filename, bindings])
+        # The frozen legacy reference imports Lean's scalar runtime. Catch
+        # accidentally invoking the default CLI for both differential legs.
+        if 'from "./scalar.mjs"' not in (legacy / filename).read_text():
+            raise SystemExit(f"{stem} did not come from the legacy reference")
+        return {"llbc": source, "manifest": manifest, "direct": direct,
+                "shared": shared / filename, "legacy": legacy / filename}
+
     llbc = extract_fixture("record_value_fixture", bundle, native_env, temp)
-    bindings = temp / "record-bindings.json"
-    bindings.write_text('{"owned_collections":true,"export_only":["snapshot","empty"]}')
-    legacy = temp / "record-legacy.mjs"
-    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, legacy, bindings])
-    driver = temp / "record-native.rs"
-    driver.write_text('#[path=' + json.dumps(str(ROOT / "tools/record_value_fixture.rs")) + '] mod fixture;\n' + r'''use std::io::{self,BufRead};fn main(){std::panic::set_hook(Box::new(|_|{}));let _=fixture::empty();let _=fixture::rewrite as fn(u32,bool,bool)->fixture::Snapshot;for line in io::stdin().lock().lines(){let line=line.unwrap();let args:Vec<_>=line.split_whitespace().collect();let result=std::panic::catch_unwind(||fixture::snapshot(args[0].parse().unwrap(),args[1].parse().unwrap()));match result{Ok(v)=>println!("{} {} {} {} {} {} {}",v.before.count,v.after.count,v.alias.count,v.observed,v.before.enabled,v.after.enabled,v.alias.enabled),Err(_)=>println!("panic")}}}''')
-    native = temp / "record-native"
-    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", driver, "-o", native], env=native_env)
-    run(["node", "tools/record_values.mjs", native, records, legacy])
-    source_records = call_fixtures / "llbc-records.mjs"
-    source_rewrite = call_fixtures / "llbc-rewrite.mjs"
-    manifest = temp / "llbc-records.json"
-    manifest.write_text(json.dumps({"roots":["snapshot","empty"],"exports":[{"name":"snapshot","function":0},{"name":"empty","function":1}],"boundary":"checked_rust_scalars"}))
-    run([ROOT / "target/emitter/debug/scalar-unit-emit", "llbc", llbc, manifest, source_records])
-    run(["node", "tools/record_values.mjs", native, source_records])
-    rewrite_manifest = temp / "llbc-rewrite.json"
-    rewrite_manifest.write_text(json.dumps({"roots":["rewrite"],"exports":[{"name":"rewrite","function":0}],"boundary":"checked_rust_scalars"}))
-    run([ROOT / "target/emitter/debug/scalar-unit-emit", "llbc", llbc, rewrite_manifest, source_rewrite])
-    rewrite_bindings = temp / "rewrite-bindings.json"
-    rewrite_bindings.write_text('{"owned_collections":true,"export_only":["rewrite"]}')
-    legacy_rewrite = temp / "legacy-rewrite.mjs"
-    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, legacy_rewrite, rewrite_bindings])
-    rewrite_driver = temp / "rewrite-native.rs"
-    rewrite_driver.write_text(driver.read_text().replace('fixture::snapshot(args[0].parse().unwrap(),args[1].parse().unwrap())','fixture::rewrite(args[0].parse().unwrap(),args[1].parse().unwrap(),args[2].parse().unwrap())'))
-    native_rewrite = temp / "rewrite-native"
-    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", rewrite_driver, "-o", native_rewrite], env=native_env)
     keyword_source = temp / "record-keyword.rs"
-    keyword_source.write_text('pub struct Keyword {pub r#type:u32,pub r#default:bool} pub fn keywords(value:u32,flag:bool)->Keyword{let mut state=Keyword{r#type:value,r#default:flag};state.r#type+=1;state}')
+    keyword_source.write_text("""
+        pub struct Keyword { pub r#type: u32, pub r#default: bool }
+        pub fn keywords(value: u32, flag: bool) -> Keyword {
+            let mut state = Keyword { r#type: value, r#default: flag };
+            state.r#type += 1;
+            state
+        }
+    """)
     keyword_llbc = extract_fixture("record_keyword", bundle, native_env, temp, keyword_source)
-    keyword_manifest = temp / "record-keyword.json"
-    keyword_manifest.write_text('{"roots":["keywords"],"exports":[{"name":"keywords","function":0}],"boundary":"checked_rust_scalars"}')
-    keyword_module = call_fixtures / "llbc-keywords.mjs"
-    run([ROOT / "target/emitter/debug/scalar-unit-emit", "llbc", keyword_llbc, keyword_manifest, keyword_module])
-    keyword_bindings = temp / "keyword-bindings.json"
-    keyword_bindings.write_text('{"owned_collections":true,"export_only":["keywords"]}')
-    keyword_legacy = temp / "keyword-legacy.mjs"
-    run([ROOT / "target/emitter/debug/llbc-emit-js", keyword_llbc, keyword_legacy, keyword_bindings])
-    keyword_driver = temp / "keyword-native.rs"
-    keyword_driver.write_text('#[path=' + json.dumps(str(keyword_source)) + '] mod fixture;\n' + r'''use std::io::{self,BufRead};fn main(){std::panic::set_hook(Box::new(|_|{}));for line in io::stdin().lock().lines(){let line=line.unwrap();let args:Vec<_>=line.split_whitespace().collect();let result=std::panic::catch_unwind(||fixture::keywords(args[0].parse().unwrap(),args[1].parse().unwrap()));match result{Ok(v)=>println!("{} {}",v.r#type,v.r#default),Err(_)=>println!("panic")}}}''')
-    keyword_native = temp / "keyword-native"
-    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", keyword_driver, "-o", keyword_native], env=native_env)
+    snapshot = emit(llbc, "llbc-records", ["snapshot", "empty"])
+    rewrite = emit(llbc, "llbc-rewrite", ["rewrite"])
+    keyword = emit(keyword_llbc, "llbc-keywords", ["keywords"])
+
+    # One native executable serves all three requests and both emitters.
+    native = temp / "record-native"
+    driver = temp / "record-native.rs"
+    driver.write_text(
+        '#[path=' + json.dumps(str(ROOT / "tools/record_value_fixture.rs")) + '] mod fixture;\n'
+        '#[path=' + json.dumps(str(keyword_source)) + '] mod keyword;\n' + r"""
+        use std::io::{self, BufRead};
+        fn main() {
+            std::panic::set_hook(Box::new(|_| {}));
+            let _ = fixture::empty();
+            let operation = std::env::args().nth(1).unwrap();
+            assert!(matches!(operation.as_str(), "snapshot" | "rewrite" | "keywords"));
+            for line in io::stdin().lock().lines() {
+                let line = line.unwrap();
+                let mut args = line.split_whitespace();
+                let n = args.next().unwrap().parse::<u32>().unwrap();
+                let flag = args.next().unwrap().parse::<bool>().unwrap();
+                let choose = args.next().map(|s| s.parse::<bool>().unwrap());
+                assert!(args.next().is_none());
+                assert_eq!(operation == "rewrite", choose.is_some());
+                let result = std::panic::catch_unwind(|| {
+                    if operation == "keywords" {
+                        let v = keyword::keywords(n, flag);
+                        return format!("{} {}", v.r#type, v.r#default);
+                    }
+                    let v = match choose {
+                        Some(b) => fixture::rewrite(n, flag, b),
+                        None => fixture::snapshot(n, flag),
+                    };
+                    format!("{} {} {} {} {} {} {}", v.before.count, v.after.count,
+                            v.alias.count, v.observed, v.before.enabled, v.after.enabled, v.alias.enabled)
+                });
+                println!("{}", result.unwrap_or_else(|_| "panic".to_string()));
+            }
+        }
+    """)
+    run(["rustc", "--edition=2024", "-C", "overflow-checks=on", driver, "-o", native], env=native_env)
+    snapshot["handbuilt"] = records
     config = temp / "record-source-config.json"
-    config.write_text(json.dumps({k:str(v) for k,v in {"snapshot":source_records,"rewrite":source_rewrite,"legacy":legacy_rewrite,"native_snapshot":native,"native_rewrite":native_rewrite,"checker":ROOT / "target/emitter/debug/scalar-unit-check","llbc":llbc,"snapshot_manifest":manifest,"rewrite_manifest":rewrite_manifest,"keyword":keyword_module,"keyword_legacy":keyword_legacy,"keyword_native":keyword_native,"keyword_llbc":keyword_llbc,"keyword_manifest":keyword_manifest}.items()}))
+    config.write_text(json.dumps({"snapshot": snapshot, "rewrite": rewrite, "keywords": keyword,
+                                  "native": native, "checker": binaries / "scalar-unit-check"}, default=str))
     run(["node", "tools/llbc_records.mjs", config])
+    verify_record_proto(bundle, native_env, temp)
     # Exact fresh diagnostic controls captured with the narrow record admission fix.
     for name,diagnostic,source_text in [
         ("record_drop", "trait/destructor implementations on admitted records require separate lowering", 'pub struct Guard { pub count: u32 } impl Drop for Guard {fn drop(&mut self) {}} pub fn make(count:u32)->Guard{Guard{count}}'),
@@ -1200,9 +2643,14 @@ def verify_records(bundle, native_env, temp):
         verify_record_refusal(name, diagnostic, source_text, bundle, native_env, temp)
     print("Fresh record destructor and mutable-borrow source cases refused before output.", flush=True)
 
-    run(["node", "node_modules/typescript/bin/tsc", "--noEmit", "--strict", "--module", "NodeNext", "tools/llbc_record_types.mts"])
-
-    run(["node", "node_modules/typescript/bin/tsc", "--noEmit", "--strict", "--module", "NodeNext", "tools/record_types.mts"])
+    # Reuse the same positive and negative TypeScript assertions on all paths.
+    source_types = ROOT / "tools/llbc_record_types.mts"
+    checks = [ROOT / "tools/record_types.mts", source_types]
+    for folder in [shared, legacy]:
+        check = folder / source_types.name
+        check.write_text(source_types.read_text().replace("../target/browser-fixtures/", "./"))
+        checks.append(check)
+    run(["node", "node_modules/typescript/bin/tsc", "--noEmit", "--strict", "--module", "NodeNext", *checks])
 
 
 def verify_record_refusal(name, diagnostic, source_text, bundle, native_env, temp):
@@ -1245,7 +2693,8 @@ def verify_all(args):
          "--target-dir", ROOT / "target/lint"])
     run(["cargo", "test", "--locked", "--manifest-path", "crates/backend-js/Cargo.toml",
          "--target-dir", ROOT / "target/lint"])
-    run(["cargo", "test", "--locked", "--manifest-path", "emitter/Cargo.toml", "--target-dir", ROOT / "target/lint"])
+    run(["cargo", "test", "--locked", "--manifest-path", "emitter/Cargo.toml", "--target-dir", ROOT / "target/lint",
+         "--features", "legacy-reference"])
     for profile in ("compact-dispatch", "compact-control"):
         run(["cargo", "test", "--locked", "--manifest-path", "crates/backend-js/Cargo.toml",
              "--target-dir", ROOT / "target/lint", "--features", profile])
@@ -1308,19 +2757,25 @@ def verify_all(args):
         verify_bit_ops(bundle, native_env, temp)
         verify_wrapping_checked(bundle, native_env, temp)
         verify_compare_not(bundle, native_env, temp)
+        verify_assertions(bundle, native_env, temp)
         verify_decimal_step(bundle, native_env, temp)
         verify_u8_ops(bundle, native_env, temp)
         verify_u64_ops(bundle, native_env, temp)
+        verify_byte_empty(bundle, native_env, temp)
         verify_const_items(bundle, native_env, temp)
         verify_ranges(bundle, native_env, temp)
         verify_iterators(bundle, native_env, temp)
         verify_closures(bundle, native_env, temp)
+        verify_shared_closures(ROOT, bundle, native_env, temp)
         verify_format_macro(bundle, native_env, temp)
         verify_collections(bundle, native_env, temp)
+        verify_shared_vectors(ROOT, bundle, native_env, temp)
         verify_text_maps(bundle, native_env, temp)
         verify_integer_to_string(bundle, native_env, temp)
         verify_vec_sort(bundle, native_env, temp)
         verify_unwrap(bundle, native_env, temp)
+        verify_option_predicates(bundle, native_env, temp)
+        verify_ord_methods(bundle, native_env, temp)
         verify_payload_enum(bundle, native_env, temp)
         verify_result_try(bundle, native_env, temp)
         verify_str_parse(bundle, native_env, temp)
@@ -1340,17 +2795,8 @@ def verify_all(args):
         verify_try_from_enum(bundle, native_env, temp)
         verify_dom_rust_types(native_env, temp)
         verify_todo(bundle, native_env, temp)
-        verify_rejection("unsupported", 'rotate: unsupported integer method "rotate_left"',
-                         bundle, native_env, temp)
-        verify_rejection("closure_callback",
-                         "mount: closures are outside the subset; pass a named fn as a host callback",
-                         bundle, native_env, temp)
-        verify_rejection("unsupported_match", "signed_match: public inputs must be u32, i32, f64 or bool",
-                         bundle, native_env, temp)
-        verify_rejection("owned_drop", "trait implementations are outside the owned collection subset",
-                         bundle, native_env, temp, "todo-bindings.json")
-        verify_rejection("result_unwrap", 'force: foreign Rust call "unwrap_err"',
-                         bundle, native_env, temp)
+        verify_unsupported(bundle, native_env, temp)
+        verify_compositions(ROOT, bundle, native_env, temp, args.chrome, args.chrome_no_sandbox)
         # Generate diagnostic call modules outside dist and production packaging.
         call_fixtures = ROOT / "target/browser-fixtures"
         call_fixtures.mkdir(parents=True, exist_ok=True)
@@ -1359,7 +2805,15 @@ def verify_all(args):
                 run(["cargo", "run", "--quiet", "--locked", "--manifest-path", "crates/backend-js/Cargo.toml", "--target-dir", ROOT / "target/lint", "--example", "call-fixtures", "--", case], stdout=output)
         verify_records(bundle, native_env, temp)
         verify_quickstart(bundle, native_env, temp)
+        with TIMINGS.stage("native example crate comparisons"):
+            verify_examples(ROOT, bundle, native_env, temp)
+        with TIMINGS.stage("native dependency comparisons"):
+            verify_crates(ROOT, bundle, native_env, temp)
         verify_certify_crate(bundle, native_env, temp)
+        with TIMINGS.stage("async Rust, shared JavaScript, browser and Lean"):
+            flags = ["--chrome-no-sandbox"] if args.chrome_no_sandbox else []
+            run([sys.executable, "-B", "tools/verify_async.py", bundle,
+                 "--check-upstream", bundle, "--both-profiles", "--proofs", "--mutations", "--chrome", args.chrome, *flags])
         # Reuse the same LLBC files, native references and runtime already checked above.
         run(["node", "tools/verify_retirement.mjs", temp, retirement,
              ROOT / "target/emitter/debug", ROOT / "node_modules/typescript/bin/tsc"])

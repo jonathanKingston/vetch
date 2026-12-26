@@ -87,7 +87,7 @@ impl Releases {
     /// A returned product may have no drop body when it is moved out
     /// directly. Check the retained implementations independently of the
     /// field layout. Never treat a String carrier as a trivial scalar.
-    pub(super) fn returned_text_field(
+    pub(crate) fn returned_text_field(
         source: &l::Source,
         records: &RecordContext<'_>,
         adt: &l::Adt,
@@ -178,7 +178,7 @@ fn arguments(regions: Value, types: Value) -> Value {
     json!({"regions":regions,"types":types,"const_generics":[],"trait_refs":[]})
 }
 
-pub(super) fn check_pointer(
+pub(crate) fn check_pointer(
     pointer: &Value,
     kind: &Value,
     expected_kind: &str,

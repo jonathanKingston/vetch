@@ -13,7 +13,7 @@ const source = JSON.parse(readFileSync(entry.replace(/\.mjs$/, '.llbc')));
 const functionSlots = llbcDecls(source.translated.fun_decls);
 const decls = functionSlots.filter(Boolean);
 const name = d => llbcPath(d.item_meta.name).flatMap(p => p.Ident ? [p.Ident[0]] : []).join('::');
-const compiler = fileURLToPath(new URL('../../target/emitter/debug/llbc-emit-js', import.meta.url));
+const compiler = fileURLToPath(new URL('../../target/compact-scanner/debug/llbc-emit-js', import.meta.url));
 const config = fileURLToPath(new URL('digest.json', import.meta.url));
 const code = readFileSync(entry, 'utf8');
 function body(path) {
@@ -55,14 +55,14 @@ try {
   const decode = inner.findIndex(calls('core::num::from_be_bytes'));
   assert(decode > 0);
   assert.match(code, / = \$readBE\(v\d+\)/);
-  assert.match(code, /^ +\$drainBE\(v\d+\);/m);
+  assert.match(code, /^[ \t]+\$drainBE\(v\d+\);/m);
   // Change the successful branch to exit early. The optimized loop must
   // disappear and the new control flow must affect the actual digest.
   const branches = inner.find(s => s.kind.Switch).kind.Switch.branches;
   branches[1].statements.push(structuredClone(branches[0].statements[0]));
   const earlyPath = emit('early');
   branches[1].statements.pop();
-  assert.doesNotMatch(readFileSync(earlyPath, 'utf8'), /^ +\$drainBE\(/m);
+  assert.doesNotMatch(readFileSync(earlyPath, 'utf8'), /^[ \t]+\$drainBE\(/m);
   const early = await import(pathToFileURL(earlyPath));
   // Without the immediate lifetime end we must keep ordinary array copies.
   const [end] = inner.splice(decode + 1, 1);

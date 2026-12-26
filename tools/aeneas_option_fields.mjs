@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {falseClaim,mutateProgramCertificate,withoutSourceProofs} from './aeneas_certificate.mjs';
 import {replaceUnique} from './record_rejection_checks.mjs';
@@ -65,7 +66,7 @@ const cases=rows.flatMap(([n,b,x,row,flags])=>[[0,[n,b],row],[1,[x,b,n],flags]])
 const input=cases.map(([id,args])=>[id,...args].join(' ')).join('\n')+'\n';
 const bindings=save(file('bindings.json'),{owned_collections:true,export_only:names});
 const legacy=file('legacy.mjs');
-success(run(join(bin,'llbc-emit-js'),[llbc,legacy,bindings],{PATH:''}),'legacy optional fields');
+success(run(legacyReference(bin),[llbc,legacy,bindings],{PATH:''}),'legacy optional fields');
 const contracts=new Contracts(out),before=await contracts.surface(legacy,names);
 const report={source:hash(source),revision:success(run('git',['rev-parse','HEAD']),'revision').trim(),
   inputs:{},native:cases.length,refused:['plain','Source','Stale'],checks:{}};

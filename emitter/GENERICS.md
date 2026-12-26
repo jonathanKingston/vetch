@@ -1,17 +1,16 @@
 # Generics and traits in the default emitter
 
-The default emitter compiles generic Rust functions and trait calls by
-**monomorphisation with static dispatch**. `emitter/src/monomorphise.rs` rewrites
-the Charon LLBC before the emitter decodes it, so every function the emitter sees
-is monomorphic and every call names a concrete function.
+The [shared LLBC frontend](src/llbc_specialization.rs) checks generic calls
+reachable from selected roots. It validates local trait evidence, uses
+[monomorphisation](src/monomorphise.rs) for static dispatch and checks
+the resulting private shared borrows before Core lowering. Generic
+declarations elsewhere in the input do not by themselves select this path.
 
 ## Design
 
-- **Where it happens.** In the emitter, over the same generic LLBC that Aeneas
-  extracts to Lean, rather than with Charon's `--monomorphize`. One extraction then
-  serves both the emitted JS and the proofs, and the proofs can quantify over
-  trait instances. (Charon's pass also does not support `dyn Trait`, which is the
-  next step here.)
+- **Where it happens.** The emitter works from generic LLBC. The same
+  extraction can feed Aeneas, whose proofs can quantify over trait instances.
+  A public root must be a monomorphic wrapper.
 - **Instances.** Starting from every local monomorphic function, each call to a
   local generic function becomes a call to a fresh private declaration: the callee
   with its type parameters and trait clauses substituted. Instances are keyed by
@@ -30,9 +29,10 @@ is monomorphic and every call names a concrete function.
   monomorphic copy of the struct, one per argument list, with its field types
   substituted. The copies keep the struct's name and fields, so JS records and
   declarations are unchanged in shape.
-- **Shared borrows of records.** `&self` receivers need `&record` and `&*reference`
-  reborrows. These pass the JS object. The accepted record fields have no interior
-  mutability, so no write can be observed through the borrow.
+- **Shared borrows of records.** The [borrow check](src/llbc_specialization/readonly.rs)
+  limits these specializations to scoped shared borrows of flat private
+  products. Their fields cannot change, identities cannot be inspected and
+  references cannot escape through the result.
 - **What JS cannot tell apart.** Values keep their existing representations, so
   instances differ only where Rust semantics differ, for example checked `u32`
   versus `i32` arithmetic. Identical instances, such as `pick::<u32>` and
@@ -50,20 +50,21 @@ is monomorphic and every call names a concrete function.
 
 ## Refused, with a compiler error
 
-- A public generic function: `public generic functions cannot be exported; export
-  a monomorphic wrapper`.
-- Const generics: `const generics are outside the subset`.
-- `dyn Trait`: `dyn Trait is outside the subset` (planned: vtables as JS objects).
-- A trait call that does not resolve to a source impl, such as a built-in or
-  standard-library impl, inside an instance.
-- Generic enums, and generic structs whose substituted fields are not accepted
-  record field types (for example a nested record), are refused by record
-  admission as before.
+- Public generic roots require a monomorphic wrapper. The diagnostic is
+  `generic units require public monomorphic roots`.
+- Unsupported parameters produce `unsupported specialization parameters or const generics`.
+- Dynamic dispatch fails with `dyn Trait dispatch is outside scalar Core`.
+- Generic dispatch must use a local trait or the checked primitive `Copy`
+  marker. The [trait validator](src/llbc_specialization/traits.rs) checks
+  clause, argument and implementation identities.
+- A generic record must have an admitted concrete layout. This path
+  accepts flat scalar fields.
 
 ## Checks
 
 - `tools/generics.rs` is compiled to JS and compared with native Rust by
-  `tools/generics.mjs` (`python3 tools/validate.py generics`).
+  `tools/generics.mjs`. Run `python3 tools/validate.py syntax --aeneas-dir "$AENEAS_DIR" --case generics`
+  for the default compiler and direct-unit checks.
 - `tools/generic_export.rs`, `tools/const_generic.rs` and `tools/dyn_trait.rs`
   check the refusals.
 - `proof/GenericsDispatch.lean` proves, over the Aeneas extraction of

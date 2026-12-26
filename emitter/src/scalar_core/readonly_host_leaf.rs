@@ -223,6 +223,14 @@ pub(crate) fn copy_u32(source: &l::Source) -> Result<Value> {
     primitive_copy(source, raw_u32(), "u32")
 }
 
+pub(crate) fn copy_u8(source: &l::Source) -> Result<Value> {
+    primitive_copy(
+        source,
+        json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U8"}}}}),
+        "u8",
+    )
+}
+
 pub(crate) fn copy_i32(source: &l::Source) -> Result<Value> {
     primitive_copy(
         source,
@@ -245,6 +253,10 @@ pub(crate) fn copy_usize(source: &l::Source) -> Result<Value> {
         json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"Usize"}}}}),
         "usize",
     )
+}
+
+pub(crate) fn copy_char(source: &l::Source) -> Result<Value> {
+    primitive_copy(source, json!({"Untagged":{"Scalar":"Char"}}), "char")
 }
 
 pub(crate) fn copy_bool(source: &l::Source) -> Result<Value> {
@@ -305,9 +317,9 @@ fn primitive_copy(source: &l::Source, ty: Value, name: &str) -> Result<Value> {
                 && decl.item_meta.lang_item.as_deref() == Some("Copy")
                 && matches!(decl.item_meta.name.as_slice(), [a,b,c]
                 if a.ident()==Some("core") && b.ident()==Some("marker") && c.ident()==Some("Copy"))
-                && decl.details["src"] == "Normal"
-                && decl.details["is_auto"] == false
-                && decl.details["is_unsafe"] == false
+                && decl.details.get("src").is_some_and(|v| v == "Normal")
+                && decl.details.get("is_auto").is_some_and(|v| v == false)
+                && decl.details.get("is_unsafe").is_some_and(|v| v == false)
         });
     let trait_id = traits.next().ok_or_else(wrong)?.def_id;
     let args =

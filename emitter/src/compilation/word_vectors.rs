@@ -1,11 +1,11 @@
 //! Explicit public root selection. All selected inputs must have a closed
 //! scalar vector schedule. No imports or ambient host mappings participate.
-use super::{BoundarySpec, checked_llbc, checked_manifest};
+use super::{BoundarySpec, checked_manifest};
 use crate::{
     llbc as l,
     scalar_core::{dispatch_prefix::nominals, vectors::Intrinsics},
 };
-use core_ir::word_vectors::{Absent, Action, Element, Entry};
+use core_ir::word_vectors::{Absent, Action, Element, Entry, Observation};
 use std::collections::BTreeSet;
 
 mod group;
@@ -22,25 +22,32 @@ fn selected(d: &l::Declaration, name: &str) -> bool {
 }
 
 pub fn compile(input: &[u8], spec: &[u8]) -> Result<Option<Unit>, String> {
+    super::LlbcInput::new(input).word_vectors(spec)
+}
+
+pub(in crate::compilation) fn compile_input(
+    decoded: &super::LlbcInput<'_>,
+    spec: &[u8],
+) -> Result<Option<Unit>, String> {
     let manifest = checked_manifest(spec)?;
     if !matches!(manifest.boundary, BoundarySpec::Scalars) {
         return Ok(None);
     }
-    let (source, profile) = checked_llbc(input, &manifest)?;
+    let (source, profile) = decoded.checked(&manifest)?;
     let t = &source.translated;
-    let types = Intrinsics::type_metadata(&source)?;
-    let option = l::option_schema::identify(&source)?;
+    let types = Intrinsics::type_metadata(source)?;
+    let option = l::option_schema::identify(source)?;
     if !t.fun_decls.iter().flatten().any(|d| {
         (types.word_element(d).is_some()
             || types.nested_element(d).is_some()
-            || types.row_candidate(&source, d)
-            || types.vector_field(&source, d).is_some()
+            || types.row_candidate(source, d)
+            || types.vector_field(source, d).is_some()
             || types.optional_element(d, option).is_some())
             && manifest.roots.iter().any(|r| selected(d, r))
     }) {
         return Ok(None);
     }
-    let actions = root_actions(&source, &manifest.roots, option)?;
+    let actions = root_actions(source, &manifest.roots, option)?;
     let mut entries = vec![];
     let mut seen = BTreeSet::new();
     for e in manifest.exports {
@@ -89,11 +96,7 @@ pub(crate) fn public_root<'a>(
     Ok(d)
 }
 
-fn root_actions(
-    source: &l::Source,
-    roots: &[String],
-    option: Option<l::Id>,
-) -> Result<Vec<(Element, Action, Shape)>, String> {
+fn check_identities(source: &l::Source) -> Result<(), String> {
     let t = &source.translated;
     if t.fun_decls.iter().enumerate().any(|(i, d)| {
         d.as_ref()
@@ -115,6 +118,42 @@ fn root_actions(
     {
         return Err(ROOT.into());
     }
+    Ok(())
+}
+
+pub(super) fn fresh_loops(
+    source: &l::Source,
+    manifest: &super::Manifest,
+) -> Result<Option<super::Program>, String> {
+    use crate::scalar_core::vectors::word_arguments::fresh_loops;
+    if !matches!(manifest.boundary, BoundarySpec::Scalars)
+        || !manifest
+            .roots
+            .iter()
+            .all(|name| public_root(source, name).is_ok_and(|d| fresh_loops::candidate(source, d)))
+    {
+        return Ok(None);
+    }
+    check_identities(source)?;
+    let intrinsics = Intrinsics::identify(source)?;
+    let functions = manifest
+        .roots
+        .iter()
+        .map(|name| fresh_loops::lower(source, &intrinsics, public_root(source, name)?))
+        .collect::<Result<_, String>>()?;
+    Ok(Some(super::Program {
+        functions,
+        records: vec![],
+        enums: vec![],
+    }))
+}
+
+fn root_actions(
+    source: &l::Source,
+    roots: &[String],
+    option: Option<l::Id>,
+) -> Result<Vec<(Element, Action, Shape)>, String> {
+    check_identities(source)?;
     let intrinsics = Intrinsics::identify(source)?;
     let mut actions = vec![];
     for name in roots {
@@ -702,7 +741,7 @@ impl Unit {
             let name = &entry.core().exports()[0].name;
             let ty = match entry.element() {
                 Element::Bool => "boolean",
-                Element::U32 | Element::I32 | Element::F64 => "number",
+                Element::U8 | Element::U32 | Element::I32 | Element::F64 => "number",
             };
             if entry.absent_value().is_some() {
                 ts.push_str(&format!(
@@ -745,6 +784,19 @@ impl Unit {
                 Action::Read(_) | Action::ReadPair { .. } | Action::Remove(_) => {
                     format!("(v: Array<{ty}>): {ty}")
                 }
+                Action::Edit(edit) => {
+                    let mut params = format!("v: Array<{ty}>");
+                    for (i, kind) in edit.parameters().iter().enumerate() {
+                        let arg = if *kind == Element::Bool {
+                            "boolean"
+                        } else {
+                            "number"
+                        };
+                        params.push_str(&format!(", p{i}: {arg}"));
+                    }
+                    let result = if edit.returns_element() { ty } else { "void" };
+                    format!("({params}): {result}")
+                }
                 Action::Nested { .. } => format!("(v: Array<Array<{ty}>>): {ty}"),
                 Action::ReturnOwned => format!("(v: Array<{ty}>): Array<{ty}>"),
                 Action::IndexedPair(pair) => {
@@ -754,6 +806,14 @@ impl Unit {
                         .join(", ");
                     format!("(v: Array<{ty}>, {indices}): {ty}")
                 }
+                Action::Observe(Observation::LengthPlusArgument) => {
+                    format!("(v: Array<{ty}>, n: number): number")
+                }
+                Action::Observe(Observation::Length | Observation::Sum { .. })
+                | Action::PopOrWord(_) => {
+                    format!("(v: Array<{ty}>): number")
+                }
+                Action::ReadWidenedArgument => format!("(v: Array<{ty}>, i: number): number"),
                 Action::ReadArgument | Action::ReadOffset(_) => {
                     format!("(v: Array<{ty}>, i: number): {ty}")
                 }

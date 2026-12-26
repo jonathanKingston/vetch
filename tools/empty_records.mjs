@@ -102,7 +102,7 @@ for(const frontend of ['llbc','aeneas']){
  run(emitter,[frontend,frontend==='aeneas'?doc:llbc,config,join(out,`${frontend}.mjs`)]);modules[frontend]=await import(pathToFileURL(join(out,`${frontend}.mjs`)));
 }
 const legacyConfig=join(out,'legacy.json');writeFileSync(legacyConfig,JSON.stringify({owned_collections:true,export_only:roots}));
-run(join(root,'target/emitter/debug/llbc-emit-js'),[llbc,join(out,'legacy.mjs'),legacyConfig]);copyFileSync(join(stage,'dist/scalar.mjs'),join(out,'scalar.mjs'));
+run(join(root,'target/emitter/debug/llbc-emit-js-legacy-reference'),[llbc,join(out,'legacy.mjs'),legacyConfig]);copyFileSync(join(stage,'dist/scalar.mjs'),join(out,'scalar.mjs'));
 const legacy=await import(pathToFileURL(join(out,'legacy.mjs'))),native=join(out,'native');
 run('rustc',['--edition=2024','-C','overflow-checks=on',join(root,'tools/empty_record_native.rs'),'-o',native],rustEnv);
 const input=requests.map(([n,a])=>[n,...a].join(' ')).join('\n')+'\n';

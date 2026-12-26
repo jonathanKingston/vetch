@@ -29,6 +29,14 @@ pub struct Source {
 
 #[derive(Deserialize)]
 pub struct Translated {
+    // Derived exclusively from the live slots before decoding their typed subset.
+    #[serde(skip)]
+    pub(crate) paths: wire::Paths,
+    /// Standard Iterator::sum inherits the caller's overflow setting.
+    /// Keep legacy inputs readable without inferring that missing checks are on.
+    #[serde(default)]
+    #[allow(dead_code)] // Only the shared byte iterator frontend consumes this field.
+    pub runtime_checks: Value,
     #[serde(default)]
     #[allow(dead_code)] // Shared record admission distinguishes absent from empty.
     pub trait_impls: Option<Vec<Value>>,
@@ -108,8 +116,11 @@ pub struct Declaration {
     pub body: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ItemMeta {
+    #[serde(default)]
+    #[allow(dead_code)] // The legacy binary does not check private byte tables.
+    pub has_errors: Option<bool>,
     pub name: Vec<PathPart>,
     pub is_local: bool,
     pub is_extern: bool,
@@ -121,7 +132,7 @@ pub struct ItemMeta {
     pub attr_info: Attributes,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub enum PathPart {
     Ident {
@@ -153,7 +164,7 @@ impl PathPart {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Attributes {
     pub public: bool,
 }
@@ -273,6 +284,11 @@ pub struct Field {
 pub struct GlobalDeclaration {
     pub def_id: Id,
     pub global_kind: Value,
+    // Static byte-table references also carry their SizeOf and AlignOf witness.
+    #[serde(default)]
+    pub size: Value,
+    #[serde(default)]
+    pub align: Value,
     pub ty: Value,
     pub value: Value,
     #[serde(default)]
@@ -436,6 +452,7 @@ pub enum StatementKind {
         on_unwind: Value,
     },
     Call(CallStatement),
+    Assert(Box<AssertStatement>),
     Switch(Switch),
     Loop(Block),
     Break(usize),
@@ -611,8 +628,24 @@ pub struct CallStatement {
 }
 
 #[derive(Deserialize)]
+pub struct AssertStatement {
+    pub assert: Assertion,
+    pub on_failure: Value,
+    pub on_unwind: Block,
+}
+
+#[derive(Deserialize)]
+pub struct Assertion {
+    pub cond: Operand,
+    pub expected: bool,
+    pub check_kind: Value,
+    pub call: Call,
+}
+
+#[derive(Deserialize)]
 pub struct Panic {
     pub call: Call,
+    pub on_unwind: Option<Block>,
 }
 
 #[derive(Deserialize)]

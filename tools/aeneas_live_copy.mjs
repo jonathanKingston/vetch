@@ -6,6 +6,7 @@ import * as selections from './aeneas_live_selection_cases.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {certifySnapshot,certifySelection,snapshotTemplate,selectionTemplate} from './aeneas_live_copy_proof.mjs';
 import {absent,hash,load,matchPair,moduleAt,pair,read,refusal,root,save} from './cli_parity/checks.mjs';
@@ -255,7 +256,7 @@ for (const [label,settings] of [
   const bindings=save(file(label==='legacy'?'bindings.json':'selected.json'),settings);
   const dest=file(label+'.mjs');
   absent(pair(dest));
-  f.run(label,join(bin,'llbc-emit-js'),[llbc,dest,bindings]);
+  f.run(label,legacyReference(bin),[llbc,dest,bindings]);
 }
 matchPair(file('legacy.mjs'),file('selected.mjs'));
 for (const name of ['legacy','selected','direct','aeneas']) {

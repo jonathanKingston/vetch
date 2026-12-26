@@ -22,7 +22,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 cd "$work"
-cp "$here/explicit.rs" "$here/ExplicitProof.lean" .
+cp "$here/explicit.rs" "$here/ExplicitProof.lean" "$here/../../lean-toolchain" .
 "$bundle/charon" rustc --preset=aeneas --sysroot=default --no-dedup-serialized-ast \
     --dest-file=explicit.llbc -- --crate-type=lib --edition=2024 explicit.rs > charon.log 2>&1 || { cat charon.log; exit 1; }
 jq -e '.has_errors == false' explicit.llbc >/dev/null

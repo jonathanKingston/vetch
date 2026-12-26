@@ -1,3 +1,4 @@
+import {checkLoopControl} from './aeneas_loop_controls.mjs';
 import { llbcDecls } from './llbc.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 // Lightweight text/control tests; none of these fixtures are Lean proof evidence.
@@ -113,14 +114,21 @@ test('actual all-claims harness requires final JSON completion on stdout, not qu
  for(const change of[ledgers.replace("'AeneasCallsArtifact.callee_eq6' depends on axioms:",'missing'),ledgers+"'AeneasCallsArtifact.source_eq3' depends on axioms:"])assert.throws(()=>runInNewContext(block,context({...result,stdout:change+completedJSON})),/incomplete\/extra checked source ledgers/);
  runInNewContext(block,context({...result,stdout:ledgers+completedJSON+' [propext]\n'}));
 });
-test('actual wrong-decoder byte-positive harness requires completion and restores the original artifact',()=>{
- const block=harnessBlock('const decoderMutation=','// Products are internal aggregates;');
+test('actual wrong-decoder control checks all unaffected claims before the rejection',()=>{
+ const original=fixture(),unit=json();
+ const mutation=forgeProductDecoder(original,unit,'LoopProof.record_loop');
  for(const completed of[false,true]){
-  let rejected=0;const writes=[];
-  const context={forgeProductDecoder,withoutSelectedDecoderClaims,originalCert:fixture(),originalJSON:json(),certificate:'/artifact',writeFileSync:(p,text)=>writes.push([p,text]),requireClosedCompletion,spawnSync:()=>({status:0,signal:null,stdout:completed?"'AeneasCallsArtifact.callee_eq0' depends on axioms: [propext]\n'AeneasCallsArtifact.callee_eq1' depends on axioms: [propext]\n'AeneasCallsArtifact.source_eq1' depends on axioms: [propext]\n"+completedJSON:'',stderr:''}),proofArgs:[],root:'/source',env:{},completedJSON,auditClaims:(stdout,omitted)=>{assert.deepEqual(Array.from(omitted),[0]);assert(stdout.includes(completedJSON));},rejected:()=>{rejected++;}};
-  if(completed)runInNewContext(block,context);else assert.throws(()=>runInNewContext(block,context),/completion ledger missing/);
-  assert.equal(rejected,completed?1:0);
-  assert.equal(writes.at(-1)[1],fixture(),'finally restores every source/codec claim');
+  const calls=[];
+  const run=()=>checkLoopControl('decoder',unit,original,(doc,proof)=>{
+   assert.equal(doc,unit);
+   calls.push(proof);
+   if(calls.length===2)return {status:1,signal:null,stdout:'error: type mismatch',stderr:''};
+   const ledgers=['callee_eq0','callee_eq1','source_eq1']
+    .map(name=>"'AeneasCallsArtifact."+name+"' depends on axioms: [propext]\n").join('');
+   return {status:0,signal:null,stdout:completed?ledgers+completedJSON:'',stderr:''};
+  });
+  if(completed)run();else assert.throws(run,/completion ledger missing/);
+  assert.deepEqual(calls,[withoutSelectedDecoderClaims(mutation),...(completed?[mutation.certificate]:[])]);
  }
 });
 test('shared approved success interface rejects empty/wrong-stream completion and fatal exit0',()=>{

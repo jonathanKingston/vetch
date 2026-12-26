@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {verifyHostedValues} from './aeneas_hosted_values.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {checkOptionalQuery} from './aeneas_option_value_checks.mjs';
@@ -116,7 +117,7 @@ export async function verifyQuery(f, out, bin, compact, platform) {
       const readable=name==='readable';
       const config=save(file('query-'+name+'.json'),{...load(policy),owned_collections:true,
         export_only:['find'],compact_locals:readable,readable_locals:readable});
-      f.run('query-'+name,join(bin,'llbc-emit-js'),[llbc,js,config]);
+      f.run('query-'+name,legacyReference(bin),[llbc,js,config]);
     } else {
       const repeat=file('query-'+name+'-repeat.mjs');
       for (const path of [js,repeat]) {

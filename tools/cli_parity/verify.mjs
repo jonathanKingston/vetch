@@ -20,6 +20,7 @@ const [inputs, bin, dir] = args.map(arg=>resolve(arg));
 const path = name => join(dir,name);
 const input = name => join(inputs,name+'.llbc');
 const prod = join(bin,'llbc-emit-js');
+const reference = join(bin,'llbc-emit-js-legacy-reference');
 const unit = join(bin,'scalar-unit-emit');
 const isolated = join(bin,'isolated');
 const config = (label, value) => save(path('manifests/'+label+'.json'),value);
@@ -68,11 +69,11 @@ function invoke(label, executable, argv, outputs, reason) {
     }
     report.standalone++;
   }
-  const entry = {command:executable===prod?'llbc-emit-js':'scalar-unit-emit',
+  const entry = {command:executable===reference?'llbc-emit-js-legacy-reference':executable===prod?'llbc-emit-js':'scalar-unit-emit',
     arguments:argv.map(v=>v.replace(dir+'/', '').replace(inputs+'/', 'inputs/').replace(root,''))};
   report.runs[label] = entry;
   if (reason) {
-    const prefix = executable===prod ? 'LLBC emission failed: ' : 'scalar unit refused: ';
+    const prefix = executable===unit ? 'scalar unit refused: ' : 'LLBC emission failed: ';
     refusal(result,label,prefix+reason,files);
     entry.refused = reason;
     return;
@@ -83,7 +84,7 @@ function invoke(label, executable, argv, outputs, reason) {
   return outputs[0];
 }
 function old(id, source, bindings, reason, js=path('legacy/'+id+'.mjs')) {
-  return invoke('legacy/'+id,prod,[source,js,bindings],[js],reason);
+  return invoke('legacy/'+id,reference,[source,js,bindings],[js],reason);
 }
 function direct(id, source, selected, {rename={},flags=[],reason,output,manifest}={}) {
   const spec = {roots:selected,exports:selected.map((name,i)=>({name:Object.hasOwn(rename,name)?rename[name]:name,function:i})),
@@ -355,15 +356,38 @@ old('wrong-type',query,badType,'find: host signature disagrees with checked bind
 direct('wrong-type',query,roots.typed_host,{flags:['--host-bindings',badType],
   reason:'host schema disagrees with authorized capability: query_value'});
 old('closure',input('closure_callback'),combined,'mount: closures are outside the subset; pass a named fn as a host callback');
-direct('closure',input('closure_callback'),['mount'],{reason:'scalar Core requires local normal callees'});
+direct('closure',input('closure_callback'),['mount'],{reason:'closure requires a builtin tuple of scalars'});
 bridge('closure',input('closure_callback'),combined,'explicit checked host authority required');
 report.gaps.push('legacy named callback and typed Option host fixtures');
 
-await checkInvalid({counter,host,combined,projected,policy,prod,unit,config,old,direct,bridge,invoke,
+await checkInvalid({counter,host,combined,projected,policy,prod,reference,unit,config,old,direct,bridge,invoke,
   path,types,unknown,unused,report});
 report.profiles = await checkProfiles({inputs,input,path,cli,config,old,direct,bridge,compare,command,
   prod,isolated,invoke,types,storage,unused,authorityGap});
 report.todoPackages = await checkDom({inputs,bin,path,config,old,direct,bridge,compare,authorityGap,storage});
+
+// Exercise the three-argument compiler independently of the explicit adapter.
+// Default collection inference must reproduce the checked shared artifacts.
+mkdirSync(path('compiler'));
+function compile(id, source, reason) {
+  const js = path('compiler/'+id+'.mjs');
+  return invoke('compiler/'+id,prod,[source,js,path('manifests/'+id+'.json')],[js],reason);
+}
+matchPair(compile('unowned',todo),path('direct/todo.mjs'));
+matchPair(compile('numeric',input('result_try')),path('direct/result_try.mjs'));
+// A rename of a real, filtered declaration is inert. Unknown names still fail.
+const filtered = direct('filtered',counter,['update_count']);
+for (const id of ['excluded','unused-rename']) matchPair(compile(id,counter),filtered);
+await types.surface(filtered,['update_count']);
+const {update_count} = await moduleAt(filtered);
+for (const line of success(run(join(inputs,'counter-native'),[]),'native counter').trim().split('\n')) {
+  const [count,up,expected] = line.split(' ');
+  assert.equal(update_count(+count,up==='true'),+expected);
+}
+compile('unknown',counter,unused);
+compile('partial',counter,'missing public selection');
+compile('render',host,'no reviewed host authority for these bindings');
+
 types.check();
 report.package = await checkPackage(dir);
 // Reproduce #217's input layout and regenerate the complete source certificate.
@@ -380,13 +404,13 @@ const generated = run('lean',['-j1','-DwarningAsError=true','--run','proof/Valid
   'SharedLlbcCounterArtifact',certificate,entry,entry,candidate,'../../dist/'+entry],
   {LEAN_PATH:inputs});
 assert.equal(success(generated,'#217 regeneration'),'Counter JavaScript parsed; generated certificate requires kernel checking.\n');
-assert.equal(hash(certificate),'0b778f4f8c891b519e75c57bf4009086aa52d726696f4bb53f715a5a648b218c');
+assert.equal(hash(certificate),'08ca307236296d0b147cc5dbf053b85fa80e45654e9e7065a2e91d3900b1d265');
 report.regeneratedCertificate = hash(certificate);
 for (const [name,receipt] of Object.entries(report.inputs)) assert.equal(hash(join(inputs,name)),receipt.sha256);
 report.bindings = Object.fromEntries(['bindings','core-counter-bindings','counter-host-bindings','scanner-bindings',
   'todo-bindings','shared-llbc-counter','scalar-counter-unit','scanner-scalar-unit','package-lock'].map(name=>[name,hash(cli(name))]));
 report.manifests = Object.fromEntries(readdirSync(path('manifests')).map(f=>[f,hash(path('manifests/'+f))]));
-report.binaries = {production:hash(prod),unit:hash(unit),isolated:hash(isolated)};
+report.binaries = {production:hash(prod),reference:hash(reference),unit:hash(unit),isolated:hash(isolated)};
 report.contracts = hash(path('contracts.mts'));
 report.controls = Object.fromEntries(readdirSync(dir).filter(f=>f.endsWith('.llbc')).map(f=>[f,hash(path(f))]));
 report.runtime = Object.fromEntries(['scalar.mjs','scalar-add.mjs','counter-native','guard-order-native','scanner-native','todo-native']

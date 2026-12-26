@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
 import {bindWrappingNeg} from './aeneas_wrapping_neg_binding.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
@@ -136,7 +137,7 @@ for (const {family, name, directory, names, check, expected, lateInvalid} of liv
   const bindings = save(file('bindings.json'), family === 'signed' ? {export_only:names} : {owned_collections:true});
   copyFileSync(runtime, file('scalar.mjs'));
   assert.equal(hash(file('scalar.mjs')), hash(runtime));
-  f.run('legacy',join(bin,'llbc-emit-js'),[file('Companion.llbc'),file('legacy.mjs'),bindings]);
+  f.run('legacy',legacyReference(bin),[file('Companion.llbc'),file('legacy.mjs'),bindings]);
   const driver = live ? 'tools/aeneas_effect_companion_native.rs' : 'tools/aeneas_companion_native.rs';
   copyFileSync(join(root,driver),file('native.rs'));
   f.run('native-build','rustc',['--edition=2024','-Dwarnings','-C','overflow-checks=on',

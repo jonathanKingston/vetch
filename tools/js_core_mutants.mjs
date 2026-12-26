@@ -17,7 +17,13 @@ const app = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const option = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1]; };
 
+// Target the getField clause without changing the identical Map-method guard.
+const fieldEnd = '\n  | _ => .error .stuck\n\ndef setFieldIn';
 const MUTANTS = [
+  ['signed right shift inserts zero bits',
+    'ofInt32Bits (toUint32 x) >>> (toUint32 y % 32)', '(toUint32 x) >>> (toUint32 y % 32)'],
+  ['signed remainder rounds down for a negative dividend',
+    'bitwise Nat.lor (x.tmod y) 0', 'bitwise Nat.lor (x % y) 0'],
   ['<= behaves as <', '| .le, .num x, .num y => .ok (.bool (decide (x ≤ y)))', '| .le, .num x, .num y => .ok (.bool (decide (x < y)))'],
   ['!== behaves as ===', '| .strictNe, x, y => .ok (.bool (decide (x ≠ y)))', '| .strictNe, x, y => .ok (.bool (decide (x = y)))'],
   ['- swaps operands', '| .sub, .num x, .num y => exact (x - y)', '| .sub, .num x, .num y => exact (y - x)'],
@@ -44,8 +50,17 @@ const MUTANTS = [
   ['missing arguments are 0', '| p :: ps, [] => ⟨p, false, .undef⟩ :: bindParams ps []', '| p :: ps, [] => ⟨p, false, .num 0⟩ :: bindParams ps []'],
   ['falling off a function returns null', '| .next => return (.undef, h)', '| .next => return (.null, h)'],
   ['+= ignores the old value', '| .add, old, v => binary .add old v', '| .add, old, v => binary .add v v'],
+  ['BigInt drops the high bit', 'then return (.big n, h) else .error .stuck',
+    'then return (.big (n % 2147483648), h) else .error .stuck'],
+  ['Number of a BigInt negates', '| .big n => return (← exact n, h)', '| .big n => return (← exact (-n), h)'],
+  ['BigInt xor loses the high word', '.big (Nat.xor x.toNat y.toNat)', '.big ((Nat.xor x.toNat y.toNat) % 4294967296)'],
   ['field writes are lost', '| some (.record fields) => .ok (h.set a (.record (setFieldIn fields key value)))', '| some (.record fields) => .ok h'],
-  ['reading a property of undefined returns undefined', '| .undef | .null => .error .thrown', '| .undef | .null => .ok .undef'],
+  ['reading a property of undefined returns undefined',
+    '| .undef | .null => .error .thrown' + fieldEnd, '| .undef | .null => .ok .undef' + fieldEnd],
+  ['dense length counts an extra slot',
+    '.ok (.num fields.length)', '.ok (.num (fields.length + 1))'],
+  ['dense index loses the high bit of a byte',
+    'fields.lookup (toString i.toNat)', 'fields.lookup (toString (i.toNat % 128))'],
 ];
 
 const cases = Number(option('cases') ?? 3000);

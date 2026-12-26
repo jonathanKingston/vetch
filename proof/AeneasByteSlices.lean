@@ -1,4 +1,4 @@
-import AeneasScalar
+import AeneasParse
 import CoreByteSlices
 /- Conditional representation facts only. A runtime width observation and source
    artifact hashes do not discharge `width` in the kernel. Source/TypeFact/Core/
@@ -40,6 +40,27 @@ theorem bounded_read_agrees (view : CoreByteSlices.View) (i : Fin 4294967296)
   rw [Nat.mod_eq_of_lt len, Nat.mod_eq_of_lt off,
     Nat.mod_eq_of_lt (Nat.lt_trans view.bounded h), Nat.mod_eq_of_lt (Nat.lt_trans i.isLt h)]
 
+-- For any decoded str view, including the view of an owned String, the
+-- source length and checked reads agree with the UTF-8 encoding. We model
+-- TextEncoder.encode by those bytes. No JS execution is certified here.
+theorem as_bytes_observations {view : Slice U8} {text : String}
+    (valid : AeneasBorrowedText.decode view = some text) (i : Usize) :
+    (Slice.len view).val = text.utf8ByteSize ∧
+    (do let byte ← Slice.index_usize view i
+        .ok byte.val : Result Nat) =
+      Result.ofOption ((text.toByteArray[i.val]?).map UInt8.toNat) .arrayOutOfBounds := by
+  have encoded : text.toByteArray.data.toList.map UInt8.toNat = view.val.map (·.val) := by
+    rw [AeneasBorrowedText.decode_exact valid]
+    exact AeneasParse.units_bytes view
+  constructor
+  · simpa only [List.length_map, Array.length_toList, ByteArray.size_data, String.size_toByteArray,
+      Slice.len_val, Slice.length] using congrArg List.length encoded.symm
+  · rw [show text.toByteArray[i.val]? = text.toByteArray.data[i.val]? from rfl,
+      ← Array.getElem?_toList, ← List.getElem?_map, encoded, List.getElem?_map,
+      Slice.index_usize, Slice.getElem?_Usize_eq]
+    cases view.val[i.val]? <;> simp
+
+#print axioms as_bytes_observations
 #print axioms offset_agrees
 #print axioms bounded_read_agrees
 

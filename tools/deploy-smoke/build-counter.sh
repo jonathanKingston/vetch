@@ -11,7 +11,7 @@ runtime=${2:?path to the generated scalar.mjs}
 export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0
 cargo build --locked --manifest-path emitter/Cargo.toml --target-dir target/emitter \
-  --bin llbc-emit-js --bin scalar-unit-emit
+  --features legacy-reference --bin llbc-emit-js --bin scalar-unit-emit --bin llbc-emit-js-legacy-reference
 out=$(mktemp -d "$PWD/target/rollback.XXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 extraction=(--preset=aeneas --sysroot=default --no-dedup-serialized-ast)
@@ -19,8 +19,10 @@ extraction=(--preset=aeneas --sysroot=default --no-dedup-serialized-ast)
 "$charon" rustc "${extraction[@]}" --dest-file="$out/host.llbc" \
   -- --crate-name=counter_host --crate-type=lib --edition=2024 src/host.rs
 bin=target/emitter/debug
-"$bin/llbc-emit-js" "$out/counter.llbc" "$out/counter.mjs" bindings.json
-"$bin/llbc-emit-js" "$out/host.llbc" "$out/host.mjs" bindings.json
-"$bin/scalar-unit-emit" llbc "$out/counter.llbc" shared-llbc-counter.json "$out/counter-shared-llbc.mjs"
-cp "$runtime" "$out/scalar.mjs"
-node tools/deploy-smoke/rollback.mjs "$out" "${@:3}"
+oracle="$out/target/legacy-reference/dist"
+mkdir -p "$out/dist" "$oracle"
+"$bin/llbc-emit-js-legacy-reference" "$out/counter.llbc" "$oracle/counter.mjs" bindings.json
+"$bin/llbc-emit-js" "$out/host.llbc" "$out/dist/host.mjs" bindings.json
+"$bin/scalar-unit-emit" llbc "$out/counter.llbc" shared-llbc-counter.json "$out/dist/counter.mjs"
+cp "$runtime" "$out/dist/scalar.mjs"
+node tools/deploy-smoke/rollback.mjs "$out/dist" "${@:3}"

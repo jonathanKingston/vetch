@@ -91,7 +91,7 @@ export function lower(ir, bindings, blockFile, llbc) {
   const validName = s => typeof s === 'string' && /^[a-zA-Z_][a-zA-Z_0-9]*$/.test(s);
   const root = bindings.dependency_root.split('::');
   const symbol = external.split('::');
-  requireShape(validName(entry) && !['view','offset','blocks','swap','kernel','Uint8Array','BigInt','Number','DataView','Array','Uint32Array','Error','TypeError','RangeError'].includes(entry) &&
+  requireShape(validName(entry) && !['then','view','offset','blocks','swap','kernel','Uint8Array','BigInt','Number','DataView','Array','Uint32Array','Error','TypeError','RangeError'].includes(entry) &&
     root.every(validName) && symbol.every(validName) &&
     symbol[0] === root[0] && !bindings.exports, 'invalid linkage');
   requireShape([words, stride].every(n => Number.isSafeInteger(n) && n > 0 && n <= 65536),

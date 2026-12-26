@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, statSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {requireLeanSuccess} from './lean_rejection.mjs';
@@ -14,7 +15,7 @@ import {checkGuardOrder} from './guard_order_cases.mjs';
 import {checkByteReads, checkGuardReads} from './cli_equivalence/byte_reads.mjs';
 import {scannerCases, observeScanner, checkScannerBoundary, checkScannerChangingLength} from './scanner_unit_cases.mjs';
 import {checkByteIndex} from './byte_index_cases.mjs';
-import {checkClaims, checkRejections, checkEdits, checkMixedExits, checkMixedBoundary} from './aeneas_bounded_controls.mjs';
+import {boundedDriver, requireBoundedParse, checkClaims, checkRejections, checkEdits, checkMixedExits, checkMixedBoundary} from './aeneas_bounded_controls.mjs';
 
 assert.equal(process.argv.length, 9);
 const [stage, bundle, bin, compact, runtime, shipped, dest] = process.argv.slice(2).map(v => resolve(v));
@@ -87,8 +88,7 @@ function translate(f,out,bits,{source,names,module,functions}) {
 
 function certify(f, out, names, profile, js, index, direct=false) {
   const proof = join(out,index ? 'BoundedIndexArtifact.lean' : profile+'.lean');
-  const driver = f.invoke(profile+'-driver','lean',[...f.kernel,'--run',join(root,'proof/ValidateAeneasJsMain.lean'),
-    ...(direct ? ['--direct-kernel'] : []),'ValidateBytes',proof,'SourceUnit','SourceUnit.lean','unit.json','selection.json','unit.mjs','unit.mjs',js,js]);
+  const driver = boundedDriver(f,profile+'-driver','ValidateBytes',proof,js,{direct});
   requireLeanSuccess(driver,profile,'Aeneas exports certified: '+names.length+' ('+names.join(', ')+'); not certified: 0.');
   const claims = names.flatMap((name,i)=>['e'+i+'_'+name+'_agrees','e'+i+'_'+name+'_rejects']);
   const source = read(proof);
@@ -100,6 +100,7 @@ function certify(f, out, names, profile, js, index, direct=false) {
     names.length > 1 ? 300_000 : undefined);
   for (const claim of claims)
     requireLeanSuccess(result, profile, "'ValidateBytes."+claim+"'");
+  requireBoundedParse(result,source,'ValidateBytes',js);
   if (index) {
     const bounds = join(root,'proof/AeneasBoundedIndex.lean');
     const checked = f.invoke('bounds','lean',[...f.kernel.filter(arg => !arg.startsWith('--root=')),'--root='+join(root,'proof'),bounds]);
@@ -126,7 +127,7 @@ async function checkMixedUnit() {
   const local = save(join(out,'compact.json'),{readable_locals:true,compact_locals:true});
   const legacy = join(out,'legacy.mjs');
   copyFileSync(join(runtime,'scalar.mjs'),join(out,'scalar.mjs'));
-  f.run('legacy',join(bin,'llbc-emit-js'),[llbc,legacy,local]);
+  f.run('legacy',legacyReference(bin),[llbc,legacy,local]);
   await checkGuardOrder(legacy,native);
   const original = await moduleAt(legacy);
   const surface = await types.surface(legacy,names);
@@ -180,7 +181,7 @@ for (const bits of [32,64]) for (const index of [true,false]) {
     const reuse = profile === 'reuse';
     const id = group+'-'+profile;
     const legacy = join(out,profile+'-legacy.mjs');
-    f.run(profile+'-legacy',join(bin,'llbc-emit-js'),[llbc,legacy,reuse ? join(root,'scanner-bindings.json') : plain]);
+    f.run(profile+'-legacy',legacyReference(bin),[llbc,legacy,reuse ? join(root,'scanner-bindings.json') : plain]);
     const original = (await moduleAt(legacy))[name];
     const surface = await types.surface(legacy,[name]);
     const entry = {legacy: hash(legacy), variants: {}};

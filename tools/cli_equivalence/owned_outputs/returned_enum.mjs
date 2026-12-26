@@ -74,7 +74,7 @@ for(const width of ['host','wasm32']) {
       for (const [label,alter,reason] of [
         ['duplicate',d=>d.kind.Enum[1].discriminant=d.kind.Enum[0].discriminant,'duplicate enum variant or discriminant'],
         ['range',d=>d.kind.Enum[1].discriminant.Unsigned[1]='4294967296','invalid enum discriminant'],
-        ['repr',d=>d.layout[0].value.repr.explicit_discr_type.Unsigned='U16','scalar Core refuses statement/effect'],
+        ['repr',d=>d.layout[0].value.repr.explicit_discr_type.Unsigned='U16','only local fieldless #[repr(u32)] enums are supported'],
         ['identity',d=>d.def_id++,'scalar Core refuses statement/effect'],
         ['layout',d=>d.layout=[],'scalar Core refuses statement/effect'],
       ]) {

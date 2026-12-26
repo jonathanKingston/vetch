@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -152,7 +153,7 @@ for (const [i, label] of [[1, 'pattern'], [2, 'replacement']]) {
 const legacy = file('legacy.mjs');
 const bindings = save(file('bindings.json'), {owned_collections: true});
 copyFileSync(runtime, file('scalar.mjs'));
-f.run('reference', join(bin, 'llbc-emit-js'), [input, legacy, bindings]);
+f.run('reference', legacyReference(bin), [input, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on', '--cfg', 'native_oracle', source, '-o', native]);
 const results = f.run('rows', native, []);

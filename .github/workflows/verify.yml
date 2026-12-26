@@ -80,13 +80,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Enforce Lean proof coverage
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          python3 -m unittest discover -s tools -p 'test_proof_coverage.py'
-          python3 tools/proof_coverage.py ${BASE_SHA:+--base "$BASE_SHA"}
-
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -119,6 +112,15 @@ jobs:
 
       - name: Install pinned Rust and Lean toolchains
         run: bash tools/setup_ci.sh --quick "$RUNNER_TEMP/compiler-toolchains"
+
+      # The DOM host check evaluates the Lean guard registry, so it needs Lean.
+      - name: Enforce Lean proof coverage
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          python3 -m unittest discover -s tools -p 'test_proof_coverage.py'
+          python3 tools/proof_coverage.py ${BASE_SHA:+--base "$BASE_SHA"}
 
       - name: Plan proof verification using pinned Lean
         id: plan
@@ -158,11 +160,17 @@ jobs:
       - name: Test the Aeneas fixture scheduler
         run: python3 -m unittest discover -s tools -p 'test_certify_fixture_parallel.py' -v
 
-      - name: Test the Aeneas fixture scheduler
-        run: python3 -m unittest discover -s tools -p 'test_certify_fixture_parallel.py' -v
+      - name: Test the syntax batch
+        run: python3 -m unittest discover -s tools -p 'test_syntax_batch.py' -v
+
+      - name: Test async validation and pinned toolchain checks
+        run: |
+          python3 -m unittest discover -s tools -p 'test_*async*.py' -v
+          python3 -m unittest discover -s tools -p 'test_toolchain_preflight.py' -v
+          python3 -m unittest discover -s tools -p 'test_composition_coverage.py' -v
 
       - name: Run tooling unit tests
-        run: node --test tools/*.test.mjs
+        run: node --test tools/*.test.mjs tools/bench/consistency.test.mjs
 
   areas:
     name: Proof area (browser-proofs)
@@ -383,6 +391,13 @@ jobs:
             ${{ runner.temp }}/certificate-timings.jsonl
             target/retirement-*/report.json
             target/retirement-*/observations.json
+            target/retirement-*/functional-cli/**/report.json
+            target/retirement-*/functional-cli/**/checked.json
+            target/retirement-*/functional-cli/**/receipt.json
+            target/browser-fixtures/aeneas-u8/**/report.json
+            target/browser-fixtures/aeneas-collection-actions/**/report.json
+            target/browser-fixtures/aeneas-codec-actions/**/report.json
+            target/browser-fixtures/aeneas-storage-text/**/report.json
             target/retirement-*/cli/audit/report.json
             target/retirement-*/cli/build/package/package.json
             target/retirement-*/cli/equivalence/report.json
@@ -600,6 +615,7 @@ jobs:
             target/retirement-*/aeneas-bounded-bytes/checked.json
             target/retirement-*/aeneas-bounded-bytes/report.json
             target/retirement-*/aeneas-bounded-bytes/*/report.json
+            target/browser-fixtures/aeneas-records/suite-report.json
             target/browser-fixtures/aeneas-records/presence/report.json
             target/browser-fixtures/aeneas-records/static-text/report.json
             target/browser-fixtures/aeneas-records/fresh-records/report.json
@@ -741,6 +757,8 @@ jobs:
         env:
           VETCH_AENEAS_FIXTURE_WORKERS: ${{ (github.event_name != 'workflow_dispatch' || inputs.parallel_aeneas_fixtures) && '2' || '1' }}
           VETCH_BUILD_SHARD: certs
+          VETCH_VERIFY_HEARTBEAT_SECONDS: '60'
+          VALIDATION_PROFILE_JSONL: ${{ runner.temp }}/certificate-shard-timings.jsonl
           VETCH_STORE_RECEIPT: ${{ runner.temp }}/certs-stores.sha256
         run: |
           source "$RUNNER_TEMP/compiler-toolchains/env.sh"
@@ -748,6 +766,8 @@ jobs:
           export VETCH_AENEAS_FIXTURE_MANIFEST="$RUNNER_TEMP/aeneas-fixture-manifest.json"
           bash tools/build.sh "$AENEAS_DIR" 2>&1 | tee "$RUNNER_TEMP/certificate-shard.log"
           test -s "$VETCH_AENEAS_FIXTURE_MANIFEST"
+          python3 tools/certificate_report.py --require-full "$VETCH_AENEAS_FIXTURE_MANIFEST" \
+            > "$RUNNER_TEMP/aeneas-fixture-coverage.json"
           test -s "$VETCH_STORE_RECEIPT"
           digest=$(cat "$VETCH_STORE_RECEIPT")
           [[ $digest =~ ^[0-9a-f]{64}$ ]]
@@ -760,7 +780,9 @@ jobs:
           name: certificate-shard-log
           path: |
             ${{ runner.temp }}/certificate-shard.log
+            ${{ runner.temp }}/certificate-shard-timings.jsonl
             ${{ runner.temp }}/aeneas-fixture-manifest.json
+            ${{ runner.temp }}/aeneas-fixture-coverage.json
           if-no-files-found: ignore
           retention-days: 7
 

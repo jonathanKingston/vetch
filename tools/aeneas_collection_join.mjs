@@ -1,5 +1,6 @@
 // Joined unit checks share the generated Lean module and its compiled
 // dependencies. The child still has its own certificate and exact bytes.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync} from 'node:fs';
@@ -151,7 +152,7 @@ export async function joined({f,out,bin,codec,program,artifacts,header,driver},g
     f.run(group+(dest===js?'-emit':'-again'),compiler,['aeneas',unit,manifest,dest,mode]);
   }
   matchPair(js,repeat);
-  f.run(group+'-legacy',join(bin,'llbc-emit-js'),[full,legacy,bindings]);
+  f.run(group+'-legacy',legacyReference(bin),[full,legacy,bindings]);
   for (const path of [js,legacy]) assert.deepEqual(suite.check(await moduleAt(path),rows),suite.expected);
   assert.equal(read(unit),JSON.stringify(data));
   assert.equal(read(cert),proof);

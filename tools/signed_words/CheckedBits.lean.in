@@ -1,0 +1,136 @@
+/-! Signed shifts have a panic branch. Unary complement uses a negative literal.
+    JsCore evaluates these exact bodies, but symExport has no corresponding
+    expression tree. Reuse checkGuards and its soundness theorem for the prefix.
+    Evaluate the remaining statements with the original execList interpreter. -/
+def entry (p : Program) (exported : String) (tys : List Ty) : Option (List String × List Stmt) := do
+  let m ← p.lookup "fixture"
+  let (localName, _) ← m.exports.find? (·.2 == exported)
+  let fn ← m.function? localName
+  if fn.params.length = tys.length ∧ distinct fn.params = true then
+    let rest ← checkGuards p "fixture" fn.params fn.params tys fn.body
+    some (fn.params, rest)
+  else none
+
+def body (p : Program) (exported : String) (tys : List Ty) (inputs : List Input) :=
+  match entry p exported tys with
+  | some (params, rest) =>
+    let (vs, h) := allocateAll [] inputs
+    execList 30 p "fixture" (bindParams params vs) h rest >>= finish
+  | none => .error .stuck
+
+def valid (tys : List Ty) (inputs : List Input) :=
+  allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys
+
+theorem body_sound {p : Program} {exported : String} {tys : List Ty}
+    (he : (entry p exported tys).isSome = true) (inputs : List Input) :
+    (valid tys inputs = true → body p exported tys inputs ≠ .error .fuel →
+      ∃ f, callExport f p "fixture" exported inputs = body p exported tys inputs) ∧
+    (valid tys inputs = false → plainTys tys = true →
+      ∃ f, callExport f p "fixture" exported inputs = .error .thrown) := by
+  unfold valid body
+  unfold entry at he ⊢
+  cases hm : p.lookup "fixture" with
+  | none => simp [hm] at he
+  | some m =>
+  cases hx : m.exports.find? (·.2 == exported) with
+  | none => simp [hm,hx] at he
+  | some ex =>
+  obtain ⟨localName,e⟩ := ex
+  cases hfn : m.function? localName with
+  | none => simp [hm,hx,hfn] at he
+  | some fn =>
+  simp only [hm,hx,hfn,Bind.bind, Option.bind] at he
+  split at he
+  · rename_i hc
+    obtain ⟨hlen, hd⟩ := hc
+    cases hg : checkGuards p "fixture" fn.params fn.params tys fn.body with
+    | none => simp [hg] at he
+    | some rest =>
+    simp only [Bind.bind, Option.bind,hx,hfn,hlen,hd,hg,and_self,ite_true]
+    generalize hal : allocateAll [] inputs = al
+    obtain ⟨vs,h0⟩ := al
+    simp only
+    have hr := resolve_local hm hfn p.length
+    have hcall : ∀ f, callExport (f+1) p "fixture" exported inputs =
+        execList f p "fixture" (bindParams fn.params vs) h0 fn.body >>= finish := by
+      intro f
+      rw [← callFunction_body hr]
+      simp [callExport, hm, hx, hal]
+    have hlk := lookups_bindParams fn.params vs hd
+    rw [hlen] at hlk
+    obtain ⟨hgood,hbad⟩ := guards_run fn.params fn.params tys fn.body rest hg (bindParams fn.params vs)
+      _ h0 hlk (bindParams_names fn.params vs)
+    constructor
+    · intro hok hn
+      obtain ⟨f,hf⟩ := hgood hok 30 _ rfl (by intro bad; rw [bad] at hn; exact hn rfl)
+      exact ⟨f+1, by rw [hcall,hf]; rfl⟩
+    · intro hok hp
+      obtain ⟨f,hf⟩ := hbad hok hp
+      exact ⟨f+1, by rw [hcall,hf]; rfl⟩
+  · contradiction
+
+def Matches {α : Type} (rust : Result α) (encode : α → JsCore.Value)
+    (answer : Except Fault (JsCore.Value × Heap)) : Prop :=
+  (∃ v, rust = .ok v ∧ answer = .ok (encode v, [])) ∨
+  (rust = .fail .integerOverflow ∧ answer = .error .thrown)
+
+def WordAgreement {α : Type} (rust : Result α) (encode : α → JsCore.Value)
+    (p : Program) (fn : String) (args : List Input) : Prop :=
+  ∃ fuel, Matches rust encode (callExport fuel p "fixture" fn args)
+
+theorem checkedWord {α : Type} {rust : Result α} {encode : α → JsCore.Value}
+    {p : Program} {fn : String} {tys : List Ty} {args : List Input}
+    (he : (entry p fn tys).isSome = true) (typed : valid tys args = true)
+    (agrees : Matches rust encode (body p fn tys args)) :
+    WordAgreement rust encode p fn args := by
+  obtain ⟨f, hf⟩ := (body_sound he args).1 typed (by
+    rcases agrees with ⟨_, _, h⟩ | ⟨_, h⟩ <;> rw [h] <;> intro h <;> cases h)
+  exact ⟨f, by rw [hf]; exact agrees⟩
+
+theorem uintBits (x : U32) : toUint32 x.val = x.val := by
+  have h : x.val < 4294967296 := x.hmax
+  unfold toUint32
+  omega
+
+theorem notBits (x : I32) : bitwise Nat.xor x.val (-1) = signed (~~~x) := by
+  unfold bitwise
+  rw [bits]
+  congr 1
+  have h := signedBits (x.bv ^^^ BitVec.allOnes 32)
+  rw [BitVec.toNat_xor, BitVec.toNat_allOnes, BitVec.xor_allOnes] at h
+  exact h
+
+theorem shiftBits (x : I32) (y : U32) (hy : y.val < 32) :
+    ofInt32Bits ((toUint32 x.val <<< (toUint32 y.val % 32)) % 4294967296) =
+      (x.bv.shiftLeft y.val).toInt := by
+  rw [bits, uintBits, Nat.mod_eq_of_lt hy, BitVec.shiftLeft_eq]
+  have h := signedBits (x.bv <<< y.val)
+  rw [BitVec.toNat_shiftLeft] at h
+  change ofInt32Bits (((x.bv.toNat <<< y.val) % 4294967296) % 4294967296) = _ at h
+  rw [Nat.mod_mod] at h
+  exact h
+
+def unsigned (x : U32) := JsCore.Value.num x.val
+
+theorem validIU (x : I32) (y : U32) :
+    valid [.i32,.u32] [.num x.val, .num y.val] = true := by
+  change allOk [] [signed x,.num y.val] [.i32,.u32] = true
+  simp only [allOk, signedOk, u32Ok, Bool.true_and]
+
+theorem validUI (x : U32) (y : I32) :
+    valid [.u32,.i32] [.num x.val, .num y.val] = true := by
+  change allOk [] [.num x.val, signed y] [.u32,.i32] = true
+  simp only [allOk, signedOk, u32Ok, Bool.true_and]
+
+def RejectsInvalid (p : Program) (fn : String) (tys : List Ty) : Prop :=
+  ∀ inputs, valid tys inputs = false → ∃ f, callExport f p "fixture" fn inputs = .error .thrown
+
+theorem checkedGuards {p : Program} {fn : String} {tys : List Ty}
+    (he : (entry p fn tys).isSome = true) (plain : plainTys tys = true) :
+    RejectsInvalid p fn tys :=
+  fun inputs invalid => (body_sound he inputs).2 invalid plain
+
+
+theorem unaryOk (x : I32) : valid [.i32] [.num x.val] = true := by
+  change allOk [] [signed x] [.i32] = true
+  simp only [allOk, signedOk, Bool.true_and]

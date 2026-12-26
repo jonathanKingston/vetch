@@ -16,9 +16,21 @@ theorem and_branch {α : Sort u} (p q : Prop) [Decidable p] [Decidable q] (yes n
 theorem bool_false_branch {α : Sort u} (b : Bool) (yes no : α) :
     (if b = false then yes else no) = (if b = true then no else yes) := by
   cases b <;> rfl
+
+-- Slice::is_empty tests the list length. The checked tree compares a usize
+-- against a zero widened from u32, which is zero at either pointer width.
+open Aeneas.Std in
+theorem byte_slice_empty (s : Slice U8) :
+    (Slice.len s).bv = BitVec.setWidth System.Platform.numBits (U32.ofNatCore 0 (by decide)).bv ↔
+      s.val = [] := by
+  rw [← BitVec.toNat_inj]
+  change (Slice.len s).val = _ ↔ _
+  simp [U32.ofNatCore]
+
 #print axioms or_branch
 #print axioms and_branch
 #print axioms bool_false_branch
+#print axioms byte_slice_empty
 end AeneasPredicate
 
 elab "scalar_finish" "[" decls:ident,* "]" : tactic => do

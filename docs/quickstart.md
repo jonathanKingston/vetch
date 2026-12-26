@@ -1,7 +1,8 @@
 # Compile your own crate
 
-This takes a library crate and produces `crate.mjs`, `crate.d.mts` and the
-`scalar.mjs` runtime it imports. It uses the default emitter. These setup commands are for Linux x86-64. On macOS, use the pinned Aeneas bundle
+The shared compiler produces `crate.mjs`, `crate.d.mts` and the extracted
+`crate.llbc`. For the example below the module is self-contained. The setup
+commands target Linux x86-64. On macOS use the pinned Aeneas bundle
 for your architecture from the [same release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.21-6aaefc2).
 
 ### 1. Install the pinned tools (once)
@@ -23,8 +24,10 @@ curl -L https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.
   | tar -xz -C ../aeneas-bundle
 ```
 
-Node 20 or later runs the output. You don't need Mathlib, Chromium or `npm ci`
-to compile a crate. You only need them for the full verification suite.
+Python 3 selects the Cargo package. Node 20 or later runs this output.
+Ordinary compilation skips Lean and Chromium. Install Lean and the Aeneas
+Lean dependencies for the optional certificate workflow. See [CI setup](ci.md#reproduce-on-linux-x86-64) for those and
+the npm and browser checks.
 
 ### 2. Compile the example
 
@@ -37,14 +40,13 @@ bash tools/compile_crate.sh ../aeneas-bundle \
 node examples/quickstart/check.mjs out/quickstart.mjs
 ```
 
-Use a fresh output directory and reserve `scalar.mjs` for the runtime.
-The first run builds the emitter (about a minute). After that a compile takes a
-few seconds. The output looks like this:
+The first run builds the emitter. Later builds reuse Cargo's compiled
+dependencies. The declarations include the following functions.
 
 ```ts
 // out/quickstart.d.mts
-export function play(hits: number, value: number): number;
-export function clampAdd(a: number, b: number, max: number): number;
+export function play(p0: number, p1: number): number;
+export function clampAdd(p0: number, p1: number, p2: number): number;
 ```
 
 ```js
@@ -53,31 +55,100 @@ play(3, 10);              // 60
 clampAdd(0xffffffff, 1, 7); // 7: checked_add returned None
 ```
 
-`tools/compile_crate.sh` runs four steps, which you can also run by hand:
-
-1. `cargo build` the emitter in `emitter/`.
-2. Generate `scalar.mjs` with the verified Lean scalar emitter (`proof/ScalarEmitMain.lean`).
-3. Extract LLBC with `charon cargo --preset=aeneas --sysroot=default --no-dedup-serialized-ast`,
-   under `RUSTUP_TOOLCHAIN=nightly-2026-11-25` with overflow checks on.
-4. Emit with `target/emitter/debug/llbc-emit-js CRATE.llbc OUT.mjs bindings.json`.
+`tools/compile_crate.sh` selects this package's library, builds
+`llbc-emit-js` with the shared `compact-control` profile, and extracts LLBC
+with pinned Charon and overflow checks enabled. The compiler lowers the
+selected code to checked Core and prints JavaScript through Oxc. Plain and
+certified builds use the same path. The compiler emits its arithmetic helpers
+inside the module. A sibling `scalar.mjs` is unnecessary.
 
 ### 3. Bindings
 
-`bindings.json` names what crosses the JavaScript boundary:
+For this unhosted library use the [example bindings](../examples/quickstart/bindings.json).
 
 ```json
 {
   "exports": { "play": "play", "clamp_add": "clampAdd" },
-  "imports": { "format_count": ["./host.mjs", "formatCount"] }
+  "imports": {}
 }
 ```
 
 `exports` renames public functions. Unlisted functions keep their Rust names.
-Use `"export_only": ["play"]` to expose just that function. `imports` maps Rust
-functions declared in an `unsafe extern "Rust" { safe fn … }` block to a module
-and export. The emitter trusts imported JS to honour the Rust signature. See
-[`src/host.rs`](../src/host.rs) and [`bindings.json`](../bindings.json) for a working
-host import.
+Use `"export_only": ["play"]` to expose just that function. The compiler
+rejects duplicate exports and a callable export named `then` because dynamic
+import would treat the module as a promise. For host calls, the matching
+import signatures and reviewed host policy must also be available. See
+[the host example](../src/host.rs) and its [project bindings](../bindings.json).
+A custom import map alone cannot authorize arbitrary external calls.
+
+### 4. Compile selected functions (optional)
+
+If an unrelated function blocks compilation, use `--start-from` to limit
+Charon's extraction to the functions you need and their dependencies.
+Rust still checks the whole library. The `export_only` setting alone filters
+exports after extraction.
+
+```sh
+bash tools/compile_crate.sh --start-from crate::clamp_add ../aeneas-bundle \
+  examples/quickstart examples/quickstart/bindings.json out/clamp.mjs
+node --input-type=module -e 'import { clampAdd } from "./out/clamp.mjs"; console.log(clampAdd(3, 5, 7))'
+```
+
+This prints `7`. Only `clampAdd` appears in the module and its declarations.
+Repeat `--start-from` before the bundle path to expose more functions.
+Use literal Rust paths such as `crate::play` or `crate::arithmetic::bump`.
+Each public function needs a distinct final name. If you set `export_only`,
+list exactly those Rust names before renaming.
+
+Selection supports one module level when the embedded source confirms a
+public module or a same-name public re-export. Explicit crate-root forms
+include `pub use self::operations::twice` and
+`pub use crate::operations::{twice}`. A single wildcard import requires
+additional evidence that the name cannot be shadowed. Conditional modules,
+renamed uses and unsupported attributes can prevent that check.
+
+For a private `mod operations;` with `pub use operations::twice;`,
+`--start-from crate::twice` can select the same function as
+`--start-from crate::operations::twice`. The compiler checks the public
+name in the Cargo extraction and asks Charon for the definition. If you
+already have a standalone LLBC file, use the definition path.
+
+`--start-from` permits a whole-crate rename table and applies the entries for
+the selected names. Use `export_only` in a normal build when you want
+to select after extraction. Every build explicitly picks the package's
+library, including in a workspace with other default members. Use a member
+directory. `--start-from` and `--certify` cannot be combined.
+
+### 5. Compile an async example
+
+Use Node 24 and Python 3.11 or later for the async checks. The experimental
+frontend accepts one closed Rust file. Run this from the repository root
+with a fresh output basename.
+
+```sh
+python3 tools/compile_async.py ../aeneas-bundle \
+  examples/async-proof-spike/controlled.rs out/controlled.mjs
+node --input-type=module -e '
+  import * as kernel from "./out/controlled.mjs";
+  import { afterTimer } from "./examples/async-proof-spike/browser.mjs";
+  console.log(await afterTimer(kernel, 10, 41).result);
+'
+```
+
+The timer wakes an owned receiver, Rust adds one and the result is `42`.
+To [try the same receiver in a browser](../examples/async-proof-spike/README.md#try-the-browser-example),
+build the demo and serve its seven files locally.
+
+```sh
+python3 tools/verify_async.py ../aeneas-bundle --demo out/async-site &&
+  python3 -m http.server 8000 --bind 127.0.0.1 --directory out/async-site
+```
+
+Open `http://127.0.0.1:8000/` and start the 30-second timer. Cancel it to
+observe one receiver drop, one frame drop and zero wakes.
+
+See [async tasks](../examples/async-proof-spike/README.md) for pending polls,
+cancellation, fetch, extraction diagnostics and the exact scope of the proofs.
 
 ### Using an agent
 
@@ -107,9 +178,9 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 ## Checks and support
 
-The quickstart checks fixed expectations in Node. To validate your own crate,
-compare the emitted JavaScript with native Rust on the same inputs. The quickstart
-does not certify your compiled module; add `--certify` to `compile_crate.sh` to
-have the Lean checker certify the exports it can read (see "Certifying your
-exports" in the README). Neither quickstart export is in its subset yet. See [Rust support](rust-support.md) for
-boundary types and common refusals, and [ci.md](ci.md) for full verification.
+The quickstart checks fixed expectations in Node. The [syntax batch](ci.md#fast-development-feedback-and-timings)
+also compares real Cargo functions against native Rust. To check a whole
+module with Lean, use `--certify` or `--certify=require`. See
+[certifying exports](../README.md#certifying-your-exports) for the two policies
+and [Rust support](rust-support.md) for supported boundaries and common
+refusals.

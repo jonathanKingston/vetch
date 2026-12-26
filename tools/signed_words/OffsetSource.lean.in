@@ -1,0 +1,17 @@
+-- Both operations decrease the argument, so an underflow in the first
+-- operation also puts the mathematical final value below the i32 range.
+theorem offset_source (x : I32) :
+    SignedModel.offset x = IScalar.tryMk .I32 (x.val - 3 + -7) := by
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  change Aeneas.Std.bind (IScalar.tryMk .I32 (x.val - 3))
+    (fun i => IScalar.tryMk .I32 (i.val + -7)) = _
+  by_cases h : -2147483648 ≤ x.val - 3 ∧ x.val - 3 < 2147483648
+  · have first : IScalar.tryMk .I32 (x.val - 3) = .ok (I32.ofIntCore _ h) := by
+      simp [IScalar.tryMk, IScalar.tryMkOpt, h, I32.ofIntCore]
+    rw [first, bind_ok]
+    simp
+  · have bad : ¬ (-2147483648 ≤ x.val - 3 + -7 ∧ x.val - 3 + -7 < 2147483648) := by omega
+    have fail (n : Int) (hn : ¬ (-2147483648 ≤ n ∧ n < 2147483648)) :
+        IScalar.tryMk .I32 n = .fail .integerOverflow := by
+      simp [IScalar.tryMk, IScalar.tryMkOpt, hn]
+    rw [fail _ h, bind_fail, fail _ bad]

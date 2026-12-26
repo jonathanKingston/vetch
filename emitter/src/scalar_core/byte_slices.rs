@@ -10,6 +10,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Intrinsic {
     Length,
+    Empty,
+    AsBytes(l::Id),
     Index,
 }
 // Retain failed candidate checks by identity, but only selected/original-body
@@ -125,43 +127,138 @@ pub(crate) fn source_regions(d: &l::Declaration) -> Result<()> {
     }
     Ok(())
 }
-fn function_id(call: &l::CallStatement) -> l::Id {
+pub(crate) fn function_id(call: &l::CallStatement) -> l::Id {
     let l::Function::Regular(r) = &call.call.func;
     let l::FunctionKind::Fun(id) = r.kind;
     id
 }
+
+pub(super) fn ident(part: &l::PathPart, expected: &str) -> bool {
+    matches!(part, l::PathPart::Ident { ident: (name, id) } if name == expected && id == 0)
+}
+
+/// Routing only. Neither path can authorize a call without its declaration,
+/// lifetime and use-site witnesses.
+pub(crate) fn text_view_candidate(d: &l::Declaration) -> bool {
+    matches!(d.item_meta.name.as_slice(), [a,b,l::PathPart::Other(_),e]
+        if ident(e, "as_bytes") && (ident(a, "core") && ident(b, "str")
+            || ident(a, "alloc") && ident(b, "string")))
+}
+
+/// Link the borrowed receiver to Charon's unique builtin str declaration.
+/// Receiver and returned slice must share a lifetime and neither may be mutable.
+fn str_as_bytes(
+    source: &l::Source,
+    d: &l::Declaration,
+    implementation: &Value,
+) -> Result<Intrinsic> {
+    let mut views = source.translated.type_decls.iter().flatten().filter(|ty| {
+        matches!(ty.item_meta.name.as_slice(), [l::PathPart::Builtin { builtin: (name, _) }] if name == "Str")
+    });
+    let view = views.next().ok_or("missing builtin str for as_bytes")?;
+    owned_text::Intrinsics::check_builtin_view(view)?;
+    let mut empty = params(json!([]));
+    empty["types"] = json!([]);
+    let mut scope = empty.clone();
+    scope["regions"] = json!([{"index":0,"name":null,"variance":"Invariant",
+        "mutability":"Unknown","late_bound":true}]);
+    let text = tagged(
+        json!({"Adt":{"id":view.def_id,"builtin":"Str","generics":generic_args(json!([]))}}),
+    );
+    let exact =
+        json!({"Impl":{"Ty":{"params":empty,"skip_binder":text,"kind":"InherentImplBlock"}}});
+    if views.next().is_some()
+        || view.item_meta.is_local
+        || view.item_meta.is_extern
+        || !source
+            .translated
+            .type_decls
+            .get(view.def_id)
+            .and_then(Option::as_ref)
+            .is_some_and(|decl| std::ptr::eq(decl, view))
+        || *implementation != exact
+        || d.src != json!({"InherentImpl":{"self_ty":text}})
+        || serde_json::to_value(&d.generics).ok() != Some(scope)
+        || d.signature != signature(json!([reference(text)]), reference(sliced(uint("U8"))))
+    {
+        return Err("str::as_bytes declaration mismatch".into());
+    }
+    Ok(Intrinsic::AsBytes(view.def_id))
+}
+
 /// Validate foreign declaration provenance, generic signature and the indexed
 /// trait/implementation identity. IDs are resolved in this input, never pinned
 /// to the scanner fixture's numeric declaration ordering.
 pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
+    identify_index(source, None)
+}
+
+/// Keep range evidence separate from ordinary single-element reads.
+pub(crate) fn identify_index(source: &l::Source, range: Option<&Value>) -> Result<Intrinsics> {
+    let index_ty = range.cloned().unwrap_or_else(|| uint("Usize"));
+    let output = |ty| if range.is_some() { sliced(ty) } else { ty };
     let mut out = Intrinsics::new();
     for d in source.translated.fun_decls.iter().flatten() {
         let is_len = d.item_meta.lang_item.as_deref() == Some("SliceLen");
+        let is_empty = matches!(d.item_meta.name.as_slice(), [a,b,l::PathPart::Other(_),e]
+            if ident(a, "core") && ident(b, "slice") && ident(e, "is_empty"));
+        let as_bytes = match d.item_meta.name.as_slice() {
+            [a, b, l::PathPart::Other(implementation), e]
+                if ident(a, "core") && ident(b, "str") && ident(e, "as_bytes") =>
+            {
+                Some(implementation)
+            }
+            _ => None,
+        };
         let is_index = matches!(d.item_meta.name.as_slice(),[a,b,c,l::PathPart::Other(_),e] if a.ident()==Some("core") && b.ident()==Some("slice") && c.ident()==Some("index") && e.ident()==Some("index"));
-        if !is_len && !is_index {
+        if !is_len && !is_index && !is_empty && as_bytes.is_none() {
             continue;
         }
         let candidate = (|| -> Result<Intrinsic> {
             if d.item_meta.is_local || d.item_meta.is_extern || d.body != json!("Opaque") {
                 return Err("byte slice intrinsic must be foreign opaque".into());
             }
+            if (is_empty || as_bytes.is_some())
+                && (!d.item_meta.attr_info.public
+                    || d.item_meta.opacity != "Foreign"
+                    || d.item_meta.lang_item.is_some()
+                    || !d.item_meta.diagnostic_item.is_null())
+            {
+                return Err("unexpected readonly byte method metadata".into());
+            }
+            if let Some(implementation) = as_bytes {
+                return str_as_bytes(source, d, implementation);
+            }
             let mut generics = params(
-                json!([{"index":0,"name":null,"variance":if is_len {"Covariant"} else {"Invariant"},"mutability":"Unknown","late_bound":true}]),
+                json!([{"index":0,"name":null,"variance":if is_index {"Invariant"} else {"Covariant"},"mutability":"Unknown","late_bound":true}]),
             );
             generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":variable()},{"Var":{"Free":0}}]}]);
             if serde_json::to_value(&d.generics).map_err(|e| e.to_string())? != generics {
                 return Err("byte slice intrinsic generic signature mismatch".into());
             }
-            let kind = if is_len {
+            let kind = if is_len || is_empty {
                 let expected_impl = json!({"Impl":{"Ty":{"params":params(json!([])),"skip_binder":sliced(tagged(json!({"TypeVar":{"Bound":[0,0]}}))),"kind":"InherentImplBlock"}}});
-                if !matches!(d.item_meta.name.as_slice(),[a,b,l::PathPart::Other(v),e] if a.ident()==Some("core") && b.ident()==Some("slice") && e.ident()==Some("len") && v==&expected_impl)
+                let (name, output, kind) = if is_empty {
+                    (
+                        "is_empty",
+                        tagged(json!({"Scalar":"Bool"})),
+                        Intrinsic::Empty,
+                    )
+                } else {
+                    ("len", uint("Usize"), Intrinsic::Length)
+                };
+                if !matches!(d.item_meta.name.as_slice(),[a,b,l::PathPart::Other(v),e] if a.ident()==Some("core") && b.ident()==Some("slice") && e.ident()==Some(name) && v==&expected_impl)
                     || d.src != json!({"InherentImpl":{"self_ty":sliced(variable())}})
-                    || d.signature
-                        != signature(json!([reference(sliced(variable()))]), uint("Usize"))
+                    || d.signature != signature(json!([reference(sliced(variable()))]), output)
                 {
-                    return Err("byte slice length declaration mismatch".into());
+                    return Err(if is_empty {
+                        "byte slice is_empty declaration mismatch"
+                    } else {
+                        "byte slice length declaration mismatch"
+                    }
+                    .into());
                 }
-                Intrinsic::Length
+                kind
             } else {
                 let src = d
                     .src
@@ -175,10 +272,10 @@ pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
                     .pointer("/trait_ref/id")
                     .and_then(Value::as_u64)
                     .ok_or("missing byte slice trait")?;
-                let args = generic_args(json!([uint("Usize"), sliced(variable()), variable()]));
+                let args = generic_args(json!([index_ty, sliced(variable()), output(variable())]));
                 let expected_src = json!({"TraitImpl":{"impl_ref":{"id":imp,"generics":generic_args(json!([variable()]))},"trait_ref":{"id":trait_id,"generics":args},"item_id":4,"reuses_default":false}});
                 let bound = tagged(json!({"TypeVar":{"Bound":[0,0]}}));
-                let expected_impl = json!({"Impl":{"Trait":{"impl_id":imp,"impl_trait":{"Untagged":{"params":params(json!([])),"skip_binder":{"id":trait_id,"generics":generic_args(json!([uint("Usize"),sliced(bound.clone()),bound]))},"kind":"TraitImplBlock"}},"is_negative":false}}});
+                let expected_impl = json!({"Impl":{"Trait":{"impl_id":imp,"impl_trait":{"Untagged":{"params":params(json!([])),"skip_binder":{"id":trait_id,"generics":generic_args(json!([index_ty,sliced(bound.clone()),output(bound)]))},"kind":"TraitImplBlock"}},"is_negative":false}}});
                 let l::PathPart::Other(path_impl) = &d.item_meta.name[3] else {
                     unreachable!()
                 };
@@ -186,8 +283,8 @@ pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
                     || d.src != expected_src
                     || d.signature
                         != signature(
-                            json!([uint("Usize"), reference(sliced(variable()))]),
-                            reference(variable()),
+                            json!([index_ty, reference(sliced(variable()))]),
+                            reference(output(variable())),
                         )
                 {
                     return Err("byte slice index declaration mismatch".into());
@@ -292,6 +389,8 @@ pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
     }
     Ok(out)
 }
+/// Identify a method for routing and structural plans. Actual calls additionally
+/// require the cleanup proof checked by `validate_call`.
 pub(crate) fn intrinsic(
     call: &l::CallStatement,
     entries: &Intrinsics,
@@ -301,16 +400,54 @@ pub(crate) fn intrinsic(
     };
     let kind = *candidate.as_ref().map_err(Clone::clone)?;
     let l::Function::Regular(r) = &call.call.func;
+    let types = if let Intrinsic::AsBytes(view) = kind {
+        let [l::Operand::Move(receiver)] = call.call.args.as_slice() else {
+            return Err("str::as_bytes requires one shared string view".into());
+        };
+        if !matches!(receiver.kind, l::PlaceKind::Local(_))
+            || !promoted_str::shared_ref(receiver.ty.get())
+            || !matches!(receiver.ty.get(), l::Type::Ref(_, base, _)
+                if matches!(base.get(), l::Type::Adt(adt) if adt.id == view))
+            || !matches!(call.dest.kind, l::PlaceKind::Local(_))
+            || !slice(call.dest.ty.get())
+        {
+            return Err("str::as_bytes requires a shared local receiver and byte result".into());
+        }
+        vec![]
+    } else {
+        if kind == Intrinsic::Empty
+            && (!matches!(call.call.args.as_slice(), [l::Operand::Move(p)]
+                if matches!(p.kind, l::PlaceKind::Local(_)) && slice(p.ty.get()))
+                || !matches!(call.dest.kind, l::PlaceKind::Local(_))
+                || !matches!(call.dest.ty.get(), l::Type::Scalar(l::Scalar::Bool)))
+        {
+            return Err(
+                "byte slice is_empty requires a shared local receiver and bool result".into(),
+            );
+        }
+        vec![uint("U8")]
+    };
     let valid_region = matches!(r.generics.get("regions").map(Vec::as_slice),Some([v]) if v=="Erased" || v.as_object().is_some_and(|o| o.len()==1 && o.get("Body").and_then(Value::as_u64).is_some()));
     if r.generics.len() != 4
         || !valid_region
-        || r.generics.get("types") != Some(&vec![uint("U8")])
+        || r.generics.get("types") != Some(&types)
         || r.generics.get("const_generics") != Some(&vec![])
         || r.generics.get("trait_refs") != Some(&vec![])
         || call.call.safety != json!("Inherit")
     {
         return Err("byte slice intrinsic call metadata mismatch".into());
     }
+    Ok(Some(kind))
+}
+
+pub(crate) fn validate_call(
+    call: &l::CallStatement,
+    entries: &Intrinsics,
+    drops: &optional_drops::Plan,
+) -> Result<Option<Intrinsic>> {
+    let Some(kind) = intrinsic(call, entries)? else {
+        return Ok(None);
+    };
     let cleanup = &call.on_unwind.statements;
     let resume = cleanup.split_last().is_some_and(|(last, prefix)| {
         matches!(last.kind, l::StatementKind::UnwindResume)
@@ -320,7 +457,7 @@ pub(crate) fn intrinsic(
     });
     let ub =
         matches!(cleanup.as_slice(),[s] if matches!(s.kind,l::StatementKind::UndefinedBehavior));
-    if !(resume || kind == Intrinsic::Index && ub) {
+    if !(resume || kind == Intrinsic::Index && ub || drops.call_has_elidable_cleanup(call)) {
         return Err("byte slice intrinsic unwind mismatch".into());
     }
     Ok(Some(kind))
@@ -374,9 +511,32 @@ impl Plan {
     /// producer destination, then the immediately following dereference read.
     pub fn build(body: &l::StructuredBody, raw: &Value, entries: &Intrinsics) -> Result<Self> {
         let mut plan = Self::default();
-        fn visit(block: &l::Block, plan: &mut Plan, entries: &Intrinsics) -> Result<()> {
+        fn visit(
+            block: &l::Block,
+            plan: &mut Plan,
+            entries: &Intrinsics,
+            bound: u64,
+        ) -> Result<()> {
             for (n, s) in block.statements.iter().enumerate() {
                 match &s.kind {
+                    l::StatementKind::Call(call)
+                        if matches!(
+                            intrinsic(call, entries)?,
+                            Some(Intrinsic::AsBytes(_) | Intrinsic::Empty)
+                        ) =>
+                    {
+                        let l::Function::Regular(method) = &call.call.func;
+                        let [l::Operand::Move(receiver)] = call.call.args.as_slice() else {
+                            return Err("missing readonly byte method receiver".into());
+                        };
+                        if !wire_views::body_region(&method.generics["regions"][0], bound)
+                            || [receiver, &call.dest].iter().any(|p| {
+                                matches!(p.ty.get(), l::Type::Ref(region, _, _) if !wire_views::body_region(region, bound))
+                            })
+                        {
+                            return Err("invalid readonly byte method region".into());
+                        }
+                    }
                     l::StatementKind::Call(call)
                         if intrinsic(call, entries)? == Some(Intrinsic::Index) =>
                     {
@@ -404,10 +564,10 @@ impl Plan {
                             return Err("byte index reference immediate read mismatch".into());
                         }
                     }
-                    l::StatementKind::Loop(b) => visit(b, plan, entries)?,
+                    l::StatementKind::Loop(b) => visit(b, plan, entries, bound)?,
                     l::StatementKind::Switch(s) => {
                         for b in &s.branches {
-                            visit(b, plan, entries)?;
+                            visit(b, plan, entries, bound)?;
                         }
                     }
                     _ => {}
@@ -415,7 +575,10 @@ impl Plan {
             }
             Ok(())
         }
-        visit(&body.body, &mut plan, entries)?;
+        let bound = raw["Structured"]["bound_body_regions"]
+            .as_u64()
+            .unwrap_or(0);
+        visit(&body.body, &mut plan, entries, bound)?;
         for id in &plan.locals {
             if body
                 .locals

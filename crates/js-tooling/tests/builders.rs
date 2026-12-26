@@ -670,6 +670,90 @@ fn module_export_keywords_do_not_relax_local_bindings() {
 }
 
 #[test]
+fn checked_arithmetic_builders_track_mutation_and_floor_operands() {
+    let mut m = ModuleBuilder::new();
+    let entry = m.symbol("run").unwrap();
+    let a = m.symbol("a").unwrap();
+    let b = m.symbol("b").unwrap();
+    let sum = m.symbol("sum").unwrap();
+    let module = m
+        .finish(
+            vec![Stmt::function(
+                &entry,
+                vec![a.clone(), b.clone()],
+                vec![
+                    Stmt::mutable(&sum, reference(&a)),
+                    Stmt::add_assign(&sum, reference(&b)),
+                    Stmt::return_(Expr::floor_div(&sum, &b)),
+                ],
+            )],
+            vec![("run".into(), entry)],
+        )
+        .unwrap();
+    assert_eq!(module.scopes().unresolved, ["Math"]);
+    assert_eq!(
+        run_module(module.source(), "console.log(m.run(5,2));"),
+        "3\n"
+    );
+
+    let mut m = ModuleBuilder::new();
+    let frozen = m.symbol("frozen").unwrap();
+    let body = vec![
+        Stmt::constant(&frozen, num(1)),
+        Stmt::add_assign(&frozen, num(1)),
+    ];
+    assert!(matches!(
+        m.finish(body, vec![]),
+        Err(BuildError::ImmutableAssignment(_))
+    ));
+
+    let mut m = ModuleBuilder::new();
+    let local = m.symbol("local").unwrap();
+    let result = m.symbol("result").unwrap();
+    let body = vec![
+        Stmt::constant(&local, num(1)),
+        Stmt::constant(&result, Expr::floor_div(&local, &frozen)),
+    ];
+    assert_eq!(
+        m.finish(body, vec![]).unwrap_err(),
+        BuildError::ForeignSymbol
+    );
+}
+
+#[test]
+fn repeated_arrays_are_fresh_and_hygienic_after_the_oxc_round_trip() {
+    let mut m = ModuleBuilder::new();
+    let entry = m.symbol("run").unwrap();
+    let count = m.symbol("count").unwrap();
+    let item = m.symbol("item").unwrap();
+    let array = m.symbol("array").unwrap();
+    let popped = m.symbol("item").unwrap();
+    let repeat = Expr::array_repeat(&mut m, reference(&item), reference(&count)).unwrap();
+    let module = m
+        .finish(
+            vec![Stmt::function(
+                &entry,
+                vec![item, count],
+                vec![
+                    Stmt::constant(&array, repeat),
+                    Stmt::constant(&popped, Expr::array_pop(&array)),
+                    Stmt::return_(Expr::record(vec![reference(&array), reference(&popped)])),
+                ],
+            )],
+            vec![("run".into(), entry)],
+        )
+        .unwrap();
+    assert_eq!(module.scopes().unresolved, ["Array"]);
+    assert_eq!(
+        run_module(
+            module.source(),
+            "let a=m.run(2,3); a[0][0]=0; console.log(JSON.stringify([a,m.run(2,3),m.run(7,0)]));",
+        ),
+        "[[[0,2],2],[[2,2],2],[[],null]]\n",
+    );
+}
+
+#[test]
 fn mutable_loop_builders_are_hygienic_and_scope_checked() {
     let mut m = ModuleBuilder::new();
     let entry = m.symbol("run").unwrap();

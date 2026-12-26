@@ -1,8 +1,8 @@
-//! Pinned Oxc integration for the future shared JavaScript backend.
+//! Pinned Oxc integration for the shared JavaScript backend.
 //!
-//! This crate is not linked into the production emitter. It supplies syntax and
-//! scope tooling, not Rust typing, ownership validation, or a correctness proof.
-//! Parsing is for validation; generated programs should be constructed as ASTs.
+//! Rust typing and ownership checks happen before generation. The restricted
+//! builder constructs ASTs. Separate runtime templates go through the same
+//! syntax checks, scope analysis, printer and syntax tree comparison.
 
 use std::{fmt, ops::Range};
 
@@ -15,7 +15,7 @@ mod builders;
 mod record_guard;
 pub use builders::{
     ArrayLength, Binary, BuildError, Expr, GeneratedModule, Label, MAX_SAFE_INTEGER, ModuleBuilder,
-    NumericIndex, SchemaField, Stmt, Symbol, Typeof, validate_export_name,
+    NumericIndex, SchemaField, Stmt, Symbol, Typeof, validate_binding_name, validate_export_name,
 };
 use oxc::{
     allocator::Allocator,
@@ -131,6 +131,80 @@ pub(crate) fn analyse_program<'a>(program: &'a Program<'a>) -> Result<ScopeRepor
 /// errors, before running scope analysis with semantic syntax checks enabled.
 pub fn analyse_module(source: &str) -> Result<ScopeReport, Error> {
     analyse_source(source, None)
+}
+
+/// Print a compiler-owned runtime template with its lowered functions. This
+/// cannot produce a builder expression or introduce raw text into a builder.
+/// The caller still owns Rust validation and must never accept JS from LLBC.
+pub fn print_runtime_module(source: &str) -> Result<String, Error> {
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::mjs())
+        .with_options(ParseOptions {
+            preserve_parens: false,
+            ..ParseOptions::default()
+        })
+        .parse();
+    if parsed.fatal_error || !parsed.diagnostics.is_empty() {
+        return Err(Error {
+            phase: Phase::Parse,
+            diagnostics: parsed.diagnostics.iter().map(ToString::to_string).collect(),
+        });
+    }
+    if parsed.program.body.iter().any(|s| {
+        !matches!(
+            s,
+            oxc::ast::ast::Statement::FunctionDeclaration(_)
+                | oxc::ast::ast::Statement::ClassDeclaration(_)
+                | oxc::ast::ast::Statement::VariableDeclaration(_)
+                | oxc::ast::ast::Statement::ExportNamedDeclaration(_)
+        )
+    }) {
+        return Err(Error {
+            phase: Phase::Scope,
+            diagnostics: vec!["unexpected runtime module statement".into()],
+        });
+    }
+    let (code, report) = generate_module(&parsed.program)?;
+    let unexpected: Vec<_> = report
+        .unresolved
+        .into_iter()
+        .filter(|name| {
+            !matches!(
+                name.as_str(),
+                "Array"
+                    | "ArrayBuffer"
+                    | "BigInt"
+                    | "DataView"
+                    | "Error"
+                    | "Math"
+                    | "Number"
+                    | "Object"
+                    | "RangeError"
+                    | "Symbol"
+                    | "TypeError"
+                    | "Uint8Array"
+                    | "Uint32Array"
+                    | "undefined"
+                    | "Infinity"
+                    | "NaN"
+            )
+        })
+        .collect();
+    if !unexpected.is_empty() {
+        return Err(Error {
+            phase: Phase::Scope,
+            diagnostics: unexpected,
+        });
+    }
+    Ok(code)
+}
+
+#[test]
+fn runtime_templates_are_standalone() {
+    assert!(print_runtime_module("import x from 'x'").is_err());
+    assert!(print_runtime_module("function f() { return missing(); }").is_err());
+    assert!(print_runtime_module("function f() { return 1 + ; }").is_err());
+    assert!(print_runtime_module("function f(a) { return (a+1)*2; } export { f };").is_ok());
 }
 
 fn analyse_source(source: &str, expected: Option<&Program<'_>>) -> Result<ScopeReport, Error> {

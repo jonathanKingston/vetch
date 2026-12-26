@@ -5,6 +5,7 @@ import {createHash} from 'node:crypto';
 import {mkdirSync,renameSync} from 'node:fs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {requireAeneasExporterRejection} from './lean_rejection.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {falseClaim,mutateProgramCertificate,withoutSourceProofs} from './aeneas_certificate.mjs';
@@ -78,7 +79,7 @@ const manifest=save(file('selection.json'),spec);
 const config=save(file('bindings.json'),{owned_collections:true,export_only:names});
 const js=file('aeneas.mjs'),legacy=file('legacy.mjs');
 const emit=(document,selection,path,flags=[mode])=>run(join(bin,'scalar-unit-emit'),['aeneas',document,selection,path,...flags],{PATH:''});
-success(run(join(bin,'llbc-emit-js'),[llbc,legacy,config],{PATH:''}),'record legacy');
+success(run(legacyReference(bin),[llbc,legacy,config],{PATH:''}),'record legacy');
 for(const target of [js,file('repeat.mjs')]){
   absent(pair(target));success(emit(doc,manifest,target),'record update emission');
 }

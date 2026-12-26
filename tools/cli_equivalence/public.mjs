@@ -52,14 +52,16 @@ export function publicRequests({inputs,dir,work}) {
       unknown:'unknown variant `UnknownCoreStatement`, expected one of '+variants.split(' ').map(v=>'`'+v+'`').join(', '),
       'bad-call':'missing field `call`','dead-loop':'statement after LLBC return','fake-read':'uninitialized record/scalar local',
     }[name];
+    // The frozen reference predates the shared LLBC Assert decoder.
+    const sharedReason=name==='unknown'?reason.replace('`Call`, `Switch`','`Call`, `Assert`, `Switch`'):reason;
     const prefix=['unknown','bad-call'].includes(name)?'unsupported LLBC shape: ':'';
-    requests.push({id:name,source,bindings:config(name,{scalar_core_root:'adjust'}),legacy:'adjust: '+prefix+reason,reason});
+    requests.push({id:name,source,bindings:config(name,{scalar_core_root:'adjust'}),legacy:'adjust: '+prefix+reason,reason:sharedReason});
   }
   for (const [id,legacy,reason] of [
     ['generic_export','generic_export::identity: public generic functions cannot be exported; export a monomorphic wrapper','generic units require public monomorphic roots'],
     ['const_generic','const_generic::head: const generics are outside the subset','unsupported specialization parameters or const generics'],
-    ['dyn_trait','dyn_trait::measure: dyn Trait is outside the subset','LLBC dependency body: invalid type: map, expected unit'],
-    ['narrow_enum','register: only local fieldless #[repr(u32)] enums are supported','scalar Core refuses statement/effect'],
+    ['dyn_trait','dyn_trait::measure: dyn Trait is outside the subset','dyn Trait dispatch is outside scalar Core'],
+    ['narrow_enum','register: only local fieldless #[repr(u32)] enums are supported','only local fieldless #[repr(u32)] enums are supported'],
     ['try_from_error','classify: only Result<fieldless #[repr(u32)] enum, ()> is supported','scalar Core requires local normal callees'],
   ]) {
     const bindings=id==='try_from_error'?config(id,{readable_locals:true,compact_locals:true,owned_collections:true}):join(root,'bindings.json');

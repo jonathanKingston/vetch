@@ -1,0 +1,91 @@
+theorem quotient_body (x y : I32) :
+    body Actual.program "div_i32" [.i32, .i32] [.num x.val, .num y.val] =
+      if y.val = 0 ∨ (x.val = -2147483648 ∧ y.val = -1) then .error .thrown
+      else .ok (bitwise Nat.lor (x.val.tdiv y.val) 0, []) := by
+  have hx : -2147483648 ≤ x.val ∧ x.val ≤ 2147483647 := by
+    have h : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+    omega
+  have hy : -2147483648 ≤ y.val ∧ y.val ≤ 2147483647 := by
+    have h : -2147483648 ≤ y.val ∧ y.val < 2147483648 := y.hBounds
+    omega
+  conv => lhs; whnf
+  resolve_frame
+  let ls : Locals := [⟨"$s5_argument", false, .num x.val⟩, ⟨"$s6_argument", false, .num y.val⟩,
+                      ⟨"$s7_value", true, .num x.val⟩, ⟨"$s8_value", true, .num y.val⟩]
+  have front (rest : List Stmt) :
+      execList 26 Actual.program "fixture" (bindParams ["$s5_argument", "$s6_argument"]
+        [.num x.val, .num y.val]) [] (
+          .decl true [("$s7_value", some (.var "$s5_argument"))] ::
+          .decl true [("$s8_value", some (.var "$s6_argument"))] ::
+          .branch (.or (.bin .strictEq (.var "$s8_value") (.lit (.num 0)))
+            (.and (.bin .strictEq (.var "$s7_value") (.lit (.num (-2147483648))))
+              (.bin .strictEq (.var "$s8_value") (.lit (.num (-1))))))
+            (.block [.throw (.newError .error [.lit (.str "Rust panic")])])
+            (some (.block [])) :: rest) =
+        if y.val = 0 ∨ (x.val = -2147483648 ∧ y.val = -1) then .error .thrown
+        else execList 23 Actual.program "fixture" ls [] rest := by
+    by_cases zero : y.val = 0
+    · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+        Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, zero]
+    by_cases minimum : x.val = -2147483648
+    · by_cases minusOne : y.val = -1 <;>
+        simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+          Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, ls,
+          zero, minimum, minusOne]
+    simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, ls, zero, minimum]
+  simp only [front]
+  by_cases ok : y.val = 0 ∨ (x.val = -2147483648 ∧ y.val = -1)
+  · simp only [ite_eq_left ok]
+  simp only [ite_eq_right ok]
+  have zero : y.val ≠ 0 := fun e => ok (.inl e)
+  have q := quotient_eval (p := Actual.program) (path := "fixture") (ls := ls) (h := [])
+    (f := 9) (a := "$s7_value") (b := "$s8_value") (by rfl) (by rfl) hx hy zero
+  rw [(quotient_exact x.val y.val hx hy zero).2.2.2.2] at q
+  let quotient := Parse.signedQuotient "$s7_value" "$s8_value"
+  let decl := Stmt.decl true [("$s9_value", some quotient)]
+  let v := bitwise Nat.lor (x.val.tdiv y.val) 0
+  have step : execStmt 22 Actual.program "fixture" ls [] decl =
+      .ok (.next, ls ++ [⟨"$s9_value", true, v⟩], []) := by
+    unfold decl quotient
+    simp only [execStmt, execDecl, q]
+    rfl
+  have tail : execList 23 Actual.program "fixture" ls [] [decl, .ret (some (.var "$s9_value"))] =
+      .ok (.ret v, ls ++ [⟨"$s9_value", true, v⟩], []) := by
+    rw [execList, step]
+    rfl
+  dsimp [decl, quotient, Parse.signedQuotient] at tail
+  rw [tail]
+  rfl
+
+/-- Precisely distinguish both Rust panics, and require the public export to
+    return a signed truncated quotient on every other pair of inputs. -/
+theorem checked_div_i32 (x y : I32) :
+    ∃ fuel, let js := callExport fuel Actual.program "fixture" "div_i32" [.num x.val, .num y.val]
+            let rust := SignedModel.div_i32 x y
+            if y.val = 0 then rust = .fail .divisionByZero ∧ js = .error .thrown
+            else if x.val = -2147483648 ∧ y.val = -1 then
+              rust = .fail .integerOverflow ∧ js = .error .thrown
+            else ∃ z, rust = .ok z ∧ z.val = x.val.tdiv y.val ∧ js = .ok (signed z, []) := by
+  have run := (body_sound accepts_div_i32 [.num x.val, .num y.val]).1 (pairOk x y)
+  rw [quotient_body] at run
+  obtain ⟨f, hf⟩ := run (by split <;> intro h <;> cases h)
+  refine ⟨f, ?_⟩
+  dsimp only
+  rw [hf]
+  by_cases zero : y.val = 0
+  · simp [zero]
+    change IScalar.div x y = .fail .divisionByZero
+    simp [IScalar.div, zero]
+  by_cases over : x.val = -2147483648 ∧ y.val = -1
+  · simp [over]
+    change IScalar.div x y = .fail .integerOverflow
+    simp [IScalar.div, I32.min_eq, over.1, over.2]
+  have safe : ¬ (x.val = IScalar.min .I32 ∧ y.val = -1) := by
+    simpa only [IScalar.min_IScalarTy_I32_eq, I32.min_eq] using over
+  obtain ⟨z, result, value⟩ := IScalar.div_spec (x := x) (y := y) zero safe
+  simp only [zero, over, false_or, ite_false]
+  refine ⟨z, result, value, ?_⟩
+  have hz : -2147483648 ≤ z.val ∧ z.val < 2147483648 := z.hBounds
+  rw [← value, normalize z.val (by omega)]
+  rfl

@@ -55,13 +55,13 @@ impl<C> Target<C> {
         &mut self,
         source: &l::Source,
         d: &l::Declaration,
-        owned: l::Id,
+        owned: Option<l::Id>,
         unit: Option<l::Id>,
     ) -> Result<()> {
         let view = adt(self.string, Some("Str"));
         let input = shared(&free(0), &view);
         let generic = tag(json!({"TypeVar":{"Free":0}}));
-        let string = adt(owned, None);
+        let string = owned.map(|id| adt(id, None));
         if d.item_meta.is_local
             || d.item_meta.is_extern
             || d.item_meta.opacity != "Foreign"
@@ -75,15 +75,15 @@ impl<C> Target<C> {
             return Err(DECL.into());
         }
         if self.method == Method::Add {
-            return check_add(source, d, &string, &view);
+            return super::check_add(source, d, string.as_ref().ok_or(DECL)?, &view);
         }
         let base = if self.method == Method::New {
-            &string
+            string.as_ref().ok_or(DECL)?
         } else {
             &view
         };
         let inherent = json!({"Impl":{"Ty":{"params":parameters(json!([])),"skip_binder":base,"kind":"InherentImplBlock"}}});
-        if !matches!(&d.item_meta.name[2],l::PathPart::Other(block) if *block==inherent)
+        if !matches!(d.item_meta.name.get(2),Some(l::PathPart::Other(block)) if *block==inherent)
             || d.src != json!({"InherentImpl":{"self_ty":base}})
         {
             return Err(DECL.into());
@@ -94,9 +94,14 @@ impl<C> Target<C> {
             if d.item_meta.diagnostic_item != "string_new" {
                 return Err(DECL.into());
             }
-            (json!([]), string)
+            (json!([]), string.ok_or(DECL)?)
         } else {
-            if !d.item_meta.diagnostic_item.is_null() {
+            let diagnostic = match self.method {
+                Method::Search(core_ir::TextSearch::StartsWith) => json!("str_starts_with"),
+                Method::Search(core_ir::TextSearch::EndsWith) => json!("str_ends_with"),
+                _ => Value::Null,
+            };
+            if d.item_meta.diagnostic_item != diagnostic {
                 return Err(DECL.into());
             }
             let clauses = d.generics.get("trait_clauses").ok_or(DECL)?;
@@ -106,9 +111,15 @@ impl<C> Target<C> {
                 "trait_":{"regions":[],"outlives":[],"skip_binder":reference(self.pattern,&generic)}}]);
             if self.method == Method::Replace {
                 scope["regions"]=Value::Array([0,1].map(|index|json!({"index":index,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true})).into());
-                (json!([input, generic, shared(&free(1), &view)]), string)
+                (
+                    json!([input, generic, shared(&free(1), &view)]),
+                    string.ok_or(DECL)?,
+                )
             } else {
-                if self.method == Method::Suffix {
+                if matches!(
+                    self.method,
+                    Method::Suffix | Method::Search(core_ir::TextSearch::EndsWith)
+                ) {
                     let (reverse, id) = self.reverse_searcher(source)?;
                     self.reverse = Some((reverse, id));
                     let assoc = tag(
@@ -117,15 +128,21 @@ impl<C> Target<C> {
                     scope["trait_clauses"].as_array_mut().unwrap().push(json!({"clause_id":1,"span":clauses.get(1).ok_or(DECL)?["span"],"origin":"WhereClauseOnFn",
                         "trait_":{"regions":params(json!("'a"))["regions"],"outlives":[],"skip_binder":{"id":reverse,"generics":arguments(json!([bound(0)]),json!([assoc]))}}}));
                 }
-                let mut result = adt(l::option_schema::identify(source)?.ok_or(DECL)?, None);
-                let payload = if self.method == Method::Split {
-                    let mut tuple = adt(unit.ok_or(DECL)?, Some("Tuple"));
-                    tuple["Untagged"]["Adt"]["generics"]["types"] = json!([input, input]);
-                    tuple
+                let result = if matches!(self.method, Method::Search(_)) {
+                    scope["regions"][0]["variance"] = json!("Covariant");
+                    tag(json!({"Scalar":"Bool"}))
                 } else {
-                    input.clone()
+                    let mut result = adt(l::option_schema::identify(source)?.ok_or(DECL)?, None);
+                    let payload = if self.method == Method::Split {
+                        let mut tuple = adt(unit.ok_or(DECL)?, Some("Tuple"));
+                        tuple["Untagged"]["Adt"]["generics"]["types"] = json!([input, input]);
+                        tuple
+                    } else {
+                        input.clone()
+                    };
+                    result["Untagged"]["Adt"]["generics"]["types"] = json!([payload]);
+                    result
                 };
-                result["Untagged"]["Adt"]["generics"]["types"] = json!([payload]);
                 (json!([input, generic]), result)
             }
         };
@@ -187,7 +204,12 @@ impl<C> Target<C> {
     }
 }
 
-fn check_add(source: &l::Source, d: &l::Declaration, string: &Value, view: &Value) -> Result<()> {
+pub(crate) fn check_add(
+    source: &l::Source,
+    d: &l::Declaration,
+    string: &Value,
+    view: &Value,
+) -> Result<()> {
     let add = unique(
         source
             .translated
@@ -224,7 +246,7 @@ fn check_add(source: &l::Source, d: &l::Declaration, string: &Value, view: &Valu
         || json!(d.generics) != scope
         || entry["methods"]
             != json!([{"params":parameters(json!([])),"skip_binder":{"id":d.def_id,"generics":arguments(json!([free(0)]),json!([]))},"kind":{"TraitMethod":[add.def_id,0]}}])
-        || !matches!(&d.item_meta.name[2],l::PathPart::Other(block) if *block==path)
+        || !matches!(d.item_meta.name.get(2),Some(l::PathPart::Other(block)) if *block==path)
         || d.src
             != json!({"TraitImpl":{"impl_ref":{"id":id,"generics":arguments(json!([free(0)]),json!([]))},"trait_ref":target,"item_id":0,"reuses_default":false}})
         || d.signature

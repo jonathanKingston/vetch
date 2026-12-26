@@ -1,5 +1,6 @@
 //! Restricted, owned construction language. Oxc types never cross this API.
 mod array_length;
+mod decimal;
 use crate::{ScopeReport, generate_module};
 pub use array_length::ArrayLength;
 use oxc::{
@@ -7,7 +8,7 @@ use oxc::{
     ast::{ast::*, builder::AstBuilder},
     span::{SPAN, SourceType},
     str::Ident,
-    syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator},
+    syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -131,12 +132,20 @@ enum ExprKind {
     OwnEnumerableKeys(Symbol),
     IndexedRead(Symbol, Symbol),
     ArrayPushOne(Symbol, Box<Expr>),
+    ArrayPop(Symbol),
+    NewMap { weak: bool },
+    MapMember(Box<Expr>, &'static str),
+    ArrayRepeat(Box<[Symbol; 2]>, Box<[Expr; 2]>),
     SpliceOne(Symbol, Symbol),
     IndexValue(NumericIndex),
     ByteSliceLength(Symbol),
+    StrAsBytes(Symbol),
     TextIndexOf(Symbol, Symbol),
     TextBefore(Symbol, Symbol),
     TextAfter(Symbol, Symbol, Symbol),
+    TextFirstUnit(Symbol),
+    TextFirstPoint(Symbol),
+    TextScalarSlice(Symbol, bool),
     TextCodeUnit(Symbol, NumericIndex),
     TextLastUnit(Symbol),
     TextStartsWith(Symbol, Symbol),
@@ -144,6 +153,7 @@ enum ExprKind {
     TextEndsWith(Symbol, Symbol),
     TextBeforeSuffix(Symbol, Symbol),
     Conditional(Box<Expr>, Box<Expr>, Box<Expr>),
+    FloorDiv(Symbol, Symbol),
     IsInteger(Box<Expr>),
     IsNegativeZero(Box<Expr>),
     IsArray(Box<Expr>),
@@ -156,6 +166,7 @@ enum ExprKind {
     TypeofIs(Box<Expr>, Typeof),
     WellFormedText(Symbol),
     NumberFromBigInt(Symbol),
+    BigIntFromUnsigned(Symbol),
     Bool(bool),
     String(String),
     Local(Symbol),
@@ -207,10 +218,61 @@ impl Expr {
     pub fn array_push_one(array: &Symbol, value: Self) -> Self {
         Self(ExprKind::ArrayPushOne(array.clone(), Box::new(value)))
     }
+    /// Pop once from the same captured array after checking its live length.
+    pub fn array_pop(array: &Symbol) -> Self {
+        Self(ExprKind::ArrayPop(array.clone()))
+    }
+
+    /// Closed collection primitives. Property names are fixed here, never taken
+    /// from LLBC or a dynamic string key.
+    pub fn new_map() -> Self {
+        Self(ExprKind::NewMap { weak: false })
+    }
+    pub fn new_weak_map() -> Self {
+        Self(ExprKind::NewMap { weak: true })
+    }
+    pub fn map_get(receiver: Self, key: Self) -> Self {
+        Self::call(
+            Self(ExprKind::MapMember(Box::new(receiver), "get")),
+            vec![key],
+        )
+    }
+    pub fn map_has(receiver: Self, key: Self) -> Self {
+        Self::call(
+            Self(ExprKind::MapMember(Box::new(receiver), "has")),
+            vec![key],
+        )
+    }
+    pub fn map_set(receiver: Self, key: Self, value: Self) -> Self {
+        Self::call(
+            Self(ExprKind::MapMember(Box::new(receiver), "set")),
+            vec![key, value],
+        )
+    }
+    pub fn map_size(receiver: Self) -> Self {
+        Self(ExprKind::MapMember(Box::new(receiver), "size"))
+    }
+    /// Evaluate item, then count, once each. The caller supplies a copyable
+    /// scalar and a nonnegative integer count in the JS Array length range.
+    pub fn array_repeat(
+        module: &mut ModuleBuilder,
+        value: Expr,
+        count: Expr,
+    ) -> Result<Self, BuildError> {
+        let names = [module.symbol("item")?, module.symbol("count")?];
+        Ok(Self(ExprKind::ArrayRepeat(
+            Box::new(names),
+            Box::new([value, count]),
+        )))
+    }
     /// Read only the fixed `length` property of a caller-admitted byte view.
     /// View shape, ordinary-property semantics and stability remain caller facts.
     pub fn byte_slice_length(slice: &Symbol) -> Self {
         Self(ExprKind::ByteSliceLength(slice.clone()))
+    }
+    /// Encode a captured, well-formed Rust string view as UTF-8.
+    pub fn str_as_bytes(text: &Symbol) -> Self {
+        Self(ExprKind::StrAsBytes(text.clone()))
     }
     /// Position of a literal match, in the captured text's UTF-16 units.
     pub fn text_index_of(text: &Symbol, pattern: &Symbol) -> Self {
@@ -231,6 +293,20 @@ impl Expr {
     /// One UTF-16 unit from a checked or controlled-loop index.
     pub fn text_code_unit(text: &Symbol, index: &NumericIndex) -> Self {
         Self(ExprKind::TextCodeUnit(text.clone(), index.clone()))
+    }
+    /// Read the first Unicode scalar from a captured well-formed string.
+    /// Empty input has no scalar and returns zero.
+    pub fn text_first_point(text: &Symbol) -> Self {
+        Self::conditional(
+            Self::binary(Binary::Equal, Self::byte_slice_length(text), Self::i32(0)),
+            Self::i32(0),
+            Self(ExprKind::TextFirstPoint(text.clone())),
+        )
+    }
+    /// Take the first scalar, or skip it when `rest` is true. The cut
+    /// position is always computed from the same captured string.
+    pub fn text_scalar_slice(text: &Symbol, rest: bool) -> Self {
+        Self(ExprKind::TextScalarSlice(text.clone(), rest))
     }
     /// Read the last UTF-16 unit of a nonempty primitive string. The caller
     /// establishes nonemptiness before this expression is evaluated.
@@ -379,6 +455,11 @@ impl Expr {
     pub fn is_integer(value: Self) -> Self {
         Self(ExprKind::IsInteger(Box::new(value)))
     }
+    /// Fixed `Math.floor(left / right)` on captured operands. The caller checks
+    /// the divisor and supplies the bounds needed for exact integer division.
+    pub fn floor_div(left: &Symbol, right: &Symbol) -> Self {
+        Self(ExprKind::FloorDiv(left.clone(), right.clone()))
+    }
     /// A fixed Object.is comparison that evaluates its argument once.
     pub fn is_negative_zero(value: Self) -> Self {
         Self(ExprKind::IsNegativeZero(Box::new(value)))
@@ -417,6 +498,10 @@ impl Expr {
     pub fn number_from_bigint(value: &Symbol) -> Self {
         Self(ExprKind::NumberFromBigInt(value.clone()))
     }
+    /// Promote a canonical unsigned operand, either an exact Number or a BigInt.
+    pub fn bigint_from_unsigned(value: &Symbol) -> Self {
+        Self(ExprKind::BigIntFromUnsigned(value.clone()))
+    }
     pub fn boolean(value: bool) -> Self {
         Self(ExprKind::Bool(value))
     }
@@ -454,7 +539,7 @@ enum StmtKind {
     FunctionGroup(Vec<Stmt>),
     Const(Symbol, Expr),
     Mutable(Symbol, Expr),
-    Assign(Symbol, Expr),
+    Assign(Symbol, AssignmentOperator, Expr),
     RecordWrite(Symbol, u64, Expr),
     SchemaFieldWrite(Symbol, SchemaField, Expr),
     CheckedIndex(NumericIndex, Expr, u64, IndexForm),
@@ -471,6 +556,7 @@ enum StmtKind {
     Function(Symbol, Vec<Symbol>, Vec<Stmt>),
     Block(Vec<Stmt>),
     If(Expr, Vec<Stmt>, Option<Vec<Stmt>>),
+    ReturnUndefinedIf(Expr),
     Return(Expr),
     Throw(Expr),
     Expression(Expr),
@@ -479,6 +565,7 @@ enum StmtKind {
     InvalidRustValue,
     CheckUnsigned(Symbol, NumberAdmission),
     CheckUsizeBigInt(Symbol),
+    CheckU64(Symbol),
     CheckI32(Symbol),
     CheckF64(Symbol),
     CheckBool(Symbol),
@@ -546,6 +633,10 @@ impl Stmt {
             NumberAdmission::SafeUsize64,
         ))
     }
+    /// A Rust u64 always crosses the boundary as a primitive BigInt.
+    pub fn check_u64(value: &Symbol) -> Self {
+        Self(StmtKind::CheckU64(value.clone()))
+    }
     /// Full unsigned 64-bit bounds before any Number conversion.
     pub fn check_usize_bigint64(value: &Symbol) -> Self {
         Self(StmtKind::CheckUsizeBigInt(value.clone()))
@@ -570,6 +661,20 @@ impl Stmt {
             Expr::logical_not(predicate),
             vec![Self(StmtKind::InvalidRustValue)],
             vec![],
+        )
+    }
+    /// A token is valid only in the owning module's private WeakMap.
+    pub fn check_map_token(store: Expr, token: &Symbol) -> Self {
+        Self::if_then(
+            Expr::logical_not(Expr::map_has(store, Expr::local(token))),
+            vec![Self(StmtKind::InvalidRustValue)],
+        )
+    }
+    /// Check a borrowed text argument with the module's shared predicate.
+    pub fn check_text_argument(guard: &Symbol, value: &Symbol) -> Self {
+        Self::if_then(
+            Expr::logical_not(Expr::call(Expr::local(guard), vec![Expr::local(value)])),
+            vec![Self(StmtKind::InvalidRustValue)],
         )
     }
     /// Fixed Rust panic intrinsic; no arbitrary global/constructor access.
@@ -651,7 +756,19 @@ impl Stmt {
         Self(StmtKind::Mutable(symbol.clone(), value))
     }
     pub fn assign(symbol: &Symbol, value: Expr) -> Self {
-        Self(StmtKind::Assign(symbol.clone(), value))
+        Self(StmtKind::Assign(
+            symbol.clone(),
+            AssignmentOperator::Assign,
+            value,
+        ))
+    }
+    /// Add to an owned mutable binding using ordinary JavaScript `+=`.
+    pub fn add_assign(symbol: &Symbol, value: Expr) -> Self {
+        Self(StmtKind::Assign(
+            symbol.clone(),
+            AssignmentOperator::Addition,
+            value,
+        ))
     }
     /// Write one exact ordinal of a visible local record. This does not rebind
     /// the local and supplies no heap/type/bounds or public-input admission.
@@ -833,7 +950,7 @@ impl ModuleBuilder {
         }
     }
     pub fn symbol(&mut self, hint: &str) -> Result<Symbol, BuildError> {
-        valid_name(hint)?;
+        validate_binding_name(hint)?;
         let id = self.next;
         self.next += 1;
         Ok(Symbol {
@@ -849,6 +966,20 @@ impl ModuleBuilder {
                 format!("$s{id}_{hint}")
             },
         })
+    }
+    /// The map certificate identifies the module-private store and the
+    /// constructor's binders by these three names. Neither allocator emits
+    /// them for ordinary symbols. The finished scope check rejects duplicates.
+    pub fn map_store_symbols(&mut self) -> Result<[Symbol; 3], BuildError> {
+        let mut symbols = [
+            self.symbol("maps")?,
+            self.symbol("store")?,
+            self.symbol("token")?,
+        ];
+        for (symbol, name) in symbols.iter_mut().zip(["$maps", "store", "token"]) {
+            symbol.name = name.into();
+        }
+        Ok(symbols)
     }
     /// Bind a named ESM export to a fresh immutable, module-owned local.
     /// Export names use the same restricted IdentifierName policy as exports,
@@ -1088,7 +1219,8 @@ fn validate_specifier(specifier: &str) -> Result<(), BuildError> {
     Ok(())
 }
 
-fn valid_name(name: &str) -> Result<(), BuildError> {
+/// Check a strict module binding, including names of exported functions.
+pub fn validate_binding_name(name: &str) -> Result<(), BuildError> {
     validate_export_name(name)?;
     let reserved = matches!(
         name,
@@ -1375,6 +1507,25 @@ impl Validator<'_> {
                 self.globals.insert("Object".into());
                 self.reference(object, visible)
             }
+            ExprKind::NewMap { weak } => {
+                self.globals
+                    .insert(if *weak { "WeakMap" } else { "Map" }.into());
+                Ok(())
+            }
+            ExprKind::MapMember(receiver, _) => self.expr(receiver, visible),
+            ExprKind::ArrayPop(array) => self.reference(array, visible),
+            ExprKind::ArrayRepeat(params, args) => {
+                self.globals.insert("Array".into());
+                let mut inner = visible.clone();
+                for param in params.iter() {
+                    self.bind(param, &mut inner)?;
+                    self.reference(param, &inner)?;
+                }
+                for arg in args.iter() {
+                    self.expr(arg, visible)?;
+                }
+                Ok(())
+            }
             ExprKind::ArrayPushOne(array, value) => {
                 self.reference(array, visible)?;
                 self.expr(value, visible)
@@ -1384,7 +1535,17 @@ impl Validator<'_> {
                 self.reference(index, visible)
             }
             ExprKind::IndexValue(index) => self.reference(&index.0, visible),
-            ExprKind::ByteSliceLength(slice) => self.reference(slice, visible),
+            ExprKind::ByteSliceLength(slice)
+            | ExprKind::TextFirstUnit(slice)
+            | ExprKind::TextFirstPoint(slice) => self.reference(slice, visible),
+            ExprKind::TextScalarSlice(text, _) => {
+                self.reference(text, visible)?;
+                self.reference(text, visible)
+            }
+            ExprKind::StrAsBytes(text) => {
+                self.globals.insert("TextEncoder".into());
+                self.reference(text, visible)
+            }
             ExprKind::TextLastUnit(text) => {
                 // Both references in text[text.length - 1] resolve to this binding.
                 self.reference(text, visible)?;
@@ -1425,6 +1586,11 @@ impl Validator<'_> {
                 self.globals.insert("Number".into());
                 self.expr(value, visible)
             }
+            ExprKind::FloorDiv(left, right) => {
+                self.globals.insert("Math".into());
+                self.reference(left, visible)?;
+                self.reference(right, visible)
+            }
             ExprKind::IsArray(value) => {
                 self.globals.insert("Array".into());
                 self.expr(value, visible)
@@ -1439,6 +1605,10 @@ impl Validator<'_> {
             }
             ExprKind::NumberFromBigInt(symbol) => {
                 self.globals.insert("Number".into());
+                self.reference(symbol, visible)
+            }
+            ExprKind::BigIntFromUnsigned(symbol) => {
+                self.globals.insert("BigInt".into());
                 self.reference(symbol, visible)
             }
             ExprKind::Binary(_, left, right) | ExprKind::Logical(_, left, right) => {
@@ -1553,7 +1723,7 @@ impl Validator<'_> {
                     }
                     self.globals.extend(["Number".into(), "RangeError".into()]);
                 }
-                StmtKind::CheckUsizeBigInt(value) => {
+                StmtKind::CheckUsizeBigInt(value) | StmtKind::CheckU64(value) => {
                     for _ in 0..3 {
                         self.reference(value, visible)?;
                     }
@@ -1581,7 +1751,7 @@ impl Validator<'_> {
                     self.bind(symbol, visible)?;
                     self.mutable.insert(symbol.id);
                 }
-                StmtKind::Assign(symbol, expr) => {
+                StmtKind::Assign(symbol, _, expr) => {
                     self.reference(symbol, visible)?;
                     if !self.mutable.contains(&symbol.id) {
                         return Err(BuildError::ImmutableAssignment(symbol.name.clone()));
@@ -1677,7 +1847,7 @@ impl Validator<'_> {
                         self.statements(no, &mut visible.clone(), in_function)?;
                     }
                 }
-                StmtKind::Return(expr) => {
+                StmtKind::Return(expr) | StmtKind::ReturnUndefinedIf(expr) => {
                     if !in_function {
                         return Err(BuildError::ReturnOutsideFunction);
                     }
@@ -1731,8 +1901,8 @@ fn lower_builtin_call<'a>(
     )
 }
 
-fn text_call<'a, const N: usize>(
-    text: &Symbol,
+fn method_call<'a, const N: usize>(
+    receiver: &Symbol,
     method: &'static str,
     args: [Expr; N],
     ast: &AstBuilder<'a>,
@@ -1741,13 +1911,101 @@ fn text_call<'a, const N: usize>(
         SPAN,
         Expression::new_static_member_expression(
             SPAN,
-            lower_expr(&Expr::local(text), ast),
+            lower_expr(&Expr::local(receiver), ast),
             IdentifierName::new(SPAN, method, ast),
             false,
             ast,
         ),
         None,
         ArenaVec::from_array_in(args.map(|v| Argument::from(lower_expr(&v, ast))), ast),
+        false,
+        ast,
+    )
+}
+
+fn lower_parameters<'a>(
+    params: &[Symbol],
+    kind: FormalParameterKind,
+    ast: &AstBuilder<'a>,
+) -> oxc::allocator::Box<'a, FormalParameters<'a>> {
+    FormalParameters::boxed(
+        SPAN,
+        kind,
+        ArenaVec::from_iter_in(
+            params.iter().map(|s| {
+                FormalParameter::new(
+                    SPAN,
+                    ArenaVec::new_in(ast),
+                    BindingPattern::new_binding_identifier(
+                        SPAN,
+                        Ident::from_str_in(&s.name, ast),
+                        ast,
+                    ),
+                    None,
+                    None,
+                    false,
+                    None,
+                    false,
+                    false,
+                    ast,
+                )
+            }),
+            ast,
+        ),
+        None,
+        ast,
+    )
+}
+
+fn lower_array_repeat<'a>(
+    params: &[Symbol; 2],
+    args: &[Expr; 2],
+    ast: &AstBuilder<'a>,
+) -> Expression<'a> {
+    let array = Expression::new_call_expression(
+        SPAN,
+        Expression::new_identifier(SPAN, "Array", ast),
+        None,
+        ArenaVec::from_array_in(
+            [Argument::from(lower_expr(&Expr::local(&params[1]), ast))],
+            ast,
+        ),
+        false,
+        ast,
+    );
+    let fill = Expression::new_call_expression(
+        SPAN,
+        Expression::new_static_member_expression(
+            SPAN,
+            array,
+            IdentifierName::new(SPAN, "fill", ast),
+            false,
+            ast,
+        ),
+        None,
+        ArenaVec::from_array_in(
+            [Argument::from(lower_expr(&Expr::local(&params[0]), ast))],
+            ast,
+        ),
+        false,
+        ast,
+    );
+    let mut builder = ArrowFunctionExpression::boxed(
+        SPAN,
+        false,
+        None,
+        lower_parameters(params, FormalParameterKind::ArrowFormalParameters, ast),
+        None,
+        ArrowFunctionBody::from(fill),
+        ast,
+    );
+    // Oxc marks a parenthesized arrow in callee position as possibly invoked.
+    builder.pife = true;
+    Expression::new_call_expression(
+        SPAN,
+        Expression::ArrowFunctionExpression(builder),
+        None,
+        ArenaVec::from_iter_in(args.iter().map(|v| Argument::from(lower_expr(v, ast))), ast),
         false,
         ast,
     )
@@ -1803,6 +2061,22 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
         ExprKind::OwnEnumerableKeys(object) => {
             lower_builtin_call("Object", "keys", &Expr::local(object), ast)
         }
+        ExprKind::NewMap { weak } => Expression::new_new_expression(
+            SPAN,
+            Expression::new_identifier(SPAN, if *weak { "WeakMap" } else { "Map" }, ast),
+            None,
+            ArenaVec::new_in(ast),
+            ast,
+        ),
+        ExprKind::MapMember(receiver, member) => Expression::new_static_member_expression(
+            SPAN,
+            lower_expr(receiver, ast),
+            IdentifierName::new(SPAN, *member, ast),
+            false,
+            ast,
+        ),
+        ExprKind::ArrayPop(array) => method_call(array, "pop", [], ast),
+        ExprKind::ArrayRepeat(params, args) => lower_array_repeat(params, args, ast),
         ExprKind::ArrayPushOne(array, value) => Expression::new_call_expression(
             SPAN,
             Expression::new_static_member_expression(
@@ -1853,15 +2127,15 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
             ast,
         ),
         ExprKind::TextIndexOf(text, pattern) => {
-            text_call(text, "indexOf", [Expr::local(pattern)], ast)
+            method_call(text, "indexOf", [Expr::local(pattern)], ast)
         }
-        ExprKind::TextBefore(text, position) => text_call(
+        ExprKind::TextBefore(text, position) => method_call(
             text,
             "slice",
             [Expr(ExprKind::Number(0)), Expr::local(position)],
             ast,
         ),
-        ExprKind::TextAfter(text, position, pattern) => text_call(
+        ExprKind::TextAfter(text, position, pattern) => method_call(
             text,
             "slice",
             [Expr::binary(
@@ -1871,6 +2145,26 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
             )],
             ast,
         ),
+        ExprKind::TextFirstUnit(text) => method_call(text, "charCodeAt", [Expr::i32(0)], ast),
+        ExprKind::TextFirstPoint(text) => method_call(text, "codePointAt", [Expr::i32(0)], ast),
+        ExprKind::TextScalarSlice(text, rest) => {
+            // On empty input codePointAt(0) is undefined. Either slice of
+            // the empty string is still empty.
+            let width = Expr::conditional(
+                Expr::binary(
+                    Binary::Greater,
+                    Expr(ExprKind::TextFirstPoint(text.clone())),
+                    Expr::i32(0xffff),
+                ),
+                Expr::i32(2),
+                Expr::i32(1),
+            );
+            if *rest {
+                method_call(text, "slice", [width], ast)
+            } else {
+                method_call(text, "slice", [Expr::i32(0), width], ast)
+            }
+        }
         ExprKind::TextLastUnit(text) => Expression::new_computed_member_expression(
             SPAN,
             lower_expr(&Expr::local(text), ast),
@@ -1886,19 +2180,19 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
             ast,
         ),
         ExprKind::TextCodeUnit(text, index) => {
-            text_call(text, "charCodeAt", [Expr::index_value(index)], ast)
+            method_call(text, "charCodeAt", [Expr::index_value(index)], ast)
         }
         ExprKind::TextStartsWith(text, prefix) => {
-            text_call(text, "startsWith", [Expr::local(prefix)], ast)
+            method_call(text, "startsWith", [Expr::local(prefix)], ast)
         }
         ExprKind::TextAfterPrefix(text, prefix) => {
-            text_call(text, "slice", [Expr::byte_slice_length(prefix)], ast)
+            method_call(text, "slice", [Expr::byte_slice_length(prefix)], ast)
         }
         ExprKind::TextEndsWith(text, suffix) => {
-            text_call(text, "endsWith", [Expr::local(suffix)], ast)
+            method_call(text, "endsWith", [Expr::local(suffix)], ast)
         }
         // slice(0,-0) is empty. Subtract lengths for the empty suffix too.
-        ExprKind::TextBeforeSuffix(text, suffix) => text_call(
+        ExprKind::TextBeforeSuffix(text, suffix) => method_call(
             text,
             "slice",
             [
@@ -1911,6 +2205,7 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
             ],
             ast,
         ),
+        ExprKind::StrAsBytes(text) => lower_str_as_bytes(text, ast),
         ExprKind::ByteSliceLength(slice) => Expression::new_static_member_expression(
             SPAN,
             lower_expr(&Expr::local(slice), ast),
@@ -1939,6 +2234,12 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
             ast,
         ),
         ExprKind::IsInteger(value) => lower_builtin_call("Number", "isInteger", value, ast),
+        ExprKind::FloorDiv(left, right) => lower_builtin_call(
+            "Math",
+            "floor",
+            &Expr::binary(Binary::Div, Expr::local(left), Expr::local(right)),
+            ast,
+        ),
         ExprKind::IsArray(value) => lower_builtin_call("Array", "isArray", value, ast),
         ExprKind::Object(fields) => Expression::new_object_expression(
             SPAN,
@@ -2026,6 +2327,14 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
             SPAN,
             UnaryOperator::LogicalNot,
             lower_expr(value, ast),
+            ast,
+        ),
+        ExprKind::BigIntFromUnsigned(value) => Expression::new_call_expression(
+            SPAN,
+            Expression::new_identifier(SPAN, "BigInt", ast),
+            None,
+            ArenaVec::from_array_in([Argument::from(lower_expr(&Expr::local(value), ast))], ast),
+            false,
             ast,
         ),
         ExprKind::NumberFromBigInt(value) => Expression::new_call_expression(
@@ -2123,6 +2432,7 @@ fn lower_statement<'a>(stmt: &Stmt, ast: &AstBuilder<'a>) -> Statement<'a> {
         }
         StmtKind::CheckUnsigned(value, admission) => lower_check_unsigned(value, *admission, ast),
         StmtKind::CheckUsizeBigInt(value) => lower_check_usize_bigint(value, ast),
+        StmtKind::CheckU64(value) => lower_check_u64(value, ast),
         StmtKind::CheckBorrowedText(value) => lower_check_borrowed_text(value, ast),
         StmtKind::CheckI32(value) => lower_check_i32(value, ast),
         StmtKind::CheckBool(value) => {
@@ -2169,11 +2479,11 @@ fn lower_statement<'a>(stmt: &Stmt, ast: &AstBuilder<'a>) -> Statement<'a> {
             ),
             ast,
         ),
-        StmtKind::Assign(symbol, expr) => Statement::new_expression_statement(
+        StmtKind::Assign(symbol, operator, expr) => Statement::new_expression_statement(
             SPAN,
             Expression::new_assignment_expression(
                 SPAN,
-                oxc::syntax::operator::AssignmentOperator::Assign,
+                *operator,
                 AssignmentTarget::new_assignment_target_identifier(
                     SPAN,
                     Ident::from_str_in(&symbol.name, ast),
@@ -2337,33 +2647,7 @@ fn lower_statement<'a>(stmt: &Stmt, ast: &AstBuilder<'a>) -> Statement<'a> {
             false,
             None,
             None,
-            FormalParameters::boxed(
-                SPAN,
-                FormalParameterKind::FormalParameter,
-                ArenaVec::from_iter_in(
-                    params.iter().map(|s| {
-                        FormalParameter::new(
-                            SPAN,
-                            ArenaVec::new_in(ast),
-                            BindingPattern::new_binding_identifier(
-                                SPAN,
-                                Ident::from_str_in(&s.name, ast),
-                                ast,
-                            ),
-                            None,
-                            None,
-                            false,
-                            None,
-                            false,
-                            false,
-                            ast,
-                        )
-                    }),
-                    ast,
-                ),
-                None,
-                ast,
-            ),
+            lower_parameters(params, FormalParameterKind::FormalParameter, ast),
             None,
             Some(FunctionBody::boxed(
                 SPAN,
@@ -2382,6 +2666,13 @@ fn lower_statement<'a>(stmt: &Stmt, ast: &AstBuilder<'a>) -> Statement<'a> {
             Statement::new_block_statement(SPAN, lower_statements(yes, ast), ast),
             no.as_ref()
                 .map(|no| Statement::new_block_statement(SPAN, lower_statements(no, ast), ast)),
+            ast,
+        ),
+        StmtKind::ReturnUndefinedIf(test) => Statement::new_if_statement(
+            SPAN,
+            lower_expr(test, ast),
+            Statement::new_return_statement(SPAN, Some(lower_expr(&Expr::unit(), ast)), ast),
+            None,
             ast,
         ),
         StmtKind::Return(expr) => {
@@ -2465,6 +2756,29 @@ fn lower_check_byte_slice<'a>(value: &Symbol, ast: &AstBuilder<'a>) -> Statement
         ast,
     )
 }
+fn lower_str_as_bytes<'a>(value: &Symbol, ast: &AstBuilder<'a>) -> Expression<'a> {
+    let encoder = Expression::new_new_expression(
+        SPAN,
+        Expression::new_identifier(SPAN, "TextEncoder", ast),
+        None,
+        ArenaVec::new_in(ast),
+        ast,
+    );
+    Expression::new_call_expression(
+        SPAN,
+        Expression::new_static_member_expression(
+            SPAN,
+            encoder,
+            IdentifierName::new(SPAN, "encode", ast),
+            false,
+            ast,
+        ),
+        None,
+        ArenaVec::from_array_in([Argument::from(lower_expr(&Expr::local(value), ast))], ast),
+        false,
+        ast,
+    )
+}
 fn lower_check_borrowed_text<'a>(value: &Symbol, ast: &AstBuilder<'a>) -> Statement<'a> {
     use oxc::syntax::operator::LogicalOperator::{And, Or};
 
@@ -2507,21 +2821,7 @@ fn lower_check_borrowed_text<'a>(value: &Symbol, ast: &AstBuilder<'a>) -> Statem
         )
     };
     let needs_byte_count = exceeds(member(local(), "length"), u32::MAX / 3);
-    let encoder = Expression::new_new_expression(
-        SPAN,
-        Expression::new_identifier(SPAN, "TextEncoder", ast),
-        None,
-        ArenaVec::new_in(ast),
-        ast,
-    );
-    let bytes = Expression::new_call_expression(
-        SPAN,
-        member(encoder, "encode"),
-        None,
-        ArenaVec::from_array_in([Argument::from(local())], ast),
-        false,
-        ast,
-    );
+    let bytes = lower_str_as_bytes(value, ast);
     let oversized = Expression::new_logical_expression(
         SPAN,
         needs_byte_count,
@@ -2587,13 +2887,8 @@ fn lower_check_i32<'a>(value: &Symbol, ast: &AstBuilder<'a>) -> Statement<'a> {
         ast,
     )
 }
-fn lower_check_primitive<'a>(
-    value: &Symbol,
-    tag: &'static str,
-    message: &'static str,
-    ast: &AstBuilder<'a>,
-) -> Statement<'a> {
-    let condition = Expression::new_binary_expression(
+fn wrong_primitive<'a>(value: &Symbol, tag: &'static str, ast: &AstBuilder<'a>) -> Expression<'a> {
+    Expression::new_binary_expression(
         SPAN,
         Expression::new_unary_expression(
             SPAN,
@@ -2604,7 +2899,46 @@ fn lower_check_primitive<'a>(
         BinaryOperator::StrictInequality,
         lower_expr(&Expr::string(tag), ast),
         ast,
-    );
+    )
+}
+
+// Keep the typeof test first. Out-of-domain values, including objects with
+// hostile coercions, must fail before either comparison is evaluated.
+fn lower_check_u64<'a>(value: &Symbol, ast: &AstBuilder<'a>) -> Statement<'a> {
+    let mut invalid = wrong_primitive(value, "bigint", ast);
+    for (op, bound) in [(Binary::Less, 0), (Binary::Greater, u64::MAX)] {
+        let test = Expr::binary(op, Expr::local(value), Expr::bigint(u128::from(bound)));
+        invalid = Expression::new_logical_expression(
+            SPAN,
+            invalid,
+            LogicalOperator::Or,
+            lower_expr(&test, ast),
+            ast,
+        );
+    }
+    Statement::new_if_statement(
+        SPAN,
+        invalid,
+        Statement::new_block_statement(
+            SPAN,
+            ArenaVec::from_array_in(
+                [boundary_error("RangeError", "Expected a Rust u64", ast)],
+                ast,
+            ),
+            ast,
+        ),
+        None,
+        ast,
+    )
+}
+
+fn lower_check_primitive<'a>(
+    value: &Symbol,
+    tag: &'static str,
+    message: &'static str,
+    ast: &AstBuilder<'a>,
+) -> Statement<'a> {
+    let condition = wrong_primitive(value, tag, ast);
     Statement::new_if_statement(
         SPAN,
         condition,

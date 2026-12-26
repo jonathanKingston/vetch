@@ -3,6 +3,9 @@ import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {isMainThread} from 'node:worker_threads';
+import {runIndependentGroups} from './aeneas_parallel.mjs';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {absent,hash,load,matchPair,moduleAt,pair,read,root,run,save,success} from './cli_parity/checks.mjs';
 import {requireLeanRejection} from './lean_rejection.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -13,15 +16,11 @@ import {wrappingControls} from './aeneas_wrapping_store_controls.mjs';
 import {arrayCases} from './aeneas_fixed_array_checks.mjs';
 import {groups,selection} from './aeneas_live_vector_cases.mjs';
 const [bundle,bin,out]=process.argv.slice(2).map(x=>resolve(x));
-const emit=join(bin,'scalar-unit-emit'),cli=join(bin,'llbc-emit-js');
+const emit=join(bin,'scalar-unit-emit'),reference=legacyReference(bin);
 const args=['-j1','-M4096','-DElab.async=false','-DwarningAsError=true'];
 const driver=join(root,'proof/RunAeneasScalar.lean');
 const opts=['--edition=2024','-C','overflow-checks=on'];
 const rust={RUSTUP_TOOLCHAIN:read(join(root,'rust-toolchain.toml')).match(/channel = "([^"]+)"/)[1]};
-const report={revision:success(run('git',['rev-parse','HEAD']),'revision').trim(),
-  compiler:hash(emit),exporter:hash(join(root,'proof/ExportAeneasScalar.lean')),complete:false,commands:[],groups:{}};
-mkdirSync(out);
-const checkpoint=()=>writeFileSync(join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
 function signedOracle(update,api,rows) {
  // Replay the signed columns of the unchanged numeric-vector source.
  // remove has no checked functional decoder here. Feed its native output
@@ -116,7 +115,7 @@ function fixedNative({names,file,source,ok,api}){
  return results.length;
 }
 
-async function group(key) {
+async function group(key,checkpoint) {
  const {names,mode,exportMode,envelope,mixedUpdate,update,fixed,signed,optional,real,removal,source:filename}=selection(key);
  const d=join(out,key);mkdirSync(d);
  const file=x=>join(d,x);
@@ -125,8 +124,7 @@ async function group(key) {
   const r=run(exe,argv,e);
   for(const k of ['stdout','stderr'])save(file(tag+'.'+k),r[k]??'');
   if(r.error||r.signal)console.error(key,tag,r.status,r.signal,r.error);
-  report.commands.push({key,tag,exe,argv,status:r.status,signal:r.signal,error:r.error?.message});
-  checkpoint();
+  checkpoint({record,command:{key,tag,exe,argv,status:r.status,signal:r.signal,error:r.error?.message}});
   return r;
  };
  const ok=(tag,exe,argv,e)=>success(invoke(tag,exe,argv,e),tag);
@@ -134,7 +132,7 @@ async function group(key) {
  const input=file('IndexInput.llbc'),lean=file('IndexInput.lean'),header=file('target.json');
  const doc=file('unit.json'),cert=file('Artifact.lean'),manifest=file('manifest.json');
  const roots=names.map(x=>'Live.'+x),unit=load.bind(null,doc);
- const record=report.groups[key]={source:hash(source),roots,refusals:[]};
+ const record={source:hash(source),roots,refusals:[]};
  ok('charon',join(bundle,'charon'),['rustc','--preset=aeneas','--sysroot=default','--no-dedup-serialized-ast','--dest-file='+input,'--','--crate-type=lib','--out-dir='+d,...opts,source],rust);
  ok('extract',join(bundle,'aeneas'),['-backend','lean',input,'-dest',d,'-namespace','Live'],rust);
  if(removal){
@@ -182,7 +180,7 @@ async function group(key) {
  for(const label of ['legacy','aeneas','repeat']){
   const js=file(label+'.mjs');
   absent(pair(js));
-  if(label==='legacy')ok(label,cli,[input,js,config],{PATH:''});
+  if(label==='legacy')ok(label,reference,[input,js,config],{PATH:''});
   else ok(label,emit,['aeneas',doc,manifest,js,...flags],{PATH:''});
   record[label]=pair(js).map(hash);
  }
@@ -362,8 +360,7 @@ async function group(key) {
  ok('typescript',join(root,'node_modules/.bin/tsc'),['--noEmit','--strict','--module','NodeNext','--target','ES2022',typings]);
  await controls({key,file,doc,cert,original,policy,manifest,invoke,env,kernel,checked,record,exportArgs,roots,targetArgs});
  assert.equal(hash(doc),record.document);assert.equal(hash(cert),record.certificate);
- checkpoint();
- console.log(key,record.native,'native comparisons, Aeneas proofs and repeat output');
+ return record;
 }
 
 // Opaque LLBC provenance alone is insufficient. Rebind it to a contradictory
@@ -1055,10 +1052,41 @@ async function controls({key,file,doc,cert,original,policy,manifest,invoke,env,k
  checked('restored',cert);
 }
 const groupKeys=Object.keys(groups);
-for(const [index,key] of groupKeys.entries()){
- const start=performance.now();
- console.log(`[validation] live-index: ${index}/${groupKeys.length} groups complete; running ${key}`);
- await group(key);
- console.log(`[validation] live-index: ${index+1}/${groupKeys.length} groups complete; ${key} passed in ${((performance.now()-start)/1000).toFixed(1)}s`);
+const report=isMainThread && {
+ revision:success(run('git',['rev-parse','HEAD']),'revision').trim(),
+ compiler:hash(emit),exporter:hash(join(root,'proof/ExportAeneasScalar.lean')),complete:false,
+ commands:[],groups:{},
+};
+// A single writer retains every command, including failed invocations. Keep
+// the historical group and command order even when a later group wins a race.
+const logs=new Map(groupKeys.map(key=>[key,[]]));
+function checkpoint(){
+ report.commands=groupKeys.flatMap(key=>logs.get(key));
+ writeFileSync(join(out,'report.json'),JSON.stringify(report,null,2)+'\n');
 }
-report.complete=true;checkpoint();
+if(isMainThread){
+ mkdirSync(out);
+ checkpoint();
+}
+await runIndependentGroups({
+ entry:import.meta.url,keys:groupKeys,run:group,
+ onStart(key,count){
+  report.groups[key]=undefined;
+  console.log(`[validation] live-index: ${count}/${groupKeys.length} groups complete; running ${key}`);
+ },
+ onCheckpoint(key,{record,command}){
+  report.groups[key]=record;
+  logs.get(key).push(command);
+  checkpoint();
+ },
+ onFinish(key,record,count,seconds){
+  report.groups[key]=record;
+  checkpoint();
+  console.log(key,record.native,'native comparisons, Aeneas proofs and repeat output');
+  console.log(`[validation] live-index: ${count}/${groupKeys.length} groups complete; ${key} passed in ${seconds.toFixed(1)}s`);
+ },
+});
+if(isMainThread){
+ report.complete=true;
+ checkpoint();
+}

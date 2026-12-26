@@ -1,0 +1,21 @@
+-- Specialize the actual Option.map call, including its closure instance.
+namespace ClosureCallsSource
+theorem flag.vetch_normalized (x : Std.U32) :
+    flag x = (do
+      let r ← x % 2#u32
+      if r = 0#u32 then
+        let v ← x / 2#u32
+        ok (v > 10#u32)
+      else ok false) := by
+  simp only [flag, half, Std.bind_assoc]
+  congr 1
+  funext r
+  split
+  · simp only [Std.bind_assoc, Std.bind_ok, core.option.Option.map]
+    congr 1
+    funext v
+    simp only [Std.bind_tc_eq, Std.bind_assoc, Std.bind_ok]
+    exact Std.bind_pure _
+  · simp only [Std.bind_ok, core.option.Option.map]
+#print axioms flag.vetch_normalized
+end ClosureCallsSource

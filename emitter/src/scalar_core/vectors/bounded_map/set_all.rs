@@ -4,7 +4,8 @@
 use super::*;
 use crate::scalar_core::readonly_host_leaf;
 
-pub(super) mod index_mut;
+pub(crate) mod index_mut;
+pub(crate) use index_mut::check_declaration as check_index_mut_declaration;
 
 /// Check the standard method independently of the surrounding traversal.
 pub(crate) fn check_index_mut(

@@ -9,6 +9,9 @@ bundle=$(cd "$1" && pwd)
 mkdir "$2"
 out=$(cd "$2" && pwd)
 cd "$(dirname "$0")/../../.."
+# The exporter may run inside a fresh evidence directory outside the checkout.
+ELAN_TOOLCHAIN=$(cat lean-toolchain)
+export ELAN_TOOLCHAIN
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 if [[ $("$bundle/charon" toolchain-version) != "$toolchain" ||
       $("$bundle/charon" version) != *bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9* ||
@@ -37,7 +40,8 @@ deps=$(
 )
 export LEAN_PATH="$stage:$deps"
 for name in ScalarEmitter LlbcCheckedAdd ScalarBranching AeneasNominal AeneasSourceTarget \
-        AeneasBorrowedText AeneasWrappingNeg AeneasCheckedNeg AeneasScalar AeneasPrivateDecoders AeneasVectorRemove \
+        AeneasBorrowedText TextParse AeneasDecimal AeneasTextMap AeneasFormat AeneasParse \
+        AeneasWrappingNeg AeneasCheckedNeg AeneasMutString AeneasScalar AeneasPrivateDecoders AeneasVectorRemove \
         AeneasVectorAppend AeneasFrontRemoval AeneasEncoding AeneasScalarMatcher \
         AeneasCalls AeneasLoopState AeneasLoopResult AeneasFunctionalLoops \
         AeneasScalarTactics ExportAeneasScalar; do

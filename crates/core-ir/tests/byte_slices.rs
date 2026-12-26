@@ -198,3 +198,106 @@ fn slice_values_are_not_implicitly_scalar_or_equatable() {
         );
     }
 }
+
+fn table(bytes: impl Into<std::sync::Arc<[u8]>>, index: usize) -> Operation {
+    Operation::StaticByte {
+        bytes: bytes.into(),
+        index: ValueId(index),
+    }
+}
+
+fn number(ty: UInt, value: u64) -> Value {
+    Value::UInt { ty, value }
+}
+
+#[test]
+fn static_bytes_are_immutable_and_checked_in_closed_units() {
+    use std::sync::Arc;
+
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let mut bytes: Arc<[u8]> = (0..=u8::MAX).rev().collect();
+        let read = function(
+            table(Arc::clone(&bytes), 0),
+            vec![Type::UInt(UInt::U32)],
+            Type::UInt(UInt::U8),
+        )
+        .validate(profile)
+        .unwrap();
+        Arc::make_mut(&mut bytes).fill(0);
+        let export = Export {
+            name: "lookup".into(),
+            function: FunctionId(0),
+        };
+        let unit =
+            CompilationUnit::new(vec![read], vec![export], Boundary::CheckedRustScalars).unwrap();
+        let lookup = |index| unit.execute(FunctionId(0), &[number(UInt::U32, index)], 2);
+        for index in 0..256 {
+            assert_eq!(lookup(index), Ok(number(UInt::U8, 255 - index)));
+        }
+        for index in [256, u64::from(u32::MAX)] {
+            assert_eq!(
+                lookup(index),
+                Err(ExecutionError::Trap(Trap::IndexOutOfBounds))
+            );
+        }
+        assert_eq!(
+            lookup(1 << 32),
+            Err(ExecutionError::ArgumentOutOfRange { index: 0 })
+        );
+    }
+}
+
+#[test]
+fn empty_static_bytes_trap_even_when_the_result_is_discarded() {
+    let word = Type::UInt(UInt::U32);
+    let mut raw = function(table([], 0), vec![word], word);
+    raw.blocks[0].terminator = Terminator::Return(ValueId(0));
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let read = raw.clone().validate(profile).unwrap();
+        assert_eq!(
+            read.execute_with_fuel(&[number(UInt::U32, 0)], 1),
+            Err(ExecutionError::Trap(Trap::IndexOutOfBounds))
+        );
+    }
+}
+
+#[test]
+fn static_bytes_require_a_defined_u32_index_and_produce_u8() {
+    let byte = Type::UInt(UInt::U8);
+    let word = Type::UInt(UInt::U32);
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let error = |index, arg, result| {
+            function(table([0xff], index), vec![arg], result)
+                .validate(profile)
+                .unwrap_err()
+        };
+        for actual in [
+            byte,
+            Type::UInt(UInt::Usize),
+            Type::UInt(UInt::U64),
+            Type::Bool,
+            Type::ByteSlice,
+        ] {
+            assert_eq!(
+                error(0, actual, byte),
+                ValidationError::TypeMismatch {
+                    value: ValueId(0),
+                    expected: word,
+                    actual
+                },
+            );
+        }
+        assert_eq!(
+            error(1, word, byte),
+            ValidationError::UndefinedValue(ValueId(1))
+        );
+        assert_eq!(
+            error(0, word, word),
+            ValidationError::TypeMismatch {
+                value: ValueId(1),
+                expected: word,
+                actual: byte
+            },
+        );
+    }
+}

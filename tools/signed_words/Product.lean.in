@@ -1,0 +1,48 @@
+/-- Rounding a signed product to binary64 never brings it back into the
+    i32 range. All values in that range are represented exactly. -/
+theorem rounded_signed_word (n : Int) :
+    (roundDouble n < -2147483648 ↔ n < -2147483648) ∧
+    (roundDouble n > 2147483647 ↔ n > 2147483647) ∧
+    (-2147483648 ≤ n → n ≤ 2147483647 → roundDouble n = n) := by
+  by_cases high : 9007199254740992 < n
+  · have := roundDouble_big high
+    omega
+  by_cases low : n < -9007199254740992
+  · have mirror : roundDouble n = -roundDouble (-n) := by
+      unfold roundDouble
+      have big : ¬ n.natAbs ≤ 2 ^ 53 := by omega
+      simp only [Int.natAbs_neg, ite_eq_right big, ite_eq_left (show n < 0 by omega),
+        ite_eq_right (show ¬ -n < 0 by omega)]
+    have := roundDouble_big (n := -n) (by omega)
+    omega
+  have exact : roundDouble n = n := by
+    unfold roundDouble
+    rw [ite_eq_left (by omega)]
+  simp [exact]
+
+theorem product_operand (x : I32) : x.val.natAbs ≤ 9007199254740992 := by
+  have h : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  omega
+
+/-- A checked product reaches the private cell exactly when its rounded
+    value passes the two guards. In that case the value is exact. -/
+theorem rounded_checked_product (x y : I32) :
+    let r := roundDouble (x.val * y.val)
+    match I32.checked_mul x y with
+    | none => r < -2147483648 ∨ r > 2147483647
+    | some z => r = z.val := by
+  have info := I32.checked_mul_bv_spec x y
+  simp only [I32.min_eq, I32.max_eq] at info
+  obtain ⟨low, high, exact⟩ := rounded_signed_word (x.val * y.val)
+  dsimp only
+  cases h : I32.checked_mul x y with
+  | none =>
+    unfold I32.checked_mul at h
+    rw [h] at info
+    change ¬ (-2147483648 ≤ x.val * y.val ∧ x.val * y.val ≤ 2147483647) at info
+    rw [low, high]
+    omega
+  | some z =>
+    unfold I32.checked_mul at h
+    rw [h] at info
+    exact (exact info.1 info.2.1).trans info.2.2.1.symm

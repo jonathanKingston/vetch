@@ -19,6 +19,7 @@ function save(name, text) {
     return path(name);
 }
 const cli = join(bin, 'llbc-emit-js');
+const reference = join(bin, 'llbc-emit-js-legacy-reference');
 const run = (cmd, args, input) => spawnSync(cmd, args, {input, encoding: 'utf8', timeout: 60000});
 function checked(cmd, args, input) {
     const result = run(cmd, args, input);
@@ -79,16 +80,21 @@ for (const width of [32, 64]) {
     const document = JSON.parse(readFileSync(input)).translated;
     assert.equal(document.target_information[0].value.target_pointer_size, width / 8);
     const legacy = path('old' + width + '.mjs');
-    checked(cli, [input, legacy, bindings]);
+    checked(reference, [input, legacy, bindings]);
     // Independently built 3769bd9cf01e5d05ab036a0cef144ded7c1ea92b on both inputs.
     assert.equal(sha(legacy), temporary ? '88b51526d976eb58edeafd7020633e7365e63b10be078c52afa6457adbf071cb' : '71f824abf30865159e3cc49efda0316ba4b6865830baac9f46a88c99fc84d0ce');
     assert.equal(sha(path('old' + width + '.d.mts')), temporary ? 'f6dba25aabefd3b46aa276338df85a75087fb93ace65798284c18649d988b724' : '4cf2c92d9f201a47a659179bf4311966c8e564dcde96421033ccab28338d8b14');
+    const production = path('production' + width + '.mjs');
+    checked(cli, [input, production, bindings]);
     const output = path('shared' + width + '.mjs');
     for (const prefix of ['shared', 'repeat']) {
         checked(cli, ['--shared', input, path(prefix + width + '.mjs'), bindings, '--canonical-output']);
     }
     for (const suffix of ['.mjs', '.d.mts']) {
-        assert.deepEqual(readFileSync(path('shared' + width + suffix)), readFileSync(path('repeat' + width + suffix)));
+        const canonical = readFileSync(path('shared' + width + suffix));
+        for (const prefix of ['production', 'repeat']) {
+            assert.deepEqual(readFileSync(path(prefix + width + suffix)), canonical);
+        }
     }
     const check = join(bin, 'scalar-unit-check');
     const args = ['llbc', input, spec];
@@ -114,7 +120,7 @@ for (const width of [32, 64]) {
         assert.equal(detail[rows.findIndex(row => row.name === 'plus' && row.args[0] === 0 &&
             row.args[1] === 0xffffffff)], 'trap:Overflow');
     }
-    for (const artifact of [legacy, output]) {
+    for (const artifact of [legacy, output, production]) {
         const module = await import(pathToFileURL(artifact));
         assert.deepEqual(Object.keys(module), roots.toSorted());
         rows.forEach(({name, args}, i) => {
@@ -148,6 +154,9 @@ for (const width of [32, 64]) {
     }
     consumers.push(`import * as a${width} from './old${width}.mjs';
 import * as b${width} from './shared${width}.mjs';
+import * as current${width} from './production${width}.mjs';
+const production${width}: typeof a${width} = current${width};
+const reference${width}: typeof current${width} = a${width};
 const before${width}: typeof a${width} = b${width};
 const after${width}: typeof b${width} = a${width};`);
 }
@@ -214,11 +223,16 @@ for (const [label, error, change] of mutations) {
         deref: steps[at + 1].Assign[1].Use[0].Copy[0]});
     const input = save(label + '.llbc', JSON.stringify(doc));
     const output = path(label + '.mjs');
-    const result = run(cli, ['--shared', input, output, bindings, '--canonical-output']);
-    const diagnostic = 'LLBC emission failed: ' + error + '\n';
-    requireLeanRejection(result, label, diagnostic);
-    assert.equal(result.stderr, diagnostic);
-    assert.equal(result.stdout, '');
-    assert(!existsSync(output) && !existsSync(path(label + '.d.mts')));
+    for (const args of [
+        ['--shared', input, output, bindings, '--canonical-output'],
+        [input, output, bindings],
+    ]) {
+        const result = run(cli, args);
+        const diagnostic = 'LLBC emission failed: ' + error + '\n';
+        requireLeanRejection(result, label, diagnostic);
+        assert.equal(result.stderr, diagnostic);
+        assert.equal(result.stdout, '');
+        assert(!existsSync(output) && !existsSync(path(label + '.d.mts')));
+    }
 }
-console.log(temporary ? 'Temporary fixed arrays' : 'Local fixed arrays:', rows.length, 'native/production/Core/shared observations per width, exact failure order, strict TS,', mutations.length, 'LLBC refusals');
+console.log(temporary ? 'Temporary fixed arrays' : 'Local fixed arrays:', rows.length, 'native/pinned/Core/default CLI/canonical observations per width, exact failure order, strict TS,', mutations.length, 'malformed inputs rejected by both modes');

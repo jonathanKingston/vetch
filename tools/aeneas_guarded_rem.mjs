@@ -5,9 +5,10 @@ import {replaySelection} from './aeneas_selection_replay.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
-import {checkRemainder,expected,inputs} from './aeneas_guarded_rem_checks.mjs';
+import {checkRemainder,expected,inputs,sharedEdges} from './aeneas_guarded_rem_checks.mjs';
 import {requireKernelFalseClaim} from './lean_rejection.mjs';
 import {falseClaim,mutateProgramCertificate} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -61,32 +62,6 @@ const ledgers=[...positive.stdout.matchAll(/'AeneasCallsArtifact\.(\w+)' depends
 assert.deepEqual(ledgers.map(m=>m[1]),['callee_eq0','source_eq0','checked_eq0','json_matches']);
 for (const [,key,list] of ledgers)
   assert.deepEqual(list.split(/,\s*/).sort(),['Classical.choice','Quot.sound','propext'],key);
-
-const counterexample=save(file('Counterexample.lean'),`import SignedRem
-import AeneasScalar
-open Aeneas Aeneas.Std AeneasScalar
-theorem actualMinimum : RemSource.${symbol} ((-2147483648)#i32) ((-1)#i32) = .ok 0#i32 := by
-  ${checked?`have h : I32.checked_rem ((-2147483648)#i32) ((-1)#i32) = some 0#i32 := by rfl
-  simp [RemSource.checked_rem_i32, Aeneas.Std.lift, h]`:'rfl'}
-theorem actualChecked : ${checked?'remOr 7#i32 (checkedSignedRem ((-2147483648)#i32) ((-1)#i32)) = .ok (.signed 7#i32)':
-  'checkedSignedRem ((-2147483648)#i32) ((-1)#i32) = .fail .integerOverflow'} := by rfl
-#print axioms actualMinimum
-#print axioms actualChecked
-#print axioms guardSignedRem_spec
-#print axioms guardSignedRem_agrees
-#print axioms guardTryRem_spec
-`);
-const laws=f.run('counterexample','lean',[...f.kernel,counterexample]);
-const names=['actualMinimum','actualChecked','AeneasScalar.guardSignedRem_spec','AeneasScalar.guardSignedRem_agrees','AeneasScalar.guardTryRem_spec'];
-const rowsChecked=laws.trim().split('\n');
-assert.equal(rowsChecked.length,names.length);
-for(const [i,name] of names.entries()) {
-  const row=rowsChecked[i];
-  if(row==="'"+name+"' does not depend on any axioms") continue;
-  const match=/^'([^']+)' depends on axioms: \[([^\]]+)\]$/.exec(row);
-  assert.equal(match?.[1],name);
-  for(const axiom of match[2].split(/,\s*/)) assert(['Classical.choice','Quot.sound','propext'].includes(axiom),axiom);
-}
 
 // A coherent byte witness cannot justify reusing the dividend as divisor.
 // Remove the downstream guard theorem to isolate the false source claim.
@@ -252,7 +227,7 @@ for (const name of ['legacy','owned','llbc','ordinary','compact']) {
   const js=file(name+'.mjs');
   if (name==='legacy'||name==='owned') {
     const config={owned_collections:name==='owned',export_only:[symbol]};
-    f.run('emit-'+name,join(bin,'llbc-emit-js'),[llbc,js,save(file(name+'-bindings.json'),config)]);
+    f.run('emit-'+name,legacyReference(bin),[llbc,js,save(file(name+'-bindings.json'),config)]);
   } else if (name==='llbc') f.run('emit-llbc',emit,['llbc',llbc,plain,js]);
   else {
     const repeat=file(name+'-repeat.mjs');
@@ -270,6 +245,39 @@ for (const name of ['legacy','owned','llbc','ordinary','compact']) {
   hashes[name]=pair(js).map(hash);
 }
 contracts.check();
+
+// Reuse the existing counterexample kernel run, after both profiles have been emitted.
+const guard=checked?'remOr 7#i32 (checkedSignedRem ((-2147483648)#i32) ((-1)#i32)) = .ok (.signed 7#i32)':
+  'checkedSignedRem ((-2147483648)#i32) ((-1)#i32) = .fail .integerOverflow';
+const edges=selected||checked?await sharedEdges(file,symbol,checked,guard):null;
+const counterexample=save(file('Counterexample.lean'),`import SignedRem
+import AeneasScalar
+${edges ? "import JsCore.Reflect" : ""}
+open Aeneas Aeneas.Std AeneasScalar
+theorem actualMinimum : RemSource.${symbol} ((-2147483648)#i32) ((-1)#i32) = .ok 0#i32 := by
+  ${checked?`have h : I32.checked_rem ((-2147483648)#i32) ((-1)#i32) = some 0#i32 := by rfl
+  simp [RemSource.checked_rem_i32, Aeneas.Std.lift, h]`:'rfl'}
+theorem actualChecked : ${guard} := by rfl
+#print axioms actualMinimum
+#print axioms actualChecked
+#print axioms guardSignedRem_spec
+#print axioms guardSignedRem_agrees
+#print axioms guardTryRem_spec
+${edges?.proof??''}
+`);
+const laws=f.run('counterexample','lean',[...f.kernel,counterexample]);
+const names=['actualMinimum','actualChecked','AeneasScalar.guardSignedRem_spec','AeneasScalar.guardSignedRem_agrees','AeneasScalar.guardTryRem_spec',
+  ...(edges?.names??[])];
+const rowsChecked=laws.trim().split('\n');
+assert.equal(rowsChecked.length,names.length);
+for(const [i,name] of names.entries()) {
+  const row=rowsChecked[i];
+  if(row==="'"+name+"' does not depend on any axioms") continue;
+  const match=/^'([^']+)' depends on axioms: \[([^\]]+)\]$/.exec(row);
+  assert.equal(match?.[1],name);
+  for(const axiom of match[2].split(/,\s*/)) assert(['Classical.choice','Quot.sound','propext'].includes(axiom),axiom);
+}
+
 f.receipt.hashes=hashes;
 f.receipt.complete=true;
 f.save();
