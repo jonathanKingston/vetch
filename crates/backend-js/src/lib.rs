@@ -369,6 +369,32 @@ fn scalar_into(
     links: Option<FunctionLinks<'_>>,
     tables: ScalarTables<'_>,
 ) -> Result<js_tooling::Symbol, LoweringError> {
+    scalar_with_helpers(
+        m,
+        function,
+        decls,
+        links,
+        tables,
+        &mut UnitHelpers::default(),
+    )
+}
+
+// Symbols are private to one lowering section. Never reuse a computed value.
+#[derive(Default)]
+struct UnitHelpers {
+    arithmetic: BTreeMap<unsigned::Checked, Symbol>,
+    trim: Option<Symbol>,
+    append_trapping: Option<Symbol>,
+}
+
+fn scalar_with_helpers(
+    m: &mut ModuleBuilder,
+    function: &ValidatedFunction,
+    decls: &mut Vec<Stmt>,
+    links: Option<FunctionLinks<'_>>,
+    tables: ScalarTables<'_>,
+    shared: &mut UnitHelpers,
+) -> Result<js_tooling::Symbol, LoweringError> {
     let ScalarTables {
         live_checks,
         byte_reads,
@@ -417,8 +443,7 @@ fn scalar_into(
     if !accepted(ir.result) || ir.parameters.iter().any(|t| !accepted(*t)) {
         return Err(LoweringError::UnsupportedSignature);
     }
-    let mut add = false;
-    let mut sub = false;
+    let mut arithmetic = std::collections::BTreeSet::new();
     let mut vector_append = false;
     let mut vector_append_capacity = false;
 
@@ -527,20 +552,16 @@ fn scalar_into(
                     }
                 }
                 Operation::Binary {
-                    ty: UInt::U32,
-                    op: Arithmetic::Add,
+                    ty: ty @ (UInt::U32 | UInt::U8),
+                    op: op @ (Arithmetic::Add | Arithmetic::Sub),
                     overflow: Overflow::Checked,
                     ..
-                } => add = true,
-                Operation::Binary {
-                    ty: UInt::U32,
-                    op: Arithmetic::Sub,
-                    overflow: Overflow::Checked,
-                    ..
-                } => sub = true,
+                } if complete_unit || ty == UInt::U32 => {
+                    arithmetic.insert(unsigned::Checked::kind(ty, op));
+                }
                 // Keep the standalone private-kernel interface on its original subset.
                 Operation::Binary {
-                    ty: UInt::U32,
+                    ty: UInt::U32 | UInt::U8,
                     op: Arithmetic::Mul | Arithmetic::Div | Arithmetic::Rem,
                     overflow: Overflow::Checked,
                     ..
@@ -580,46 +601,16 @@ fn scalar_into(
     }
 
     let mut helpers = BTreeMap::new();
-    for (needed, subtract) in [(add, false), (sub, true)] {
-        if needed {
-            let f = m.symbol(if subtract {
-                "checkedSubU32"
-            } else {
-                "checkedAddU32"
-            })?;
-            let a = m.symbol("left")?;
-            let b = m.symbol("right")?;
-            let result = m.symbol("sum")?;
-            decls.push(Stmt::function(
-                &f,
-                vec![a.clone(), b.clone()],
-                vec![
-                    Stmt::constant(
-                        &result,
-                        Expr::binary(
-                            if subtract { Binary::Sub } else { Binary::Add },
-                            Expr::local(&a),
-                            Expr::local(&b),
-                        ),
-                    ),
-                    Stmt::if_else(
-                        Expr::binary(
-                            if subtract {
-                                Binary::Less
-                            } else {
-                                Binary::Greater
-                            },
-                            Expr::local(&result),
-                            Expr::number(if subtract { 0 } else { u64::from(u32::MAX) })?,
-                        ),
-                        vec![Stmt::rust_panic()],
-                        vec![],
-                    ),
-                    Stmt::return_(Expr::local(&result)),
-                ],
-            ));
-            helpers.insert(subtract, f);
+    for kind in arithmetic {
+        if let Some(code) = shared.arithmetic.get(&kind) {
+            helpers.insert(kind, code.clone());
+            continue;
         }
+        let f = kind.declare(m, decls)?;
+        if cfg!(feature = "compact-control") {
+            shared.arithmetic.insert(kind, f.clone());
+        }
+        helpers.insert(kind, f);
     }
     let replace_helper = if replace {
         Some(text::replace_helper(m, decls)?)
@@ -627,7 +618,15 @@ fn scalar_into(
         None
     };
     let trim_helper = if trim {
-        Some(text::trim_helper(m, decls)?)
+        if let Some(code) = &shared.trim {
+            Some(code.clone())
+        } else {
+            let code = text::trim_helper(m, decls)?;
+            if cfg!(feature = "compact-control") {
+                shared.trim = Some(code.clone());
+            }
+            Some(code)
+        }
     } else {
         None
     };
@@ -652,9 +651,16 @@ fn scalar_into(
         None
     };
     let vector_append_capacity = if vector_append_capacity {
-        let name = m.symbol("vectorAppendWithCapacityTrap")?;
-        decls.push(vector_append_helper(m, &name, true)?);
-        Some(name)
+        if let Some(code) = &shared.append_trapping {
+            Some(code.clone())
+        } else {
+            let name = m.symbol("vectorAppendWithCapacityTrap")?;
+            decls.push(vector_append_helper(m, &name, true)?);
+            if cfg!(feature = "compact-control") {
+                shared.append_trapping = Some(name.clone());
+            }
+            Some(name)
+        }
     } else {
         None
     };
@@ -802,6 +808,31 @@ fn scalar_into(
             vars.insert(v, p);
         }
         for (instruction_index, i) in block.instructions.iter().enumerate() {
+            // Only reuse previously evaluated immutable bindings. An incoming
+            // loop slot can be overwritten on an edge, so keep its snapshot.
+            // Forward plans preassign names, and dispatch has mutable inputs.
+            if cfg!(feature = "compact-aliases")
+                && host_symbols.external
+                && let Operation::Copy(src)
+                | Operation::StringFromStr(src)
+                | Operation::StringAsStr(src) = i.operation
+                && matches!(
+                    function.value_type(BlockId(index), src),
+                    Some(
+                        Type::Bool
+                            | Type::UInt(_)
+                            | Type::I32
+                            | Type::F64
+                            | Type::String
+                            | Type::Str
+                    )
+                )
+                && (emitter.as_ref().is_some_and(|e| !e.is_mutable(&vars[&src]))
+                    || (!cyclic && ir.blocks.len() == 1))
+            {
+                vars.insert(i.result, vars[&src].clone());
+                continue;
+            }
             let result_name = |m: &mut ModuleBuilder| plan.symbol(m, index, i.result, "value");
             if let Operation::ByteSliceGet { slice, index: at } = i.operation
                 && (word_offsets
@@ -1393,18 +1424,20 @@ fn scalar_into(
                     words::bitwise(op, &vars[&left], &vars[&right], &mut body)?
                 }
                 Operation::Binary {
+                    ty,
                     op: op @ (Arithmetic::Mul | Arithmetic::Div | Arithmetic::Rem),
                     left,
                     right,
                     ..
-                } => words::arithmetic(m, op, &vars[&left], &vars[&right], &mut body)?,
+                } => words::arithmetic(m, ty, op, &vars[&left], &vars[&right], &mut body)?,
                 Operation::Binary {
+                    ty,
                     op: op @ (Arithmetic::Add | Arithmetic::Sub),
                     left,
                     right,
                     ..
                 } => Expr::call(
-                    Expr::local(&helpers[&matches!(op, Arithmetic::Sub)]),
+                    Expr::local(&helpers[&unsigned::Checked::kind(ty, op)]),
                     vec![Expr::local(&vars[&left]), Expr::local(&vars[&right])],
                 ),
                 _ => unreachable!("admitted scalar operation"),
@@ -2141,7 +2174,11 @@ fn unit_section(
         complete_unit: true,
         byte_reads,
     };
+    let mut shared = UnitHelpers::default();
     let entries = if has_calls {
+        // A call to a forward block would otherwise retain an extra JS
+        // frame at each recursive step. Keep the original checked call.
+        let recursive = forward::recursive_paths(unit);
         let entries = unit
             .functions()
             .iter()
@@ -2152,16 +2189,17 @@ fn unit_section(
                 decls.push(text::vector_return(&mut m, &entries[index], producer)?);
                 continue;
             }
-            scalar_into(
+            scalar_with_helpers(
                 &mut m,
                 function,
                 &mut decls,
                 Some(FunctionLinks {
-                    inline_forward,
+                    inline_forward: inline_forward || recursive[index],
                     entries: &entries,
                     entry: &entries[index],
                 }),
                 tables,
+                &mut shared,
             )?;
         }
         entries
@@ -2173,7 +2211,14 @@ fn unit_section(
                 decls.push(text::vector_return(&mut m, &kernel, producer)?);
                 entries.push(kernel);
             } else {
-                entries.push(scalar_into(&mut m, function, &mut decls, None, tables)?);
+                entries.push(scalar_with_helpers(
+                    &mut m,
+                    function,
+                    &mut decls,
+                    None,
+                    tables,
+                    &mut shared,
+                )?);
             }
         }
         entries

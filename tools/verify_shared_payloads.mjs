@@ -1,4 +1,4 @@
-// Usage and trust boundary in SHARED-PAYLOADS.md. Each invocation owns a new directory.
+// Usage and trust boundary in docs/shared-payloads.md. Each invocation owns a new directory.
 import assert from "node:assert/strict";
 import {requireLeanRejection} from "./lean_rejection.mjs";
 import { execFileSync, spawnSync } from "node:child_process";

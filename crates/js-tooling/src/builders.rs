@@ -123,6 +123,7 @@ impl Typeof {
 pub struct Expr(ExprKind);
 #[derive(Debug, Clone)]
 enum ExprKind {
+    NamedFunction(Box<Stmt>),
     Record(Vec<Expr>),
     RecordField(Box<Expr>, u64),
     SchemaPathRead(Symbol, Vec<SchemaField>),
@@ -137,6 +138,7 @@ enum ExprKind {
     TextBefore(Symbol, Symbol),
     TextAfter(Symbol, Symbol, Symbol),
     TextCodeUnit(Symbol, NumericIndex),
+    TextLastUnit(Symbol),
     TextStartsWith(Symbol, Symbol),
     TextAfterPrefix(Symbol, Symbol),
     TextEndsWith(Symbol, Symbol),
@@ -164,6 +166,13 @@ enum ExprKind {
     Call(Box<Expr>, Vec<Expr>),
 }
 impl Expr {
+    /// A regular, constructable callback. The name is local to its body.
+    pub fn named_function(symbol: &Symbol, parameters: Vec<Symbol>, body: Vec<Stmt>) -> Self {
+        Self(ExprKind::NamedFunction(Box::new(Stmt::function(
+            symbol, parameters, body,
+        ))))
+    }
+
     /// Dense private record storage. No holes, spreads or arbitrary member access.
     pub fn record(fields: Vec<Self>) -> Self {
         Self(ExprKind::Record(fields))
@@ -222,6 +231,11 @@ impl Expr {
     /// One UTF-16 unit from a checked or controlled-loop index.
     pub fn text_code_unit(text: &Symbol, index: &NumericIndex) -> Self {
         Self(ExprKind::TextCodeUnit(text.clone(), index.clone()))
+    }
+    /// Read the last UTF-16 unit of a nonempty primitive string. The caller
+    /// establishes nonemptiness before this expression is evaluated.
+    pub fn text_last_unit(text: &Symbol) -> Self {
+        Self(ExprKind::TextLastUnit(text.clone()))
     }
     /// Test one literal prefix of a captured, well-formed string.
     pub fn text_starts_with(text: &Symbol, prefix: &Symbol) -> Self {
@@ -1328,6 +1342,14 @@ impl Validator<'_> {
     }
     fn expr(&mut self, expr: &Expr, visible: &BTreeSet<usize>) -> Result<(), BuildError> {
         match &expr.0 {
+            ExprKind::NamedFunction(decl) => {
+                // Reuse the declaration checks without leaking its binding.
+                self.statements(
+                    std::slice::from_ref(decl.as_ref()),
+                    &mut visible.clone(),
+                    false,
+                )
+            }
             ExprKind::Record(fields) => {
                 for field in fields {
                     self.expr(field, visible)?;
@@ -1363,6 +1385,11 @@ impl Validator<'_> {
             }
             ExprKind::IndexValue(index) => self.reference(&index.0, visible),
             ExprKind::ByteSliceLength(slice) => self.reference(slice, visible),
+            ExprKind::TextLastUnit(text) => {
+                // Both references in text[text.length - 1] resolve to this binding.
+                self.reference(text, visible)?;
+                self.reference(text, visible)
+            }
             ExprKind::TextCodeUnit(text, index) => {
                 self.reference(text, visible)?;
                 self.reference(&index.0, visible)
@@ -1728,6 +1755,13 @@ fn text_call<'a, const N: usize>(
 
 fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
     match &expr.0 {
+        ExprKind::NamedFunction(decl) => {
+            let Statement::FunctionDeclaration(mut function) = lower_statement(decl, ast) else {
+                unreachable!("named_function constructs a function declaration")
+            };
+            function.r#type = FunctionType::FunctionExpression;
+            Expression::FunctionExpression(function)
+        }
         ExprKind::Record(fields) => Expression::new_array_expression(
             SPAN,
             ArenaVec::from_iter_in(
@@ -1835,6 +1869,20 @@ fn lower_expr<'a>(expr: &Expr, ast: &AstBuilder<'a>) -> Expression<'a> {
                 Expr::local(position),
                 Expr::byte_slice_length(pattern),
             )],
+            ast,
+        ),
+        ExprKind::TextLastUnit(text) => Expression::new_computed_member_expression(
+            SPAN,
+            lower_expr(&Expr::local(text), ast),
+            lower_expr(
+                &Expr::binary(
+                    Binary::Sub,
+                    Expr::byte_slice_length(text),
+                    Expr(ExprKind::Number(1)),
+                ),
+                ast,
+            ),
+            false,
             ast,
         ),
         ExprKind::TextCodeUnit(text, index) => {

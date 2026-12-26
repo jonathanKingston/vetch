@@ -600,9 +600,45 @@ class FocusedTests(unittest.TestCase):
             records.assert_not_called()
             self.assertEqual(json.loads(report.read_text())["records"][-1]["status"], "failed")
 
+    def test_revised_application_compares_original_document_and_both_builds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            llbc, scoped, full = (root / name for name in ("llbc", "scoped", "full"))
+            for fixture in (llbc, scoped, full):
+                fixture.mkdir()
+            files = {"todo-dom.mjs": "js", "todo-dom.d.mts": "ts"}
+            build = {"files": {"dist/" + k: v for k, v in files.items()},
+                     "source": "original", "bindings": "bindings"}
+            (llbc / "build.json").write_text(json.dumps(build))
+            (scoped / "receipt.json").write_text(json.dumps({"hashes": files}))
+            receipt = {"hashes": files, "original": "original", "bindings": "bindings",
+                       "declarationSelection": {"omitted": [12]}}
+            result = full / "receipt.json"
+            result.write_text(json.dumps(receipt))
+            verify.check_revised_full_input(llbc, scoped, full)
+            for change in ({"original": "another"}, {"bindings": "other"},
+                           {"declarationSelection": {"omitted": []}},
+                           {"hashes": {**files, "todo-dom.mjs": "other"}},
+                           {"hashes": {**files, "todo-dom.d.mts": "other"}}):
+                result.write_text(json.dumps({**receipt, **change}))
+                with self.assertRaisesRegex(SystemExit, "programs disagree"):
+                    verify.check_revised_full_input(llbc, scoped, full)
+            # Identical scoped and full outputs still have to match LLBC.
+            for name in files:
+                result.write_text(json.dumps(receipt))
+                wrong = dict(build["files"])
+                wrong["dist/" + name] = "other"
+                (llbc / "build.json").write_text(json.dumps({**build, "files": wrong}))
+                with self.assertRaisesRegex(SystemExit, "programs disagree"):
+                    verify.check_revised_full_input(llbc, scoped, full)
+            (llbc / "build.json").write_text(json.dumps(build))
+            (scoped / "receipt.json").write_text(json.dumps({"hashes": {}}))
+            with self.assertRaisesRegex(SystemExit, "programs disagree"):
+                verify.check_revised_full_input(llbc, scoped, full)
+
     def test_full_gate_keeps_all_integration_checks(self):
         events = []
-        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_u8_ops", "verify_u64_ops", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_collections", "verify_text_maps", "verify_integer_to_string", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_generics", "verify_scanner", "verify_compact_scanner",
+        helpers = ["verify_llbc_unsigned", "verify_llbc_u8_switches", "verify_generated_scalars", "verify_scalar_core", "verify_calls", "verify_branching", "verify_signed_float", "verify_bit_ops", "verify_wrapping_checked", "verify_compare_not", "verify_decimal_step", "verify_u8_ops", "verify_u64_ops", "verify_const_items", "verify_ranges", "verify_iterators", "verify_closures", "verify_format_macro", "verify_collections", "verify_text_maps", "verify_integer_to_string", "verify_vec_sort", "verify_unwrap", "verify_payload_enum", "verify_result_try", "verify_str_parse", "verify_generics", "verify_differential", "verify_scanner", "verify_compact_scanner",
                    "verify_typed_host", "verify_host_callbacks", "verify_numeric_enum", "verify_try_from_enum",
                    "verify_dom_rust_types", "verify_todo", "verify_records", "verify_quickstart", "verify_certify_crate", "verify_explicit_units", "verify_browser", "verify_shared_counter_browser",
                    "verify_dom_examples", "verify_shared_todo_browser",
@@ -616,6 +652,7 @@ class FocusedTests(unittest.TestCase):
                     verify, name, side_effect=lambda *a, name=name: events.append(name)))
                 for name in helpers
             }
+            full_check = stack.enter_context(patch.object(verify, "check_revised_full_input"))
             run = stack.enter_context(patch.object(verify.TIMINGS, "run"))
             stack.enter_context(patch.object(verify.shutil, "copyfile"))
             stack.enter_context(patch.object(verify, "emit_fixture", return_value=Path("fixture.mjs")))
@@ -636,10 +673,16 @@ class FocusedTests(unittest.TestCase):
             self.assertEqual(build_env["AENEAS_TODO_PROOF_OUTPUT"], str(aeneas_browser.parent / "proof"))
             revised = stages["verify_revised_todo_browser"]
             revised_fixture = Path(build_env["LLBC_REVISED_BROWSER_OUTPUT"])
-            revised_llbc, revised_functional = revised.call_args_list
+            revised_llbc, revised_functional, revised_full = revised.call_args_list
             self.assertEqual(revised_llbc.args, ("chrome", False, revised_fixture))
             revised_aeneas = Path(build_env["AENEAS_REVISED_BROWSER_OUTPUT"])
             self.assertEqual(revised_functional.args, ("chrome", False, revised_aeneas, "aeneas"))
+            full = Path(build_env["AENEAS_REVISED_FULL_OUTPUT"])
+            self.assertTrue(full.is_dir())
+            self.assertEqual(full.parent, revised_aeneas.parent)
+            self.assertNotEqual(full, revised_aeneas)
+            full_check.assert_called_once_with(revised_fixture, revised_aeneas, full)
+            self.assertEqual(revised_full.args, ("chrome", False, full, "aeneas"))
             self.assertTrue(revised_aeneas.is_dir())
             self.assertEqual(revised_aeneas.parent, aeneas_browser.parent.parent)
             self.assertNotEqual(revised_aeneas, aeneas_browser.parent)
@@ -649,7 +692,8 @@ class FocusedTests(unittest.TestCase):
             self.assertTrue(fixture.is_dir())
             self.assertEqual(fixture.parent, root / "target/browser-fixtures/todo-shared-llbc")
             self.assertEqual(build_env["LLBC_TODO_SHARED_BROWSER_OUTPUT"], str(fixture))
-        self.assertEqual(events, helpers + ["verify_shared_todo_browser", "verify_revised_todo_browser"])
+        self.assertEqual(events, helpers + ["verify_shared_todo_browser", "verify_revised_todo_browser",
+                                           "verify_revised_todo_browser"])
         commands = [call.args[0] for call in run.call_args_list]
         self.assertEqual([c[4] for c in commands[:4]], list(validate.CRATES.values()))
         self.assertEqual(commands[6][:2], ["bash", "tools/build.sh"])
@@ -677,6 +721,12 @@ class FocusedTests(unittest.TestCase):
         self.assertEqual(package[2:], [Path("/bundle"), root / "target/cli-package",
                                        audit[3] / "cli", audit[3] / "compact/replay"])
         self.assertLess(commands.index(cli), commands.index(package))
+        [admission] = [c for c in commands if c[:2] == [
+            "bash", "tools/cli_equivalence/aeneas_features/verify_admission.sh"]]
+        self.assertEqual(admission[2:], [Path("/bundle"), audit[3] / "functional-stage",
+                                         audit[3] / "cli/build", audit[3] / "cli",
+                                         "chrome", audit[3] / "functional-cli"])
+        self.assertLess(commands.index(package), commands.index(admission))
         stages["verify_shared_counter_browser"].assert_called_once_with("chrome", False, audit[3])
         stages["benchmark_backends"].assert_called_once_with("chrome", False, revised_fixture, audit[3])
         self.assertEqual(audit[4:], [root / "target/emitter/debug", root / "node_modules/typescript/bin/tsc"])
@@ -928,7 +978,7 @@ if __name__ == "__main__":
 
 
 class ProofAreaTests(unittest.TestCase):
-    """Pull requests run proof areas instead of the full gate only when that is safe."""
+    """PRs and main pushes run proof areas only when safe."""
 
     def tracked(self):
         return subprocess.run(["git", "ls-files", "-z"], cwd=ci_areas.ROOT, check=True,
@@ -959,7 +1009,7 @@ class ProofAreaTests(unittest.TestCase):
                 self.assertEqual(users, [], f"{path} ({name}) is used outside its area")
 
     def test_selection(self):
-        self.assertEqual(ci_areas.select(["proof/BrowserRuntime.lean", "EMISSION-PROOF.md"]),
+        self.assertEqual(ci_areas.select(["proof/BrowserRuntime.lean", "docs/emission-proof.md"]),
                          (False, ["browser-proofs"]))
         self.assertEqual(ci_areas.select(["README.md"]), (False, []))
         with redirect_stderr(io.StringIO()):
@@ -967,6 +1017,79 @@ class ProofAreaTests(unittest.TestCase):
             # BrowserBoundary prints dom-checked.mjs, which the apps use: full gate.
             self.assertEqual(ci_areas.select(["proof/BrowserBoundary.lean"]), (True, []))
             self.assertEqual(ci_areas.select(["tools/ci_areas.py"]), (True, []))
+
+    def test_main_push_plans_the_entire_forward_diff_from_the_checked_out_commit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def commit():
+                git("add", "-A")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD")
+
+            def route(base, head, event="push"):
+                return ci_areas.workflow_plan(event, base, head, root)
+
+            def set_file(path, text):
+                file = root / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text)
+                return file
+
+            git("init", "-q")
+            proof = "proof/BrowserRuntime.lean"
+            owned = set_file(proof, "def x := 1\n")
+            base = commit()
+            owned.write_text("def x := 2\n")
+            area_head = commit()
+            with patch.object(ci_areas, "lean_importers", return_value={}) as imports:
+                self.assertEqual(route(base, area_head), "browser-proofs")
+                imports.assert_called_once_with(root)
+                self.assertEqual(route(base, area_head, "pull_request"), "browser-proofs")
+                self.assertEqual(route(base, area_head, "workflow_dispatch"), "full")
+                for unknown in ("", "0" * 40, "1" * 40, area_head,
+                                git("rev-parse", f"{base}^{{tree}}")):
+                    self.assertEqual(route(unknown, area_head), "full")
+                # A different known commit or a missing after SHA cannot put
+                # this checked-out tree on the area route.
+                self.assertEqual(route(base, "1" * 40), "full")
+                self.assertEqual(route(base, base), "full")
+                git("checkout", "-q", "--detach", base)
+                self.assertEqual(route(base, area_head), "full")
+                set_file("README.md", "Unrelated branch\n")
+                divergent = commit()
+                git("checkout", "-q", "--detach", area_head)
+                self.assertEqual(route(divergent, area_head), "full")
+                set_file("emitter/src/lib.rs", "fn changed() {}\n")
+                commit()
+                set_file("README.md", "Last commit is docs only\n")
+                mixed = commit()
+                self.assertEqual(route(base, mixed), "full")
+                git("checkout", "-q", "--detach", area_head)
+                git("mv", proof, "proof/BrowserRuntime.old.md")
+                self.assertEqual(route(area_head, commit()), "full")
+                git("checkout", "-q", "--detach", area_head)
+                owned.unlink()
+                self.assertEqual(route(area_head, commit()), "full")
+                git("checkout", "-q", "--detach", area_head)
+                set_file("tools/proof_areas/browser-proofs.sh", "exit 0\n")
+                self.assertEqual(route(area_head, commit()), "full")
+            git("checkout", "-q", "--detach", area_head)
+            with patch.object(ci_areas, "lean_importers", side_effect=FileNotFoundError):
+                self.assertEqual(route(base, area_head), "full")
+
+    def test_main_only_todo_inputs_stay_on_the_full_route(self):
+        # The two post-merge Aeneas TodoMVC replays use the generated browser
+        # substrate (not the area's independent proofs) and archived revision.
+        for path in ("proof/BrowserBoundary.lean", "proof/BrowserGuards.lean",
+                     "proof/BrowserJson.lean", "tools/verify.py",
+                     "tools/fixtures/original-todo-revision"):
+            with self.subTest(path=path):
+                self.assertEqual(ci_areas.select([path]), (True, []))
 
     def test_a_new_importer_outside_the_area_needs_the_full_gate(self):
         with tempfile.TemporaryDirectory() as folder, redirect_stderr(io.StringIO()):

@@ -103,16 +103,16 @@ the compiler, Charon and Aeneas translated the source faithfully.
 
 **Artifact validation.** The [counter certificate](proof/generated/CounterArtifact.lean)
 includes the exact text of both JavaScript files. Lean checks the parse and
-how the two exports behave under [a model of JavaScript](TRANSLATION-VALIDATION.md#assumptions-shared-by-every-certificate).
+how the two exports behave under [a model of JavaScript](docs/translation-validation.md#assumptions-shared-by-every-certificate).
 For every unsigned 32-bit count and Boolean, each export returns the model’s
 answer. This checks a particular output. A compiler change needs a fresh
-check. To review a deployment, [replay the build](TRANSLATION-VALIDATION.md#running-and-testing)
+check. To review a deployment, [replay the build](docs/translation-validation.md#running-and-testing)
 and compare both files byte for byte with the deployed copies. A bundler
 or minifier can produce a different program that needs its own evidence.
 
 **Tests.** The [native comparison](tools/compare.mjs) exercises 30 transitions
 per export. TypeScript checks declarations. Chromium drives the page, including
-clicks after a panic. The [suite](CI.md) also checks that the emitter refuses
+clicks after a panic. The [suite](docs/ci.md) also checks that the emitter refuses
 selected unsupported operations. These runs sample real implementations.
 Lean’s model assumes standard built-ins and leaves the browser engine outside
 the proof.
@@ -125,7 +125,7 @@ correct count cannot make a missing DOM element appear.
 
 ## Which route am I looking at?
 
-The build produces several files for comparison. The [counter certificates](TRANSLATION-VALIDATION.md#the-counter-builds)
+The build produces several files for comparison. The [counter certificates](docs/translation-validation.md#the-counter-builds)
 identify exactly which modules each check reads.
 
 - **Default · `counter.mjs`.** The Rust emitter writes JavaScript directly
@@ -153,10 +153,10 @@ The costs are a restricted Rust subset, pinned tools and proof maintenance.
 
 Two examples show how the property changes with the application.
 
-- The [streaming scanner](SCANNER.md) counts line-start heading markers.
+- The [streaming scanner](docs/scanner.md) counts line-start heading markers.
   Split a hash and the following space across two chunks and it still counts
   the marker. Its own certificate covers the scanner and helper under byte
   and state assumptions, including what happens on count overflow.
-- In [TodoMVC](TODO-DEMO.md#supported-rust-and-verification), Lean checks
+- In [TodoMVC](docs/todo-demo.md#supported-rust-and-verification), Lean checks
   properties of task IDs in the Rust model. Browser tests exercise editing
   and rendering. The model proof stops before the generated UI and DOM.

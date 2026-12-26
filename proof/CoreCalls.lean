@@ -79,6 +79,28 @@ theorem return_resumes_continuation {α β : Type} (value : α) (later : α → 
 theorem call_error_unwinds {α β : Type} (error : Trap) (later : α → Outcome β) :
     resumeCall (.error error) later = .error error := rfl
 
+/- A forward edge with one incoming transfer and no implicit payload
+   only reads saved SSA values. A separate function would first gather
+   those values into a fresh argument list. Inlining instead uses the
+   corresponding saved name at each use. Both interpretations preserve
+   repeated or permuted operands. The continuation includes all later
+   effects, including any recursive call. -/
+def captured {α : Type} (saved : Nat → α) (args : List Nat) (i : Fin args.length) : α :=
+  (prepare saved args)[i.val]'(by simp [prepare])
+
+theorem forward_transfer {α β : Type} {args : List Nat}
+    (before : Outcome (Nat → α)) (next : (Fin args.length → α) → Outcome β) :
+    resumeCall before (fun saved => next (captured saved args)) =
+    resumeCall before (fun saved => next (fun i => saved (args.get i))) := by
+  cases before with
+  | error _ => rfl
+  | ok saved =>
+    apply congrArg next
+    funext i
+    simp [captured, prepare, List.get_eq_getElem]
+
+#print axioms forward_transfer
+
 #print axioms call_uses_selected_signature_and_body
 #print axioms successful_u32_call_is_bounded
 #print axioms arguments_are_read_simultaneously

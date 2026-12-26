@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Decide which CI tiers run for this event; see CI.md, "CI tiers".
+# Decide which CI tiers run for this event; see docs/ci.md, "CI tiers".
 # Writes code=true|false and full=true|false to $GITHUB_OUTPUT (stdout otherwise).
 #   code: anything other than documentation changed, so the quick tier runs.
 #   full: the ~85-minute pinned gate runs (currently whenever code is true).
@@ -43,7 +43,9 @@ case ${EVENT-} in
         fi
         ;;
     push)
-        if valid_sha "${BEFORE-}" && valid_sha "${AFTER-}"; then
+        if valid_sha "${BEFORE-}" && valid_sha "${AFTER-}" &&
+           [[ "$BEFORE" != "$AFTER" && $(git rev-parse --verify HEAD) == "$AFTER" ]] &&
+           git merge-base --is-ancestor "$BEFORE" "$AFTER"; then
             classify_diff "$BEFORE" "$AFTER"
         fi
         ;;

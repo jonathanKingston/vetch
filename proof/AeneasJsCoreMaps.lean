@@ -790,8 +790,8 @@ def Returned (h0 : Heap) (m : Nat) (x : AValue) (en : List (String × U32)) (w :
     JsRes x w h
 
 theorem resOut_lands {ctx : Ctx} {run : Nat → Except Fault (Value × Heap)} {w : Option (Nat × List (Value × Value))}
-    {x : AValue} {o : Outcome} (hr : ResOut x o) (hl : Lands ctx run w o) :
-    ∃ f v h, run f = .ok (v, h) ∧ Keeps ctx.heap h w ∧ JsRes x v h := by
+    {x : AValue} {o : Outcome} (hr : ResOut x o) (hl : Lands ctx run w none o) :
+    ∃ f v h, run f = .ok (v, h) ∧ Keeps ctx.heap h w none ∧ JsRes x v h := by
   unfold ResOut at hr
   split at hr
   · subst hr; obtain ⟨f, h, hf, hk⟩ := hl; exact ⟨f, _, h, hf, hk, rfl⟩

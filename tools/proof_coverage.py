@@ -148,7 +148,7 @@ def main(argv=None):
         errors.append(f"{source}: certify_aeneas_units.py certifies `{fn}`, which is not a pub fn there")
     for source, fn in sorted(unproved_now - ledger):
         ratchet.append(f"{source}: `{fn}` is not certified by the Lean checker. Add it to "
-                       f"tools/certify_aeneas_units.py FIXTURES (see TRANSLATION-VALIDATION.md)")
+                       f"tools/certify_aeneas_units.py FIXTURES (see docs/translation-validation.md)")
     for source, fn in sorted(ledger - unproved_now):
         state = "is now certified" if (source, fn) in certified else "no longer exists"
         errors.append(f"{source}: `{fn}` {state}; remove it from {LEDGER} "

@@ -1,14 +1,14 @@
 name: Verify compiler
 
-# Two tiers (see CI.md, "CI tiers"), both on every pull request (any base, so
+# Two tiers (see docs/ci.md, "CI tiers"), both on every pull request (any base, so
 # stacked PRs and drafts too), every push to main and manual dispatch:
 # - "Quick checks" (~7 min): Rust lints and tests, Std-only Lean models and
 #   tooling unit tests, for fast feedback.
 # - "Pinned Linux verification" (full gate): starts once quick checks
 #   pass. Docs-only changes skip both tiers.
-# - "Proof area (...)": a pull request whose changes all belong to proof areas
-#   has its dependency closure checked with pinned Lean before using the area
-#   instead of the full gate. This fast path is only used on PRs.
+# - "Proof area (...)": isolated browser proof changes on PRs and forward
+#   pushes to main use pinned Lean to check the dependency closure before
+#   selecting the area instead of the full gate.
 on:
   pull_request:
   push:
@@ -127,9 +127,15 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
         run: |
           source "$RUNNER_TEMP/compiler-toolchains/env.sh"
-          route=$(python3 tools/ci_areas.py "$EVENT" "$BASE_SHA" "$HEAD_SHA")
+          if [[ "$EVENT" == push ]]; then
+            route=$(python3 tools/ci_areas.py "$EVENT" "$BEFORE" "$AFTER")
+          else
+            route=$(python3 tools/ci_areas.py "$EVENT" "$BASE_SHA" "$HEAD_SHA")
+          fi
           case "$route" in full|browser-proofs) ;; *) exit 1 ;; esac
           echo "route=$route" >> "$GITHUB_OUTPUT"
 
@@ -222,10 +228,10 @@ jobs:
     # checks the classification and both job conclusions explicitly.
     if: ${{ !cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.full == 'true' && needs.quick.outputs.route != 'browser-proofs')) }}
     runs-on: ubuntu-24.04
-    # Main run 49659454926 reached the 180-minute limit while tests were
-    # still passing. Leave headroom for the full suite; individual proof and
-    # subprocess budgets remain fixed.
-    timeout-minutes: 240
+    # Run 50447180532 reached four hours during the vector checks.
+    # Allow slower runners to finish the remaining proofs, browser checks
+    # and reproducibility step. Individual process limits stay fixed.
+    timeout-minutes: 330
     env:
       CI: "true"
       # This clean job does not reuse Cargo outputs. Avoid debug info and
@@ -443,6 +449,8 @@ jobs:
             target/browser-fixtures/aeneas-owned-projection/comparison.json
             target/browser-fixtures/aeneas-vector-module/report.json
             target/browser-fixtures/aeneas-vector-module/comparison.json
+            target/browser-fixtures/aeneas-record-module/report.json
+            target/browser-fixtures/aeneas-record-module/comparison.json
             target/browser-fixtures/aeneas-consumed/report.json
             target/browser-fixtures/aeneas-consumed/comparison.json
             target/browser-fixtures/aeneas-word-bits/report.json
@@ -514,11 +522,21 @@ jobs:
             target/browser-fixtures/aeneas-copy-projections/report.json
             target/browser-fixtures/aeneas-instances/report.json
             target/browser-fixtures/aeneas-generic-module/report.json
+            target/browser-fixtures/aeneas-named-factories/report.json
+            target/browser-fixtures/aeneas-named-factories/*/report.json
+            target/browser-fixtures/aeneas-named-factories/comparison.json
+            target/browser-fixtures/aeneas-standalone-json/report.json
             target/browser-fixtures/aeneas-selected-loops/report.json
+            target/browser-fixtures/aeneas-outer-break/report.json
+            target/browser-fixtures/aeneas-loop-module/report.json
+            target/browser-fixtures/aeneas-loop-module/single/report.json
             target/browser-fixtures/aeneas-copy-projections/comparison.json
             target/browser-fixtures/aeneas-instances/comparison.json
             target/browser-fixtures/aeneas-generic-module/comparison.json
+            target/browser-fixtures/aeneas-standalone-json/comparison.json
             target/browser-fixtures/aeneas-selected-loops/comparison.json
+            target/browser-fixtures/aeneas-outer-break/comparison.json
+            target/browser-fixtures/aeneas-loop-module/comparison.json
             target/browser-fixtures/aeneas-enum-helpers/report.json
             target/browser-fixtures/aeneas-enum-helpers/comparison.json
             target/browser-fixtures/aeneas-option-field-sums/report.json
@@ -600,6 +618,10 @@ jobs:
             target/browser-fixtures/todo-shared-aeneas/revised-*/receipt.json
             target/browser-fixtures/todo-shared-aeneas/revised-*/checked/*.json
             target/browser-fixtures/todo-shared-aeneas/revised-*/chromium/*/result.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/build.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/receipt.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/checked/*.json
+            target/browser-fixtures/todo-shared-aeneas/full-input-*/chromium/*/result.json
             target/browser-fixtures/todo-shared-aeneas/run-*/proof/report.json
             target/browser-fixtures/todo-shared-aeneas/run-*/proof/*.stdout
             target/browser-fixtures/todo-shared-aeneas/run-*/proof/*.stderr
