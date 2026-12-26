@@ -1,0 +1,79 @@
+name: Historical scanner pilot
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  scanner:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/scanner-shadow-pilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3769bd9cf01e5d05ab036a0cef144ded7c1ea92b
+          path: target/production-oracle
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: 3.12.12
+      - name: Prepare the pinned verifier
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            ca-certificates curl unzip fonts-liberation libasound2t64 \
+            libatk-bridge2.0-0 libatk1.0-0 libcups2 libdrm2 libgbm1 \
+            libnspr4 libnss3 libx11-6 libxcb1 libxcomposite1 libxdamage1 \
+            libxext6 libxfixes3 libxkbcommon0 libxrandr2
+          bash tools/setup_ci.sh "$RUNNER_TEMP/compiler-toolchains"
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          python3 tools/prepare_proof.py "$AENEAS_DIR"
+      - name: Regenerate, kernel-check and mutate the historical scanner
+        env:
+          RUSTUP_TOOLCHAIN: nightly-2026-11-25
+        run: |
+          source "$RUNNER_TEMP/compiler-toolchains/env.sh"
+          python3 -B tools/scanner_shadow/scanner_shadow.py run "$RUNNER_TEMP/evidence" || {
+            tail -100 "$RUNNER_TEMP/evidence/scanner.log" || true
+            exit 1
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: scanner-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 7
+
+  join:
+    needs: scanner
+    if: always() && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/scanner-shadow-pilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a successful producer
+        env:
+          RESULT: ${{ needs.scanner.result }}
+        run: test "$RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: scanner-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+      - name: Compare the exact module and certificate with the frozen baseline
+        run: |
+          python3 -B tools/scanner_shadow/scanner_shadow.py join "$RUNNER_TEMP/evidence"
+          python3 -B tools/scanner_shadow/test_join.py "$RUNNER_TEMP/evidence"
