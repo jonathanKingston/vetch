@@ -1,7 +1,7 @@
 # What the proofs prove
 
 This page says what a Vetch Lean certificate establishes, what it assumes,
-and what it does not cover. [TRANSLATION-VALIDATION.md](TRANSLATION-VALIDATION.md)
+and what it does not cover. [TRANSLATION-VALIDATION.md](docs/translation-validation.md)
 has the full technical detail; this is the short version to read first.
 
 ## The claim
@@ -85,7 +85,7 @@ the certificate. The certified result is still only as good as the following.
 
 | Assumption | What it means | How it is tested |
 | --- | --- | --- |
-| Rust, Charon and Aeneas | The Aeneas Lean model means what the Rust source means. The Rust nightly, Charon and Aeneas are pinned (`rust-toolchain.toml`, [CI](CI.md)). | Native comparison tests (`tools/*_native.rs`, `tools/compare.mjs`) run the same fixtures as native Rust and as emitted JavaScript. |
+| Rust, Charon and Aeneas | The Aeneas Lean model means what the Rust source means. The Rust nightly, Charon and Aeneas are pinned (`rust-toolchain.toml`, [CI](docs/ci.md)). | Native comparison tests (`tools/*_native.rs`, `tools/compare.mjs`) run the same fixtures as native Rust and as emitted JavaScript. |
 | JsCore semantics | `proof/JsCore.lean` gives the accepted JavaScript subset the meaning a real engine gives it. Numbers are integers, exact up to 2^53. It is stuck where it does not model JavaScript. | Every build runs `tools/js_core_fuzz.mjs`, which compares it with Node on 3,000 random programs and 200 calls of each shipped counter and scanner, and checks 88 programs it must reject. `tools/js_core_mutants.mjs` plants 23 semantic bugs and requires each to be caught; it is run by hand, not in CI. |
 | JsCore parser | `proof/JsCoreParse.lean` reads the bytes as the program a real engine would load. A parser bug would make the theorem about a different program. | Fail-closed by design (explicit semicolons, canonical numerals, escape-free strings, load-time errors). Covered by the same fuzzing. |
 | Page environment | `undefined`, `Number`, `Uint8Array`, `Array.isArray`, `Object.hasOwn` and the error constructors are the unmodified built-ins. Nothing else changes the module's state between calls. | Not tested. Hostile or patched pages are out of scope. |

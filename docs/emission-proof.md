@@ -10,7 +10,7 @@
 
 These theorems quantify over arbitrary expressions in the defined grammar. The expression parser reads the actual emitted strings using the rules for the JavaScript forms this emitter prints.
 
-`tools/build.sh` checks the theorems and uses `proof/ScalarEmitMain.lean` to generate `dist/scalar.mjs`. The Rust compiler imports the module for checked addition, checked subtraction, and unsigned less-than and greater-than. The generator aliases the checked primitives directly when lowering selects a call on the two original inputs. `boolean_comparison_agrees` equates the conditional's Boolean result with the direct comparison emitted by the module. To check the core theorems on their own, run `lean -DwarningAsError=true --root=proof proof/ScalarEmitter.lean` from the project directory. Use the verification command in [README.md](README.md) to rebuild and exercise the actual outputs.
+`tools/build.sh` checks the theorems and uses `proof/ScalarEmitMain.lean` to generate `dist/scalar.mjs`. The Rust compiler imports the module for checked addition, checked subtraction, and unsigned less-than and greater-than. The generator aliases the checked primitives directly when lowering selects a call on the two original inputs. `boolean_comparison_agrees` equates the conditional's Boolean result with the direct comparison emitted by the module. To check the core theorems on their own, run `lean -DwarningAsError=true --root=proof proof/ScalarEmitter.lean` from the project directory. Use the verification command in [README.md](../README.md) to rebuild and exercise the actual outputs.
 
 ## Checked LLBC addition
 
@@ -80,7 +80,7 @@ record, and host lowering remain outside this proof. The native differential and
 Chromium tests exercise that integration. The emission theorems use only Lean's
 standard axioms `propext`, `Classical.choice`, and `Quot.sound`.
 
-The separate [counter translation validator](TRANSLATION-VALIDATION.md) checks the
+The separate [counter translation validator](translation-validation.md) checks the
 current counter module's control flow, helper selection, calls, and record
 mutation against its Aeneas model under an abstract JavaScript semantics. It does
 not extend these general scalar theorems to arbitrary LLBC programs or verify the
@@ -97,9 +97,9 @@ The scanner's guard recovery and adjacent comparison forwarding are conservative
 Rust-emitter transformations outside the Lean theorems. The general rewrites are
 not proved. The scanner text they produce is translation validated instead: a
 Lean certificate parses the shipped module and proves its loop computes the
-scanner's byte-level state machine (see TRANSLATION-VALIDATION.md). Their syntactic preconditions,
+scanner's byte-level state machine (see [translation validation](translation-validation.md)). Their syntactic preconditions,
 stable typed-array contract and differential/order regression checks are described
-in SCANNER.md. The same scanner LLBC still feeds both direct JavaScript emission
+in [scanner.md](scanner.md). The same scanner LLBC still feeds both direct JavaScript emission
 and Aeneas; ScannerBounds.lean and all existing proof checks remain unchanged.
 
 The compact emitter uses a leading `offset < chunk.length` guard for the

@@ -7,7 +7,7 @@ name: Watch upstream Aeneas toolchain
 #    it and dispatches the full gate on that branch, so CI decides;
 # 2. opens or updates one tracking issue with the report and the PR link,
 #    which lists the manual steps if the PR's gate fails.
-# When the pins match again it closes the issue. See CI.md, "Dependency updates".
+# When the pins match again it closes the issue. See docs/ci.md, "Dependency updates".
 #
 # PRs and pushes made with GITHUB_TOKEN do not start other workflows, so the
 # gate is started by workflow_dispatch, the one event GITHUB_TOKEN may trigger.

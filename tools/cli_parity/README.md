@@ -152,7 +152,7 @@ full kernel replay with CounterSpec and the thirteen negative controls still
 belong to the pinned proof build. That certificate covers the two counter
 exports under JsCore assumptions. It gives no general proof of the adapter,
 host, TS declarations, scanner, bundles or browser execution. Matching the
-[scanner bytes](../../SHARED-SCANNER-PROOF.md) connects this run to the prior
+[scanner bytes](../../docs/shared-scanner-proof.md) connects this run to the prior
 restricted dispatch proof for stable byte views. The harness does not replay
 that proof. The standalone Todo and payload behavioral limits in their own
 gates still apply.

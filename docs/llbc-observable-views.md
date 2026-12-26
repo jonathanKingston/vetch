@@ -26,7 +26,7 @@ emitter's result independently where the contracts differ.
 
 The exact saved byte pins live in `tools/llbc_standalone.mjs` and
 `tools/shared_payload_bytes.json`. The standalone `--saved` replay and the
-[payload receipt](SHARED-PAYLOADS.md) check them separately from the
+[payload receipt](shared-payloads.md) check them separately from the
 trace driver. All five full declaration files and all successful single
 declarations matched the round-2 sample. Both ordinary `new_model`
 outputs stayed identical and the live-only request for each constructor
@@ -105,7 +105,7 @@ No host capability, public type, default or new source pattern is added.
 
 ## Owned values and a decision for integration
 
-The [owned payload contract](SHARED-PAYLOADS.md) captures each field once per
+The [owned payload contract](shared-payloads.md) captures each field once per
 argument occurrence in schema order. Passing a frozen object twice is valid.
 Each occurrence is validated independently. Structural errors, including a
 bad boolean inside `Draw`, use `Invalid Rust value`. The top-level boolean
@@ -130,7 +130,7 @@ A shape-valid input can still expose the difference through a proxy, even
 when its values never change. Default integration needs a decision whether
 public callers may rely on those repeated reads. Keeping the owned adapter
 requires accepting the single-capture contract. The separate
-[live payload entry](LLBC-LIVE-PAYLOADS.md) now preserves the repeated
+[live payload entry](llbc-live-payloads.md) now preserves the repeated
 observations on valid values and checks each read before using it.
 It leaves this owned comparison and the standalone views in place.
 

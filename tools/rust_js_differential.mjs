@@ -24,7 +24,7 @@
 // directory that the report names.
 //
 // The default emitter must accept every generated crate: the generator only
-// uses constructs RUST-SUPPORT.md lists as supported, so a refusal is a
+// uses constructs docs/rust-support.md lists as supported, so a refusal is a
 // regression (or a generator bug) and fails the run.
 //
 // Known, documented differences are not generated: `usize` is 32-bit in JS
@@ -78,7 +78,7 @@ function weighted(entries) {
 // ---------------------------------------------------------------- the subset
 //
 // What the default emitter accepts per type (probed against llbc-emit-js,
-// see RUST-SUPPORT.md). Keep this table honest: anything listed here must
+// see docs/rust-support.md). Keep this table honest: anything listed here must
 // compile, so a refusal fails the run.
 
 // --types and --without narrow the generator, e.g. to what the shared

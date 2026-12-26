@@ -1009,7 +1009,7 @@ class ProofAreaTests(unittest.TestCase):
                 self.assertEqual(users, [], f"{path} ({name}) is used outside its area")
 
     def test_selection(self):
-        self.assertEqual(ci_areas.select(["proof/BrowserRuntime.lean", "EMISSION-PROOF.md"]),
+        self.assertEqual(ci_areas.select(["proof/BrowserRuntime.lean", "docs/emission-proof.md"]),
                          (False, ["browser-proofs"]))
         self.assertEqual(ci_areas.select(["README.md"]), (False, []))
         with redirect_stderr(io.StringIO()):

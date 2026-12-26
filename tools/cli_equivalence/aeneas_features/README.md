@@ -5,7 +5,7 @@ with a fresh build of the exported compiler and the original production command
 at `3769bd9cf01e5d05ab036a0cef144ded7c1ea92b`. It can run on a development
 machine without starting a hosted workflow. It does not change the full merge gate.
 
-Use a 64-bit host prepared for the [repository checks](../../../CI.md). Install
+Use a 64-bit host prepared for the [repository checks](../../../docs/ci.md). Install
 the locked Node dependencies, prepare the pinned Aeneas bundle including its
 Lean library and populate the offline Cargo cache for the current and
 [original](../archive_oracle.sh) manifests. Run from the repository root.
@@ -75,7 +75,7 @@ prefixes. These counts are separate from the 36 stock feature cases.
 The field control replaces a projection with its sibling and rewrites the
 encoding witnesses. The callee-only certificate must pass. The original
 source claim and a separate stale document claim must fail. These proofs
-bind the functional document. The [live projection checks](../../../TRANSLATION-VALIDATION.md#direct-live-field-reads)
+bind the functional document. The [live projection checks](../../../docs/translation-validation.md#direct-live-field-reads)
 exercise exact JS separately for two field positions.
 
 The [sequence selection](sequences.mjs) adds six array, byte-slice and

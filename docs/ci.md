@@ -346,7 +346,7 @@ The headless browser uses `--no-sandbox` in the isolated CI job; the suite's
 ordinary local browser invocation can retain the browser sandbox.
 
 The default compiler subset retains the assumptions documented in `README.md`,
-`EMISSION-PROOF.md`, and `TRANSLATION-VALIDATION.md`. The opt-in scalar subset,
+[emission proof](emission-proof.md), and [translation validation](translation-validation.md). The opt-in scalar subset,
 artifact-specific certificates and outstanding general/native-JavaScript proof
 obligations are documented in `emitter/SCALAR-CORE.md`. The fixed helper bytes are
 interpreted using mathematical primitive contracts, not proved ECMAScript semantics.

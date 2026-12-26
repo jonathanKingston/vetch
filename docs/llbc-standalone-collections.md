@@ -36,7 +36,7 @@ and `unsupported storage-plan builtin`.
   checked before use. A getter that becomes ill-typed can therefore fail
   where the legacy emitter coerced a value or leaked it in an owned result.
   The imported wire route remains separate. See the [observation
-  schedules](LLBC-OBSERVABLE-VIEWS.md) for the scope and differential replay.
+  schedules](llbc-observable-views.md) for the scope and differential replay.
 
 ## Focused replay
 

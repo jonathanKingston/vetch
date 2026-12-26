@@ -1,7 +1,7 @@
 # Opt-in LLBC scanner certificate
 
 The checked candidate is the standalone module from `scalar-unit-emit llbc`
-with [scanner-scalar-unit.json](scanner-scalar-unit.json). The unoptimised
+with [scanner-scalar-unit.json](../scanner-scalar-unit.json). The unoptimised
 audit output is 17,580 bytes, SHA-256
 `54528cbcf1e94df40aa825f41005d5ded3db3cddca57c801de7df15275c74f66`.
 The checker uses the entire input. The hash is for identifying the run.
@@ -10,7 +10,7 @@ This candidate still exceeds the 2,048 raw byte limit.
 ## First failure on the audit module
 
 The same LLBC produced the Aeneas `MarkdownModel.scan` used by the
-[original proof](TRANSLATION-VALIDATION.md#scanner-javascript-translation-validation).
+[original proof](translation-validation.md#scanner-javascript-translation-validation).
 The original `ValidateScannerMain.lean` (since replaced by the JsCore executor) accepted the shipped scanner and
 rejects the standalone unit before writing a certificate. The very first
 line differs from `ScannerJs.preamble`. The new module has local helpers
@@ -27,27 +27,27 @@ This checker leaves JsCore and both existing scanner validators alone.
 
 ## What is checked
 
-* [JsDispatch](proof/JsDispatch.lean) interprets the restricted loop syntax
+* [JsDispatch](../proof/JsDispatch.lean) interprets the restricted loop syntax
   using JsLoops values, checked addition and faults. It evaluates declarations
   in order. All operands of an edge are read from the old frame before the
   new incoming array and state replace it. Only private fresh arrays are
   represented as lists. No array escapes, mutates or undergoes an identity
   test. Copies of a view denote the same stable sequence.
-* [SharedScanner](proof/SharedScanner.lean) supplies the 21 blocks, including
+* [SharedScanner](../proof/SharedScanner.lean) supplies the 21 blocks, including
   unused operands. The successful length test justifies the static index
   cap, load and offset addition. Every path back to the header consumes
   at most ten dispatches. Induction on the remaining bytes proves
   `expected_scan` with any fuel at least `10 * length + 6`. Heading overflow
   exits immediately. This theorem alone concerns the reference program.
-* [JsDispatchText](proof/JsDispatchText.lean) defines its canonical concrete
+* [JsDispatchText](../proof/JsDispatchText.lean) defines its canonical concrete
   syntax. The wrapper, helper definitions, index check (including the
   unreachable BigInt arm), binders, tests, edge writes, continues and export
-  all participate. [SharedScannerBytes](proof/SharedScannerBytes.lean)
+  all participate. [SharedScannerBytes](../proof/SharedScannerBytes.lean)
   checks the entire rendering against `include_str` by kernel reduction.
   Recognition accepts only this spelling. The binary preflight also compares
   the actual bytes before UTF-8 decoding. Neither a digest nor an externally
   supplied parse tree can establish the theorem.
-* [SharedScannerArtifact](proof/SharedScannerArtifact.lean) composes the
+* [SharedScannerArtifact](../proof/SharedScannerArtifact.lean) composes the
   exact-text execution theorem with the independent Aeneas model, phase
   bound, arbitrary chunking and marker count. Invalid modeled arguments
   throw. The printed axiom sets use only Lean's standard logical axioms.

@@ -16,7 +16,7 @@ Use `emit()` and `declarations()` before writing either output. The example
 argument array on stdin for Core observations.
 
 For callers that observe repeated reads of tagged inputs, see the separate
-[checked live entry and its differential tests](LLBC-LIVE-PAYLOADS.md).
+[checked live entry and its differential tests](llbc-live-payloads.md).
 The owned contract and command below remain unchanged.
 
 ## What failed on the base
@@ -28,7 +28,7 @@ failed on projections. The first `?` in `span` reached a generic call to
 `Try::branch`. The two conversions called local trait methods outside the
 normal free-function filter. Those diagnostics remain on the ordinary scalar
 admission; the flagless command now completes these modules through the
-[live entry](LLBC-LIVE-PAYLOADS.md).
+[live entry](llbc-live-payloads.md).
 
 ## Representation and limits
 
@@ -67,7 +67,7 @@ admission; the flagless command now completes these modules through the
   object identity are outside this owned-data contract. The legacy guard
   can reread properties. Review this distinction before enabling public
   dispatch. Tests cover frozen alias reuse and exception order on first reads.
-  The [observation replay](LLBC-OBSERVABLE-VIEWS.md) records exact differences
+  The [observation replay](llbc-observable-views.md) records exact differences
   for changing getters, repeated arguments and cross-argument mutation.
 * The subset is deliberately conservative. Among other restrictions, local
   trait implementations must be checked conversions, names use a restricted

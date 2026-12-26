@@ -25,14 +25,14 @@ node --version                               # 24 (repository CI pin: 24.22.1)
 ../aeneas-bundle/charon toolchain-version     # nightly-2026-11-25
 ```
 
-Follow the [quickstart setup](../../../QUICKSTART.md) if tools are missing.
+Follow the [quickstart setup](../../../docs/quickstart.md) if tools are missing.
 Use the [pinned Aeneas release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.06-7d2dc39).
 Choose the archive for the host, e.g. `aeneas-macos-aarch64.tar.gz` for
 Apple Silicon. The download in `tools/setup_ci.sh` targets Linux x86-64.
 Adjust the bundle path below if needed. Charon's LLBC format is version-specific.
 
 Before generating certificates on a PR, run the
-[certificate preflight](../../../CI.md#certificate-preflight) from the
+[certificate preflight](../../../docs/ci.md#certificate-preflight) from the
 repository root. Stop on a mismatch and report the expected and actual
 inputs. Keep the intended target and lockfiles intact, even on a cache miss.
 
@@ -94,7 +94,7 @@ types. Read the generated `.d.mts` for the exact JS shapes and test them.
 - Use `for x in &v` or `v.iter()` for a supported vector and dereference
   scalar elements. For text, `for c in s.chars()` iterates Unicode scalars.
   You can compare a local `char` or push it onto a local `String`.
-  `s.len()` counts UTF-8 bytes. See [Rust support](../../../RUST-SUPPORT.md)
+  `s.len()` counts UTF-8 bytes. See [Rust support](../../../docs/rust-support.md)
   for other tested string and vector operations.
 
 Supported constructs include Boolean logic with `!`, ordering

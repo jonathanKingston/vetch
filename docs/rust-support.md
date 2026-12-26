@@ -1,7 +1,7 @@
 # Rust support
 
-Start with the [quickstart](QUICKSTART.md). Support varies by compiler profile:
-see [the roadmap](ROADMAP.md) and [shared-backend conformance](emitter/SHARED-CONFORMANCE.md).
+Start with the [quickstart](quickstart.md). Support varies by compiler profile:
+see [the roadmap](roadmap.md) and [shared-backend conformance](../emitter/SHARED-CONFORMANCE.md).
 
 ## What compiles
 
@@ -50,7 +50,7 @@ collection subset automatically (the same as `"owned_collections": true` in
 `split_once`, `trim`, and `Vec::new`, `push`, `pop`, `len`, indexing, `remove`
 and `for x in &v` / `v.iter()`. In this subset, `chars()` and
 `chars().enumerate()` iterate Unicode scalar values. A local `char` can be
-compared or pushed onto a local `String`. See the [collection fixture](tools/collections.rs)
+compared or pushed onto a local `String`. See the [collection fixture](../tools/collections.rs)
 for examples, including a private helper returning `Option<String>`.
 This subset refuses trait implementations other
 than enum `TryFrom`/`Clone`, `.unwrap()` on `Result`, and `&mut String`
@@ -64,7 +64,7 @@ it cannot consume one by value. Nested maps, callbacks and operations that
 observe sorted order are outside this subset. Native/JavaScript comparisons
 cover this path; the map operations do not yet have Lean certificates.
 
-For [byte vectors](examples/byte-vectors), `Vec<u8>` crosses as an ordinary
+For [byte vectors](../examples/byte-vectors), `Vec<u8>` crosses as an ordinary
 array of integers from 0 through 255. A borrowed `&[u8]` still takes a
 `Uint8Array`. Run the example with the same bundle as the quickstart.
 
@@ -73,11 +73,11 @@ bash tools/compile_crate.sh ../aeneas-bundle examples/byte-vectors examples/byte
 node examples/byte-vectors/check.mjs out/bytes.mjs
 ```
 
-The [RustCrypto SHA-256 example](examples/rustcrypto-sha256) compiles
+The [RustCrypto SHA-256 example](../examples/rustcrypto-sha256) compiles
 `Sha256::digest` through one structured LLBC graph. The `monomorphic`
 binding selects a local entry and includes named crates for Charon to
-specialize. The [trait](examples/mono-bytes) and
-[array builder](examples/llbc-byte-builder) examples isolate these features.
+specialize. The [trait](../examples/mono-bytes) and
+[array builder](../examples/llbc-byte-builder) examples isolate these features.
 To compile only a dependency function through the ordinary preset, use
 `dependency_root` with `fixed_arrays` for fixed array references and block
 slices.
@@ -104,10 +104,10 @@ most likely to hit:
 
 Rust type and borrow errors come from `rustc` during the Charon step, as usual.
 On `LLBC emission failed:`, the runtime and LLBC may already exist.
-[ROADMAP.md](ROADMAP.md) tracks the full subset and what comes next.
+[roadmap.md](roadmap.md) tracks the full subset and what comes next.
 
 **What you get for your own crate.** Lean proves properties of the
-[scalar expression language](EMISSION-PROOF.md). The quickstart checks
+[scalar expression language](emission-proof.md). The quickstart checks
 fixed expectations in Node. It does not run native Rust or certify the
 generated module. Compare your own module with native Rust on the same inputs:
 `node tools/rust_js_differential.mjs --aeneas BUNDLE --emitter target/emitter/debug/llbc-emit-js --scalar scalar.mjs --crate src/lib.rs`

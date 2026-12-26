@@ -28,7 +28,7 @@ to compile a crate. You only need them for the full verification suite.
 
 ### 2. Compile the example
 
-[`examples/quickstart`](examples/quickstart) is a small crate with a record, an
+[`examples/quickstart`](../examples/quickstart) is a small crate with a record, an
 enum with a payload, a `&mut self` method, a loop and `checked_add`:
 
 ```sh
@@ -76,12 +76,12 @@ clampAdd(0xffffffff, 1, 7); // 7: checked_add returned None
 Use `"export_only": ["play"]` to expose just that function. `imports` maps Rust
 functions declared in an `unsafe extern "Rust" { safe fn … }` block to a module
 and export. The emitter trusts imported JS to honour the Rust signature. See
-[`src/host.rs`](src/host.rs) and [`bindings.json`](bindings.json) for a working
+[`src/host.rs`](../src/host.rs) and [`bindings.json`](../bindings.json) for a working
 host import.
 
 ### Using an agent
 
-[`.claude/skills/compile-rust-to-js/SKILL.md`](.claude/skills/compile-rust-to-js/SKILL.md)
+[`.claude/skills/compile-rust-to-js/SKILL.md`](../.claude/skills/compile-rust-to-js/SKILL.md)
 teaches a coding agent the same workflow: the build command, the subset, how
 to rewrite rejected code and what the guarantees are. Claude Code loads it
 automatically in this repository. To use it elsewhere, copy the folder to
@@ -89,7 +89,7 @@ automatically in this repository. To use it elsewhere, copy the folder to
 
 ## Run the demos
 
-Build first (see [CI.md](CI.md)), then serve the
+Build first (see [ci.md](ci.md)), then serve the
 repository:
 
 ```sh
@@ -102,8 +102,8 @@ python3 -m http.server 8000 --bind 127.0.0.1
   implemented with `d3-format` and a DOM text update.
 - [TodoMVC](http://127.0.0.1:8000/browser/todo/). The model, controller, view
   and DOM crate are Rust. `js-dom` is generated from Web IDL and follows web-sys
-  names and signatures. See [TODO-DEMO.md](TODO-DEMO.md).
-- The streaming Markdown scanner. See [SCANNER.md](SCANNER.md).
+  names and signatures. See [todo-demo.md](todo-demo.md).
+- The streaming Markdown scanner. See [scanner.md](scanner.md).
 
 ## Checks and support
 
@@ -111,5 +111,5 @@ The quickstart checks fixed expectations in Node. To validate your own crate,
 compare the emitted JavaScript with native Rust on the same inputs. The quickstart
 does not certify your compiled module; add `--certify` to `compile_crate.sh` to
 have the Lean checker certify the exports it can read (see "Certifying your
-exports" in the README). Neither quickstart export is in its subset yet. See [Rust support](RUST-SUPPORT.md) for
-boundary types and common refusals, and [CI.md](CI.md) for full verification.
+exports" in the README). Neither quickstart export is in its subset yet. See [Rust support](rust-support.md) for
+boundary types and common refusals, and [ci.md](ci.md) for full verification.

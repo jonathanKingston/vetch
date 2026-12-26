@@ -1,6 +1,6 @@
 name: Verify compiler
 
-# Two tiers (see CI.md, "CI tiers"), both on every pull request (any base, so
+# Two tiers (see docs/ci.md, "CI tiers"), both on every pull request (any base, so
 # stacked PRs and drafts too), every push to main and manual dispatch:
 # - "Quick checks" (~7 min): Rust lints and tests, Std-only Lean models and
 #   tooling unit tests, for fast feedback.

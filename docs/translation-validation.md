@@ -52,7 +52,7 @@ says what Rust does. Here the specifications are the Lean model of JavaScript
 (fuzzed against Node by `tools/js_core_fuzz.mjs`) and the Charon/Aeneas reading
 of Rust, which every certificate trusts. `tools/rust_js_differential.mjs` tests
 the second end to end. It generates random crates in the subset that
-[RUST-SUPPORT.md](RUST-SUPPORT.md) lists (`u8`, `u32`, `i32`, `u64`, `f64` and
+[RUST-SUPPORT.md](rust-support.md) lists (`u8`, `u32`, `i32`, `u64`, `f64` and
 `bool`, checked and wrapping arithmetic, `checked_*` with `Option` combinators
 and closures, casts, integer `match`, payload enums, records with `&mut self`
 methods, `Result` with `?`, `for`/`while` loops with `break`/`continue`, arrays,
@@ -93,7 +93,7 @@ construction. The Aeneas extractor emits a typed, indexed functional tree with a
 kernel-checked source-equivalence and exact-JSON certificate. The counter unit
 is checked, like the other counter builds, by the symbolic executor below. The
 compiler interfaces do not assume counter names or parameter positions. See
-[shared units and remaining proof obligations](emitter/SHARED-UNITS.md) for the
+[shared units and remaining proof obligations](../emitter/SHARED-UNITS.md) for the
 precise scope.
 
 ## Scanner JavaScript translation validation
@@ -107,7 +107,7 @@ length and indexing and the returned record straight from the parsed bytes.
 `proof/JsLoops.lean` and `proof/ScannerJs.lean` (an earlier line-oriented parser
 and interpreter with a reference AST for the scanner) no longer check the
 shipped scanner. They remain for the opt-in shared scanner check
-([SHARED-SCANNER-PROOF.md](SHARED-SCANNER-PROOF.md)), and `ScannerJs.scanBytes`,
+([shared-scanner-proof.md](shared-scanner-proof.md)), and `ScannerJs.scanBytes`,
 the byte-at-a-time state machine, is still the specification both use.
 
 ### Connection to the Aeneas scanner model
@@ -202,7 +202,7 @@ node tools/js_core_mutants.mjs --cases 3000 --scalar dist/scalar.mjs \
 Each differential detection needs a completed batch and a concrete pair
 of different answers. A signal, runner failure or incomplete report fails
 the check. A run that only exceeds the stuck or fuel budget is inconclusive.
-The separate [scope check](tools/fixtures/JsCoreScopeProbe.lean) compares
+The separate [scope check](../tools/fixtures/JsCoreScopeProbe.lean) compares
 the locals visible after a block with Node. It also requires the outer write
 to survive. The report distinguishes a detection by this check from a
 difference in the ordinary function results. The normal build tests
@@ -326,12 +326,12 @@ certificate per build, checked entirely by Lean's kernel:
 | Aeneas scalar unit | `AeneasCounterArtifact.lean` | `counter-aeneas.mjs` |
 | Shared LLBC unit | `SharedLlbcCounterArtifact.lean` | `counter-shared-llbc.mjs` |
 
-The [two-root manifest](shared-llbc-counter.json) selects `update_count` and
+The [two-root manifest](../shared-llbc-counter.json) selects `update_count` and
 `update_mut` independently. The build emits the module twice. The full gate
 compares both JavaScript and declarations with the native differential replay.
 The earlier one-root alias fixture stays separate.
 
-All four counter certificates use [JsCoreDecide](proof/JsCoreDecide.lean)
+All four counter certificates use [JsCoreDecide](../proof/JsCoreDecide.lean)
 for the two closed `Computes` claims. It submits the same proof term as
 `decide +kernel` and reports the original kernel error directly. This keeps
 Lean from evaluating a rejected claim again while formatting the error.
@@ -471,7 +471,7 @@ declaration checks. Chromium checks the same emitted artifacts.
 The synthetic `guard-body-use` case inserts a temporary before a loop test
 and consumes it in the body. Its two added assignments have only a
 `kind` field. The readable emitter still consumes that original input.
-The [Aeneas test](tools/aeneas_guard_body.mjs) supplies two fresh IDs,
+The [Aeneas test](../tools/aeneas_guard_body.mjs) supplies two fresh IDs,
 the enclosing loop span and empty comment lists in a separate copy.
 It erases those additions and checks equality with the original document
 before using the copy. The extraction and compact byte certificates bind
@@ -717,7 +717,7 @@ certifies these internal helpers and their scalar exports.
 The opt-in `--option-results`, `--result-inputs` and `--text-results` modes
 reuse this Result model and byte encoding. They require their own source
 envelopes and boundary checks as described in
-[Shared conformance](emitter/SHARED-CONFORMANCE.md#scalar-option-inputs-returning-rust-result-data).
+[Shared conformance](../emitter/SHARED-CONFORMANCE.md#scalar-option-inputs-returning-rust-result-data).
 For live inputs, the Charon body also identifies the actual reads. The
 Lean source, callee and document proofs for these modes do not establish
 equivalence for arbitrary JavaScript getters.
@@ -841,19 +841,19 @@ records holding payload enums and payload enums in loops are still refused.
 `certify_aeneas_units.py --only Results` checks one fixture on its own.
 
 For a flat record with two `u32` fields, `--only Fields` checks the
-[arithmetic fixture](tools/aeneas_field_arithmetic.rs) one export at a time.
-The [browser fixture](tools/aeneas_field_arithmetic.mjs) separately certifies
+[arithmetic fixture](../tools/aeneas_field_arithmetic.rs) one export at a time.
+The [browser fixture](../tools/aeneas_field_arithmetic.mjs) separately certifies
 the module with all five exports, including its scalar companion. Its export
 list deliberately reverses the source order. Each theorem uses the source
 index selected by the public name. A trailing space in a copy must fail
 `bytes_match0` even though the parsed program would behave identically.
 
-[RecordEntry](proof/JsCoreRecordEntry.lean) follows calls from the public
+[RecordEntry](../proof/JsCoreRecordEntry.lean) follows calls from the public
 wrapper. It checks the exact decoder, operand reads, arithmetic helper and
 return path. The guard tests both own properties and checks each observed
 word. Reversing the operands must fail even for addition, where testing
 only the sum of two stable numbers would miss the change.
-[AeneasJsCoreFields](proof/AeneasJsCoreFields.lean) connects execution to
+[AeneasJsCoreFields](../proof/AeneasJsCoreFields.lean) connects execution to
 the extracted function's source equation, including overflow and underflow.
 The positive theorem uses ordinary records built from the two source fields.
 A separate theorem checks the resolved two-argument wrapper when both
@@ -865,15 +865,15 @@ source theorem and have separate runtime checks.
 #### Direct live field reads
 
 Use `--only Projections` for the [by-value and borrowed
-reads](tools/aeneas_word_projection.rs). Each live wrapper decodes a flat
+reads](../tools/aeneas_word_projection.rs). Each live wrapper decodes a flat
 record of two `u32` fields and passes the same object to a unary worker.
-The [projection checker](proof/JsCoreRecordChoice.lean) resolves the
+The [projection checker](../proof/JsCoreRecordChoice.lean) resolves the
 export, decoder, worker and observer and checks their bodies. It verifies
 the selected key and the returned value. Substituting the other field,
 rejecting zero, changing the receiver, replacing the result with zero or
 skipping the decoder must fail the boundary theorem for each export.
 
-The [agreement proof](proof/AeneasJsCorePaths.lean) uses the extracted
+The [agreement proof](../proof/AeneasJsCorePaths.lean) uses the extracted
 source equation on stable own data properties. The successful call leaves
 the modeled heap unchanged. A second theorem covers arguments rejected
 by the two-field JsCore guard. The ordinary record argument proof remains
@@ -882,43 +882,43 @@ comparisons.
 
 #### Conditional and nested field reads
 
-Use `--only Paths` for the [four single exports](tools/aeneas_field_paths.rs).
-The [browser check](tools/aeneas_field_paths.mjs) also certifies the
+Use `--only Paths` for the [four single exports](../tools/aeneas_field_paths.rs).
+The [browser check](../tools/aeneas_field_paths.mjs) also certifies the
 reordered four-export module and rejects stale bytes. Both forms use
 the record IDs in the actual source document. For example, the child
 can be declared first in the combined module and second when extracted
 from a nested read alone.
 
-The [conditional checker](proof/JsCoreRecordChoice.lean) resolves the
+The [conditional checker](../proof/JsCoreRecordChoice.lean) resolves the
 Boolean guard, both branch targets and their property reads. The
-[nested checker](proof/JsCoreRecordPaths.lean) follows both parent
+[nested checker](../proof/JsCoreRecordPaths.lean) follows both parent
 observations, their selected words and the checked operator. Its
-[decoder proof](proof/JsCorePathGuard.lean) covers missing properties
-and invalid children. The [source bridge](proof/AeneasJsCorePaths.lean)
+[decoder proof](../proof/JsCorePathGuard.lean) covers missing properties
+and invalid children. The [source bridge](../proof/AeneasJsCorePaths.lean)
 relates each result to the extracted source equation for stable data
 properties. The live tests separately exercise replacement children,
 shared objects and thrown getters.
 
 #### Live record stores
 
-The [store fixture](tools/aeneas_field_stores.mjs) checks the seven-export
+The [store fixture](../tools/aeneas_field_stores.mjs) checks the seven-export
 module used by the browser and a separate series of single-export modules.
 The latter also include three by-value controls. The driver reads the
 actual source document and emitted module and generates claims checked by
 Lean. A trailing space in the module invalidates the byte claim even if
-the token stream is unchanged. The [parser](proof/JsCoreParse.lean) builds
+the token stream is unchanged. The [parser](../proof/JsCoreParse.lean) builds
 the token list in reverse for kernel reduction. Its theorem
 `tokenizeChars_eq_array` proves equality with the forward array accumulator
 on every character list, including lexical failures and newline flags.
 
-[StoreEntry](proof/JsCoreStoreEntry.lean) and
-[StoreWorker](proof/JsCoreStoreWorker.lean) check public binding resolution,
+[StoreEntry](../proof/JsCoreStoreEntry.lean) and
+[StoreWorker](../proof/JsCoreStoreWorker.lean) check public binding resolution,
 the wrapper, guards, projections, assignments and return order against
-the parsed program. [StoreStable](proof/JsCoreStoreStable.lean) proves
+the parsed program. [StoreStable](../proof/JsCoreStoreStable.lean) proves
 the final JsCore heap and return value on ordinary records. The generated
 claims connect the extracted pure result to that run. The copy worker
 also has a same-reference case. There are separate theorems for invalid
-JsCore inputs and [read-only returns](proof/JsCoreRecordReturn.lean).
+JsCore inputs and [read-only returns](../proof/JsCoreRecordReturn.lean).
 A direct record transfer returns the original heap reference and leaves
 the heap unchanged. The fresh construction theorem checks allocation of
 a distinct returned record. An extra read observed through a proxy can
@@ -926,7 +926,7 @@ distinguish these operations even if their stable field values agree.
 
 The original Rust loan and effect order come from a separately checked
 Charon witness. The Aeneas result alone loses that information. The
-[effect model](proof/LiveRecordUpdates.lean) assumes the checked schedule.
+[effect model](../proof/LiveRecordUpdates.lean) assumes the checked schedule.
 It describes the surviving writes when a getter or setter fails. Native
 JavaScript accessors, proxy traps, the Rust witness checker and extraction
 remain outside the stable JsCore theorem.
@@ -998,7 +998,7 @@ the suite. All additional applicable edits must also be rejected.
 
 The unit suite asks the driver for `--direct-kernel` on both original and
 edited modules. For the closed execution and translation claims,
-[JsCoreDecide](proof/JsCoreDecide.lean) builds the same decidable proof as
+[JsCoreDecide](../proof/JsCoreDecide.lean) builds the same decidable proof as
 `decide +kernel` and submits it to Lean’s kernel. It reports a failed check
 directly. This avoids evaluating the rejected claim again in the elaborator
 to format the error. The proof statements, source bindings, byte checks and
@@ -1164,4 +1164,4 @@ Certified: `shl_u32`, `shr_u32` and `pack` in `tools/bit_ops.rs`. The edits
 move the guard to 33, turn `<<` into `>>>` and back, and drop the `>>> 0`. A
 literal count is typed `i32` by Aeneas (`x << 16` is `x <<< 16#i32`); the
 exporter reads a literal below 32 as a `u32` literal, and the certificate's
-`source_eq` proves the two shifts equal. The ordinary profile refuses other `i32` counts. The [word profile](emitter/SHARED-CONFORMANCE.md#checked-and-bitwise-word-operations-from-aeneas) checks signed counts separately.
+`source_eq` proves the two shifts equal. The ordinary profile refuses other `i32` counts. The [word profile](../emitter/SHARED-CONFORMANCE.md#checked-and-bitwise-word-operations-from-aeneas) checks signed counts separately.

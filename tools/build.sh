@@ -1020,7 +1020,7 @@ time (
             unset DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH
         fi
         check() { python3 "$validation_app/tools/validation_timing.py" -- "$@"; }
-        # VETCH_BUILD_SHARD splits this block across two CI runners (CI.md):
+        # VETCH_BUILD_SHARD splits this block across two CI runners (docs/ci.md):
         # "main" skips the certificate mutation tests and fixture certificates,
         # "certs" runs only those plus their prerequisites, "all" runs both.
         on_main() { [[ ${VETCH_BUILD_SHARD:-all} != certs ]]; }

@@ -49,12 +49,12 @@ return value and return the receiver. The browser and Node controls cover
 receiver identity and errors. Each flat row must be built from validated scalar formals and consumed once.
 The public row object passed to the push method retains its identity.
 
-The [fresh vector check](tools/aeneas_vector_append.mjs) runs during the full
+The [fresh vector check](../tools/aeneas_vector_append.mjs) runs during the full
 build with the staged Lean modules and existing compiler binaries. The
-[ordered string checks](tools/aeneas_fresh_text.mjs) reuse the existing Rust
+[ordered string checks](../tools/aeneas_fresh_text.mjs) reuse the existing Rust
 sequence fixture. Both check source, callee and exact document certificates,
 stale bytes, coherent false source claims, native results, Core execution,
-repeat JS and declarations and strict TypeScript. The [records browser page](browser/aeneas-records-test.html)
+repeat JS and declarations and strict TypeScript. The [records browser page](../browser/aeneas-records-test.html)
 loads the resulting modules. The Lean lemmas cover bounded append and an
 abstract sequence of observable pushes. Proofs of the Rust validator, JS
 emission and native method behavior remain open.

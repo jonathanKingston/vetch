@@ -18,7 +18,7 @@ behavioral equivalence. The full gate saves hashes and diagnostics in
 The ordinary flagless `scalar-unit-emit llbc` selection yields 148 of 148
 individual interfaces and 18 of 18 whole modules. When the scalar admission
 refuses an unhosted module, the command tries two existing routes in order and
-emits the first that admits it: the [checked live payload route](../LLBC-LIVE-PAYLOADS.md)
+emits the first that admits it: the [checked live payload route](../docs/llbc-live-payloads.md)
 for modules whose selected roots use local payload enums, tuples or `Result`
 (it keeps the existing emitter's repeated observations), then the standalone
 external-view route for exported mutable record roots such as TodoMVC's
@@ -100,11 +100,11 @@ and lists four floating-point gaps separately from six reference refusals.
 | Unchanged `src/scanner.rs`, LLBC/Core/Oxc | Compiles; separate 300-case and 4,247-history cohorts pass, including native/Core/legacy/JS comparisons, TS and one fresh browser document | The observed changing-own-length gap is fixed by conservative dominating-bound reuse; eight Node/browser controls and a separate fresh 4,247-history cohort pass. Complete combined gate/publication remain required, with broader boundary/edge coverage still distinct. |
 | Same scanner, Aeneas/Core/Oxc | The unchanged scanner exports and lowers through Core/Oxc on its explicit 64-bit source target. Its source and byte certificate checked in one cohort. A separate runtime cohort passed all 4,247 histories, 6,526 Core transitions, eight getter cases, strict TypeScript and Chromium. | Run the combined source, provenance, behavior and browser gates on the integration tree before merging. The Rust-to-extraction and Core-to-JavaScript proof bridges remain open. |
 | Unchanged `src/todo.rs`, LLBC/Core/Oxc | The [flagless LLBC inventory](../tools/retirement.json) includes all eight individual exports and the whole module. | The [standalone external-view path](src/bin/scalar-unit-emit.rs) preserves live borrows. Browser callbacks and JSON storage are separate checks. |
-| Original browser TodoMVC, LLBC/Core/Oxc | The three original Rust exports compile together from the revision in [the fixture pin](../tools/fixtures/original-todo-revision). The [pinned gate](../CI.md) compares freshly emitted output with the existing emitter in Chromium and checks the declarations. | The revised production app remains on its separate existing path. |
+| Original browser TodoMVC, LLBC/Core/Oxc | The three original Rust exports compile together from the revision in [the fixture pin](../tools/fixtures/original-todo-revision). The [pinned gate](../docs/ci.md) compares freshly emitted output with the existing emitter in Chromium and checks the declarations. | The revised production app remains on its separate existing path. |
 | Revised browser TodoMVC, LLBC/Core/Oxc | The [two-export fixture](../tools/verify_revised_app.mjs) compiles unchanged mount and unmount with seven private callback targets. It checks repeat JS and declarations, strict TypeScript, the real browser replay, the renderer and seven [callback histories](../tools/revised-app/checks.mjs) against production. | The registered constructor observes a fresh read-only snapshot before publication. Callbacks retain the mutable App identity. The normalized Lean models assume validated source schedules and codecs. Full translation preservation and performance review are open. |
 | Revised browser TodoMVC, Aeneas/Core/Oxc | The [private integration check](../tools/verify_aeneas_revised_source.mjs) regenerates both roots, seven named handlers and the JSON loops. Kernel-checked application roles and teardown drive assembly alongside the original Charon closure. Repeat builds and the separate LLBC build must match byte for byte. The Aeneas TodoMVC gate repeats the scoped extraction and also consumes the full LLBC input used by the shared LLBC route. Both must match in strict TypeScript and the ordinary and differential Chromium histories. [Callback selection](../tools/aeneas_private_callbacks.mjs) removes only disconnected private higher-ranked signatures from declaration order and keeps all bodies and IDs in their original slots. | The [trace proof](../proof/AeneasCallbackSelection.lean) assumes no edges from retained declarations into the omitted set. The Charon decoder and the edge check remain trusted. Charon remains necessary for live storage, helper bodies, failing effects and host authority. Standard-library and DOM imports remain assumptions. The private test driver does not expand ordinary Aeneas admission or prove general translation preservation. |
 | Unchanged `src/todo.rs`, Aeneas/Core/Oxc | The [collection profile](../tools/aeneas_collection_join.mjs) assembles all eight exports, including construction, dispatch, snapshot and restore. | Use `--collection-actions` with the authenticated Charon loan and live-read witnesses. A successful returned snapshot alone cannot justify visible writes before a later error. |
-| Original browser TodoMVC, Aeneas/Core/Oxc | The [retained application check](../tools/verify_aeneas_todo_retained.sh) assembles all three exports with no fallback, using checked source, host and closure witnesses for this revision. Chromium replay and all 13 ABI controls agree with the existing emitter. Strict TypeScript and repeat emission pass. | The [pinned CI gate](../CI.md) regenerates the scoped witness set and runs the complete original app. General source and target preservation remain open. |
+| Original browser TodoMVC, Aeneas/Core/Oxc | The [retained application check](../tools/verify_aeneas_todo_retained.sh) assembles all three exports with no fallback, using checked source, host and closure witnesses for this revision. Chromium replay and all 13 ABI controls agree with the existing emitter. Strict TypeScript and repeat emission pass. | The [pinned CI gate](../docs/ci.md) regenerates the scoped witness set and runs the complete original app. General source and target preservation remain open. |
 
 The real observed scanner exotic-input counterexample uses a view `[35,32]`
 with an own length getter yielding `[2,2,0]` and repeating the last value.
@@ -181,7 +181,7 @@ reference, returned alias, host or callback authority.
 
 ### Checked and bitwise word operations from Aeneas
 
-The ordinary Aeneas reader supports the [unsigned subset](../TRANSLATION-VALIDATION.md#bitwise-operators-on-u32),
+The ordinary Aeneas reader supports the [unsigned subset](../docs/translation-validation.md#bitwise-operators-on-u32),
 including wrapping addition and subtraction. Both readers use the same
 `shl` and `shr` document tags and lower two unsigned operands to the same
 Core operations. The ordinary exporter also checks small, nonnegative
@@ -545,7 +545,7 @@ effectful JavaScript getters still rely on the frontend checks and replay.
 
 ### Aeneas fresh vector results
 
-The [explicit fresh-vector mode](../AENEAS-TODO-VECTOR-APPEND.md) joins
+The [explicit fresh-vector mode](../docs/aeneas-todo-vector-append.md) joins
 closed push sequences to shared Core and Oxc. Tests include nominal record
 construction, repeated borrowed text, changing methods and a mutated second
 operand. Arbitrary vector inputs and mutable aliases remain out of scope.
@@ -1393,7 +1393,7 @@ validated receiver. Reconstruction produces a fresh object
 even when the fields happen to be equal.
 The pure result cannot authorize a write or decide its position.
 
-[Translation validation](../TRANSLATION-VALIDATION.md#live-record-stores)
+[Translation validation](../docs/translation-validation.md#live-record-stores)
 checks the ordinary JsCore heap and source equations. The
 [runtime controls](../tools/aeneas_field_stores_cases.mjs) separately
 exercise receiver identity, aliases, reentry and exceptions at every

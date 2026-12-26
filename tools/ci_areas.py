@@ -1,6 +1,6 @@
 """Choose when a PR or main push needs only the browser proof area.
 
-See CI.md, "Proof areas". The pinned full gate (tools/verify.py) checks every
+See docs/ci.md, "Proof areas". The pinned full gate (tools/verify.py) checks every
 proof in one ~2-hour pipeline. A proof area is a group of proofs and their
 checkers that can be built and checked on its own in minutes. A pull request
 whose every non-documentation change belongs to proof areas runs only those

@@ -3,7 +3,7 @@ name: Merge green Dependabot updates
 # Merges a Dependabot minor/patch group PR (and the GitHub Actions group) once
 # "Verify compiler" has passed on its exact head commit, including the full
 # pinned gate. Major updates (their own PRs) and the Aeneas toolchain bump are
-# left for review. See CI.md, "Dependency updates".
+# left for review. See docs/ci.md, "Dependency updates".
 #
 # main has no required checks, so GitHub's own auto-merge would merge at once;
 # this waits for the verify run instead. A merge made with GITHUB_TOKEN does not
