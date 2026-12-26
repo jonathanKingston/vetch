@@ -411,9 +411,27 @@ struct ExternalSelection<'a> {
 enum InputMode {
     Standalone,
     Primitive,
+    Canonical,
     Wire,
     Options,
     ReturnedText,
+}
+
+pub(crate) fn lower_canonical(
+    source: &l::Source,
+    roots: &[String],
+    profile: c::PointerWidth,
+) -> Result<Program> {
+    let lowered = lower_selected(
+        source,
+        roots,
+        profile,
+        &[],
+        InputMode::Canonical,
+        None,
+        PrivateDependencies::default(),
+    )?;
+    Ok(lowered.into_artifacts().0)
 }
 
 pub(crate) fn lower_returned_text(
@@ -479,6 +497,12 @@ fn lower_selected<'source>(
         .collect();
     let wire = matches!(mode, InputMode::Wire | InputMode::Standalone);
     let mut records = source_records(source, profile, witnesses, wire)?;
+    let mode = if mode == InputMode::Canonical {
+        records.share_scalar_joins = true;
+        InputMode::Primitive
+    } else {
+        mode
+    };
     records.checked_options = mode == InputMode::Options;
     records.returned_text_fields = mode == InputMode::ReturnedText;
     let mut wire_producers = BTreeSet::new();

@@ -171,6 +171,20 @@ pub fn scalar_option_signature(source: &llbc::Source, decl: &llbc::Declaration) 
 }
 
 pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    compile_inner(frontend, input, manifest, false)
+}
+
+/// Only the canonical unhosted adapter opts into shared scalar continuations.
+pub fn compile_canonical_llbc(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    compile_inner("llbc", input, manifest, true)
+}
+
+fn compile_inner(
+    frontend: &str,
+    input: &[u8],
+    manifest: &[u8],
+    canonical: bool,
+) -> Result<CompilationUnit, String> {
     let manifest = checked_manifest(manifest)?;
     if frontend != "llbc" && matches!(manifest.boundary, BoundarySpec::Options) {
         return Err("checked Option inputs require LLBC".into());
@@ -187,6 +201,8 @@ pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<Compilat
             (
                 if matches!(manifest.boundary, BoundarySpec::Options) {
                     llbc_unit::lower_options(&source, &manifest.roots, profile, &[])?.0
+                } else if canonical && matches!(manifest.boundary, BoundarySpec::Scalars) {
+                    llbc_unit::lower_canonical(&source, &manifest.roots, profile)?
                 } else {
                     llbc_unit::lower_unit(&source, &manifest.roots, profile)?
                 },

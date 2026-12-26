@@ -32,6 +32,7 @@ use core_ir as c;
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 type Env = BTreeMap<l::Id, (c::ValueId, c::Type)>;
+const BLOCK_LIMIT: usize = 128;
 
 pub(crate) fn validate_storage_switch(switch: &l::Switch, ty: c::Type) -> Result<()> {
     switch_plan::validate(switch, ty).map(|_| ())
@@ -83,6 +84,7 @@ pub(crate) struct RecordContext<'source> {
     pub storage_plans: BTreeMap<l::Id, crate::llbc_storage_plan::FunctionPlan>,
     // None retains the legacy selected-kernel admission, not a public usize ABI.
     pub shared_profile: Option<c::PointerWidth>,
+    pub share_scalar_joins: bool,
     pub checked_options: bool,
     pub returned_text_fields: bool,
     pub ids: BTreeMap<l::Id, c::RecordId>,
@@ -686,7 +688,17 @@ pub(crate) fn lower_with_arrays(
         env.insert(i + 1, (v, *t));
     }
     lower.blocks.push(None);
-    if cfg::contains_loop(&body.body) {
+    if cfg::contains_loop(&body.body)
+        || (records.share_scalar_joins
+            && storage_plan.is_none()
+            && body.locals.locals.iter().all(|local| {
+                matches!(
+                    ty(local.ty.get()),
+                    Ok(c::Type::Bool | c::Type::UInt(c::UInt::U32))
+                )
+            })
+            && cfg::cloned_children(&body.body, 0) >= BLOCK_LIMIT)
+    {
         for local in &body.locals.locals {
             if let l::Type::Adt(adt) = local.ty.get()
                 && records.enums.is_candidate(adt)
@@ -2125,7 +2137,7 @@ impl Lower<'_> {
         env: &Env,
         payload: Option<optional_records::Payload>,
     ) -> Result<c::Edge> {
-        if self.blocks.len() >= 128 {
+        if self.blocks.len() >= BLOCK_LIMIT {
             return Err("scalar Core block budget exceeded".into());
         }
         let index = self.blocks.len();
@@ -2175,7 +2187,7 @@ impl Lower<'_> {
         let initial_env = first.env.clone();
         let mut tests = vec![first];
         for _ in 1..cases.len() {
-            if self.blocks.len() >= 128 {
+            if self.blocks.len() >= BLOCK_LIMIT {
                 return Err("scalar Core block budget exceeded".into());
             }
             let index = self.blocks.len();
