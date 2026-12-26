@@ -152,7 +152,7 @@ run('model', aeneas, '-backend', 'lean', llbc, '-dest', out, '-namespace', 'Mark
 freeze('scanner.llbc', 'Scanner.lean');
 const extraction = JSON.parse(fs.readFileSync(llbc, 'utf8'));
 assert.equal(extraction.has_errors, false);
-assert.equal(extraction.charon_version, '0.1.336');
+assert.equal(extraction.charon_version, '0.1.343');
 assert.equal(extraction.translated.preset, 'Aeneas');
 const targets = extraction.translated.target_information;
 assert.equal(targets.length, 1);

@@ -2,7 +2,7 @@
 
 This takes a library crate and produces `crate.mjs`, `crate.d.mts` and the
 `scalar.mjs` runtime it imports. It uses the default emitter. These setup commands are for Linux x86-64. On macOS, use the pinned Aeneas bundle
-for your architecture from the [same release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.06-7d2dc39).
+for your architecture from the [same release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.21-6aaefc2).
 
 ### 1. Install the pinned tools (once)
 
@@ -19,7 +19,7 @@ elan toolchain install leanprover/lean4:v4.36.0
 
 # Charon and Aeneas: the pinned release bundle
 mkdir -p ../aeneas-bundle
-curl -L https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.06-7d2dc39/aeneas-linux-x86_64.tar.gz \
+curl -L https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.21-6aaefc2/aeneas-linux-x86_64.tar.gz \
   | tar -xz -C ../aeneas-bundle
 ```
 

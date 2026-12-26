@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 // Lightweight text/control tests; none of these fixtures are Lean proof evidence.
 import {test} from 'node:test';
@@ -140,10 +141,10 @@ test('handwritten alias fixture pairs remain explicit, distinct and unexecuted',
  assert(lean.includes('def private_product (value : BadProduct)'));
  assert(lean.includes('def ordinary_private (value : OrdinaryProduct)'));
  assert.equal(plan.cases.length,5);assert(plan.cases.every(row=>row.diagnosticCaptured===false&&!Object.hasOwn(row,'diagnostic')));
- assert.deepEqual(translation.types.map(row=>row.def_id),source.translated.type_decls.map(row=>row.def_id));
+ assert.deepEqual(translation.types.map(row=>row.def_id),llbcDecls(source.translated.type_decls).map(row=>row.def_id));
  assert.equal(new Set(translation.types.map(row=>row.lean_name)).size,4);
- assert(source.translated.type_decls.every(row=>row.kind.Struct.length===0));
- assert.deepEqual(source.translated.trait_impls,[]);
+ assert(llbcDecls(source.translated.type_decls).every(row=>row.kind.Struct.length===0));
+ assert.deepEqual(llbcDecls(source.translated.trait_impls),[]);
  assert(translation.types.some(row=>row.lean_name==='ProductAliasGuard.GoodUnit'));
  assert(!translation.types.some(row=>row.lean_name==='ProductAliasGuard.OrdinaryProduct'));
  assert(plan.cases.some(row=>row.root==='ProductAliasGuard.ordinary_product'&&row.expected==='complete-positive'));

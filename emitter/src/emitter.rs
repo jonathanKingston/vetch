@@ -933,8 +933,8 @@ pub struct EmittedModule {
 }
 
 pub fn emit(source: Source, bindings: Bindings) -> Result<EmittedModule> {
-    if source.charon_version != "0.1.336" || source.translated.preset != "Aeneas" {
-        return Err("expected Charon 0.1.336 with the Aeneas LLBC preset".into());
+    if source.charon_version != "0.1.343" || source.translated.preset != "Aeneas" {
+        return Err("expected Charon 0.1.343 with the Aeneas LLBC preset".into());
     }
     let crate_ = source.translated;
     let mut module = Module {

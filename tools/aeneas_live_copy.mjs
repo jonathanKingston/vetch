@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import {createHash} from 'node:crypto';
 import {requireKernelFalseClaim,requireLeanRejection} from './lean_rejection.mjs';
 import * as copies from './aeneas_live_copy_cases.mjs';
@@ -148,7 +149,7 @@ function replace(s,a,b) {
 function editSource(change) {
   return (_,m,d)=>{
     const source=JSON.parse(m.source_artifacts.llbc);
-    const find=name=>source.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1).Ident?.[0]===name);
+    const find=name=>llbcDecls(source.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     const decl=find(roles.root),helper=find(roles.copy??roles.version);
     const body=decl.body.Structured.body.statements;
     const ops=body.find(s=>s.kind.Loop).kind.Loop.statements;

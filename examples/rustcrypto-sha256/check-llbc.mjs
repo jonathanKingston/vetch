@@ -1,5 +1,6 @@
 // Re-emit from the single structured LLBC file in isolation. A missing
 // dependency body must fail. A changed padding byte must affect execution.
+import { llbcDecls, llbcPath } from '../../tools/llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,8 +10,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const entry = process.argv[2];
 const source = JSON.parse(readFileSync(entry.replace(/\.mjs$/, '.llbc')));
-const decls = source.translated.fun_decls.filter(Boolean);
-const name = d => d.item_meta.name.flatMap(p => p.Ident ? [p.Ident[0]] : []).join('::');
+const functionSlots = llbcDecls(source.translated.fun_decls);
+const decls = functionSlots.filter(Boolean);
+const name = d => llbcPath(d.item_meta.name).flatMap(p => p.Ident ? [p.Ident[0]] : []).join('::');
 const compiler = fileURLToPath(new URL('../../target/emitter/debug/llbc-emit-js', import.meta.url));
 const config = fileURLToPath(new URL('digest.json', import.meta.url));
 const code = readFileSync(entry, 'utf8');
@@ -49,7 +51,7 @@ try {
   const outer = compress.statements.find(s => s.kind.Loop).kind.Loop;
   const inner = outer.statements.find(s => s.kind.Loop).kind.Loop.statements;
   const calls = path => s => s.kind.Call && name(
-    source.translated.fun_decls[s.kind.Call.call.func.Regular.kind.Fun]) === path;
+    functionSlots[s.kind.Call.call.func.Regular.kind.Fun]) === path;
   const decode = inner.findIndex(calls('core::num::from_be_bytes'));
   assert(decode > 0);
   assert.match(code, / = \$readBE\(v\d+\)/);

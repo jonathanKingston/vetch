@@ -53,7 +53,7 @@ assert.deepEqual(controls.rejected, ['source_eq0', 'json_matches', 'callee_eq1']
 const original = join(work, 'inventory');
 const history = load(join(original, 'audit.json'));
 assert.equal(createHash('sha256').update(JSON.stringify(history)).digest('hex'),
-  '5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11');
+  '9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2');
 const list = join(import.meta.dirname, '../inventory/audit.jsonl');
 assert.equal(hash(list), '412ff9abcca53dc9326d3f1f89fb8502cc2993bb9e25e44c066883ce822786ff');
 const row = read(list).trim().split('\n').map(JSON.parse).find(r => r.name === id);

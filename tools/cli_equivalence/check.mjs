@@ -20,6 +20,7 @@ const shared = join(pkg,'llbc-emit-js-shared');
 const profile = load(join(pkg,'package.json'));
 assert.equal(hash(shared),profile.sha256);
 const report = {reference:'3769bd9cf01e5d05ab036a0cef144ded7c1ea92b',legacy:hash(reference),
+  referenceAdapter:hash(join(root,'tools/cli_equivalence/charon-343.patch')),
   runtimeDifferences:[],package:profile,strict:hash(join(strict,'report.json')),cases:{},gaps:[],invalidLegacy:[],refusals:[]};
 const types = new Contracts(dir);
 const files = {};

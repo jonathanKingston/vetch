@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -49,7 +50,7 @@ function rebind(u, s, bytes) {
 function changeSource(change) {
   return (u, s) => {
     const src = JSON.parse(s.source_artifacts.llbc);
-    const steps = name => src.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name)
+    const steps = name => llbcDecls(src.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name)
       .body.Structured.body.statements;
     change(steps(names[0]), steps(names[1]), src.translated);
     rebind(u, s, JSON.stringify(src));

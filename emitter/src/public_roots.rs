@@ -123,13 +123,13 @@ fn function(items: &[Item], file: &SourceFile<'_>, name: &str, meta: &Value) -> 
 }
 
 /// The caller already checked locality, visibility, normal bodies, path
-/// disambiguators and unique names. Join each selected index to the separate
-/// item-name table and the corresponding public Rust definition.
+/// disambiguators and unique names. Check the full path in its indexed slot,
+/// the independently indexed short name and the public Rust definition.
 pub fn verify(input: &[u8], owner: &str, selected: &[(usize, &str, &str)]) -> Check<()> {
-    let document: Value = serde_json::from_slice(input).map_err(|_| REFUSED)?;
-    let krate = &document["translated"];
+    let document: crate::llbc::wire::File = serde_json::from_slice(input).map_err(|_| REFUSED)?;
+    let krate = &document.translated;
     let files = krate["files"].as_array().ok_or(REFUSED)?;
-    let names = krate["item_names"].as_array().ok_or(REFUSED)?;
+    let names = krate["short_names"].as_array().ok_or(REFUSED)?;
     let root = source(files, owner, 0)?;
     let mut modules = BTreeMap::new();
     for &(index, module, name) in selected {
@@ -137,8 +137,9 @@ pub fn verify(input: &[u8], owner: &str, selected: &[(usize, &str, &str)]) -> Ch
         let meta = &decl["item_meta"];
         let key = json!({"Fun":index});
         let item = unique(names.iter().filter(|n| n["key"] == key))?;
-        if item["value"] != json!([{"Ident":[owner,0]}, {"Ident":[module,0]}, {"Ident":[name,0]}])
-            || meta["name"] != item["value"]
+        if item["value"] != json!({"Untagged":{"parent":null,"elem":{"Ident":[name,0]}}})
+            || meta["name"]
+                != json!([{"Ident":[owner,0]}, {"Ident":[module,0]}, {"Ident":[name,0]}])
             || decl["def_id"] != index
             || meta["attr_info"]["exported"] != true
             || meta["attr_info"].get("rename") != Some(&Value::Null)

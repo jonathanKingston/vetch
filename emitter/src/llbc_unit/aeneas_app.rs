@@ -185,7 +185,7 @@ fn emit_scoped_application() {
     let source: l::Source =
         serde_json::from_slice(&fs::read(env::var_os("AENEAS_NAMED_INPUT").unwrap()).unwrap())
             .unwrap();
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     assert_eq!(source.translated.crate_name, "todomvc");
     assert!(!source.has_errors);

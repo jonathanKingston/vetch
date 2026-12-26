@@ -1,4 +1,5 @@
 // Actual fresh Rust → LLBC → shared Core → Oxc, with native and legacy controls.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdirSync,copyFileSync,existsSync} from 'node:fs';
@@ -53,7 +54,7 @@ for(const [name,mutate] of [
  ['missing-fallback',data=>{u32Switch(data).fallback=null}],
  ['unknown-arm',data=>{u32Switch(data).branches[0][1]=999}],
  ['wide-tag',data=>{u32Switch(data).branches[0][0].Untagged.kind.Integer.Unsigned[1]='4294967296'}],
- ['uninitialized',data=>{const f=data.translated.fun_decls.find(f=>f&&f.item_meta.name.some(p=>JSON.stringify(p).includes('rotate')));let done=false;walk(f.body,x=>{if(!done&&x.Use&&x.Use[0]?.Move){x.Use[0].Move.kind={Local:0};done=true;}});assert(done)}],
+ ['uninitialized',data=>{const f=llbcDecls(data.translated.fun_decls).find(f=>f&&llbcPath(f.item_meta.name).some(p=>JSON.stringify(p).includes('rotate')));let done=false;walk(f.body,x=>{if(!done&&x.Use&&x.Use[0]?.Move){x.Use[0].Move.kind={Local:0};done=true;}});assert(done)}],
 ]){
  const data=structuredClone(source);mutate(data);const input=join(stage,`${name}.llbc`),out=join(stage,`${name}.mjs`);writeFileSync(input,JSON.stringify(data));
  const outputs=[out,out.replace(/\.mjs$/,'.d.mts')];requireAbsent(outputs,name);

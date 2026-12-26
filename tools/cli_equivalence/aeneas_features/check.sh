@@ -11,8 +11,8 @@ out=$(cd "$2" && pwd)
 cd "$(dirname "$0")/../../.."
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 if [[ $("$bundle/charon" toolchain-version) != "$toolchain" ||
-      $("$bundle/charon" version) != *e24d723784bbaf54f33165d3b50ef1fe056de168* ||
-      $("$bundle/aeneas" -version) != "aeneas nightly-2026.12.06-7d2dc39" ||
+      $("$bundle/charon" version) != *bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9* ||
+      $("$bundle/aeneas" -version) != "aeneas nightly-2026.12.21-6aaefc2" ||
       $(cat "$bundle/backends/lean/lean-toolchain") != "$(cat lean-toolchain)" ]]; then
     echo "The bundle does not match the pinned Charon/Aeneas/Lean versions." >&2
     exit 1

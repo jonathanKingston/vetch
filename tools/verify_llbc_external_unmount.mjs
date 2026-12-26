@@ -1,5 +1,6 @@
 // This stage verifies an opt-in root and its existing checked host. It leaves
 // whole-app browser parity and the default emitter to their regular gate.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -98,8 +99,8 @@ requireProcessSuccess(emit('repeat', actual, unmount, bindings), 'repeat unchang
 sameBytes('actual', 'repeat');
 refuse('old-mode', actual, unmount, bindings, 'storage plan refuses public or returned references', false);
 const forgedEvent = JSON.parse(readFileSync(actual, 'utf8'));
-const eventRoot = forgedEvent.translated.fun_decls.find(declaration =>
-    declaration?.item_meta.name.at(-1)?.Ident?.[0] === 'on_event');
+const eventRoot = llbcDecls(forgedEvent.translated.fun_decls).find(declaration =>
+    declaration?.item_meta.name.Untagged.elem?.Ident?.[0] === 'on_event');
 const finishArgument = eventRoot.body.Structured.body.statements[16].kind.Switch.branches[4]
     .statements[6].kind.Call.call.args[2].Const.Untagged;
 assert.equal(finishArgument.ty.Untagged.Scalar, 'Bool');

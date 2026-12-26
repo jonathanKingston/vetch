@@ -145,15 +145,16 @@ impl RecordContext<'_> {
         let args = json!({"regions":[],"types":[],"const_generics":[],"trait_refs":[]});
         let empty_impl =
             json!({"Impl":{"Ty":{"params":params,"skip_binder":ty,"kind":"InherentImplBlock"}}});
-        let path =
-            json!([{"Ident":["core",0]},{"Ident":["num",0]},empty_impl,{"Ident":[name.ident(),0]}]);
-        let key = json!({"Fun":id});
-        let mut names = source
-            .item_names
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|entry| entry["key"] == key || entry["value"] == path);
+        // Charon no longer serializes item_names. Foreign methods need not
+        // have short_names, so check uniqueness against the function slots.
+        let duplicate = source.fun_decls.iter().enumerate().any(|(index, slot)| {
+            let Some(other) = slot else { return false };
+            index != id
+                && (other.def_id == id
+                    || matches!(other.item_meta.name.as_slice(),
+                    [a,b,l::PathPart::Other(owner),n] if a.ident() == krate.ident()
+                    && b.ident() == module.ident() && owner == binder && n.ident() == name.ident()))
+        });
         let canonical = |part: &l::PathPart| matches!(part,l::PathPart::Ident{ident:(_,n)} if n==0);
         if d.def_id != id
             || meta.is_local
@@ -167,10 +168,7 @@ impl RecordContext<'_> {
             || json!(d.generics) != params
             || d.src != json!({"InherentImpl":{"self_ty":ty}})
             || d.body != "Opaque"
-            || !names
-                .next()
-                .is_some_and(|entry| entry["key"] == key && entry["value"] == path)
-            || names.next().is_some()
+            || duplicate
         {
             return Err("invalid inherent integer method identity".into());
         }

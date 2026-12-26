@@ -1,4 +1,5 @@
 // Check borrowed text to owned Result using native Rust and the frozen CLI.
+import { llbcDecls } from '../llbc.mjs';
 import {requireKernelFalseClaim} from '../lean_rejection.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -123,8 +124,8 @@ for(const width of ['host','wasm32']) {
     ['late',shape,s=>{s[15]='UnwindResume';}],
   ]){
     const doc=load(input);
-    const f=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='copy_or_zero');
-    const r=doc.translated.type_decls[f.signature.output.Untagged.Adt.id];
+    const f=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='copy_or_zero');
+    const r=doc.translated.type_decls[f.signature.output.Untagged.Adt.id].Ok;
     const statements=f.body.Structured.body.statements;
     const steps=statements.map(x=>x.kind);
     edit(steps,r,f);

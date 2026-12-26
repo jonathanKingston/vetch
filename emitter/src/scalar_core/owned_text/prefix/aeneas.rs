@@ -179,7 +179,7 @@ fn check_patterns(project: fn(&l::Source, &[l::Id]) -> Result<Value>, check_move
     let raw = fs::read(env::var_os("AENEAS_NAMED_INPUT").unwrap()).unwrap();
     let document: Value = serde_json::from_slice(&raw).unwrap();
     let source: l::Source = serde_json::from_slice(&raw).unwrap();
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     assert!(!source.has_errors);
     let selected: Vec<_> = document["translated"]["ordered_decls"]

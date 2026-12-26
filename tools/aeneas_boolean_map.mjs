@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync} from 'node:fs';
@@ -90,7 +91,7 @@ const traversal='bounded Vec traversal data flow mismatch';
 function editRust(change) {
   return (_,m,d)=>{
     const input=JSON.parse(m.source_artifacts.llbc);
-    const decl=input.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1).Ident?.[0]==='set_all');
+    const decl=llbcDecls(input.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem.Ident?.[0]==='set_all');
     const body=decl.body.Structured.body.statements[8].kind.Loop.statements;
     change(body.map(s=>s.kind),decl,body);
     const bytes=m.source_artifacts.llbc=JSON.stringify(input);

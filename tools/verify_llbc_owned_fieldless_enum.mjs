@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -69,9 +70,9 @@ for (const [label, reason, root] of controlRoot) refuse(label, reason, source, r
 const original = JSON.parse(readFileSync(source, 'utf8'));
 function inspect(document) {
     const translated = document.translated;
-    const name = entry => entry?.item_meta.name.at(-1)?.Ident?.[0];
-    const layout = translated.type_decls.find(d => name(d) === 'OwnedAction');
-    const root = translated.fun_decls.find(d => name(d) === 'owned_free');
+    const name = entry => entry?.item_meta.name.Untagged.elem?.Ident?.[0];
+    const layout = llbcDecls(translated.type_decls).find(d => name(d) === 'OwnedAction');
+    const root = llbcDecls(translated.fun_decls).find(d => name(d) === 'owned_free');
     const statements = root.body.Structured.body.statements;
     const call = statements.find(s => s.kind.Call);
     assert(call.kind.Call.call.args[0].Move);
@@ -95,17 +96,17 @@ const mutations = [
         layout.layout[0].value.discriminator.Branch.offset.chosen = 1;
     }],
     ['malformed-owned-impl', 'malformed trait implementation for fieldless enum', ({translated, layout}) => {
-        const clone = translated.trait_decls.find(d => d?.item_meta.name.at(-1)?.Ident?.[0] === 'Clone');
-        const entry = translated.trait_impls.find(i => i?.impl_trait.id === clone.def_id);
+        const clone = llbcDecls(translated.trait_decls).find(d => d?.item_meta.name.Untagged.elem?.Ident?.[0] === 'Clone');
+        const entry = llbcDecls(translated.trait_impls).find(i => i?.impl_trait.id === clone.def_id);
         const forged = structuredClone(entry);
-        forged.def_id = Math.max(...translated.trait_impls.filter(Boolean).map(i => i.def_id)) + 1;
+        forged.def_id = Math.max(...llbcDecls(translated.trait_impls).filter(Boolean).map(i => i.def_id)) + 1;
         forged.impl_trait.generics.types[0].Untagged.Adt.id = layout.def_id;
         forged.is_unsafe = true;
-        translated.trait_impls.push(forged);
+        translated.trait_impls.push({Ok: forged});
     }],
     ['hidden-drop-impl', 'fieldless enum with an explicit Drop implementation is refused', ({translated}) => {
-        const witness = translated.trait_decls.find(d => d?.item_meta.lang_item === 'Drop');
-        translated.trait_impls = translated.trait_impls.filter(i => i?.impl_trait.id !== witness.def_id);
+        const witness = llbcDecls(translated.trait_decls).find(d => d?.item_meta.lang_item === 'Drop');
+        translated.trait_impls = translated.trait_impls.filter(i => i.Ok?.impl_trait.id !== witness.def_id);
     }, 'refuse_drop'],
 ];
 for (const [name, reason, mutate, root] of mutations) {
@@ -146,12 +147,12 @@ requireProcessSuccess(run(process.execPath, [tsc, '--strict', '--noEmit', '--tar
 refuse('method-root', 'LLBC root must resolve uniquely', source, 'discriminant');
 
 function inspectMethod(document) {
-    const functions = document.translated.fun_decls;
-    const root = functions.find(d => d?.item_meta.name.at(-1)?.Ident?.[0] === 'owned_method');
+    const functions = llbcDecls(document.translated.fun_decls);
+    const root = functions.find(d => d?.item_meta.name.Untagged.elem?.Ident?.[0] === 'owned_method');
     const statement = root.body.Structured.body.statements.find(s => s.kind.Call);
     const call = statement.kind.Call;
     const method = functions.find(d => d?.def_id === call.call.func.Regular.kind.Fun);
-    const pathImpl = method.item_meta.name.at(-2).Impl.Ty;
+    const pathImpl = llbcPath(method.item_meta.name).at(-2).Impl.Ty;
     assert.equal(pathImpl.kind, 'InherentImplBlock');
     assert.deepEqual(pathImpl.skip_binder, method.src.InherentImpl.self_ty);
     assert.deepEqual(call.call.args[0].Move.ty, pathImpl.skip_binder);
@@ -165,7 +166,7 @@ const methodMutations = [
         pathImpl.skip_binder.Untagged.Adt.id = 9999;
     }],
     ['wrong-owner-crate', ownerMismatch, ({method}) => {
-        method.item_meta.name[0].Ident[0] = 'foreign';
+        llbcPath(method.item_meta.name)[0].Ident[0] = 'foreign';
     }],
     ['forged-free-method', ownerMismatch, ({method}) => {
         method.src = 'Normal';

@@ -1,5 +1,6 @@
 // Check the same owned literal as a direct export and through a fresh record.
 // Keep the raw spelling, the model-bound source and the exact-byte certificate.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
@@ -107,16 +108,16 @@ function rebind(document, args, edit) {
 }
 const invalid = 'expected a bound String literal and optional fresh record';
 function statements(doc, name) {
-  const fn = doc.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name);
+  const fn = llbcDecls(doc.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name);
   return fn.body.Structured.body.statements.map(s => s.kind);
 }
 for (const [label, edit, diagnostic = invalid] of [
   ['length', (_, s, d) => rebind(d, s, input => {
-    const global = input.translated.global_decls.find(g => g?.value?.Untagged.kind.Str);
+    const global = llbcDecls(input.translated.global_decls).find(g => g?.value?.Untagged.kind.Str);
     global.ptr_metadata.Untagged.kind.Integer.Unsigned[1] = '7';
   }), 'promoted string UTF-8 byte length metadata mismatch'],
   ['privateRoot', (_, s, d) => rebind(d, s, input => {
-    const maker = input.translated.fun_decls.find(f => f?.item_meta.name.at(-1).Ident?.[0] === 'make');
+    const maker = llbcDecls(input.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem.Ident?.[0] === 'make');
     maker.item_meta.attr_info.public = false;
   })],
   ['wrongIntrinsic', (_, s, d) => rebind(d, s, input => {

@@ -37,12 +37,9 @@ fn revised_todo_registration() {
             .as_array()
             .unwrap()
             .iter()
+            .filter_map(|slot| slot.get("Ok"))
             .find(|f| f["def_id"] == id)
-            .unwrap()["item_meta"]["name"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()["Ident"][0]
+            .unwrap()["item_meta"]["name"]["Untagged"]["elem"]["Ident"][0]
             .as_str()
             .unwrap()
     };

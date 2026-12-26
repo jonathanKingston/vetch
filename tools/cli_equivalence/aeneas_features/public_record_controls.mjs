@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -14,7 +15,7 @@ const select = {owned_collections: true, export_only: ['snapshot']};
 for (const [label, reason, change, table = select] of [
   ['missing-policy', 'record returns require unhosted owned collections', () => {}, {export_only: ['snapshot']}],
   ['type-id', wrong, (a, b) => { b.def_id++; }],
-  ['foreign', wrong, (a, b) => { b.item_meta.name[0].Ident[0] = 'elsewhere'; }],
+  ['foreign', wrong, (a, b) => { llbcPath(b.item_meta.name)[0].Ident[0] = 'elsewhere'; }],
   ['private-outer', wrong, a => { a.item_meta.attr_info.public = false; }],
   ['private-inner', wrong, (a, b) => { b.item_meta.attr_info.public = false; }],
   ['private-field', wrong, (a, b) => { b.kind.Struct[1].attr_info.public = false; }],
@@ -27,8 +28,8 @@ for (const [label, reason, change, table = select] of [
   }],
 ]) {
   const doc = structuredClone(original);
-  const decl = name => doc.translated.type_decls.find(d => d?.item_meta.is_local &&
-    d.item_meta.name.at(-1).Ident[0] === name);
+  const decl = name => llbcDecls(doc.translated.type_decls).find(d => d?.item_meta.is_local &&
+    d.item_meta.name.Untagged.elem.Ident[0] === name);
   change(decl('Snapshot'), decl('Counter'));
   const dest = file(label + '.mjs'), evidence = file(label + '-proof');
   const result = run(exe, [save(file(label + '.llbc'), doc), dest, save(file(label + '.json'), table)],

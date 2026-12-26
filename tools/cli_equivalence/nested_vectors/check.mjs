@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {join,resolve} from 'node:path';
 import {absent,artifacts,Contracts,hash,load,matchPair,moduleAt,pair,refusal,run,save,success}
@@ -143,7 +144,7 @@ for(const width of ['host','wasm32']){
   for(const [id,bin,policy] of [['shared',shared,config],['bare',reviewed,bare]]){
     reject(bin,width+'-refuse-'+id,src,policy,'wire Vec::index requires exact shared usize and Global allocator instantiation');
   }
-  const statements=(t,name)=>t.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name)
+  const statements=(t,name)=>llbcDecls(t.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name)
     .body.Structured.body.statements.map(s=>s.kind);
   const flow='word vector move, borrow or result mismatch';
   const call='word vector call or instantiation mismatch';

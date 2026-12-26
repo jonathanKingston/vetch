@@ -1,5 +1,6 @@
 // Use the unchanged promoted-string workload. Preserve the pinned printer
 // output alongside the two operands justified by the original globals.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync, renameSync, statSync} from 'node:fs';
@@ -35,7 +36,7 @@ assert.deepEqual(projected.bytes, [[97, 0, 34, 92, 10, 195, 169, 240, 159, 152, 
 assert.throws(() => promotedChoice(read(raw).replace('a\\000', 'b\\000'), original), /branch mismatch/);
 assert.throws(() => promotedChoice(read(raw) + '\ntoStr ""', original), /unmatched source literal/);
 const swap = structuredClone(original);
-const sourceChoice = doc => doc.translated.fun_decls.flatMap(fn => fn?.body?.Structured?.body?.statements ?? [])
+const sourceChoice = doc => llbcDecls(doc.translated.fun_decls).flatMap(fn => fn?.body?.Structured?.body?.statements ?? [])
   .find(s => s.kind.Switch).kind.Switch;
 sourceChoice(swap).branches.reverse();
 assert.throws(() => promotedChoice(read(raw), swap), /branch mismatch/);
@@ -101,24 +102,24 @@ function rebind(document, args, edit) {
 const invalid = 'expected a bound promoted text choice and scalar consumer';
 for (const [label, edit, diagnostic = invalid] of [
   ['changedSelector', (_, s, d) => rebind(d, s, input => {
-    const statements = input.translated.fun_decls.flatMap(f => f?.body?.Structured?.body?.statements ?? []);
+    const statements = llbcDecls(input.translated.fun_decls).flatMap(f => f?.body?.Structured?.body?.statements ?? []);
     const selector = sourceChoice(input).data.scrutinee.Value.Move.kind.Local;
     const set = statements.find(v => v.kind.Assign?.[0].kind.Local === selector);
     set.kind.Assign[1].Use[0] = {Const: {Untagged: {kind: {Bool: false}, ty: {Untagged: {Scalar: 'Bool'}}}}};
   })],
   ['constantConsumer', (_, s, d) => rebind(d, s, input => {
-    const statements = name => input.translated.fun_decls.find(f =>
-      f?.item_meta.name.at(-1).Ident?.[0] === name).body.Structured.body.statements;
+    const statements = name => llbcDecls(input.translated.fun_decls).find(f =>
+      f?.item_meta.name.Untagged.elem.Ident?.[0] === name).body.Structured.body.statements;
     const literal = statements('run').find(v => v.kind.Call).kind.Call.call.args[1];
     statements('consume').find(v => v.kind.Assign).kind.Assign[1].Use[0] = literal;
   })],
   ['publicConsumer', (_, s, d) => rebind(d, s, input => {
-    const callee = input.translated.fun_decls.find(f => f?.item_meta.name.at(-1).Ident?.[0] === 'consume');
+    const callee = llbcDecls(input.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem.Ident?.[0] === 'consume');
     callee.item_meta.attr_info.public = true;
   })],
   ['sourceSwap', (_, s, d) => rebind(d, s, input => sourceChoice(input).branches.reverse())],
   ['length', (_, s, d) => rebind(d, s, input => {
-    const global = input.translated.global_decls.find(g => g?.value?.Untagged.kind.Str);
+    const global = llbcDecls(input.translated.global_decls).find(g => g?.value?.Untagged.kind.Str);
     global.ptr_metadata.Untagged.kind.Integer.Unsigned[1] = '7';
   }), 'promoted string UTF-8 byte length metadata mismatch'],
   ['swap', ([a]) => { a.body[2].splice(2, 2, ...a.body[2].slice(2).reverse()); }],

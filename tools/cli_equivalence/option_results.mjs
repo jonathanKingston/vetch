@@ -136,7 +136,7 @@ for(const width of ['host','wasm32']){
     ['duplicate',tag,(_,s,b)=>{b[1][0].Untagged.kind.Discriminant[1]=0;}],
     ['target','optional record switch requires distinct arms',(_,s,b)=>{b[1][1]=0;}],
   ]){
-    const doc=load(input),sw=doc.translated.fun_decls[20].body.Structured.body.statements[1].kind.Switch;
+    const doc=load(input),sw=doc.translated.fun_decls[20].Ok.body.Structured.body.statements[1].kind.Switch;
     const s=sw.branches[1].statements.map(x=>x.kind);
     change(s[4].Assign[1].Aggregate,s,sw.data.branches);
     const id=width+'-bad-'+label;

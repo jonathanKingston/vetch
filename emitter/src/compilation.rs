@@ -841,7 +841,7 @@ pub fn borrowed_pattern_projection(input: &[u8]) -> Result<Vec<u8>, String> {
     let source: llbc::Source = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     let document: serde_json::Value = serde_json::from_slice(input).map_err(|e| e.to_string())?;
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
     {
         return Err("unexpected Charon format".into());
@@ -1158,7 +1158,7 @@ fn checked_llbc(
     let source: llbc::Source =
         serde_json::from_slice(input).map_err(|e| format!("LLBC JSON: {e}"))?;
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
     {
         return Err("unexpected Charon format".into());

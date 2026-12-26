@@ -56,7 +56,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Err("usage: scalar-core-check INPUT.llbc ROOT".into());
     }
     let source: llbc::Source = serde_json::from_slice(&std::fs::read(&args[0])?)?;
-    if source.charon_version != "0.1.336" || source.translated.preset != "Aeneas" {
+    if source.charon_version != "0.1.343" || source.translated.preset != "Aeneas" {
         return Err("unexpected Charon format".into());
     }
     let roots: Vec<_> = source

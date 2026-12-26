@@ -192,6 +192,15 @@ pub(crate) fn validate_trait_table(source: &l::Source, records: &RecordContext) 
         .map_err(|_| "malformed trait implementation metadata")?;
         let generated = entry.get("src") == Some(&serde_json::Value::String("Builtin".into()));
         if generated {
+            // Charon also emits generic Clone implementations for callback
+            // pointers. Their Self is disjoint from every record.
+            if entry
+                .pointer("/impl_trait/generics/types/0/Untagged/FnPtr")
+                .is_some()
+            {
+                crate::llbc_generated_clone::pointer(source, entry)?;
+                continue;
+            }
             l::generated_destruct::check(source, entry)?;
         }
         if (!generated && entry.get("src") != Some(&serde_json::Value::String("Normal".into())))

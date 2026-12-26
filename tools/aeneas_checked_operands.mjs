@@ -2,6 +2,7 @@
 // shapes printed here. The caller must also check the original input and
 // the entire repaired file against its pinned source and kernel oracle.
 import assert from 'node:assert/strict';
+import {llbcTables, llbcPath} from './llbc.mjs';
 import {literal} from './aeneas_promoted_printer.mjs';
 
 function qualified(path) {
@@ -12,9 +13,9 @@ function qualified(path) {
 }
 
 function stringEdits(lines,doc) {
-  assert.equal(doc.charon_version,'0.1.336');
+  assert.equal(doc.charon_version,'0.1.343');
   assert.equal(doc.has_errors,false);
-  const {preset,crate_name,fun_decls,global_decls}=doc.translated;
+  const {preset,crate_name,fun_decls,global_decls}=llbcTables(doc.translated);
   assert.equal(preset,'Aeneas');
   const pending=new Set();
   for (const [index,g] of global_decls.entries()) {
@@ -32,7 +33,7 @@ function stringEdits(lines,doc) {
     });
     if(!refs.length)continue;
     assert.equal(fn.def_id,index);
-    const [krate,...path]=fn.item_meta.name;
+    const [krate,...path]=llbcPath(fn.item_meta.name);
     assert.deepEqual(krate,{Ident:[crate_name,0]});
     const head='def '+qualified(path)+' ';
     const positions=lines.flatMap((s,i)=>s.startsWith(head)?[i]:[]);
@@ -45,7 +46,7 @@ function stringEdits(lines,doc) {
       assert(pending.delete(id),'reused promoted operand');
       const value=literal(ref,global_decls);
       const g=global_decls[id];
-      assert.deepEqual(g.item_meta.name.slice(0,-1),fn.item_meta.name,'foreign promoted operand');
+      assert.deepEqual(g.item_meta.name.Untagged.parent,fn.item_meta.name,'foreign promoted operand');
       assert.deepEqual(ref.place.ty,g.value.Untagged.ty);
       assert.deepEqual(ref.ptr_metadata.Const.Untagged.ty,{Untagged:{Scalar:{Integer:{Unsigned:'Usize'}}}});
       assert(!/[^\t\n\r\x20-\x7e]/.test(value),'unsupported quoted literal');

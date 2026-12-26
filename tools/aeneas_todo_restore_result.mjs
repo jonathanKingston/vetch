@@ -54,7 +54,7 @@ run('charon', charon, ['rustc', '--preset=aeneas', '--sysroot=default', '--no-de
   '-C', 'overflow-checks=on', source]);
 run('aeneas', aeneas, ['-backend', 'lean', llbc, '-dest', out, '-namespace', 'LoopCodecSource']);
 const extracted = json(llbc);
-assert.equal(extracted.charon_version, '0.1.336');
+assert.equal(extracted.charon_version, '0.1.343');
 assert.equal(extracted.translated.preset, 'Aeneas');
 assert.equal(extracted.has_errors, false);
 assert.equal(extracted.translated.target_information.length, 1);

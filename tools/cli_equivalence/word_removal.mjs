@@ -1,4 +1,5 @@
 // Checked Vec<u32> transfers and removals, including failures after mutation.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -169,7 +170,7 @@ for(const width of ['host','wasm32']) {
     ['shift','allocator',call,(_,s)=>{s[3].Call.call.func.Regular.generics.types[1].Untagged.Adt.id=999;}],
     ['shift','callee',call,(_,s)=>{s[3].Call.call.func.Regular.kind.Fun=999;}],
     ['shift','method','Vec::remove declaration identity or signature mismatch',(_,s,t)=>{
-      t.fun_decls[s[3].Call.call.func.Regular.kind.Fun].item_meta.name.at(-1).Ident[0]='swap_remove';
+      t.fun_decls[s[3].Call.call.func.Regular.kind.Fun].Ok.item_meta.name.Untagged.elem.Ident[0]='swap_remove';
     }],
     ['shift','retire',cleanup,(_,s)=>{s[3].Call.on_unwind.statements.pop();}],
     ['take','return',call,(_,s)=>{s[3].Call.dest.kind.Local=1;}],
@@ -178,7 +179,7 @@ for(const width of ['host','wasm32']) {
     ['second','index',call,(_,s)=>{s[3].Call.call.args[1].Const.Untagged.kind.Integer.Unsigned[1]='01';}],
   ]) {
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
+    const decl=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     change(decl,decl.body.Structured.body.statements.map(step=>step.kind),doc.translated);
     const id=width+'-bad-'+name+'-'+label;
     const js=file(id+'.mjs'),src=save(file(id+'.llbc'),doc);

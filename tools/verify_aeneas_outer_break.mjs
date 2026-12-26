@@ -30,7 +30,7 @@ save(file('selection.json'),{witness:view.witness,changes:view.changes});
 save(selected,view.projected.toString());
 function changed(b,mutate) {
   const doc=JSON.parse(b);
-  const body=doc.translated.fun_decls[id].body.Structured;
+  const body=doc.translated.fun_decls[id].Ok.body.Structured;
   const nodes=[];
   function visit(block) {
     for(const s of block.statements) {

@@ -20,10 +20,10 @@ fn raw_decl<'a>(input: &'a mut Value, name: &str) -> &'a mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|entry| {
             entry["item_meta"]["name"]
-                .as_array()
-                .and_then(|path| path.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == name)
         })
         .unwrap()
@@ -41,7 +41,7 @@ fn selected_call(declaration: &l::Declaration) -> usize {
 fn witness(input: &Value, caller: &str, position: Option<usize>) -> Result<Witness> {
     let source: l::Source =
         serde_json::from_value(input.clone()).map_err(|error| error.to_string())?;
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     assert!(!source.has_errors);
     let caller = find_decl(&source, caller);

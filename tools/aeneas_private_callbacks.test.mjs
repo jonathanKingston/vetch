@@ -4,9 +4,10 @@ import {omitUnreferencedCallbacks} from './aeneas_private_callbacks.mjs';
 
 const roots = ['start','action'];
 function source() {
+  const path = (name,parent=null)=>({Untagged:{parent,elem:{Ident:[name,0]}}});
   const f = (id,name,callback=false)=>({
     def_id:id, src:'Normal',
-    item_meta:{is_local:true, name:[{Ident:['library',0]},{Ident:[name,0]}],
+    item_meta:{is_local:true, name:path(name,path('library')),
       attr_info:{public:id===0,exported:false,rename:null}},
     signature:{inputs:callback?[{Untagged:{FnPtr:{regions:[{index:0}]}}}]:[]},
     body:{Structured:{statements:[]}},
@@ -16,10 +17,10 @@ function source() {
   functions[3].body.Structured.statements.push({Call:{Regular:{kind:{Fun:4}}}});
   functions[4].body={Extern:{}};
   const present=functions.filter(Boolean);
-  const names=skip=>present.map(d=>({key:{Fun:d.def_id},value:d.item_meta.name.slice(skip)}));
-  return {charon_version:'0.1.336',has_errors:false,translated:{
-    crate_name:'library',preset:'Aeneas',entry_point:null,fun_decls:functions,
-    item_names:names(0),short_names:names(1),
+  const names=present.map(d=>({key:{Fun:d.def_id},value:path(d.item_meta.name.Untagged.elem.Ident[0])}));
+  return {charon_version:'0.1.343',has_errors:false,translated:{
+    crate_name:'library',preset:'Aeneas',entry_point:null,fun_decls:functions.map(d=>d ? {Ok:d} : {Err:{reason:'NotUsed',name:path('unused')}}),
+    short_names:names,
     ordered_decls:[4,3,1,0].map(NonRec=>({Fun:{NonRec}})),
   }};
 }
@@ -42,8 +43,8 @@ test('proof selection requires exact names, no alias to the original and distinc
     assert.throws(()=>omitUnreferencedCallbacks(a,structuredClone(a),names),why);
   }
   const b=structuredClone(a);
-  [b.translated.fun_decls[0].item_meta.name,b.translated.fun_decls[1].item_meta.name]=
-    [b.translated.fun_decls[1].item_meta.name,b.translated.fun_decls[0].item_meta.name];
+  [b.translated.fun_decls[0].Ok.item_meta.name,b.translated.fun_decls[1].Ok.item_meta.name]=
+    [b.translated.fun_decls[1].Ok.item_meta.name,b.translated.fun_decls[0].Ok.item_meta.name];
   assert.throws(()=>omitUnreferencedCallbacks(a,b,roots),/changed selected root slots/);
 });
 
@@ -53,7 +54,7 @@ test('a retained edge in either document prevents omission before any edit',()=>
     {col:12,line:3}, {callee:[{FnDef:4}]},
   ]){
     const docs=[source(),source()];
-    docs[which].translated.fun_decls[1].body.Structured.statements.push(edge);
+    docs[which].translated.fun_decls[1].Ok.body.Structured.statements.push(edge);
     const expected=structuredClone(docs);
     assert.throws(()=>omitUnreferencedCallbacks(...docs,roots),/possible reference/);
     assert.deepEqual(docs,expected);
@@ -63,11 +64,11 @@ test('a retained edge in either document prevents omission before any edit',()=>
 test('non-function tables, missing or duplicate slots and order, stale bodies and foreign declarations fail closed',()=>{
   for(const change of [
     d=>d.globals=[{Fun:3}], d=>d.entry_point=4,
-    d=>d.fun_decls[1].def_id=3,
+    d=>d.fun_decls[1].Ok.def_id=3,
     d=>d.ordered_decls.shift(),d=>d.ordered_decls.push(d.ordered_decls[0]),
     d=>d.ordered_decls.pop(),d=>d.ordered_decls[0]={Fun:{Rec:[4]}},
-    d=>d.item_names.push(d.item_names.at(-1)),d=>d.short_names.pop(),
-    d=>d.fun_decls[4].body={External:{}},d=>d.fun_decls[4].item_meta.name[1].Ident[1]++,
+    d=>d.short_names.push(d.short_names.at(-1)),d=>d.short_names.pop(),
+    d=>d.fun_decls[4].Ok.body={External:{}},d=>d.fun_decls[4].Ok.item_meta.name.Untagged.elem.Ident[1]++,
   ]){
     const a=source(), b=source();
     change(b.translated);
@@ -81,7 +82,7 @@ test('non-function tables, missing or duplicate slots and order, stale bodies an
     f=>f.signature.inputs[0].Untagged.FnPtr.regions=[], f=>f.src='Trait',
   ]) {
     const a=source();
-    change(a.translated.fun_decls[4]);
+    change(a.translated.fun_decls[4].Ok);
     const b=structuredClone(a);
     assert.deepEqual(omitUnreferencedCallbacks(a,b,roots),[3]);
     assert.deepEqual(b.translated.ordered_decls.map(g=>g.Fun.NonRec),[4,1,0]);

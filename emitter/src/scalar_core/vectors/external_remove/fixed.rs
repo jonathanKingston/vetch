@@ -279,7 +279,7 @@ pub(crate) fn check<'s>(
     records: &RecordContext<'s>,
 ) -> Result<Plan> {
     require(
-        source.charon_version == "0.1.336"
+        source.charon_version == "0.1.343"
             && source.translated.preset == "Aeneas"
             && !source.has_errors
             && root.item_meta.attr_info.public,

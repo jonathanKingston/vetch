@@ -193,10 +193,10 @@ fn mutate(input: &[u8], actual: bool, change: impl FnOnce(&mut Vec<Value>)) -> V
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|d| {
             d["item_meta"]["name"]
-                .as_array()
-                .and_then(|name| name.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|last| last["Ident"][0] == name)
         })
         .unwrap();

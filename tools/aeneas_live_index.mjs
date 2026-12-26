@@ -1,4 +1,5 @@
 // Real LLBC and functional modules compiled independently from the same Rust.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -171,8 +172,8 @@ async function group(key) {
  // The packaged LLBC path emits in declaration order, independent of
  // the export filter order. Keep proof slots fixed and select the same
  // public order by original declaration identity for both byte comparisons.
- const declared=translated.fun_decls.filter(d=>d?.src==='Normal'&&d.item_meta.is_local)
-   .map(d=>d.item_meta.name.at(-1).Ident?.[0]).filter(name=>names.includes(name));
+ const declared=llbcDecls(translated.fun_decls).filter(d=>d?.src==='Normal'&&d.item_meta.is_local)
+   .map(d=>d.item_meta.name.Untagged.elem.Ident?.[0]).filter(name=>names.includes(name));
  assert.deepEqual([...declared].sort(),[...names].sort());
  const policy={roots,exports:declared.map(name=>({name,function:names.indexOf(name)})),boundary:'checked_rust_scalars',
    source_artifacts:{module_name:'IndexInput',llbc:read(input),lean_module:read(lean)}};
@@ -371,8 +372,8 @@ function contradictoryWitness(file,original,policy,envelope,reject){
  return (label,change,reason)=>{
   const value=JSON.parse(original),spec=structuredClone(policy);
   const input=JSON.parse(spec.source_artifacts.llbc);
-  const decls=input.translated.fun_decls.filter(d=>d?.item_meta.is_local);
-  const byName=name=>decls.find(d=>d.item_meta.name.at(-1).Ident[0]===name);
+  const decls=llbcDecls(input.translated.fun_decls).filter(d=>d?.item_meta.is_local);
+  const byName=name=>decls.find(d=>d.item_meta.name.Untagged.elem.Ident[0]===name);
   change(byName);
   const revised=save(file(label+'.llbc'),input);
   spec.source_artifacts.llbc=read(revised);

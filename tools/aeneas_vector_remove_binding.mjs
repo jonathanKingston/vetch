@@ -1,4 +1,5 @@
 // Verify canonical Vec::remove metadata and the separate Lean binding candidate.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -46,28 +47,28 @@ function only(items) {
 }
 function typeAt(types, path) {
   const expected = path.map(ident);
-  return only(types.filter(type => type && JSON.stringify(type.item_meta.name) === JSON.stringify(expected)));
+  return only(types.filter(type => type && JSON.stringify(llbcPath(type.item_meta.name)) === JSON.stringify(expected)));
 }
 function inputs(document) {
-  assert.equal(document.charon_version, '0.1.336');
+  assert.equal(document.charon_version, '0.1.343');
   assert.equal(document.has_errors,false);
   const source = document.translated;
   assert.equal(source.preset,'Aeneas');
-  const vec = typeAt(source.type_decls,['alloc','vec','Vec']);
-  const allocator = typeAt(source.type_decls,['alloc','alloc','Global']);
+  const vec = typeAt(llbcDecls(source.type_decls),['alloc','vec','Vec']);
+  const allocator = typeAt(llbcDecls(source.type_decls),['alloc','alloc','Global']);
   assert.equal(vec.item_meta.is_local,false);
   assert.equal(vec.kind,'Opaque');
   assert.deepEqual(vec.generics.types,[{index:0,name:'T',variance:'Covariant'}]);
   assert.equal(allocator.item_meta.is_local,false);
   assert.deepEqual(allocator.kind,{Struct:[]});
-  const declaration = only(source.fun_decls.filter(decl => {
+  const declaration = only(llbcDecls(source.fun_decls).filter(decl => {
     if (!decl) return false;
-    const [allocation, path, owner, method, ...rest] = decl.item_meta.name;
+    const [allocation, path, owner, method, ...rest] = llbcPath(decl.item_meta.name);
     return !rest.length && allocation?.Ident?.[0]==='alloc' && path?.Ident?.[0]==='vec'
       && owner?.Impl?.Ty && method?.Ident?.[0]==='remove';
   }));
   const meta = declaration.item_meta;
-  const [allocation,path,impl,method] = meta.name;
+  const [allocation,path,impl,method] = llbcPath(meta.name);
   assert.deepEqual([allocation,path,method], ['alloc','vec','remove'].map(ident));
   assert.equal(meta.is_local,false);
   assert.equal(meta.is_extern,false);
@@ -84,7 +85,7 @@ function inputs(document) {
   assert.deepEqual(declaration.generics,{
     regions:[{index:0,name:null,variance:'Covariant',mutability:'Unknown',late_bound:true}],
     types:typeParams,const_generics:[],trait_clauses:[],
-    outlives:[0,1].map(slot => ({regions:[],outlives:[],skip_binder:[{Lub:varTy(slot)},{Var:{Free:0}}]})),
+    outlives:[0,1].map(slot => ({regions:[],outlives:[],skip_binder:[{Llo:varTy(slot)},{Var:{Free:0}}]})),
     trait_type_constraints:[],
   });
   assert.deepEqual(declaration.signature,{
@@ -125,7 +126,7 @@ function callSites(document) {
     }
     for (const next of Object.values(node)) scan(next,owner);
   }
-  for (const local of source.fun_decls.filter(item => item?.item_meta.is_local && item.body.Structured)) {
+  for (const local of llbcDecls(source.fun_decls).filter(item => item?.item_meta.is_local && item.body.Structured)) {
     scan(local.body.Structured,local);
   }
   return sites;
