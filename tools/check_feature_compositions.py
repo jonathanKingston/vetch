@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Local-only experiment; does not install tools or run in CI. See feature-compositions.md."""
+"""Compare composed Rust features in the syntax suite and full verification gate.
+
+The standalone command keeps its logs and optionally replays in Chromium.
+See feature-compositions.md.
+"""
 import argparse
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -7,10 +11,11 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 from threading import Thread
 import time
+
+from test_validation import require_rejection
 
 ROOT = Path(__file__).resolve().parents[1]
 # Functions share an ABI so the same oracle can exercise every output.
@@ -29,6 +34,11 @@ CASES = {
     "while_signed_branch": (SIGNED, "u32", """let mut n=n; let mut s=0;
         while n>0 { let step=signed_step(n); s+=if step<0 {1} else {3}; n-=1; } s""", [0, 1, 2, 5, 14]),
     "match_call": (HELPER, "u32", "match n {0=>bump(n+10),2=>bump(n+20),_=>bump(n)}", [12, 3, 24, 5, 8]),
+    # Capture the left operand before a callee mutates its source local.
+    "read_then_bump": ("fn bump(v:&mut u32) { *v+=6; }", "u32",
+                       "let mut x=n; x + { bump(&mut x); x }", [6, 8, 10, 12, 18]),
+    "read_then_invert": ("fn invert(v:&mut u32) { *v=u32::MAX - *v; }", "u32",
+                         "let mut x=n; x + { invert(&mut x); x }", [0xffff_ffff] * 5),
     "unsupported_usize": ("", "usize", "n as u32", [0, 1, 2, 3, 6]),
 }
 INPUTS = [0, 1, 2, 3, 6]
@@ -62,12 +72,43 @@ def run(args, output):
     return result, round(time.monotonic() - t, 3)
 
 
+def emit(args, name, d, llbc, profile, expect_refusal):
+    bindings = d / "bindings.json"
+    bindings.write_text(json.dumps({"exports": {"probe": "probe"}, "imports": {}, **profile}))
+    outputs = (d / "probe.mjs", d / "probe.d.mts")
+    result, emitter_time = run([args.emitter, llbc, outputs[0], bindings], d / "emitter.log")
+    diagnostic = (result.stderr or result.stdout).strip().splitlines()
+    if expect_refusal and result.returncode:
+        reason = "LLBC emission failed: unsupported shared public signature"
+        try:
+            require_rejection(result, name, diagnostic=reason)
+            if result.stdout or result.stderr != reason + "\n" or any(os.path.lexists(f) for f in outputs):
+                raise AssertionError("expected the exact diagnostic with neither output present")
+            outcome = "expected unsupported refusal"
+        except AssertionError as error:
+            diagnostic.append(str(error))
+            outcome = "unexpected emitter refusal"
+    elif result.returncode:
+        outcome = "unexpected emitter refusal"
+    elif expect_refusal:
+        outcome = "unexpected unsupported acceptance"
+    elif any(not f.is_file() or not f.read_bytes().strip() for f in outputs):
+        outcome = "incomplete emitter outputs"
+    else:
+        outcome = "emitted (not proof-checked)"
+    return {"outcome": outcome, "emit_s": emitter_time, "diagnostic": diagnostic[-4:]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("charon", "emitter", "scalar", "out"):
+    for name in ("charon", "emitter", "out"):
         parser.add_argument("--" + name, required=True, type=lambda p: Path(p).resolve())
     parser.add_argument("--chrome", type=lambda p: Path(p).resolve())
+    parser.add_argument("--chrome-no-sandbox", action="store_true")
+    parser.add_argument("--summary", action="store_true", help="print only the totals on success")
     args = parser.parse_args()
+    if args.chrome_no_sandbox and not args.chrome:
+        parser.error("--chrome-no-sandbox requires --chrome")
     os.environ["RUSTUP_TOOLCHAIN"] = re.search(
         r'^channel = "([^"]+)"$', (ROOT / "rust-toolchain.toml").read_text(), re.M)[1]
     args.out.mkdir(parents=True)   # fresh directory, refusing existing evidence
@@ -86,7 +127,7 @@ def main():
         result, native_time = run(["rustc", "--edition=2024", "-C", "overflow-checks=on", native,
                                    "-o", native_bin], d / "native-build.log")
         result.check_returncode()
-        native_values = list(map(int, subprocess.check_output([native_bin], text=True).splitlines()))
+        native_values = list(map(int, subprocess.check_output([native_bin], text=True, timeout=45).splitlines()))
         if native_values != fixed:
             raise ValueError(f"native fixture drift: {name}: {native_values} != {fixed}")
         llbc = d / "probe.llbc"
@@ -97,24 +138,18 @@ def main():
         if result.returncode:
             results[name] = {"outcome": "extractor error", "log": str(d / "charon.log")}
             continue
-        bindings = d / "bindings.json"
-        bindings.write_text('{"exports":{"probe":"probe"},"imports":{}}\n')
-        shutil.copyfile(args.scalar, d / "scalar.mjs")
-        result, emitter_time = run([args.emitter, llbc, d / "probe.mjs", bindings], d / "emitter.log")
-        diagnostic = (result.stderr or result.stdout).strip().splitlines()
-        expected = name == "unsupported_usize"
-        if result.returncode:
-            outcome = ("expected unsupported refusal" if expected and result.returncode == 1
-                       and not (d / "probe.mjs").exists()
-                       and "public inputs must be u32, i32, f64 or bool" in " ".join(diagnostic)
-                       else "unexpected emitter refusal")
-        elif expected:
-            outcome = "unexpected unsupported acceptance"
-        else:
-            outcome = "emitted (not proof-checked)"
-            observations[name] = native_values
-        results[name] = {"outcome": outcome, "native_s": native_time, "extract_s": llbc_time,
-                         "emit_s": emitter_time, "diagnostic": diagnostic[-4:]}
+        # Reuse identical LLBC and native evidence for each naming mode.
+        for suffix, profile in [("", {}), ("-compact", {"readable_locals": True, "compact_locals": True})]:
+            key = name + suffix
+            folder = args.out / key
+            if suffix:
+                folder.mkdir()
+            row = emit(args, key, folder, llbc, profile, name == "unsupported_usize")
+            if row["outcome"] == "emitted (not proof-checked)":
+                observations[key] = native_values
+            if not suffix:
+                row.update(native_s=native_time, extract_s=llbc_time)
+            results[key] = row
     (args.out / "native.mjs").write_text("export default " + json.dumps(observations) + ";\n")
     (args.out / "check.mjs").write_text(CHECK)
     check = args.out / "check.mjs"
@@ -123,7 +158,7 @@ def main():
         (kind for kind in ("wrong output", "runtime refusal") if f"Error: {kind}:" in node.stderr),
         "harness error")
     control, _ = run(["node", check, "--wrong-output"], args.out / "wrong-output.log")
-    classified = bool(node.returncode == 0 and "while_if" in observations and control.returncode != 0
+    classified = bool(node.returncode == 0 and "while_if" in observations and control.returncode == 1
                       and "wrong output: while_if/3: native 4, emitted 5" in control.stderr)
     browser = None
     if args.chrome:
@@ -135,7 +170,8 @@ def main():
             try:
                 result, seconds = run(["node", ROOT / "tools/browser_completion.mjs", args.chrome,
                     f"http://127.0.0.1:{server.server_port}/index.html", "COMPOSITIONS PASS", "Pending",
-                    args.out / "browser"], args.out / "chrome.log")
+                    args.out / "browser", *(["--no-sandbox"] if args.chrome_no_sandbox else [])],
+                    args.out / "chrome.log")
                 browser = {"passed": result.returncode == 0, "seconds": seconds}
             finally:
                 server.shutdown()
@@ -145,10 +181,20 @@ def main():
               "wrong_output_control_detected": classified, "chromium": browser,
               "seconds": round(time.monotonic() - started, 3), "proofs_checked": False}
     (args.out / "result.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2))
-    if (not classified or (browser is not None and not browser["passed"])
-            or any(row["outcome"] not in {"emitted (not proof-checked)", "expected unsupported refusal"}
-                   for row in results.values())):
+    failed = (not classified or (browser is not None and not browser["passed"])
+              or any(row["outcome"] not in {"emitted (not proof-checked)", "expected unsupported refusal"}
+                     for row in results.values()))
+    if args.summary and not failed:
+        print(f"Feature compositions passed {len(results)} cases and "
+              f"{report['native_observations_per_runtime']} native comparisons per runtime. "
+              "Wrong-output control detected.")
+    else:
+        print(json.dumps(report, indent=2))
+    if failed:
+        if args.summary:
+            for log in [args.out / "node.log", args.out / "chrome.log", *args.out.glob("*/charon.log")]:
+                if log.exists() and log.stat().st_size:
+                    print(log, log.read_text()[-2048:])
         raise SystemExit(1)
 
 

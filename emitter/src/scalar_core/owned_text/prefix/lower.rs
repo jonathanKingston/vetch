@@ -20,6 +20,9 @@ impl Lower<'_> {
                 c::Operation::StringFromStr(empty)
             }
             (Method::Add, &[owned, view]) => c::Operation::StringAppendStr { owned, view },
+            (Method::Search(kind), &[text, needle]) => {
+                c::Operation::StrSearch { kind, text, needle }
+            }
             (Method::Replace, &[text, pattern, replacement]) => c::Operation::StrReplace {
                 text,
                 pattern,

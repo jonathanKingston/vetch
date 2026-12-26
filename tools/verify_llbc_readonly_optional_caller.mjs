@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -91,7 +92,7 @@ for (const [input, result, failureAt = ''] of [
 }
 
 const changed = JSON.parse(readFileSync(source, 'utf8'));
-const caller = changed.translated.fun_decls.find(decl => decl?.item_meta.name.at(-1)?.Ident?.[0] === 'inspect');
+const caller = llbcDecls(changed.translated.fun_decls).find(decl => decl?.item_meta.name.Untagged.elem?.Ident?.[0] === 'inspect');
 const call = caller.body.Structured.body.statements.find(statement => statement.kind.Call).kind.Call;
 assert.equal(call.call.func.Regular.generics.regions.length, 1);
 call.call.func.Regular.generics.regions[0].Body = 0xffffffff;

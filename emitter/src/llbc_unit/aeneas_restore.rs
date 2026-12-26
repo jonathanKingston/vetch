@@ -20,7 +20,7 @@ pub(crate) fn checked_mount(
     bindings: &[u8],
 ) -> Result<MountTarget, String> {
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
         || source.translated.pointer_width()? != c::PointerWidth::Bits64
     {

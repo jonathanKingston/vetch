@@ -23,7 +23,7 @@ export function dispatchPins(directory) {
   };
   for (const [name, expected] of Object.entries(inputs))
     assert.equal(hash(join(source,name)), expected, 'incorrect dispatch provenance ' + name);
-  const proofs = Object.fromEntries(['aeneas_todo_witness','aeneas_mount_restore_prefix',
+  const proofs = Object.fromEntries(['aeneas_todo_witness','aeneas_parallel','aeneas_mount_restore_prefix',
     'aeneas_todo_mount_closure','aeneas_mount_restore_certificate','aeneas_todo_wire_restore_provenance',
     'aeneas_checked_operands','aeneas_staged_replay','aeneas_borrowed_text_externals','lean_rejection']
     .map(name => [name, hash(join(root,'tools',name + '.mjs'))]));
@@ -87,7 +87,7 @@ function files(e) {
   };
 }
 
-export function checkedDispatch({input, plan, file, identity, names, policy, f, stage, bundle, lean}) {
+export async function checkedDispatch({input, plan, file, identity, names, policy, f, stage, bundle, lean}) {
   assert(identity.dispatch, 'reviewed dispatcher needs the linked Rust and host provenance');
   const {inputs} = identity.dispatch;
   const {input:original, bindings} = JSON.parse(plan);
@@ -107,7 +107,7 @@ export function checkedDispatch({input, plan, file, identity, names, policy, f, 
     '--manifest-path','emitter/Cargo.toml','--target-dir',cargo,'--lib','--no-run'],undefined,root,900000),
     'build the storage proof checker');
   const output = file('proofs');
-  const {replayEnv, report} = deriveBrowserRoles(stage,dir,bundle,lean,cargo,output,
+  const {replayEnv, report} = await deriveBrowserRoles(stage,dir,bundle,lean,cargo,output,
     label => appendFileSync(file('progress.log'),label + '\n'));
   const roles = files(replayEnv);
   assert.equal(hash(roles.host), inputs['dist/dom-checked.mjs']);

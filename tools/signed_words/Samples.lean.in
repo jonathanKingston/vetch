@@ -1,0 +1,72 @@
+/- A case rejects a mutant only with a concrete wrong result of the right type. A
+   missing function, parser failure, stuck result or unexpected throw fails
+   the test. Panic witnesses require the exact Aeneas failure. -/
+inductive Observed where
+  | word (n : Int)
+  | boolean (b : Bool)
+  | pair (left right : Int)
+  | thrown
+  deriving DecidableEq
+
+def word {α : Type} (f : α → Int) (r : Result α) : Option Observed :=
+  match r.match with
+  | .ok v => some (.word (f v))
+  | _ => none
+
+def pair {α : Type} (left right : α → Int) (r : Result α) : Option Observed :=
+  match r.match with
+  | .ok v => some (.pair (left v) (right v))
+  | _ => none
+
+def boolean (r : Result Bool) : Option Observed :=
+  match r.match with
+  | .ok v => some (.boolean v)
+  | _ => none
+
+def overflow {α : Type} (r : Result α) (_ : r = .fail .integerOverflow) : Option Observed :=
+  some .thrown
+
+def zeroDivisor {α : Type} (r : Result α) (_ : r = .fail .divisionByZero) : Option Observed :=
+  some .thrown
+
+def panics {α : Type} (r : Result α) (_ : r = .fail .panic) : Option Observed :=
+  some .thrown
+
+structure Sample where
+  exported : String
+  args : List Input
+  expected : Option Observed
+  privateOption : Bool
+
+-- An Option edit must still change the public result. A different heap
+-- alone is insufficient, and ordinary word operations require an empty heap.
+def Sample.validHeap (s : Sample) : Heap → Bool
+  | [] => true
+  | [.record [("value", .num _)]] => s.privateOption
+  -- check_unwrap allocates Ok(()) or Err(true). Skipping the unwrap
+  -- can leave the latter behind while returning an incorrect word.
+  | [.dense [("0", .bool true), ("1", .undef)]]
+  | [.dense [("0", .bool false), ("1", .bool true)]] => s.exported == "check_unwrap"
+  | _ => false
+
+def Sample.observe (s : Sample) (p : Program) : Option Observed :=
+  match callExport 100 p "fixture" s.exported s.args with
+  | .ok (.num v, h) => if s.validHeap h then some (.word v) else none
+  | .ok (.bool b, h) => if s.validHeap h then some (.boolean b) else none
+  | .ok (.ref addr, h) =>
+    match h[addr]? with
+    | some (.record [("left", .num x), ("right", .num y)]) => some (.pair x y)
+    | _ => none
+  | .error .thrown => some .thrown
+  | _ => none
+
+def Sample.accepts (s : Sample) (p : Program) : Bool :=
+  s.expected.isSome && decide (s.observe p = s.expected)
+
+def Sample.refutes (s : Sample) (p changed : Program) : Bool :=
+  s.accepts p && match s.expected, s.observe changed with
+  | some (.word a), some (.word b) => a != b
+  | some .thrown, some (.word _) => true
+  | some (.boolean a), some (.boolean b) => a != b
+  | some (.pair x y), some (.pair a b) => x != a || y != b
+  | _, _ => false

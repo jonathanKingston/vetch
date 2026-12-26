@@ -1,6 +1,8 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {createHash} from 'node:crypto';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
@@ -49,7 +51,7 @@ function rebind(u, s, bytes) {
 function changeSource(change) {
   return (u, s) => {
     const src = JSON.parse(s.source_artifacts.llbc);
-    const steps = name => src.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name)
+    const steps = name => llbcDecls(src.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name)
       .body.Structured.body.statements;
     change(steps(names[0]), steps(names[1]), src.translated);
     rebind(u, s, JSON.stringify(src));
@@ -118,7 +120,7 @@ for (const [label, input, flags, reason] of [
 }
 const bindings = save(file('bindings.json'), {owned_collections: true});
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on',
   join(root, 'tools/aeneas_owned_projection_native.rs'), '-o', native]);

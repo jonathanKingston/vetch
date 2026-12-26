@@ -6,7 +6,7 @@ use crate::scalar_core::{RecordContext, owned_text::prefix};
 const RESULT: &str = "expected an exact returned text view";
 const REPLACE: &str = "expected the original str replacement and literal loans";
 
-fn literal(
+pub(in crate::compilation) fn literal(
     records: &RecordContext<'_>,
     step: &Value,
     dest: &Value,
@@ -289,8 +289,8 @@ pub(super) fn lower(
         0,
     );
     if !shape(
-        28,
-        &[output.clone(), body(1), body(2), body(3), body(4), body(27)],
+        26,
+        &[output.clone(), body(1), body(2), body(3), body(4), body(25)],
         &[true, false, true, true, false, true],
         output,
     ) || s
@@ -312,12 +312,12 @@ pub(super) fn lower(
             &dead(5),
             &json!("Return"),
         ]
-        || actual["regions"] != json!([{"Body":25},{"Body":26}])
-        || actual["types"] != json!([body(13)])
+        || actual["regions"] != json!([{"Body":23},{"Body":24}])
+        || actual["types"] != json!([body(12)])
     {
         return Err(REPLACE.into());
     }
-    prefix::direct_replace(source, target, str_id, owned, 28)?;
+    prefix::direct_replace(source, target, str_id, owned, 26)?;
     let mut records = RecordContext {
         shared_profile: Some(source.translated.pointer_width()?),
         ..RecordContext::default()

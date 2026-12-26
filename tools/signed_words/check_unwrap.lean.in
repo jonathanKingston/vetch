@@ -1,0 +1,26 @@
+/-- An Err must panic. An Ok returns the original input and leaves one
+    dense pair containing the success tag and unit. -/
+theorem checked_check_unwrap (x : I32) :
+    ∃ fuel, let js := callExport fuel Actual.program "fixture" "check_unwrap" [.num x.val]
+            let rust := SignedModel.check_unwrap x
+            if x.val < 0 then rust = .fail .panic ∧ js = .error .thrown
+            else rust = .ok x ∧ js = .ok (signed x, [.dense [("0", .bool true), ("1", .undef)]]) := by
+  have run := (body_sound accepts_check_unwrap [.num x.val]).1 (unaryOk x)
+  have evaluated : body Actual.program "check_unwrap" [.i32] [.num x.val] =
+      if x.val < 0 then .error .thrown
+      else .ok (signed x, [.dense [("0", .bool true), ("1", .undef)]]) := by
+    conv => lhs; whnf
+    resolve_frame
+    resolve_frame
+    by_cases h : x.val < 0 <;> reduce_option <;>
+      (conv in resolve _ _ _ _ => whnf) <;> reduce_option <;> rfl
+  rw [evaluated] at run
+  obtain ⟨f, hf⟩ := run (by split <;> intro h <;> cases h)
+  refine ⟨f, ?_⟩
+  dsimp only
+  rw [hf]
+  by_cases neg : x.val < 0
+  · have h : x < 0#i32 := neg
+    simp [SignedModel.check_unwrap, SignedModel.check, core.result.Result.unwrap, neg, h]
+  have h : ¬ x < 0#i32 := neg
+  simp [SignedModel.check_unwrap, SignedModel.check, core.result.Result.unwrap, neg, h]

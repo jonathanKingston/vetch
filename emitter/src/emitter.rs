@@ -933,8 +933,8 @@ pub struct EmittedModule {
 }
 
 pub fn emit(source: Source, bindings: Bindings) -> Result<EmittedModule> {
-    if source.charon_version != "0.1.336" || source.translated.preset != "Aeneas" {
-        return Err("expected Charon 0.1.336 with the Aeneas LLBC preset".into());
+    if source.charon_version != "0.1.343" || source.translated.preset != "Aeneas" {
+        return Err("expected Charon 0.1.343 with the Aeneas LLBC preset".into());
     }
     let crate_ = source.translated;
     let mut module = Module {
@@ -3836,6 +3836,9 @@ impl<'a> FunctionEmitter<'a> {
             }
             let rest = &statements[position + 1..];
             match &statement.kind {
+                // Shared-only LLBC node. Keep the differential reference's
+                // historical refusal rather than lowering it here.
+                StatementKind::Assert(_) => return Err("unsupported assertion".into()),
                 StatementKind::StorageLive(_)
                 | StatementKind::PlaceMention(_)
                 | StatementKind::StorageDead(_)

@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 // Executable metadata admission plus independently checked functional source.
 import {execFileSync,spawnSync} from 'node:child_process';
@@ -60,14 +61,14 @@ const mutations=[
  (m,s)=>{s.charon_version='wrong'},
  m=>{m.crate='wrong'},
  m=>{m.types.push({...m.types[0]})},
- (m,s)=>{s.translated.type_decls.find(t=>t?.def_id===emptyEntry.def_id).generics.types=['T']},
- (m,s)=>{s.translated.type_decls.find(t=>t?.def_id===emptyEntry.def_id).item_meta.is_extern=true},
- (m,s)=>{s.translated.type_decls.find(t=>t?.def_id===emptyEntry.def_id).kind={Struct:[{}]}},
+ (m,s)=>{llbcDecls(s.translated.type_decls).find(t=>t?.def_id===emptyEntry.def_id).generics.types=['T']},
+ (m,s)=>{llbcDecls(s.translated.type_decls).find(t=>t?.def_id===emptyEntry.def_id).item_meta.is_extern=true},
+ (m,s)=>{llbcDecls(s.translated.type_decls).find(t=>t?.def_id===emptyEntry.def_id).kind={Struct:[{}]}},
  m=>{m.types.find(t=>t.def_id===emptyEntry.def_id).def_id=999999},
  m=>{m.types.find(t=>t.def_id===emptyEntry.def_id).rust_name='wrong'},
  m=>{m.types.find(t=>t.def_id===emptyEntry.def_id).lean_file='Other.lean'},
  m=>{m.types.find(t=>t.def_id===emptyEntry.def_id).lean_name='Unit'},
- (m,s)=>{const f=structuredClone(s.translated.fun_decls.find(f=>f?.item_meta.is_local&&f.src==='Normal'));f.src={TraitImpl:{trait_ref:{generics:{types:[{Untagged:{Adt:{id:emptyEntry.def_id}}}]}}}};s.translated.fun_decls.push(f)},
+ (m,s)=>{const f=structuredClone(llbcDecls(s.translated.fun_decls).find(f=>f?.item_meta.is_local&&f.src==='Normal'));f.src={TraitImpl:{trait_ref:{generics:{types:[{Untagged:{Adt:{id:emptyEntry.def_id}}}]}}}};s.translated.fun_decls.push({Ok: f})},
 ];
 // Exact historical850 diagnostics, bound to identical AeneasNominal source bytes.
 const metadataReasons=[
@@ -101,7 +102,7 @@ for(const frontend of ['llbc','aeneas']){
  run(emitter,[frontend,frontend==='aeneas'?doc:llbc,config,join(out,`${frontend}.mjs`)]);modules[frontend]=await import(pathToFileURL(join(out,`${frontend}.mjs`)));
 }
 const legacyConfig=join(out,'legacy.json');writeFileSync(legacyConfig,JSON.stringify({owned_collections:true,export_only:roots}));
-run(join(root,'target/emitter/debug/llbc-emit-js'),[llbc,join(out,'legacy.mjs'),legacyConfig]);copyFileSync(join(stage,'dist/scalar.mjs'),join(out,'scalar.mjs'));
+run(join(root,'target/emitter/debug/llbc-emit-js-legacy-reference'),[llbc,join(out,'legacy.mjs'),legacyConfig]);copyFileSync(join(stage,'dist/scalar.mjs'),join(out,'scalar.mjs'));
 const legacy=await import(pathToFileURL(join(out,'legacy.mjs'))),native=join(out,'native');
 run('rustc',['--edition=2024','-C','overflow-checks=on',join(root,'tools/empty_record_native.rs'),'-o',native],rustEnv);
 const input=requests.map(([n,a])=>[n,...a].join(' ')).join('\n')+'\n';

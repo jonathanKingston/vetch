@@ -1,6 +1,8 @@
+import { llbcDecls } from './llbc.mjs';
 // This deliberately synthetic compiler test uses the original kind-only
 // assignments for the readable CLI. Only the Aeneas copy gets statement
 // metadata. No deserializer or public source admission changes here.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -8,7 +10,7 @@ import {absent, hash, load, matchPair, moduleAt, pair, root, save} from './cli_p
 import {observeScanner} from './scanner_unit_cases.mjs';
 
 function loop(doc) {
-  const local = doc.translated.fun_decls.filter(f => f?.item_meta.is_local);
+  const local = llbcDecls(doc.translated.fun_decls).filter(f => f?.item_meta.is_local);
   assert.equal(local.length, 1);
   const block = local[0].body.Structured.body;
   const loops = block.statements.filter(s => s.kind.Loop);
@@ -51,7 +53,7 @@ export async function checkTemporary({f,out,bin,compact,runtime,scanner,types,in
   const file = name => join(out,name);
   for (const name of ['scalar.mjs','scalar-add.mjs']) copyFileSync(join(runtime,name),file(name));
   const bindings = save(file('readable.json'), {readable_locals:true});
-  f.run('original','python3',[join(root,'tools/test_readable_order.py'),join(bin,'llbc-emit-js'),
+  f.run('original','python3',[join(root,'tools/test_readable_order.py'),legacyReference(bin),
     scanner, bindings, out]);
   const input = file('guard-body-use.llbc');
   const legacy = file('guard-body-use.mjs');
@@ -74,10 +76,11 @@ export async function checkTemporary({f,out,bin,compact,runtime,scanner,types,in
   assert.deepEqual(scan(new Uint8Array(),0,5),{phase:0,headings:5});
   assert.deepEqual(scan(Uint8Array.of(65),0,5),{phase:2,headings:9});
   assert.deepEqual(scan(Uint8Array.of(35,32),0,5),{phase:2,headings:10});
-  const proof = certify(f,out,names,'temporary','compact.mjs',false);
+  const proof = certify(f,out,names,'temporary-checked','compact.mjs',false);
   const directProof = certify(f,out,names,'temporary-direct','compact.mjs',false,true);
   checkClaims(f,out,false,unit,certificate);
   checkEdits(f,out,'scan','compact.mjs',['(9, 1)','(8, 1)']);
+  assert.equal(hash(file('Temporary.lean')),f.receipt.extraction.header.lean_sha256);
   assert.equal(hash(unit),f.receipt.extraction.unit);
   assert.equal(hash(certificate),f.receipt.extraction.certificate);
   const result = {input:hash(input),generator:hash(join(root,'tools/test_readable_order.py')),indexes,

@@ -10,11 +10,12 @@ pub(crate) mod external_remove;
 pub(super) mod fresh_rows;
 pub(crate) mod index;
 pub(crate) mod length;
+mod literals;
 pub(crate) mod private_observation;
 pub(crate) mod projected_push;
 mod push_intrinsic;
 pub(super) mod returned;
-mod word_arguments;
+pub(crate) mod word_arguments;
 
 #[derive(Default)]
 pub(crate) struct Intrinsics {

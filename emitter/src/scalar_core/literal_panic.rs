@@ -8,6 +8,7 @@ struct Targets {
     text: l::Id,
     constructor: l::Id,
     panic: l::Id,
+    sites: usize,
 }
 
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -29,7 +30,9 @@ fn path(meta: &l::ItemMeta, expected: &[&str]) -> bool {
             .name
             .iter()
             .zip(expected)
-            .all(|(part, name)| part.ident() == Some(name))
+            .all(|(part, name)| {
+                matches!(part, l::PathPart::Ident { ident: (text, id) } if text == name && id == 0)
+            })
 }
 
 fn constructor_candidate(meta: &l::ItemMeta) -> bool {
@@ -221,8 +224,6 @@ impl Witness<'_, '_> {
             || local(args_use) != Some(*args_live)
             || local(text_destination) != Some(*text_live)
             || local(text_use) != Some(*text_live)
-            || local_place_occurrences(self.original, *args_live) != 2
-            || local_place_occurrences(self.original, *text_live) != 2
         {
             return Err("literal panic temporaries must each have exactly one checked use".into());
         }
@@ -308,6 +309,7 @@ impl Witness<'_, '_> {
                 text: *text_live,
                 constructor: constructor.def_id,
                 panic: panic_target.def_id,
+                sites: 0,
             },
         ))
     }
@@ -332,9 +334,16 @@ impl Witness<'_, '_> {
                             originals,
                             index,
                         )?;
-                        if plan.0.insert(holder, targets).is_some() {
+                        // Charon may duplicate a terminal failure block on both
+                        // arms of a short-circuit condition. Every copy must
+                        // independently pass the same adjacency and type checks.
+                        let entry = plan.0.entry(holder).or_insert(targets);
+                        if (entry.text, entry.constructor, entry.panic)
+                            != (targets.text, targets.constructor, targets.panic)
+                        {
                             return Err("literal panic repeats a formatting temporary".into());
                         }
+                        entry.sites += 1;
                     }
                 }
                 l::StatementKind::Switch(switch) => {
@@ -380,6 +389,17 @@ impl Plan {
         };
         let mut plan = Self::default();
         witness.walk(&body.body, witness.original, &mut plan)?;
+        for (&holder, targets) in &plan.0 {
+            // Each pair accounts for exactly the definition and the one use
+            // of each temporary. No reference may escape a checked pair.
+            if local_place_occurrences(witness.original, holder) != 2 * targets.sites
+                || local_place_occurrences(witness.original, targets.text) != 2 * targets.sites
+            {
+                return Err(
+                    "literal panic temporaries must each have exactly one checked use".into(),
+                );
+            }
+        }
         Ok(plan)
     }
 

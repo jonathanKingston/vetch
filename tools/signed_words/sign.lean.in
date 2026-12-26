@@ -1,0 +1,44 @@
+-- The pinned matcher needs the positive bit pattern in the negative arm.
+-- Prove this spelling denotes exactly Aeneas's original signed literal.
+theorem sign_literal :
+   ((4294967295#iscalar) : I32) = ((-1)#iscalar : I32) := rfl
+
+theorem sign_source (x : I32) :
+    SignedModel.sign x = .ok (if x.val = -1 then 1#u32 else
+      if x.val = 0 then 2#u32 else if x.val = 1 then 3#u32 else 0#u32) := by
+  unfold SignedModel.sign
+  split
+  · rfl
+  · rfl
+  · rfl
+  · rename_i hm h0 h1
+    change x ≠ (4294967295#iscalar : I32) at hm
+    rw [sign_literal] at hm
+    have nm : x.val ≠ -1 := fun e => hm (IScalar.eq_of_val_eq (by rw [e]; rfl))
+    have n0 : x.val ≠ 0 := fun e => h0 (IScalar.eq_of_val_eq (by rw [e]; rfl))
+    have n1 : x.val ≠ 1 := fun e => h1 (IScalar.eq_of_val_eq (by rw [e]; rfl))
+    simp [nm, n0, n1]
+
+theorem checked_sign (x : I32) :
+    WordAgreement (SignedModel.sign x) unsigned Actual.program "sign" [.num x.val] := by
+  refine checkedWord accepts_sign (unaryOk x) ?_
+  rw [sign_source]
+  refine .inl ⟨_, rfl, ?_⟩
+  by_cases hm : x.val = -1
+  · have h : x = (-1)#i32 := IScalar.eq_of_val_eq (by rw [hm]; rfl)
+    subst x
+    rfl
+  by_cases h0 : x.val = 0
+  · have h : x = 0#i32 := IScalar.eq_of_val_eq (by rw [h0]; rfl)
+    subst x
+    rfl
+  by_cases h1 : x.val = 1
+  · have h : x = 1#i32 := IScalar.eq_of_val_eq (by rw [h1]; rfl)
+    subst x
+    rfl
+  conv => lhs; whnf
+  simp [callFunction, execList, execStmt, evalExpr, evalList, bindParams, lookup,
+    Bind.bind, Except.bind, pure, Except.pure]
+  conv in resolve _ _ _ _ => whnf
+  simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup, finish, unsigned,
+    Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, hm, h0, h1]

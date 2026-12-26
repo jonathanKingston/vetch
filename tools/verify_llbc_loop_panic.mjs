@@ -1,5 +1,6 @@
 // The oracle uses the ordinary production bindings and both runtime modules.
 // Keep this regression independent of the Aeneas source-certificate assertions.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -44,6 +45,8 @@ writeFileSync(unit, JSON.stringify({
     roots: loopNames, exports: loopNames.map((name, i) => ({name, function: i})),
     boundary: 'checked_rust_scalars',
 }));
+const production = join(out, 'production.mjs');
+checked(cli, [source, production, config]);
 const shared = join(out, 'shared.mjs');
 for (const name of ['shared', 'repeat']) {
     checked(cli, ['--shared', source, join(out, name + '.mjs'), config, '--canonical-output']);
@@ -51,7 +54,7 @@ for (const name of ['shared', 'repeat']) {
 checked(emit, ['llbc', source, unit, join(out, 'unit.mjs')]);
 for (const suffix of ['.mjs', '.d.mts']) {
     const bytes = readFileSync(join(out, 'shared' + suffix));
-    for (const name of ['repeat', 'unit']) assert.deepEqual(readFileSync(join(out, name + suffix)), bytes);
+    for (const name of ['production', 'repeat', 'unit']) assert.deepEqual(readFileSync(join(out, name + suffix)), bytes);
 }
 
 const requests = loopRequests();
@@ -62,13 +65,16 @@ const expected = normalize(checked(join(corpus, 'native'), [], lines(requests)))
 assert.equal(expected.length, requests.length);
 const inputs = requests.map(row => [row[0], ...loopArguments(row)]);
 assert.deepEqual(normalize(checked(join(bin, 'scalar-unit-check'), ['llbc', source, unit], lines(inputs))), expected);
-for (const path of [shared, join(corpus, 'legacy.mjs'), join(corpus, 'module.mjs')]) {
+for (const path of [production, shared, join(corpus, 'legacy.mjs'), join(corpus, 'module.mjs')]) {
     checkAeneasLoops(await load(path), requests, expected);
 }
 const consumer = join(out, 'consumer.mts');
 writeFileSync(consumer, `import * as old from ${JSON.stringify(join(corpus, 'legacy.mjs'))};
 import * as shared from './shared.mjs';
-const production: typeof old = shared;
+import * as production from './production.mjs';
+const current: typeof old = production;
+const reference: typeof production = old;
+const canonical: typeof old = shared;
 const candidate: typeof shared = old;
 `);
 checked(process.execPath, [tsc, '--strict', '--noEmit', '--module', 'NodeNext', consumer]);
@@ -94,7 +100,7 @@ const negatives = [
 for (const [name, reason, change] of negatives) for (const location of ['inside', 'exit']) {
     const label = location + '-' + name;
     const copy = structuredClone(document);
-    const body = copy.translated.fun_decls.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === 'guarded').body.Structured;
+    const body = llbcDecls(copy.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === 'guarded').body.Structured;
     const loop = body.body.statements.find(s => s.kind.Loop).kind.Loop;
     const blocks = [...sites(loop)];
     assert.equal(blocks.length, 1);
@@ -104,11 +110,16 @@ for (const [name, reason, change] of negatives) for (const location of ['inside'
     const input = join(out, label + '.llbc');
     const output = join(out, label + '.mjs');
     writeFileSync(input, JSON.stringify(copy));
-    const result = run(emit, ['llbc', input, unit, output]);
-    const diagnostic = 'scalar unit refused: ' + reason + '\n';
-    requireLeanRejection(result, label, diagnostic);
-    assert.equal(result.stderr, diagnostic);
-    assert.equal(result.stdout, '');
-    assert(!existsSync(output) && !existsSync(join(out, label + '.d.mts')));
+    for (const [cmd, args, prefix] of [
+        [emit, ['llbc', input, unit, output], 'scalar unit refused: '],
+        [cli, [input, output, config], 'LLBC emission failed: '],
+    ]) {
+        const result = run(cmd, args);
+        const diagnostic = prefix + reason + '\n';
+        requireLeanRejection(result, label, diagnostic);
+        assert.equal(result.stderr, diagnostic);
+        assert.equal(result.stdout, '');
+        assert(!existsSync(output) && !existsSync(join(out, label + '.d.mts')));
+    }
 }
-console.log('LLBC loop module: 400 native/Core/Oxc/pinned production/Aeneas observations, repeat bytes, strict TS and eight malformed terminal refusals');
+console.log('LLBC loop module: 400 native/Core/default CLI/canonical/pinned/Aeneas observations, repeat bytes, strict TS and eight malformed terminals rejected by both CLIs');

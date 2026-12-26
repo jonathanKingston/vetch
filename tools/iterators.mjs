@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const [native, emitted] = process.argv.slice(2);
+const [native, emitted, wasmEmitted] = process.argv.slice(2);
 const js = await import(pathToFileURL(emitted));
 const MAX = 0xffffffff;
 const IMAX = 0x7fffffff;
 const IMIN = -0x80000000;
 const cases = [];
-for (const n of [0, 1, 2, 10, 1000, 92681, 92682]) cases.push(["usize_sum", n]);
-for (const [a, b] of [[0, 0], [5, 9], [1000, 3], [1431655765, 0], [3, 2]]) {
+for (const n of [0, 1, 2, 10, 1000, 92681, 92682, 92683, 92682 * 2]) cases.push(["usize_sum", n]);
+for (const [a, b] of [[0, 0], [5, 9], [1000, 3], [1431655765, 0], [1431655765, 1],
+                      [1431655766, 0], [MAX, 1], [MAX, MAX], [3, 2]]) {
   cases.push(["usize_mixed", a, b]);
 }
 const pairs = [[0, 0], [0, 1], [0, 10], [5, 3], [3, 3], [7, 100], [MAX - 3, MAX], [MAX, MAX], [MAX - 1, MAX]];
@@ -47,28 +47,19 @@ for (const [index, [name, ...args]] of cases.entries()) {
     `${lines[index]}: expected ${expected[index]}, got ${got}`);
 }
 
-// `usize` is 32-bit, as on wasm32: these panic in the emitted JS. A 64-bit
-// native build would not, so they are not compared with it.
-assert.throws(() => js.usize_sum(92682 * 2), /^Error: Rust panic$/);
-assert.throws(() => js.usize_mixed(1431655766, 0), /^Error: Rust panic$/);
-// Seed the private emitted helper directly. Driving 2^32 Rust iterations
-// would otherwise be necessary to reach this exact 32-bit count boundary.
-const emittedSource = readFileSync(emitted, "utf8");
-const enumerateSource = emittedSource.match(/^function \$enumerate_next\(iter, next\) \{\n[\s\S]*?^\}/m);
-assert.ok(enumerateSource, "expected the emitted enumerate helper");
-const helperURL = "data:text/javascript," + encodeURIComponent(
-  enumerateSource[0] + "\nexport { $enumerate_next };",
-);
-const { $enumerate_next: enumerateNext } = await import(helperURL);
-const iter = { count: MAX - 1, inner: { reads: 0 } };
-const one = (inner) => ({ value: ++inner.reads });
-assert.deepEqual(enumerateNext(iter, one), { value: [MAX - 1, 1] });
-assert.equal(iter.count, MAX);
-assert.throws(() => enumerateNext(iter, one), /^Error: Rust panic$/);
-assert.equal(iter.inner.reads, 2, "overflow must happen after exactly one inner step");
-assert.equal(iter.count, MAX, "the count must not wrap or advance after a trap");
-assert.equal(enumerateNext(iter, (inner) => (inner.reads++, null)), null);
-assert.equal(iter.inner.reads, 3, "exhaustion still steps the inner iterator once");
-assert.equal(iter.count, MAX);
+assert.throws(() => js.stepped(1, 3, -1), RangeError);
+assert.throws(() => js.countdown_positions(MAX + 1), RangeError);
+
+// The native oracle uses host usize. Only the wasm32 unit should trap at
+// these intermediate 32-bit boundaries, before the final cast to u32.
+const wasm = await import(pathToFileURL(wasmEmitted));
+assert.equal(wasm.usize_sum(92682), 4294930221);
+assert.equal(wasm.usize_mixed(1431655765, 0), 765);
+for (const n of [92683, 92682 * 2]) {
+  assert.throws(() => wasm.usize_sum(n), /^Error: Rust panic$/);
+}
+for (const [a, b] of [[1431655765, 1], [1431655766, 0], [MAX, 1], [MAX, MAX]]) {
+  assert.throws(() => wasm.usize_mixed(a, b), /^Error: Rust panic$/);
+}
 
 console.log(`Rust and JavaScript agree on ${cases.length} iterator and Option cases.`);

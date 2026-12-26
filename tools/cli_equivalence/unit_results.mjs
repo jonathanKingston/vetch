@@ -1,4 +1,5 @@
 // Live scalar Results, fresh pinned extractions, independent production oracle.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -194,8 +195,8 @@ for(const width of ['host','wasm32']) {
     ['make','missing','payload function 24: Result constructor requires one field',(_,s)=>{s[6].Assign[1].Aggregate[1]=[];}],
   ]) {
     const doc=load(input);
-    const d=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
-    const type=doc.translated.type_decls[doc.translated.fun_decls[20].signature.inputs[0].Untagged.Adt.id];
+    const d=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
+    const type=doc.translated.type_decls[doc.translated.fun_decls[20].Ok.signature.inputs[0].Untagged.Adt.id].Ok;
     change(type,d.body.Structured.body.statements.map(x=>x.kind),d);
     const id=width+'-'+name+'-bad-'+label;
     reject(id,save(file(id+'.llbc'),doc),file(width+'-'+name+'.json'),reason);

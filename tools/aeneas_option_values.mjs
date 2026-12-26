@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {replaceUnique} from './record_rejection_checks.mjs';
@@ -62,7 +63,7 @@ for(const [key,names,boundary,ty] of groups){
   const manifest=save(file(key+'-manifest.json'),spec);
   const bindings=save(file(key+'-bindings.json'),{owned_collections:true,export_only:names});
   const legacy=file(key+'-old.mjs'),js=file(key+'.mjs'),again=file(key+'-repeat.mjs');
-  success(run(join(bin,'llbc-emit-js'),[llbc,legacy,bindings],{PATH:''}),key+' reference');
+  success(run(legacyReference(bin),[llbc,legacy,bindings],{PATH:''}),key+' reference');
   const emit=(input,selection,result)=>run(join(bin,'scalar-unit-emit'),
     ['aeneas',input,selection,result,'--option-values'],{PATH:''});
   for(const path of [js,again]){

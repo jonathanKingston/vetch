@@ -1,0 +1,37 @@
+/-- The subtraction in the emitted numerator produces a nonnegative exact
+    multiple. All three arithmetic operations stay within binary64's exact
+    integer range, including when the quotient is zero. -/
+theorem unsigned_quotient_exact (x y : U32) (nz : y.val ≠ 0) :
+    x.val % y.val < 2 ^ 53 ∧ x.val - x.val % y.val < 2 ^ 53 ∧
+    x.val - x.val % y.val = y.val * (x.val / y.val) ∧
+    (x.val - x.val % y.val) / y.val = x.val / y.val := by
+  have hx : x.val < 4294967296 := x.hmax
+  have hy : y.val < 4294967296 := y.hmax
+  have h := Nat.mod_lt x.val (Nat.pos_of_ne_zero nz)
+  have hm := Nat.mod_add_div x.val y.val
+  refine ⟨by omega, by omega, by omega, ?_⟩
+  rw [show x.val - x.val % y.val = y.val * (x.val / y.val) by omega]
+  exact Nat.mul_div_cancel_left _ (Nat.pos_of_ne_zero nz)
+
+theorem checked_checked_div_u32 (x y : U32) :
+    OptionAgreement (SignedModel.checked_div_u32 x y) unsigned ((U32.checked_div x y).map unsigned)
+      Actual.program "checked_div_u32" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_checked_div_u32 (validUU x y) ?_
+  have info := U32.checked_div_bv_spec x y
+  cases h : U32.checked_div x y with
+  | none =>
+    rw [h] at info
+    change y.val = 0 at info
+    refine ⟨0#u32, by simp [SignedModel.checked_div_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    option_body
+  | some z =>
+    rw [h] at info
+    have nz : y.val ≠ 0 := info.1
+    have pos : 0 < y.val := by omega
+    have val : z.val = x.val / y.val := info.2.1
+    have hi : x.val ≤ 4294967295 := by have h : x.val < 4294967296 := x.hmax; omega
+    have hj : y.val ≤ 4294967295 := by have h : y.val < 4294967296 := y.hmax; omega
+    have safe : (x.val : Int) ≤ exactLimit := by unfold exactLimit; omega
+    have actual := (unsigned_quotient_exact x y nz).2.2.2
+    refine ⟨z, by simp [SignedModel.checked_div_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    by_cases zero : x.val = 0 <;> option_body

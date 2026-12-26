@@ -1,5 +1,6 @@
 // Check a selected public root from the full, unchanged loop fixture.
 // The same selection is passed to both packaged compilers in the comparison.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync,readFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -30,7 +31,7 @@ save(file('selection.json'),{witness:view.witness,changes:view.changes});
 save(selected,view.projected.toString());
 function changed(b,mutate) {
   const doc=JSON.parse(b);
-  const body=doc.translated.fun_decls[id].body.Structured;
+  const body=doc.translated.fun_decls[id].Ok.body.Structured;
   const nodes=[];
   function visit(block) {
     for(const s of block.statements) {
@@ -107,7 +108,7 @@ for(const name of ['aeneas','repeat']) {
 matchPair(file('aeneas.mjs'),file('repeat.mjs'));
 const bindings=save(file('bindings.json'),{export_only:names});
 copyFileSync(runtime,file('scalar.mjs'));
-f.run('legacy',join(bin,'llbc-emit-js'),[full,file('legacy.mjs'),bindings]);
+f.run('legacy',legacyReference(bin),[full,file('legacy.mjs'),bindings]);
 const driver=join(root,'tools/loop_native.rs'), native=file('native');
 f.run('rustc','rustc',['--edition=2024','-Dwarnings','-C','overflow-checks=on',driver,'-o',native]);
 const answers=f.run('rows',native,[],input);

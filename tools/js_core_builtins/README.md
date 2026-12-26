@@ -13,6 +13,8 @@ array indices sort first, in numeric order; the other keys retain insertion
 order. Input descriptors and symbols are not modeled, and unsupported kinds
 remain stuck instead of pretending they have no keys.
 
-This is not a TodoMVC certificate. The rendered JS bundle still refuses.
-In the raw Result helper, the keys array's length read remains unsupported;
-the full helper also needs a model of the string well-formedness check.
+The Result guard reads the keys array's length and its first slot. The
+tests compare Node and Lean on one-key objects and on empty and two-key
+objects. Supply the optional raw module to check the generated prefix.
+Length writes and growth are outside this subset. The check covers the
+guard prefix only. It does not certify the complete TodoMVC application.

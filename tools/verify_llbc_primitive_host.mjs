@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -79,7 +80,7 @@ const controls = [
 ];
 for (const [label,reason,modify] of controls) {
   const copy = structuredClone(document);
-  const root = copy.translated.fun_decls.find(entry => entry?.item_meta.name.at(-1)?.Ident?.[0] === 'matches');
+  const root = llbcDecls(copy.translated.fun_decls).find(entry => entry?.item_meta.name.Untagged.elem?.Ident?.[0] === 'matches');
   modify(root.body.Structured.body.statements.find(statement => statement.kind.Call).kind.Call);
   const input = join(out,label+'.llbc');
   writeFileSync(input,JSON.stringify(copy));

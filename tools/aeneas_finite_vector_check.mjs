@@ -1,7 +1,9 @@
 // Differential and negative controls for proof-producing finite evaluation.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {falseClaim, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -44,15 +46,15 @@ async function exercise(out, crate, control) {
       a => { a.ptr_metadata.Untagged.kind.Integer.Unsigned[1] = '0'; },
       (a, b, fn) => { fn('from').signature.is_unsafe = true; },
       (a, b, fn) => { fn('push').signature.inputs[0].Untagged.Ref[2] = 'Shared'; },
-      (a, b, fn) => { fn('index').item_meta.name[2].Impl.Trait.is_negative = true; },
+      (a, b, fn) => { llbcPath(fn('index').item_meta.name)[2].Impl.Trait.is_negative = true; },
       (a, b, fn) => { fn('observe').signature.inputs[0].Untagged.Scalar = 'U32'; },
       (a, b, fn) => { fn('consume').item_meta.attr_info.public = true; },
     ];
     for (const mutate of mutations) {
       const d = data();
-      const [a, b] = d.translated.global_decls.filter(Boolean);
-      const find = key => d.translated.fun_decls.find(fn => fn?.item_meta.name.at(-1).Ident?.[0] === key &&
-        (key !== 'index' || fn.item_meta.name[1].Ident?.[0] === 'vec'));
+      const [a, b] = llbcDecls(d.translated.global_decls).filter(Boolean);
+      const find = key => llbcDecls(d.translated.fun_decls).find(fn => fn?.item_meta.name.Untagged.elem.Ident?.[0] === key &&
+        (key !== 'index' || llbcPath(fn.item_meta.name)[1].Ident?.[0] === 'vec'));
       mutate(a, b, find);
       assert.throws(() => vectorInput(input, d), assert.AssertionError);
     }
@@ -115,7 +117,7 @@ async function exercise(out, crate, control) {
     const bindings = save(file('bindings.json'), {owned_collections: true, export_only: names});
     copyFileSync(runtime, file('scalar.mjs'));
     const legacy = file('legacy.mjs');
-    f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+    f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
     f.receipt.result = check(api, rows);
     assert.deepEqual(check(await moduleAt(legacy), rows), f.receipt.result);
   }

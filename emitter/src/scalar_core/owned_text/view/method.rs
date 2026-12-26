@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 pub(crate) enum Method {
     Trim,
     IsEmpty,
+    Len,
 }
 
 impl Method {
@@ -14,6 +15,7 @@ impl Method {
         match self {
             Self::Trim => "trim",
             Self::IsEmpty => "is_empty",
+            Self::Len => "len",
         }
     }
 
@@ -21,13 +23,14 @@ impl Method {
         match self {
             Self::Trim => json!("str_trim"),
             Self::IsEmpty => Value::Null,
+            Self::Len => json!("str_len"),
         }
     }
 
     fn variance(self) -> &'static str {
         match self {
             Self::Trim => "Invariant",
-            Self::IsEmpty => "Covariant",
+            Self::IsEmpty | Self::Len => "Covariant",
         }
     }
 
@@ -49,6 +52,8 @@ impl Method {
             Some(Self::Trim)
         } else if Self::IsEmpty.path(decl).is_some() {
             Some(Self::IsEmpty)
+        } else if Self::Len.path(decl).is_some() {
+            Some(Self::Len)
         } else {
             None
         }
@@ -68,6 +73,7 @@ impl Method {
         let output = match self {
             Self::Trim => input.clone(),
             Self::IsEmpty => tag(json!({"Scalar":"Bool"})),
+            Self::Len => tag(json!({"Scalar":{"Integer":{"Unsigned":"Usize"}}})),
         };
         if decl.item_meta.diagnostic_item != self.diagnostic()
             || decl.item_meta.is_local
@@ -112,6 +118,7 @@ impl Intrinsics {
         let output = match method {
             Method::Trim => is_view(call.dest.ty.get()),
             Method::IsEmpty => matches!(call.dest.ty.get(), l::Type::Scalar(l::Scalar::Bool)),
+            Method::Len => call.dest.ty.get().unsigned("Usize"),
         };
         if !exact_body_arguments(target)
             || !matches!(input.kind, l::PlaceKind::Local(_))

@@ -110,19 +110,30 @@ fn literal(x: &V) -> Result<String> {
     }
 }
 
-pub(super) fn emit(source: &V, config: &V) -> Result<(String, String)> {
+// The monomorphic preset requires an explicit error flag and keeps tuples.
+// Share the indexed declaration decoder without running specialization.
+#[derive(Deserialize)]
+struct Input {
+    charon_version: String,
+    has_errors: bool,
+    #[serde(deserialize_with = "crate::llbc::wire::tables")]
+    translated: V,
+}
+
+pub fn emit(input: &[u8], config: &[u8]) -> Result<(String, String)> {
     let Config {
         monomorphic: Selection { entry, include },
-    } = serde_json::from_value(config.clone()).map_err(|e| format!("monomorphic bindings: {e}"))?;
-    let t = &source["translated"];
-    if source["charon_version"] != "0.1.336"
-        || source["has_errors"] != false
+    } = serde_json::from_slice(config).map_err(|e| format!("monomorphic bindings: {e}"))?;
+    let source: Input = serde_json::from_slice(input).map_err(|e| format!("LLBC JSON: {e}"))?;
+    let t = &source.translated;
+    if source.charon_version != "0.1.343"
+        || source.has_errors
         || !t["preset"].is_null()
         || t["runtime_checks"]["overflow_checks"] != true
         || list(&t["target_information"])?.len() != 1
         || t["target_information"][0]["value"]["target_pointer_size"] != 8
     {
-        return Err("expected checked 64-bit Charon 0.1.336 monomorphic LLBC".into());
+        return Err("expected checked 64-bit Charon 0.1.343 monomorphic LLBC".into());
     }
     let roots: Vec<_> = list(&t["fun_decls"])?
         .iter()
@@ -147,6 +158,7 @@ pub(super) fn emit(source: &V, config: &V) -> Result<(String, String)> {
     let n = size(&out[1])?;
     let name = entry.rsplit("::").next().ok_or("missing entry name")?;
     if name.is_empty()
+        || name == "then"
         || name.starts_with(|c: char| c.is_ascii_digit())
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
@@ -187,8 +199,9 @@ function $entry(message) {{
 export {{ $entry as {name} }};
 "#
     ));
+    js_tooling::validate_binding_name(name).map_err(|e| e.to_string())?;
     Ok((
-        js,
+        js_tooling::print_runtime_module(&js).map_err(|e| format!("monomorphic module: {e:?}"))?,
         format!("export function {name}(message: Uint8Array): Uint8Array;\n"),
     ))
 }
@@ -213,10 +226,11 @@ impl Module<'_> {
             .map(|i| format!("v{i}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let mut js = format!(
-            "\n// {}\nfunction $f{i}({args}) {{\n  let {locals};\n",
-            path(d)?
-        );
+        let label = path(d)?;
+        if label.contains(['\r', '\n', '\u{2028}', '\u{2029}']) {
+            return Err("invalid monomorphic declaration path".into());
+        }
+        let mut js = format!("\n// {label}\nfunction $f{i}({args}) {{\n  let {locals};\n");
         self.indices = Default::default();
         self.share_words = word_arrays::read_only_words(self.t, d);
         self.block(&body["body"], &mut js, "  ", 0)?;

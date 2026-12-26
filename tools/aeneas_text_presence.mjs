@@ -4,6 +4,7 @@ import {verifyQuery} from './aeneas_text_query.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {checkTextPresence} from './aeneas_option_value_checks.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
@@ -70,7 +71,7 @@ for (const [name, edit] of [
 }
 
 const contracts = new Contracts(out);
-const legacy = join(bin,'llbc-emit-js');
+const legacy = legacyReference(bin);
 const policy = load(join(root,'emitter/src/optional-text-host.json'));
 copyFileSync(join(root,'tools/cli_equivalence/optional-platform.mjs'),file('typed-host-platform.mjs'));
 const platform = await moduleAt(file('typed-host-platform.mjs'));

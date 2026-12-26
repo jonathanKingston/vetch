@@ -1,6 +1,7 @@
 // Unchanged src/host.rs through typed Core and Oxc. Use a controlled ESM
 // host here so malformed JS replies and exact thrown values are observable.
 // The real d3-format/browser run belongs to the separate application gate.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -110,19 +111,19 @@ assert.deepEqual(calls, [['format',1],['format',2],['set','count','2'],['set','c
 const source = load(llbc);
 function fixture(doc) {
   const t = doc.translated;
-  const find = name => t.fun_decls.find(d => d?.item_meta.name.at(-1)?.Ident?.[0] === name);
+  const find = name => llbcDecls(t.fun_decls).find(d => d?.item_meta.name.Untagged.elem?.Ident?.[0] === name);
   const root = find('render');
   const body = root.body.Structured;
   const statements = body.body.statements.map(s => s.kind);
   const [format, set] = statements.flatMap(s => s.Call ? [s.Call] : []);
   const literal = statements.find(s => s.Assign?.[1]?.Ref?.place.kind.Global).Assign[1].Ref;
-  const global = t.global_decls[literal.place.kind.Global.id];
+  const global = t.global_decls[literal.place.kind.Global.id].Ok;
   return {t, root, body, format, set, literal, global, formatter:find('format_count'), setter:find('set_element_text')};
 }
 // A second valid body must drive both the selected root and the literal.
 const different = structuredClone(source);
 const other = fixture(different);
-other.root.item_meta.name.at(-1).Ident[0] = 'renamed';
+other.root.item_meta.name.Untagged.elem.Ident[0] = 'renamed';
 other.global.value.Untagged.kind.Str = 'other';
 requireProcessSuccess(compile('different', write('different.llbc', different), policy, [],
   manifest('renamed', 'draw')), 'independent root and changed literal');
@@ -166,7 +167,7 @@ refuses('duplicate-policy', unapproved, llbc, duplicate);
 const staticResult = "static text requires an immutable builtin &'static str result";
 for (const [label, reason, mutate] of [
   ['crate', unapproved, f => { f.t.crate_name = 'other'; }],
-  ['foreign', 'static-text host declaration identity mismatch', f => { f.formatter.item_meta.name[0].Ident[0] = 'other'; }],
+  ['foreign', 'static-text host declaration identity mismatch', f => { llbcPath(f.formatter.item_meta.name)[0].Ident[0] = 'other'; }],
   ['symbol', 'static-text host declaration identity mismatch', f => { f.formatter.body.Extern.symbol = 'other'; }],
   ['linked', 'invalid or duplicate foreign host declaration', f => { f.formatter.body.Extern.definition = 'Linked'; }],
   ['unsafe', 'host requires safe nonvariadic Rust signature', f => { f.formatter.signature.is_unsafe = true; }],

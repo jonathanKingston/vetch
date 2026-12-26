@@ -5,6 +5,7 @@ use c::{Arithmetic, WordOp};
 use serde_json::json;
 
 const U32: c::Type = c::Type::UInt(c::UInt::U32);
+const U64: c::Type = c::Type::UInt(c::UInt::U64);
 #[derive(Clone, Copy)]
 pub(crate) enum Method {
     Wrap(Arithmetic),
@@ -24,6 +25,15 @@ impl Method {
         right: c::ValueId,
         mut push: impl FnMut(c::Operation) -> c::ValueId,
     ) -> Result<c::Operation> {
+        if word == U64 && matches!(self, Self::Wrap(Arithmetic::Mul)) {
+            return Ok(c::Operation::Binary {
+                ty: c::UInt::U64,
+                op: Arithmetic::Mul,
+                overflow: c::Overflow::Wrapping,
+                left,
+                right,
+            });
+        }
         if !matches!(word, U32 | c::Type::I32) {
             return Err("expected a 32-bit integer for a word method".into());
         }
@@ -136,6 +146,11 @@ impl RecordContext<'_> {
         let ty = &binder["Impl"]["Ty"]["skip_binder"];
         let word = if ty == &unsigned && !matches!(method, Method::CheckedNeg) {
             U32
+        } else if matches!(method, Method::Wrap(Arithmetic::Mul))
+            && self.shared_profile.is_some()
+            && ty == &json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U64"}}}})
+        {
+            U64
         } else if ty == &signed {
             c::Type::I32
         } else {
@@ -145,15 +160,16 @@ impl RecordContext<'_> {
         let args = json!({"regions":[],"types":[],"const_generics":[],"trait_refs":[]});
         let empty_impl =
             json!({"Impl":{"Ty":{"params":params,"skip_binder":ty,"kind":"InherentImplBlock"}}});
-        let path =
-            json!([{"Ident":["core",0]},{"Ident":["num",0]},empty_impl,{"Ident":[name.ident(),0]}]);
-        let key = json!({"Fun":id});
-        let mut names = source
-            .item_names
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|entry| entry["key"] == key || entry["value"] == path);
+        // Charon no longer serializes item_names. Foreign methods need not
+        // have short_names, so check uniqueness against the function slots.
+        let duplicate = source.fun_decls.iter().enumerate().any(|(index, slot)| {
+            let Some(other) = slot else { return false };
+            index != id
+                && (other.def_id == id
+                    || matches!(other.item_meta.name.as_slice(),
+                    [a,b,l::PathPart::Other(owner),n] if a.ident() == krate.ident()
+                    && b.ident() == module.ident() && owner == binder && n.ident() == name.ident()))
+        });
         let canonical = |part: &l::PathPart| matches!(part,l::PathPart::Ident{ident:(_,n)} if n==0);
         if d.def_id != id
             || meta.is_local
@@ -167,10 +183,7 @@ impl RecordContext<'_> {
             || json!(d.generics) != params
             || d.src != json!({"InherentImpl":{"self_ty":ty}})
             || d.body != "Opaque"
-            || !names
-                .next()
-                .is_some_and(|entry| entry["key"] == key && entry["value"] == path)
-            || names.next().is_some()
+            || duplicate
         {
             return Err("invalid inherent integer method identity".into());
         }

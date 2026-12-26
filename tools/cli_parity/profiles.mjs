@@ -204,6 +204,22 @@ async function integrated({path,cli,input,config,old,direct,bridge,compare,unuse
     matchPair(after,raw);
     await compare(before,after,names);
     files[name] = {exports:names.length,artifacts:artifacts(after)};
+    if (name==='result_try') {
+      // guarded copies (). Its built-in Copy parent must identify the
+      // generated positive Clone implementation for the same tuple.
+      const doc = load(source);
+      const {trait_impls,trait_decls,fun_decls} = doc.translated;
+      const clones = trait_impls.map(slot=>slot.Ok).filter(impl=>
+        impl?.src==='Builtin' && trait_decls[impl.impl_trait.id].Ok.item_meta.lang_item==='Clone' &&
+        impl.impl_trait.generics.types[0].Untagged.Adt?.builtin==='Tuple');
+      assert.equal(clones.length,1);
+      assert.equal(clones[0].is_negative,false);
+      clones[0].is_negative=true;
+      const guard = fun_decls.find(slot=>slot.Ok?.item_meta.name.Untagged.elem.Ident?.[0]==='guarded').Ok;
+      const altered = save(path('manifests/negative-clone.llbc'),JSON.stringify(doc));
+      direct('negative-clone',altered,names,{flags,
+        reason:'payload function '+guard.def_id+': invalid generated Clone metadata'});
+    }
   }
   const compactOld = old('try_from_enum_compact',input('try_from_enum'),compact);
   await compare(compactOld,path('bridge/try_from_enum.mjs'),['classify','remapped']);

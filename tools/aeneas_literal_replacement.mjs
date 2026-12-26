@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -106,13 +107,13 @@ for (const [label, reason, change] of [
   ['trait', 'expected the exact literal str pattern instantiation', call => {
     call.func.Regular.generics.trait_refs[0].skip_binder.Untagged.kind.TraitImpl.id = 999;
   }],
-  ['region', loan, call => { call.func.Regular.generics.regions[1].Body = 24; }],
+  ['region', loan, call => { call.func.Regular.generics.regions[1].Body = 23; }],
   ['copy', 'expected an exact returned text view', call => { call.args[1] = {Copy:call.args[1].Move}; }],
   ['alias', loan, call => { call.args[1] = call.args[0]; }],
 ]) {
   reject(label, reason, (_, spec, target) => {
     const original = JSON.parse(spec.source_artifacts.llbc);
-    const fn = original.translated.fun_decls[witness.sites[0].owner];
+    const fn = original.translated.fun_decls[witness.sites[0].owner].Ok;
     change(fn.body.Structured.body.statements[9].kind.Call.call);
     const text = JSON.stringify(original);
     target.llbc_bytes = Buffer.byteLength(text);
@@ -152,7 +153,7 @@ for (const [i, label] of [[1, 'pattern'], [2, 'replacement']]) {
 const legacy = file('legacy.mjs');
 const bindings = save(file('bindings.json'), {owned_collections: true});
 copyFileSync(runtime, file('scalar.mjs'));
-f.run('reference', join(bin, 'llbc-emit-js'), [input, legacy, bindings]);
+f.run('reference', legacyReference(bin), [input, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on', '--cfg', 'native_oracle', source, '-o', native]);
 const results = f.run('rows', native, []);

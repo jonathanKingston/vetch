@@ -98,7 +98,7 @@ for(const width of ['host','wasm32']) {
     ['none','Option constructor variant or arity mismatch',s=>{s[4].Switch.branches[1].statements[0].kind.Assign[1].Aggregate[0].Adt[1]=1;}],
   ]){
     const doc=load(input);
-    const s=doc.translated.fun_decls[20].body.Structured.body.statements.map(x=>x.kind);
+    const s=doc.translated.fun_decls[20].Ok.body.Structured.body.statements.map(x=>x.kind);
     edit(s,s[4].Switch.branches[0].statements[2].kind.Assign[1].Aggregate);
     const id=width+'-'+tag,js=file(id+'.mjs');
     absent(pair(js));

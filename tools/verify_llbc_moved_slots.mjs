@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -68,7 +69,7 @@ const controls = [
 ];
 for (const [name, diagnostic, mutate] of controls) {
     const doc = structuredClone(sourceDoc);
-    const declaration = doc.translated.fun_decls.find(row => row?.item_meta.name.at(-1)?.Ident?.[0] === 'select');
+    const declaration = llbcDecls(doc.translated.fun_decls).find(row => row?.item_meta.name.Untagged.elem?.Ident?.[0] === 'select');
     const original = declaration.body.Structured.body.statements;
     const choice = original.find(s => s.kind.Switch).kind.Switch;
     const some = choice.branches.find(arm => arm.statements.some(s => s.kind.Drop)).statements;

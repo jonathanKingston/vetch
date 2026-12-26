@@ -5,6 +5,25 @@ use std::collections::BTreeSet;
 pub(crate) mod observer;
 
 impl RecordContext<'_> {
+    pub(super) fn option_arms(&self, switch: &l::Switch, adt: &l::Adt) -> Result<(usize, usize)> {
+        if switch.data.fallback.is_some()
+            && self.shared_profile.is_some()
+            && !self.checked_options
+            && matches!(
+                self.general_option(adt)?,
+                Some(
+                    c::OptionPayload::UInt(c::UInt::U32)
+                        | c::OptionPayload::Bool
+                        | c::OptionPayload::I32
+                )
+            )
+        {
+            scalar_arms(switch, adt)
+        } else {
+            optional_arms(switch, adt)
+        }
+    }
+
     pub(crate) fn is_optional(&self, adt: &l::Adt) -> bool {
         self.option_declaration
             .is_some_and(|declaration| declaration.def_id == adt.id)
@@ -229,13 +248,10 @@ impl Lower<'_> {
         };
         let target_type = optional_record(destination.ty.get())?;
         let source_type = match operand {
-            l::Operand::Move(place) | l::Operand::Copy(place, _) => {
+            l::Operand::Move(place) | l::Operand::Copy(place, _) | l::Operand::Read(place) => {
                 optional_record(place.ty.get())?
             }
             l::Operand::Const(value) => optional_record(value.get().ty.get())?,
-            l::Operand::Read(_) => {
-                return Err("const item reads are outside optional records".into());
-            }
         };
         if target_type.is_none() && source_type.is_none() {
             return Ok(None);
@@ -313,7 +329,23 @@ impl Lower<'_> {
             c::Type::Option(payload) => payload.ty(),
             _ => return Err("optional record match type mismatch".into()),
         };
-        let (none, some) = optional_arms(switch, adt)?;
+        let (none, some) = if captured.is_some() {
+            optional_arms(switch, adt)?
+        } else {
+            self.records.option_arms(switch, adt)?
+        };
+        if self.option_captures.payload_switch(switch) {
+            return Ok(Match {
+                option,
+                option_local,
+                none: &switch.branches[none],
+                some: &switch.branches[some].statements,
+                payload: Payload {
+                    local: Some(option_local),
+                    ty: payload_type,
+                },
+            });
+        }
         if let Some(payload) = self.option_drops.patterns.payload(option_local) {
             return Ok(Match {
                 option,
@@ -473,9 +505,17 @@ fn payload_binding<'a>(
 }
 
 pub(crate) fn optional_arms(switch: &l::Switch, adt: &l::Adt) -> Result<(usize, usize)> {
+    if switch.data.fallback.is_some() {
+        return Err("optional record switch requires two explicit tags".into());
+    }
+    scalar_arms(switch, adt)
+}
+
+/// Charon lowers `if let Some(..)` as one nominal tag and a fallback.
+/// Both edges must be distinct and cover exactly the two standard variants.
+pub(super) fn scalar_arms(switch: &l::Switch, adt: &l::Adt) -> Result<(usize, usize)> {
     if switch.branches.len() != 2
-        || switch.data.fallback.is_some()
-        || switch.data.branches.len() != 2
+        || switch.data.branches.len() + usize::from(switch.data.fallback.is_some()) != 2
     {
         return Err("optional record switch requires two explicit tags".into());
     }
@@ -494,7 +534,9 @@ pub(crate) fn optional_arms(switch: &l::Switch, adt: &l::Adt) -> Result<(usize, 
             return Err("optional record discriminant identity or arm mismatch".into());
         }
     }
-    let (Some(none), Some(some)) = (arms[NONE_TAG], arms[SOME_TAG]) else {
+    let fallback = switch.data.fallback.filter(|&index| index < 2);
+    let (Some(none), Some(some)) = (arms[NONE_TAG].or(fallback), arms[SOME_TAG].or(fallback))
+    else {
         return Err("optional record switch is missing an arm".into());
     };
     if none == some {

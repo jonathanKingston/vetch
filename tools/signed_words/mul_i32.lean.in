@@ -1,0 +1,24 @@
+theorem checked_mul_i32 (x y : I32) :
+    WordAgreement (SignedModel.mul_i32 x y) signed Actual.program "mul_i32" [.num x.val, .num y.val] := by
+  refine checkedWord accepts_mul_i32 (pairOk x y) ?_
+  suffices h : body Actual.program "mul_i32" [.i32, .i32] [.num x.val, .num y.val] =
+      answer (x.val * y.val) by
+    rw [h]
+    exact arithmetic _
+  have left := product_operand x
+  have right := product_operand y
+  obtain ⟨low, high, exact⟩ := rounded_signed_word (x.val * y.val)
+  conv => lhs; whnf
+  resolve_frame
+  by_cases under : x.val * y.val < -2147483648
+  · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, left, right,
+      low, under, answer]
+  by_cases over : x.val * y.val > 2147483647
+  · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, left, right,
+      low, under, high, over, answer]
+  have eq := exact (by omega) (by omega)
+  simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup, Bind.bind,
+    Except.bind, pure, Except.pure, List.find?, binary, Lit.value, left, right,
+    eq, under, over, answer, finish]

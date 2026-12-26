@@ -6,6 +6,10 @@ use crate::{
     HostCapability, HostCapabilityId, Instruction, Operation, PointerWidth, Terminator, Trap, Type,
     UInt, UnitError, Value, ValueId,
 };
+mod edit;
+mod observation;
+pub use edit::{Edit, Step};
+pub use observation::Observation;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -22,12 +26,19 @@ pub enum Action {
         inner: u32,
     },
     ReadArgument,
+    Observe(Observation),
+    /// Read the element and convert it to a u32, retaining the u32 index ABI.
+    ReadWidenedArgument,
+    /// Match Vec::pop, widening the element or returning the absent literal.
+    PopOrWord(u32),
     ReadOffset(Offset),
     Remove(u32),
     ReturnOwned,
     PushOwned,
     PushBorrowed,
     PushSeries(PushSeries),
+    /// Ordered, nonescaping scalar loans on a single borrowed receiver.
+    Edit(Edit),
 }
 
 /// Scalar arguments are numbered from zero after the vector receiver.
@@ -129,10 +140,12 @@ pub enum Effect {
     /// Capture the checked outer element and return its current length.
     SelectLength,
     Read,
+    Store,
     Remove,
     /// The invocation takes ownership of the exact returned row. No
     /// record reference or primitive proxy is returned to scalar SSA.
     RemoveRow,
+    Pop,
     Push,
 }
 
@@ -140,6 +153,7 @@ pub enum Effect {
 /// remains a u32 even when the receiver stores booleans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Element {
+    U8,
     U32,
     Bool,
     I32,
@@ -149,6 +163,7 @@ pub enum Element {
 impl Element {
     fn ty(self) -> Type {
         match self {
+            Self::U8 => Type::UInt(UInt::U8),
             Self::U32 => WORD,
             Self::Bool => Type::Bool,
             Self::I32 => Type::I32,
@@ -166,8 +181,10 @@ impl Effect {
             Self::Length => ("word_vec_length", vec![], SIZE),
             Self::SelectLength => ("word_vec_select_length", vec![SIZE], SIZE),
             Self::Read => ("word_vec_element", vec![SIZE], element.ty()),
+            Self::Store => ("word_vec_store", vec![SIZE, element.ty()], Type::Unit),
             Self::Remove => ("word_vec_remove", vec![SIZE], element.ty()),
             Self::RemoveRow => ("word_vec_remove_row", vec![SIZE], Type::Unit),
+            Self::Pop => ("word_vec_pop", vec![], element.ty()),
             Self::Push => ("word_vec_push", vec![element.ty()], Type::Unit),
         };
         HostCapability {
@@ -443,13 +460,19 @@ impl Entry {
                                         }
                                         // The unsigned operation rejects Boolean operands
                                         // in Core validation, including hand-built entries.
-                                        Element::U32 | Element::Bool => Operation::Binary {
-                                            ty: UInt::U32,
-                                            op,
-                                            overflow: crate::Overflow::Checked,
-                                            left: v(8),
-                                            right: v(10),
-                                        },
+                                        Element::U8 | Element::U32 | Element::Bool => {
+                                            Operation::Binary {
+                                                ty: if element == Element::U8 {
+                                                    UInt::U8
+                                                } else {
+                                                    UInt::U32
+                                                },
+                                                op,
+                                                overflow: crate::Overflow::Checked,
+                                                left: v(8),
+                                                right: v(10),
+                                            }
+                                        }
                                     },
                                 },
                             ],
@@ -466,6 +489,8 @@ impl Entry {
             )
         };
         let (function, effects): (Function, &'static [Effect]) = match action {
+            Action::Edit(ref edit) => edit.kernel(element),
+            Action::Observe(observation) => observation.kernel(),
             Action::ReturnOwned => (
                 Function {
                     parameters: vec![],
@@ -550,7 +575,78 @@ impl Entry {
                     &[Effect::Length, Effect::SelectLength, Effect::Read],
                 )
             }
-            Action::Read(_) | Action::ReadArgument | Action::ReadOffset(_) | Action::Remove(_) => {
+            Action::PopOrWord(default) => (
+                Function {
+                    parameters: vec![],
+                    result: WORD,
+                    blocks: vec![
+                        Block {
+                            parameters: vec![],
+                            instructions: vec![
+                                call(0, 0, vec![]),
+                                Instruction {
+                                    result: v(1),
+                                    operation: Operation::Literal(Value::UInt {
+                                        ty: UInt::Usize,
+                                        value: 0,
+                                    }),
+                                },
+                                Instruction {
+                                    result: v(2),
+                                    operation: Operation::Compare {
+                                        ty: SIZE,
+                                        op: Comparison::Equal,
+                                        left: v(0),
+                                        right: v(1),
+                                    },
+                                },
+                            ],
+                            terminator: Terminator::Branch {
+                                condition: v(2),
+                                yes: Edge {
+                                    target: BlockId(1),
+                                    arguments: vec![],
+                                },
+                                no: Edge {
+                                    target: BlockId(2),
+                                    arguments: vec![],
+                                },
+                            },
+                        },
+                        Block {
+                            parameters: vec![],
+                            instructions: vec![Instruction {
+                                result: v(3),
+                                operation: Operation::Literal(Value::UInt {
+                                    ty: UInt::U32,
+                                    value: default.into(),
+                                }),
+                            }],
+                            terminator: Terminator::Return(v(3)),
+                        },
+                        Block {
+                            parameters: vec![],
+                            instructions: vec![
+                                call(4, 1, vec![]),
+                                Instruction {
+                                    result: v(5),
+                                    operation: Operation::Cast {
+                                        value: v(4),
+                                        target: UInt::U32,
+                                    },
+                                },
+                            ],
+                            terminator: Terminator::Return(v(5)),
+                        },
+                    ],
+                },
+                &[Effect::Length, Effect::Pop],
+            ),
+            Action::Read(_)
+            | Action::ReadArgument
+            | Action::ReadWidenedArgument
+            | Action::ReadOffset(_)
+            | Action::Remove(_) => {
                 let mut instructions = Vec::new();
                 let (parameters, inputs, index) =
                     if let Action::Read(index) | Action::Remove(index) = action {
@@ -600,8 +696,21 @@ impl Entry {
                             },
                         )
                     };
+                let mut function = indexed(parameters, inputs, instructions, index, 0);
+                if matches!(action, Action::ReadWidenedArgument) {
+                    let success = &mut function.blocks[1];
+                    success.instructions.push(Instruction {
+                        result: v(6),
+                        operation: Operation::Cast {
+                            value: v(4),
+                            target: UInt::U32,
+                        },
+                    });
+                    success.terminator = Terminator::Return(v(6));
+                    function.result = WORD;
+                }
                 (
-                    indexed(parameters, inputs, instructions, index, 0),
+                    function,
                     if remove_row {
                         &[Effect::Length, Effect::RemoveRow]
                     } else if matches!(action, Action::Remove(_)) {

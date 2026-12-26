@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from '../../llbc.mjs';
 // The Rust definition must supply a complete local public product with
 // two uses of the sole type variable, instantiated at exactly i32.
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ const wrong = 'expected an owned public word record';
 for (const [label, change, reason = wrong, bindings = {}] of [
   ['partial', () => {}, 'expected one signed pair in a complete module', {export_only: ['make_pair']}],
   ['private', d => { d.item_meta.attr_info.public = false; }],
-  ['owner', d => { d.item_meta.name[0].Ident[0] = 'foreign'; }],
+  ['owner', d => { llbcPath(d.item_meta.name)[0].Ident[0] = 'foreign'; }],
   ['id', d => { d.def_id++; }],
   ['hidden', d => { d.kind.Struct[1].attr_info.public = false; }],
   ['missing-field', d => { d.kind.Struct.pop(); }],
@@ -35,8 +36,8 @@ for (const [label, change, reason = wrong, bindings = {}] of [
     'signed pair requires two signed parameters'],
 ]) {
   const doc = structuredClone(original), t = doc.translated;
-  const sig = t.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === 'make_pair').signature;
-  const adt = sig.output.Untagged.Adt, def = t.type_decls[adt.id];
+  const sig = llbcDecls(t.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === 'make_pair').signature;
+  const adt = sig.output.Untagged.Adt, def = t.type_decls[adt.id].Ok;
   change(def, sig, adt.generics);
   const dest = file(label + '.mjs'), evidence = file(label + '-proof');
   const result = run(exe, [save(file(label + '.llbc'), doc), dest, save(file(label + '.json'), bindings)],

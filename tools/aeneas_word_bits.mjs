@@ -4,6 +4,7 @@ import {checkNegationLink} from './aeneas_negation_checks.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -456,7 +457,7 @@ assert.equal(reordered.stdout, '');
 absent(pair(dest));
 const bindings = save(file('bindings.json'), {owned_collections: true, export_only: names});
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [file('WordBits.llbc'), legacy, bindings]);
+f.run('legacy', legacyReference(bin), [file('WordBits.llbc'), legacy, bindings]);
 if (returns) {
   // The reference emitter imports its verified u32 addition helper.
   copyFileSync(process.argv[7], file('scalar.mjs'));

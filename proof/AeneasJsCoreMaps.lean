@@ -883,16 +883,29 @@ def newMapHelper (g : JsCore.Function) : Bool :=
      .ret (some (.var "token"))] => true
   | _ => false
 
-/-- The export is `let v0; v0 = $newMap($maps.u32); return v0;`, its module's
-`$maps` is the record at `R`. -/
+/-- A constructor may return the helper call directly or through a local. -/
+def newMapTarget : List Stmt → Option Name
+  | [.ret (some (.call helper [.field (.global "$maps") "u32"]))] => some helper
+  | [.decl false [("v0", none)], .assign (.var "v0") .set (.call helper [.field (.global "$maps") "u32"]),
+     .ret (some (.var "v0"))] => some helper
+  | _ => none
+
+theorem newMapTarget_spec {body : List Stmt} {helper : Name} (h : newMapTarget body = some helper) :
+    body = [.ret (some (.call helper [.field (.global "$maps") "u32"]))] ∨
+    body = [.decl false [("v0", none)], .assign (.var "v0") .set (.call helper [.field (.global "$maps") "u32"]),
+            .ret (some (.var "v0"))] := by
+  unfold newMapTarget at h
+  split at h <;> cases h <;> simp
+
+/-- The export returns the token allocated by the helper using its own module's
+`$maps.u32` store. The module's `$maps` is the record at `R`. -/
 def newMapShape (p : Program) (path : String) (exported : Name) (R : Nat) : Bool :=
   match p.lookup path with
   | none => false
   | some m => match m.exports.find? (·.2 == exported), m.globals.lookup "$maps" with
     | some (ln, _), some (.ref R') => R' == R && match resolve p (p.length + 1) path ln with
-      | some (path1, fn) => path1 == path && fn.params == [] && match fn.body with
-        | [.decl false [("v0", none)], .assign (.var "v0") .set (.call helper [.field (.global "$maps") "u32"]),
-           .ret (some (.var "v0"))] => match resolve p (p.length + 1) path helper with
+      | some (path1, fn) => path1 == path && fn.params == [] && match newMapTarget fn.body with
+        | some helper => match resolve p (p.length + 1) path helper with
           | some (_, g) => newMapHelper g
           | none => false
         | _ => false
@@ -941,14 +954,15 @@ theorem newMap_call {p : Program} {path : String} {exported : Name} {R : Nat}
           · rename_i hgb
             have hRl : R < h.length := (List.getElem?_eq_some_iff.mp hR).1
             have hWl : W < h.length := (List.getElem?_eq_some_iff.mp hWm).1
-            simp only [callExportWith, hm, hx, callFunction, hres, hres2, hpar, hbody, hgp, hgb, execList,
-              execStmt, execDecl, evalExpr, evalList, evalFields, bindParams, lookup, store, getField, hg,
-              List.lookup, mapCall, hR, hW, List.getElem?_append_left hRl, List.getElem?_append_left hWl, hWm,
-              ObjectKind.make, Obj.newMap]
             have hW2 : (h ++ [Obj.record []] ++ [Obj.map []])[W]? = some (.weakMap es) := by
               rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_left hWl, hWm]
-            simp [Bind.bind, Except.bind, Pure.pure, Except.pure, hR, hW, hWm, List.getElem?_append_left hRl,
-              List.getElem?_append_left hWl, mapCall, bindParams, hW2, combine, store]
+            rcases newMapTarget_spec hbody with hbody | hbody <;>
+              simp only [callExportWith, hm, hx, callFunction, hres, hres2, hpar, hbody, hgp, hgb, execList,
+                execStmt, execDecl, evalExpr, evalList, evalFields, bindParams, lookup, store, getField, hg,
+                List.lookup, mapCall, hR, hW, List.getElem?_append_left hRl, List.getElem?_append_left hWl, hWm,
+                ObjectKind.make, Obj.newMap] <;>
+              simp [Bind.bind, Except.bind, Pure.pure, Except.pure, hR, hW, hWm, List.getElem?_append_left hRl,
+                List.getElem?_append_left hWl, mapCall, bindParams, hW2, combine, store]
           · cases hs
         · cases hs
       · cases hs

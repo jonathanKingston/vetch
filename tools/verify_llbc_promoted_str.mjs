@@ -1,4 +1,5 @@
 // Fresh Charon source admission, JS publication, and causal input refusals.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -42,10 +43,10 @@ function exactlyOne(values) {
   return values[0];
 }
 function inputs(document) {
-  const root = exactlyOne(document.translated.fun_decls.filter(fn =>
-    fn?.item_meta.name.at(-1)?.Ident?.[0] === 'run'));
+  const root = exactlyOne(llbcDecls(document.translated.fun_decls).filter(fn =>
+    fn?.item_meta.name.Untagged.elem?.Ident?.[0] === 'run'));
   const refs = borrows(root.body);
-  const global = exactlyOne(document.translated.global_decls.filter(decl =>
+  const global = exactlyOne(llbcDecls(document.translated.global_decls).filter(decl =>
     decl?.value?.Untagged?.kind?.Str?.includes('😀')));
   const literal = exactlyOne(refs.filter(ref => ref.place.kind.Global?.id === global.def_id));
   const reborrow = exactlyOne(root.body.Structured.body.statements
@@ -71,7 +72,7 @@ const mutations = [
   ['wrong-global', 'unknown promoted string global',
     ({ literal }) => { literal.place.kind.Global.id = 1000000; }],
   ['not-promoted', 'promoted string requires a local nongeneric anonymous constant',
-    ({ global }) => { global.item_meta.name.at(-1).Builtin[0] = 'DropGlue'; }],
+    ({ global }) => { global.item_meta.name.Untagged.elem.Builtin[0] = 'DropGlue'; }],
   ['mutable', 'promoted string requires a shared Str borrow',
     ({ literal }) => { literal.kind = 'Mut'; }],
   ['different-str-type', 'promoted string declaration type mismatch',

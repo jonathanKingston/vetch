@@ -10,6 +10,32 @@ import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {absent, load, pair, read, root, save} from './cli_parity/checks.mjs';
 import {requireLeanSuccess, requireLeanRejection} from './lean_rejection.mjs';
 
+// Every proof still gets its own exact bytes and kernel invocation. Share the
+// compiled generator and quote the parsed tree once within each certificate.
+export function boundedDriver(f, label, namespace, proof, js, {direct=false, selection='selection.json'}={}) {
+  // A proof must never replace its extracted model, even on a case-insensitive volume.
+  absent([proof]);
+  return f.invoke(label, 'lean', [...f.kernel, '--run', join(root,'proof/RunValidateAeneasJs.lean'),
+    '--reflect-program', ...(direct ? ['--direct-kernel'] : []), namespace, proof,
+    'SourceUnit','SourceUnit.lean','unit.json',selection,'unit.mjs','unit.mjs',js,js]);
+}
+
+// The parse equality must succeed even for a refuted translation claim.
+export function requireBoundedParse(result, source, namespace, js) {
+  const lines = source.split('\n');
+  for (const line of [
+    'theorem bytes_match0 : javascript0 = include_str ' + JSON.stringify(js) + ' := by rfl',
+    'theorem characters_match0 : String.ofList characters0 = javascript0 := by rfl',
+    'def modules : List (String × List Char) := [("unit.mjs", characters0)]',
+    'def program : Program := [("unit.mjs", jsCoreModule! javascript0)]',
+    '#print axioms ' + namespace + '.parses',
+  ]) assert(lines.includes(line), js + ': missing ' + line);
+  assert(source.includes('theorem parses : parseProgramChars modules = some program :=\n  by check_js_parse\n'));
+  const prefix = "'" + namespace + ".parses' ";
+  assert.deepEqual(result.stdout.split('\n').filter(line => line.startsWith(prefix)),
+    [prefix + 'depends on axioms: [propext, Classical.choice, Quot.sound]']);
+}
+
 // Reuse every strict source provenance mutation in the original 64-bit suite.
 // Flip a 32-bit header in the other direction to avoid a no-op negative.
 export function checkRejections(f,out,emitter,doc,spec,width,index) {
@@ -119,14 +145,14 @@ export function checkEdits(f,out,name,js,...additional) {
     const file = 'edit'+i+'.mjs';
     save(join(out,file),source.replace(old,value));
     const cert = join(out,'Edit'+i+'.lean');
-    const driver = f.invoke('edit-driver-'+i,'lean',[...f.kernel,'--run',
-      join(root,'proof/ValidateAeneasJsMain.lean'),'--direct-kernel','Edit',cert,'SourceUnit','SourceUnit.lean',
-      'unit.json','selection.json','unit.mjs','unit.mjs',file,file]);
+    const driver = boundedDriver(f,'edit-driver-'+i,'Edit',cert,file,{direct:true});
     requireLeanSuccess(driver,file,'Aeneas exports certified: 1 ('+name+'); not certified: 0.');
     const result = f.invoke('edit-kernel-'+i,'lean',[...f.kernel,cert]);
     // A literal index in place of the running offset also fails symbolic execution.
     const computation = name === 'read_byte' && i === 1 ? '[.bytes, .u32]' : undefined;
-    requireCheckerMismatch(result,'altered '+file,cert,read(cert),0,name,computation);
+    const proof = read(cert);
+    requireCheckerMismatch(result,'altered '+file,cert,proof,0,name,computation);
+    requireBoundedParse(result,proof,'Edit',file);
   }
 }
 
@@ -148,12 +174,12 @@ export function checkMixedExits(f,out) {
     assert.deepEqual(selection.exports[i],target);
     const spec = save(join(out,label+'.json'),{...selection,exports:[target]});
     const cert = join(out,'Exit'+i+'.lean');
-    const driver = f.invoke(label+'-driver','lean',[...f.kernel,'--run',
-      join(root,'proof/ValidateAeneasJsMain.lean'),'--direct-kernel','ExitCheck',cert,'SourceUnit','SourceUnit.lean',
-      'unit.json',spec,'unit.mjs','unit.mjs',file,file]);
+    const driver = boundedDriver(f,label+'-driver','ExitCheck',cert,file,{direct:true,selection:spec});
     requireLeanSuccess(driver,file,'Aeneas exports certified: 1 ('+name+'); not certified: 0.');
     const result = f.invoke(label+'-kernel','lean',[...f.kernel,cert],undefined,out,300_000);
-    requireCheckerMismatch(result,'altered '+file,cert,read(cert),i,name);
+    const proof = read(cert);
+    requireCheckerMismatch(result,'altered '+file,cert,proof,i,name);
+    requireBoundedParse(result,proof,'ExitCheck',file);
   }
 }
 

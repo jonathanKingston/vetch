@@ -6,8 +6,43 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { scalarExports } from './rust_js_exports.mjs';
 
 const tool = new URL('./rust_js_differential.mjs', import.meta.url).pathname;
+
+function declaration(name, inputs, output) {
+  const ident = (name, parent = null) => ({ Untagged: { parent, elem: { Ident: [name, 0] } } });
+  const type = Scalar => ({ Untagged: { Scalar } });
+  return { Ok: {
+    src: 'Normal',
+    item_meta: { name: ident(name, ident('differential')), is_local: true, attr_info: { public: true } },
+    generics: { types: [], const_generics: [] },
+    signature: { inputs: inputs.map(type), output: type(output), is_unsafe: false, is_variadic: false },
+  } };
+}
+
+test('hand-written comparisons use public root signatures from indexed LLBC slots', () => {
+  const hidden = declaration('hidden', [], 'Bool');
+  hidden.Ok.item_meta.attr_info.public = false;
+  const foreign = declaration('foreign', [], 'Bool');
+  foreign.Ok.item_meta.is_local = false;
+  const word = { Integer: { Unsigned: 'U64' } };
+  const run = declaration('run', [{ Integer: { Signed: 'I32' } }, word, 'Bool'], { Float: 'F64' });
+  const exports = scalarExports({ translated: { fun_decls: [{ Err: {} }, hidden, foreign, run] } });
+  assert.deepEqual([...exports.values()], [{ name: 'run', params: ['i32', 'u64', 'bool'], ret: 'f64' }]);
+});
+
+test('an incomplete or unsupported crate cannot pass by dropping public functions', () => {
+  const first = declaration('first', [], 'Bool');
+  const doc = (...fun_decls) => ({ translated: { fun_decls } });
+  const bad = declaration('second', ['Char'], 'Bool');
+  assert.throws(() => scalarExports(doc(first, bad)), /unsupported differential signature for second/);
+  assert.throws(() => scalarExports({ ...doc(first), has_errors: true }), /incomplete/);
+  assert.throws(() => scalarExports(doc()), /no public scalar functions/);
+  assert.throws(() => scalarExports(doc(first, first)), /duplicate/);
+  first.Ok.generics.types.push({});
+  assert.throws(() => scalarExports(doc(first)), /monomorphic/);
+});
 
 function generate(seed, ...extra) {
   const dir = mkdtempSync(join(tmpdir(), 'rjd-test-'));
@@ -24,6 +59,15 @@ test('generation is deterministic and free of reduction markers', () => {
   assert.deepEqual(a, b);
   assert.notEqual(a['src/lib.rs'], c['src/lib.rs']);
   for (const text of Object.values(a)) assert.doesNotMatch(text, /[\u0001\u0002]/);
+});
+
+test('loop accumulators do not shadow function parameters of other types', () => {
+  for (const seed of [334, 495]) {
+    const lib = generate(seed)['src/lib.rs'];
+    assert.match(lib, /\ba1: u8\b/);
+    assert.match(lib, /\blet mut n\d+: [ui]32\b/);
+    assert.doesNotMatch(lib, /\blet mut a\d+\b/);
+  }
 });
 
 test('every export has bindings and cases, and the native driver calls each case', () => {
@@ -72,13 +116,19 @@ function sharedRun(t, control, flags = ['--shared-ci']) {
           if [ "$CONTROL" = exit ]; then exit 2; fi
           exit 1 ;;
       esac
+    elif [ "$CONTROL" = missing-types ]; then
+      : > "$2"
+      exit 0
+    elif [ "$CONTROL" = runtime ]; then
+      : > "\${2%/*}/scalar.mjs"
     fi
+    test ! -f "\${2%/*}/scalar.mjs" || test "$CONTROL" = runtime
     src="\${1%/*}/src/lib.rs"
     sed -n "s/^pub fn \\([^(]*\\).*/export function \\1() { $body }/p" "$src" > "$2"
     : > "\${2%.mjs}.d.mts"
   `);
   return spawnSync(process.execPath, [tool, ...flags, '--aeneas', dir, '--emitter', join(dir, 'emitter'),
-    '--scalar', join(dir, 'charon'), '--reduce-budget', '0'], {
+    '--reduce-budget', '0'], {
     encoding: 'utf8', env: { ...process.env, PATH: dir + ':' + process.env.PATH, TMPDIR: dir, CONTROL: control },
   });
 }
@@ -111,6 +161,8 @@ for (const [control, reason, summary] of [
   ['partial', /invalid shared refusal/],
   ['exit', /invalid shared refusal/],
   ['legacy', /legacy emitter output/],
+  ['missing-types', /incomplete default output/],
+  ['runtime', /legacy emitter output on the default path/],
 ]) {
   test(`--shared-ci rejects a faulty emitter (${control})`, t => {
     const result = sharedRun(t, control);

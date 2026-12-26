@@ -1,10 +1,12 @@
 // The Aeneas result describes the returned state. Only an independent
 // check of the original Rust body can grant the external write.
+import { llbcDecls } from './llbc.mjs';
 import {createHash} from 'node:crypto';
 import {names,expected,check} from './aeneas_scalar_dispatch_cases.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
@@ -126,7 +128,7 @@ const reject=[
 function rustEdit(change) {
   return (d,m) => {
     const original=JSON.parse(m.source_artifacts.llbc);
-    const body=name=>original.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1).Ident?.[0]===name)
+    const body=name=>llbcDecls(original.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem.Ident?.[0]===name)
       .body.Structured.body.statements.map(s=>s.kind);
     const [call,clear,copy]=body('receive')[16].Switch.branches.map(b=>b.statements.map(s=>s.kind));
     change({call,clear,copy,helper:body('save')});
@@ -158,7 +160,7 @@ const bindings=save(file('bindings.json'),{owned_collections:true});
 copyFileSync(runtime,file('scalar.mjs'));
 assert.equal(hash(file('scalar.mjs')),hash(runtime));
 const legacy=file('legacy.mjs');
-f.run('legacy',join(bin,'llbc-emit-js'),[llbc,legacy,bindings]);
+f.run('legacy',legacyReference(bin),[llbc,legacy,bindings]);
 const native=file('native');
 f.run('rustc','rustc',['--edition=2024','-C','overflow-checks=on',
   join(root,'tools/cli_equivalence/dispatch_native.rs'),'-o',native]);

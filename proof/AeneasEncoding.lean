@@ -35,6 +35,10 @@ theorem encodeExpr_greaterEqual_bytes (a b : ScalarExpr) :
 theorem encodeExpr_cast_bytes (target : Scalar) (value : ScalarExpr) :
     encodeExpr (.cast target value) = "[\"cast\"," ++ encodeScalar target ++ "," ++ encodeExpr value ++ "]" := rfl
 
+theorem encodeExpr_narrowLong_bytes (target : Scalar) (value : ScalarExpr) :
+    encodeExpr (.narrowLong target value) =
+      "[\"narrow_long\"," ++ encodeScalar target ++ "," ++ encodeExpr value ++ "]" := rfl
+
 theorem encodeExpr_enumResultOk_bytes (id : Nat) (value : ScalarExpr) :
     encodeExpr (.enumResultOk id value) = "[\"enum_result_ok\"," ++ toString id ++ "," ++ encodeExpr value ++ "]" := rfl
 
@@ -323,6 +327,7 @@ theorem encodeCondition_greater_bytes (a b : ScalarExpr) : encodeCondition (.gre
 #print axioms encode_vectorRepeat_bytes
 #print axioms encode_stringEdit_bytes
 #print axioms encodeExpr_longCmp_bytes
+#print axioms encodeExpr_narrowLong_bytes
 #print axioms encodeExpr_field_bytes
 #print axioms encodeExpr_record_bytes
 #print axioms encodeExpr_none_bytes

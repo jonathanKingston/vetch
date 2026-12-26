@@ -21,6 +21,7 @@ fn evaluate(operation: &str, args: &[&str]) -> String {
         "fallback" => fallback(i(0), i(1)).to_string(),
         "flag" => flag(u(0)).to_string(),
         "bumped" => bumped(u(0), u(1)).to_string(),
+        "selected_bump" => selected_bump(u(0), u(1)).to_string(),
         "running" => running(u(0), u(1)).to_string(),
         "tally_fields" => tally_fields(u(0), u(1)).to_string(),
         _ => unreachable!("unknown fixture operation"),

@@ -10,7 +10,7 @@ charon=$(cd "$1" && pwd)/charon
 RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 export RUSTUP_TOOLCHAIN CARGO_BUILD_JOBS=1
 [[ $("$charon" toolchain-version) == "$RUSTUP_TOOLCHAIN" ]]
-[[ $("$charon" version) == *e24d723784bbaf54f33165d3b50ef1fe056de168* ]]
+[[ $("$charon" version) == *bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9* ]]
 mkdir "$2"
 inputs=$(cd "$2" && pwd)
 flags=(--preset=aeneas --sysroot=default --no-dedup-serialized-ast)

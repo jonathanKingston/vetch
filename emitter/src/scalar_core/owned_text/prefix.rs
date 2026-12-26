@@ -19,7 +19,9 @@ use std::collections::BTreeMap;
 pub(crate) mod aeneas;
 mod lower;
 mod method;
+pub(crate) use method::check_add;
 mod owners;
+pub(crate) mod search;
 pub(crate) use owners::Owners;
 mod plan;
 pub(crate) use plan::Plan;
@@ -30,6 +32,7 @@ const FLOW: &str = "expected a scoped, immediately matched optional text view";
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) enum Method {
+    Search(core_ir::TextSearch),
     Prefix,
     Suffix,
     Split,
@@ -168,7 +171,7 @@ fn check(
     let mut copy_params = params(Value::Null);
     copy_params["types"] = json!([{"index":0,"name":"T","variance":"Unknown"}]);
     copy_params["outlives"] =
-        json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":generic},free(0)]}]);
+        json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":generic},free(0)]}]);
     if copy_entry["generics"] != copy_params
         || copy_entry["methods"] != json!([])
         || traits().filter(|t| t.def_id == copy.def_id).count() != 1
@@ -180,7 +183,7 @@ fn check(
         trait_id: copy.def_id,
         implementation: copy_impl,
     };
-    method_target(source, d, kind, string, owned, unit, copy)
+    method_target(source, d, kind, string, Some(owned), unit, copy)
 }
 
 /// The caller has checked an adjacent move-only pattern and replacement.
@@ -199,7 +202,8 @@ pub(crate) fn direct_replace(
     if id != d.def_id {
         return Err(DECL.into());
     }
-    method_target(source, d, Method::Replace, string, owned, None, ())?.check_args(target, limit)
+    method_target(source, d, Method::Replace, string, Some(owned), None, ())?
+        .check_args(target, limit)
 }
 
 fn method_target<C>(
@@ -207,7 +211,7 @@ fn method_target<C>(
     d: &l::Declaration,
     kind: Method,
     string: l::Id,
-    owned: l::Id,
+    owned: Option<l::Id>,
     unit: Option<l::Id>,
     copy: C,
 ) -> Result<Target<C>> {

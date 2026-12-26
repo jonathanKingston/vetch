@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="466" viewBox="0 0 480 466"
      role="img" aria-labelledby="title desc">
   <title id="title">How the default counter is checked</title>
-  <desc id="desc">Charon extracts one LLBC file from Rust. Solid arrows show the emitter route and dashed arrows show the Aeneas model route. Lean checks the exact JavaScript module and helper against the model. Separate tests compare native results and exercise the browser.</desc>
+  <desc id="desc">Charon extracts one LLBC file from Rust. Solid arrows show the emitter route and dashed arrows show the Aeneas model route. Lean checks the exact JavaScript module against the model. Separate tests compare native results and exercise the browser.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
       <path fill="#242A28" d="M0 0 8 4 0 8Z"/>
@@ -26,7 +26,7 @@
   </g>
   <text class="label emit" x="122" y="143">JS emitter</text>
   <text x="122" y="176">counter.mjs</text>
-  <text x="122" y="201">imports scalar.mjs</text>
+  <text x="122" y="201">with checked math</text>
   <text class="label proof" x="358" y="143">Aeneas</text>
   <text x="358" y="176">Rust operations</text>
   <text x="358" y="201">as Lean functions</text>
@@ -34,7 +34,7 @@
   <path class="flow" stroke="#633B52" stroke-dasharray="6 4" d="M358 223V264"/>
   <rect x="15" y="268" width="450" height="104" fill="none" stroke="#633B52" stroke-width="1.5"/>
   <text class="label proof" x="240" y="300">Lean checks both exports</text>
-  <text x="240" y="330">Do these exact files behave like</text>
+  <text x="240" y="330">Does this module behave like</text>
   <text x="240" y="354">the model under the JS rules?</text>
   <path d="M15 394H465" stroke="#735435" stroke-width="1.5" stroke-dasharray="2 4"/>
   <text class="label test" x="240" y="423">Separate tests</text>

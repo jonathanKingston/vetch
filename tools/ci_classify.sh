@@ -2,7 +2,7 @@
 # Decide which CI tiers run for this event; see docs/ci.md, "CI tiers".
 # Writes code=true|false and full=true|false to $GITHUB_OUTPUT (stdout otherwise).
 #   code: anything other than documentation changed, so the quick tier runs.
-#   full: the ~85-minute pinned gate runs (currently whenever code is true).
+#   full: run the pinned checks, subject to the proof area plan.
 set -euo pipefail
 
 out=${GITHUB_OUTPUT:-/dev/stdout}

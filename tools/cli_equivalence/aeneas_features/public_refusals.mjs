@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 // Verify public refusal before invoking a worker. The original executable
 // and both reports are oracles for the tests only, never compiler inputs.
 import assert from 'node:assert/strict';
@@ -22,13 +23,16 @@ assert.equal(names.length, 45);
 // command silently omitted a requested export in 'partial'.
 assert.deepEqual(Object.keys(reviewed.currentBytes).sort(), ['switch-host', 'switch-wasm32']);
 assert.deepEqual(names, [...prior.refusals.filter(id => !id.startsWith('switch-')), 'partial'].sort());
+// The shared decoder includes Assert and reports dedicated dyn Trait and enum diagnostics.
 assert.equal(digest(Object.entries(reviewed.refused).sort()),
-  '997c723de2091558ec81d89dfefee9d0b53f043639a0ebc61bc16ee22e3edcda');
+  'edf06db2e6f2ec9f5a28ce523aafb3285b37c9b369d9563d5c404e958aa4cc6e');
 const inventory = digest(names.map(id => {
   const row = prior.cases[id];
   return [id, row.bindings, row.reference.refused ?? row.reference.artifacts, row.reference.argv.slice(3)];
 }));
-assert.equal(inventory, '1d0836d56e5b9cf9351ab829e9fc901d14483fa3b8c91131a78b5b9b4e22aa57');
+// The archived reader now names Charon 0.1.343 in the wrong-version
+// diagnostic. That single substitution accounts for the new fingerprint.
+assert.equal(inventory, '97939f92db497d85ef32d7a3978d00e006a4e411fbf54c022b737ee840f51268');
 const expected = {
   ...reviewed.refused,
   nested: 'record returns require unhosted owned collections',
@@ -40,7 +44,6 @@ const expected = {
   narrow_enum: 'only local fieldless #[repr(u32)] enums are supported',
   unsupported_match: 'expected a scalar public signature',
   try_from_error: 'TryFrom requires u32, an explicit numeric enum and unit error',
-  result_unwrap: 'scalar Core refuses generic calls',
 };
 for (let i = 4; i <= 7; ++i) expected['todo_json_fixture-' + i] = 'add-only requires a complete unhosted module';
 assert.deepEqual(Object.keys(expected).sort(), names);
@@ -80,11 +83,11 @@ for (const [id, flags] of Object.entries({
 }
 for (const field of ['name', 'lang_item']) {
   const source = load(join(work, 'inputs/host.llbc'));
-  const trait = load(drop).translated.trait_decls.find(t => t?.item_meta.lang_item === 'Drop');
+  const trait = llbcDecls(load(drop).translated.trait_decls).find(t => t?.item_meta.lang_item === 'Drop');
   trait.def_id = source.translated.trait_decls.length;
-  if (field === 'name') trait.item_meta.name.at(-1).Ident[0] = 'Other';
+  if (field === 'name') trait.item_meta.name.Untagged.elem.Ident[0] = 'Other';
   else trait.item_meta.lang_item = null;
-  source.translated.trait_decls.push(trait);
+  source.translated.trait_decls.push({Ok: trait});
   challenge(field, save(join(out, field + '.llbc'), source), join(root, 'bindings.json'),
     'unsupported hosted destructor');
 }

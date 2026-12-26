@@ -6,6 +6,33 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import upstream_toolchain_watch as watch
+
+
+class ToolchainWatch(unittest.TestCase):
+    def run_watch(self, *flags, after=None):
+        pins = watch.local_pins()
+        newer = dict(pins, charon_version="next")
+        with (
+            mock.patch.object(sys, "argv", ["watch", "--aeneas-tag", "next", *flags]),
+            mock.patch.object(watch, "local_pins", side_effect=[pins, after or newer]),
+            mock.patch.object(watch, "upstream_pins", return_value=newer),
+            mock.patch.object(watch, "apply_bump", return_value=["file"]) as apply,
+            mock.patch.object(sys, "stdout"), mock.patch.object(sys, "stderr"),
+        ):
+            result = watch.main()
+            self.assertEqual(apply.called, "--apply" in flags)
+            return result
+
+    def test_report_signals_update_but_successful_apply_exits_zero(self):
+        self.assertEqual(self.run_watch(), watch.UPDATE_AVAILABLE)
+        self.assertEqual(self.run_watch("--apply"), 0)
+
+    def test_incomplete_apply_still_fails(self):
+        with self.assertRaisesRegex(SystemExit, "pins do not match"):
+            self.run_watch("--apply", after=watch.local_pins())
 
 
 class Preflight(unittest.TestCase):
@@ -21,6 +48,11 @@ class Preflight(unittest.TestCase):
         self.write("tools/setup_ci.sh", "aeneas/releases/download/test-tag/archive")
         self.write("tools/build.sh", 'charon" version) != *' + "a" * 40 + "*")
         self.write("emitter/src/compilation.rs", 'charon_version != "1.2.0"')
+        self.write("emitter/src/shared_aeneas.rs", 'source.charon_version != "1.2.0"')
+        self.cargo_pins = ('const VERSION: &str = "1.2.0 (' + "a" * 40 + ')";\n'
+                           'const RUST: &str = "nightly-test";\n'
+                           'doc["charon_version"] != "1.2.0"')
+        self.write("emitter/src/cargo_roots.rs", self.cargo_pins)
         self.write(".github/workflows/verify.yml", "  node-version: 1.0.0\n  python-version: 0.0.0")
         self.write("emitter/Cargo.lock", "locked")
         self.write("package-lock.json", "{}")
@@ -69,7 +101,25 @@ esac""")
         self.assertEqual(result.returncode, 0 if success else 1, result.stdout + result.stderr)
         self.assertEqual("PROOF_STARTED" in result.stdout, success)
         self.assertNotIn("Traceback", result.stderr)
-        return result.stdout
+        return result.stdout + result.stderr
+
+    def test_reader_disagreement_precedes_any_build(self):
+        for name, text in (
+            ("compilation.rs", 'source.charon_version != "1.2.0"\nsource.charon_version != "1.1.0"'),
+            ("shared_aeneas.rs", 'source.charon_version != "1.1.0"'),
+            ("cargo_roots.rs", self.cargo_pins.replace("a" * 40, "b" * 40)),
+            ("cargo_roots.rs", self.cargo_pins.replace("nightly-test", "nightly-other")),
+            ("cargo_roots.rs", self.cargo_pins.replace('!= "1.2.0"', '!= "1.1.0"')),
+        ):
+            with self.subTest(name=name, text=text):
+                path = "emitter/src/" + name
+                original = (self.root / path).read_text()
+                self.write(path, text)
+                report = self.probe()
+                self.assertIn("Inconsistent compiler pins", report)
+                self.assertIn(name, report)
+                self.write(path, original)
+        self.probe(success=True)
 
     def test_matching_compiler_reports_host_versions(self):
         self.assertIn("[info] CI python", self.probe(success=True))

@@ -1,0 +1,31 @@
+-- Bind the extracted global to its value through both checked operations.
+theorem masked_source (x : U32) :
+    SignedModel.masked x = .ok (x &&& 15#u32) := by
+  have shift : (1#u32 <<< 4#i32) = (.ok 16#u32 : Result U32) := rfl
+  have mask : SignedModel.MASK = .ok 15#u32 := by
+    unfold SignedModel.MASK
+    rw [shift, bind_ok]
+    rfl
+  simp only [SignedModel.masked, mask, bind_ok]
+
+theorem checked_masked (x : U32) :
+    WordAgreement (SignedModel.masked x) unsigned Actual.program "masked" [.num x.val] := by
+  have typed : valid [.u32] [.num x.val] = true := by
+    change allOk [] [.num x.val] [.u32] = true
+    simp only [allOk, u32Ok, Bool.true_and]
+  refine checkedWord accepts_masked typed ?_
+  refine .inl ⟨x &&& 15#u32, masked_source x, ?_⟩
+  -- The only input-dependent operation left is (x & 15) >>> 0.
+  change Except.ok (JsCore.Value.num (toUint32
+    (ofInt32Bits ((toUint32 x.val &&& 15) % 4294967296))), []) = _
+  have limit : x.val &&& 15 ≤ 15 := Nat.and_le_right
+  have norm : toUint32 (ofInt32Bits ((x.val &&& 15) % 4294967296)) = x.val &&& 15 := by
+    unfold toUint32 ofInt32Bits
+    split <;> omega
+  rw [uintBits, norm]
+  have low : (x &&& 15#u32).val = x.val &&& 15 := by
+    change (x.bv &&& (15#32)).toNat = _
+    rw [BitVec.toNat_and]
+    rfl
+  rw [← low]
+  rfl

@@ -121,6 +121,16 @@ pub fn selects_plain_live(input: &[u8], manifest: &[u8]) -> Result<bool> {
 /// pass the complete payload admission, including callee and layout checks.
 /// An unrelated type declaration or unselected body cannot select this path.
 pub fn uses_value_layout(source: &l::Source, manifest: &[u8]) -> Result<bool> {
+    uses_layout(source, manifest, false)
+}
+
+/// The compiler sends private scalar Result extraction and closure argument
+/// tuples to Core. A layout hint alone cannot authorize either operation.
+pub fn uses_compiler_layout(source: &l::Source, manifest: &[u8]) -> Result<bool> {
+    uses_layout(source, manifest, true)
+}
+
+fn uses_layout(source: &l::Source, manifest: &[u8], scalar_extraction: bool) -> Result<bool> {
     let manifest = checked_manifest(manifest)?;
     let t = &source.translated;
     for d in t.fun_decls.iter().flatten() {
@@ -149,9 +159,25 @@ pub fn uses_value_layout(source: &l::Source, manifest: &[u8]) -> Result<bool> {
                 continue;
             };
             if (a.builtin.as_deref() == Some("Tuple")
-                && a.generics.get("types").is_some_and(|args| !args.is_empty()))
-                || conversion::path(&decl.item_meta, &["core", "result", "Result"])
+                && a.generics.get("types").is_some_and(|args| !args.is_empty())
+                && !(scalar_extraction
+                    && crate::llbc_specialization::closure_argument(t, d, local.index)))
+                || (conversion::path(&decl.item_meta, &["core", "result", "Result"])
+                    && !(scalar_extraction
+                        && scalar_core::sum_methods::private_result(
+                            t,
+                            &d.body,
+                            &local,
+                            locals.arg_count,
+                            decl,
+                        )))
                 || (decl.item_meta.is_local
+                    && !(scalar_extraction
+                        && crate::llbc_specialization::local_loans::enum_argument(
+                            t,
+                            d,
+                            local.index,
+                        ))
                     && decl.kind["Enum"].as_array().is_some_and(|arms| {
                         arms.iter().any(|arm| {
                             arm["fields"]

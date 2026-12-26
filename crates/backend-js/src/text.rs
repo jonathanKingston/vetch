@@ -2,6 +2,22 @@
 use core_ir::RUST_WHITE_SPACE_RANGES;
 use js_tooling::{Binary, BuildError, Expr, ModuleBuilder, Stmt, Symbol};
 
+/// One primitive-string predicate for a module of scalar text operations.
+/// Byte-view boundaries independently check their UTF-8 byte length.
+pub(crate) fn argument_guard(
+    module: &mut ModuleBuilder,
+    declarations: &mut Vec<Stmt>,
+) -> Result<Symbol, BuildError> {
+    let guard = module.symbol("isRustText")?;
+    let value = module.symbol("text")?;
+    declarations.push(Stmt::function(
+        &guard,
+        vec![value.clone()],
+        vec![Stmt::return_(Expr::well_formed_text(&value))],
+    ));
+    Ok(guard)
+}
+
 pub(crate) fn trim_helper(
     module: &mut ModuleBuilder,
     declarations: &mut Vec<Stmt>,
@@ -182,6 +198,7 @@ pub(crate) fn replace_helper(
 }
 
 mod scalar_pushes;
+mod vector_literals;
 
 #[derive(Debug, PartialEq)]
 enum Item {
@@ -255,6 +272,7 @@ fn plan(ir: &core_ir::Function) -> Option<Fresh> {
 }
 
 pub(super) enum VectorReturn {
+    Literal(vector_literals::Constructor),
     Fresh(Fresh),
     Transfer,
 }
@@ -298,7 +316,9 @@ pub(super) fn vector_exports(
         let id = export.function.0;
         let ir = unit.functions()[id].ir();
         if primitive {
-            if let Some(producer) = scalar_pushes::plan(ir, unit.records()) {
+            if let Some(constructor) = vector_literals::Constructor::check(ir) {
+                fresh.insert(id, VectorReturn::Literal(constructor));
+            } else if let Some(producer) = scalar_pushes::plan(ir, unit.records()) {
                 fresh.insert(id, VectorReturn::Fresh(producer));
             }
         } else if let Some(producer) = plan(ir) {
@@ -325,6 +345,18 @@ pub(super) fn vector_exports(
 /// borrowed string is identity here. Preserve method lookup, receiver,
 /// ignored return value, throws and any mutations the call made.
 pub(super) fn vector_return(
+    module: &mut ModuleBuilder,
+    entry: &Symbol,
+    plan: &VectorReturn,
+) -> Result<Option<Stmt>, BuildError> {
+    // A literal uses the checked scalar arguments directly in its public entry.
+    if matches!(plan, VectorReturn::Literal(_)) {
+        return Ok(None);
+    }
+    vector_kernel(module, entry, plan).map(Some)
+}
+
+fn vector_kernel(
     module: &mut ModuleBuilder,
     entry: &Symbol,
     plan: &VectorReturn,

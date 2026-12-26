@@ -30,6 +30,7 @@ fn function(data: &mut Value, id: l::Id) -> &mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| decl["def_id"] == id)
         .unwrap()
 }
@@ -212,7 +213,7 @@ fn live_view_refuses_changed_provenance_effects_and_control_flow() {
                 p["translated"]["fun_decls"]
                     .as_array_mut()
                     .unwrap()
-                    .push(duplicate);
+                    .push(serde_json::json!({"Ok":duplicate}));
             },
             "original unique LLBC declaration",
         );
@@ -224,6 +225,7 @@ fn live_view_refuses_changed_provenance_effects_and_control_flow() {
                     .as_array_mut()
                     .unwrap()
                     .iter_mut()
+                    .filter_map(|slot| slot.get_mut("Ok"))
                     .find(|d| d["def_id"] == roles.model)
                     .unwrap();
                 let fields = model["kind"]["Struct"].as_array_mut().unwrap();

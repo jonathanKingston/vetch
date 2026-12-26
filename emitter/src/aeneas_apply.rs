@@ -88,7 +88,7 @@ pub fn prepare(
     let source: l::Source =
         serde_json::from_slice(files.llbc).map_err(|error| error.to_string())?;
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
         || source.translated.pointer_width()? != c::PointerWidth::Bits64
     {

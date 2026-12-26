@@ -11,9 +11,14 @@ compiler feature:
 - every fixture the generic Lean checker certifies (`FIXTURES` in
   `tools/certify_aeneas_units.py`).
 
-A feature function is *certified* when it is listed as an export in
-`certify_aeneas_units.py`: the build then compiles it, emits it and requires a
-Lean certificate that passes the kernel (and is refuted for every mutation).
+The ledger counts functions registered in `certify_aeneas_units.py`. This
+inventory reads the fixture definitions. The DOM check evaluates Lean. See tools/certificate_report.py for
+the inventory of a completed kernel run and its mutation tests.
+
+`--json` groups registrations by source. The historical `default` and
+`compact` keys distinguish the shared LLBC and shared Aeneas inputs.
+A function registered for both contributes to each profile and to `overlap`.
+It contributes only once to `unique` and the ledger percentage.
 
 Every other feature function must be named in `tools/proof_coverage.json`
 under `unproved`. That list is a ratchet:
@@ -24,8 +29,8 @@ under `unproved`. That list is a ratchet:
   is not in the base's list fails: new feature functions must ship certified;
 - with `--base REV`, the certified percentage may not drop below the base's.
 
-It also checks that every `dom_*` host import in js-dom has a Lean-guarded
-call in `proof/BrowserBoundary.lean`.
+The pinned Lean toolchain must be on PATH. Each js-dom host import must have
+a signature and a guard module in the evaluated BrowserBoundary registry.
 
 A commit between --base and HEAD whose message has a `Proof-exempt: <reason>`
 trailer (or PROOF_EXEMPT=1 in the environment) turns ratchet failures into
@@ -40,13 +45,17 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 LEDGER = "tools/proof_coverage.json"
+ROADMAP = "SYNTAX-ROADMAP.md"
+BEGIN = "<!-- begin proof inventory -->"
+END = "<!-- end proof inventory -->"
 PUB_FN = re.compile(r"^pub (?:const )?fn (\w+)", re.M)
 EMIT_FIXTURE = re.compile(r'\bemit_fixture\(\s*"(\w+)"')
 HOST_FN = re.compile(r"\bfn (dom_\w+)\s*\(")
-LEAN_CALL = re.compile(r'⟨"(dom_\w+)"')
+LEAN_IMPORT = re.compile(r"^import\s+([A-Za-z_]\w*)\s*$", re.M)
 
 
 def read(rev, path):
@@ -58,13 +67,51 @@ def read(rev, path):
     return result.stdout if result.returncode == 0 else None
 
 
-def certified_exports(text):
-    """(source, fn) pairs from certify_aeneas_units.py's FIXTURES."""
-    for node in ast.parse(text).body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "FIXTURES" for t in node.targets):
-            fixtures = ast.literal_eval(node.value)
-            return {(source, fn) for _, source, _, _, exports, *_ in fixtures for fn in exports}
-    raise SystemExit("certify_aeneas_units.py has no FIXTURES list")
+def registered_exports():
+    """Read the fixture table and its dispatch policy without running the checker."""
+    keys = {"FIXTURES", "DEFAULT_EMITTER", "PER_EXPORT_AENEAS"}
+    values = {}
+    for node in ast.parse(read(None, "tools/certify_aeneas_units.py")).body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if not isinstance(target, ast.Name) or target.id not in keys:
+                continue
+            if target.id in values:
+                raise SystemExit(f"duplicate fixture setting: {target.id}")
+            values[target.id] = ast.literal_eval(node.value)
+    if missing := keys - values.keys():
+        raise SystemExit(f"missing fixture settings: {sorted(missing)}")
+    fixtures, defaults = values["FIXTURES"], values["DEFAULT_EMITTER"]
+    names = {fixture[0] for fixture in fixtures}
+    if len(names) != len(fixtures) or not names or not all(names):
+        raise SystemExit("fixture names must be nonempty and unique")
+    if unknown := defaults - names:
+        raise SystemExit(f"DEFAULT_EMITTER contains unknown fixtures: {sorted(unknown)}")
+    if wrong := values["PER_EXPORT_AENEAS"] - defaults:
+        raise SystemExit(f"PER_EXPORT_AENEAS requires DEFAULT_EMITTER: {sorted(wrong)}")
+
+    default, compact = set(), set()
+    for name, source, _, _, exports, *_ in fixtures:
+        profile = default if name in defaults else compact
+        for fn in exports:
+            if (source, fn) in profile:
+                raise SystemExit(f"{source}: duplicate registration of `{fn}` for the same emitter")
+            profile.add((source, fn))
+    return default, compact
+
+
+def registration_counts(functions, default, compact):
+    def counts(group):
+        in_default, in_compact = group & default, group & compact
+        unique = len(in_default | in_compact)
+        return {"feature_functions": len(group), "default": len(in_default), "compact": len(in_compact),
+                "overlap": len(in_default & in_compact), "unique": unique, "unregistered": len(group) - unique}
+
+    sources = {}
+    for source, fn in sorted(functions):
+        sources.setdefault(source, set()).add((source, fn))
+    return {**counts(functions), "by_source": {src: counts(group) for src, group in sources.items()}}
 
 
 def feature_sources():
@@ -76,8 +123,63 @@ def feature_sources():
     return sources
 
 
-def measure():
-    certified = certified_exports(read(None, "tools/certify_aeneas_units.py"))
+def proof_dependencies(module):
+    """Local proof modules `module` imports, in an order Lean can compile them."""
+    order, seen = [], set()
+
+    def visit(name):
+        path = ROOT / "proof" / f"{name}.lean"
+        if name in seen or not path.exists():
+            return
+        seen.add(name)
+        for imported in LEAN_IMPORT.findall(path.read_text()):
+            visit(imported)
+        order.append(name)
+
+    visit(module)
+    return order[:-1]
+
+
+def lean_bindings_manifest():
+    """Compile BrowserBoundary's local imports and evaluate its real registry."""
+    proof = ROOT / "proof"
+    with tempfile.TemporaryDirectory(prefix="vetch-host-coverage-") as directory:
+        out = Path(directory)
+        env = dict(os.environ, LEAN_PATH=str(out))
+        lean = ["lean", "-DwarningAsError=true"]
+        try:
+            for name in proof_dependencies("BrowserBoundary"):
+                subprocess.run([*lean, f"--root={proof}", "-o", str(out / f"{name}.olean"),
+                                str(proof / f"{name}.lean")], env=env, cwd=ROOT, check=True,
+                               capture_output=True, text=True)
+            completed = subprocess.run([*lean, "--run", str(proof / "BrowserBoundary.lean"), "bindings"],
+                                       env=env, cwd=ROOT, check=True, capture_output=True, text=True)
+            return json.loads(completed.stdout)
+        except subprocess.CalledProcessError as exc:
+            raise SystemExit(f"Cannot verify the Lean DOM binding registry: {exc.stderr}\n{exc.stdout}") from exc
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"Cannot verify the Lean DOM binding registry: {exc}") from exc
+
+
+def guarded_host_names(manifest):
+    """Recognize only entries with the emitted guard module and a signature."""
+    if not isinstance(manifest, dict):
+        raise SystemExit("Invalid Lean DOM binding registry")
+    imports, signatures = manifest.get("imports"), manifest.get("host_signatures")
+    if not isinstance(imports, dict) or not isinstance(signatures, dict) or imports.keys() != signatures.keys():
+        raise SystemExit("Lean DOM binding registry imports and signatures do not match")
+    for name, binding in imports.items():
+        sig = signatures[name]
+        if (binding != ["./dom-checked.mjs", name] or not isinstance(sig, list) or len(sig) != 2
+                or not isinstance(sig[0], list) or not all(isinstance(v, str) and v for v in sig[0])
+                or not isinstance(sig[1], str) or not sig[1]):
+            raise SystemExit(f"Invalid Lean DOM binding registry entry: {name}")
+    return set(imports)
+
+
+def fixture_functions(profiles=None):
+    default, compact = profiles if profiles is not None else registered_exports()
+    certified = default | compact
     sources = feature_sources() | {source for source, _ in certified}
     functions = set()
     for source in sorted(sources):
@@ -85,11 +187,17 @@ def measure():
         if text is None:
             raise SystemExit(f"{source}: feature fixture is missing")
         functions |= {(source, fn) for fn in PUB_FN.findall(text)}
+    return functions
+
+
+def measure(profiles=None):
+    profiles = profiles if profiles is not None else registered_exports()
+    functions = fixture_functions(profiles)
     hosts = set()
     for rust in (ROOT / "browser-rust/js-dom/src").glob("*.rs"):
         hosts |= set(HOST_FN.findall(rust.read_text()))
-    guarded = set(LEAN_CALL.findall((ROOT / "proof/BrowserBoundary.lean").read_text()))
-    return functions, certified, hosts, guarded
+    guarded = guarded_host_names(lean_bindings_manifest())
+    return functions, profiles[0] | profiles[1], hosts, guarded
 
 
 def ledger_entries(text):
@@ -100,6 +208,27 @@ def ledger_entries(text):
 
 def percent(part, whole):
     return 100.0 * part / whole if whole else 100.0
+
+
+def roadmap_inventory(text, counts):
+    """Replace just the marked inventory, leaving the editorial priorities intact."""
+    if text.count(BEGIN) != 1 or text.count(END) != 1 or text.index(END) < text.index(BEGIN):
+        raise ValueError(f"{ROADMAP} requires one ordered pair of inventory markers")
+    registered, total = counts["unique"], counts["feature_functions"]
+    lines = [
+        f"The local ledger registers **{registered} of {total}** public fixture functions "
+        f"({percent(registered, total):.1f}%).",
+        f"It includes {counts['default']} shared LLBC entries and {counts['compact']} shared Aeneas scalar-unit",
+        f"entries. The count excludes {counts['overlap']} duplicate registrations.",
+        f"The number of unregistered functions is **{counts['unregistered']}**.",
+    ]
+    remaining = [(row["unregistered"], path) for path, row in counts["by_source"].items()
+                 if row["unregistered"]]
+    if remaining:
+        lines.extend(["", "| Largest gaps by source | Unregistered |", "| --- | ---: |"])
+        for n, path in sorted(remaining, key=lambda item: (-item[0], item[1]))[:5]:
+            lines.append(f"| [`{Path(path).name}`]({path}) | {n} |")
+    return text.partition(BEGIN)[0] + BEGIN + "\n\n" + "\n".join(lines) + "\n\n" + END + text.partition(END)[2]
 
 
 def base_percent(base):
@@ -122,19 +251,25 @@ def exemption(base):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--base", help="git revision whose ledger new work is compared against")
-    parser.add_argument("--json", action="store_true", help="print the measurement as JSON")
+    parser.add_argument("--json", action="store_true", help="include registrations by source and shared input format")
     parser.add_argument("--write", action="store_true",
-                        help="rewrite the ledger's unproved list and percentage from the tree "
+                        help="refresh the ledger and the marked proof inventory in the syntax roadmap "
                              "(for removing entries; CI still refuses additions)")
     args = parser.parse_args(argv)
 
-    functions, certified, hosts, guarded = measure()
+    profiles = registered_exports()
+    functions, certified, hosts, guarded = measure(profiles)
     proved = functions & certified
     missing_certified = sorted(certified - functions)
     unproved_now = functions - certified
     pct = round(percent(len(proved), len(functions)), 1)
 
     if args.write:
+        roadmap = read(None, ROADMAP)
+        if roadmap is not None:
+            refreshed = roadmap_inventory(roadmap, registration_counts(functions, *profiles))
+            if refreshed != roadmap:
+                (ROOT / ROADMAP).write_text(refreshed)
         grouped = {}
         for source, fn in sorted(unproved_now):
             grouped.setdefault(source, []).append(fn)
@@ -166,7 +301,7 @@ def main(argv=None):
         if previous is not None and pct < previous:
             ratchet.append(f"certified share fell from {previous}% to {pct}%")
     for host in sorted(hosts - guarded):
-        ratchet.append(f"js-dom host `{host}` has no Lean-guarded call in proof/BrowserBoundary.lean")
+        ratchet.append(f"js-dom host `{host}` is absent from the Lean DOM guard registry")
 
     report = {
         "feature_functions": len(functions),
@@ -176,10 +311,11 @@ def main(argv=None):
         "dom_hosts_guarded": len(hosts & guarded),
     }
     if args.json:
+        report["registrations"] = registration_counts(functions, *profiles)
         print(json.dumps(report, indent=2))
     else:
-        print(f"Lean-certified feature functions: {len(proved)}/{len(functions)} ({pct}%)")
-        print(f"js-dom host calls with Lean-proved guards: {len(hosts & guarded)}/{len(hosts)}")
+        print(f"Registered {len(proved)}/{len(functions)} feature functions for Lean checking ({pct}%).")
+        print(f"Lean guard entries match {len(hosts & guarded)}/{len(hosts)} js-dom host names.")
 
     exempt = os.environ.get("PROOF_EXEMPT") == "1" or (args.base and exemption(args.base))
     for message in errors:

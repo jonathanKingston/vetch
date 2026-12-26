@@ -6,12 +6,17 @@
 - examples/canvas-dom draws with `CanvasRenderingContext2d`. Its page reads the
   pixels back and checks that a negative arc radius reaches Rust as Err.
 """
+from llbc import llbc_decls, llbc_path
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 import threading
+
+from test_validation import require_rejection
 
 ROOT = Path(__file__).resolve().parents[1]
 # (example crate, crate name in LLBC, page files, pass text, success message)
@@ -39,8 +44,8 @@ class QuietHandler(SimpleHTTPRequestHandler):
         pass
 
 
-def build(bundle, rust_env, temp, example, crate, files):
-    """Return a site folder with the page, the app and the checked host."""
+def build_host(rust_env, temp):
+    """Generate one fresh checked host and binding table for this batch."""
     run = partial(subprocess.run, check=True)
     oleans = temp / "dom-examples-lean"
     oleans.mkdir(parents=True, exist_ok=True)
@@ -49,14 +54,19 @@ def build(bundle, rust_env, temp, example, crate, files):
                    "BrowserBoundary"]:
         run(["lean", "-DwarningAsError=true", "--root=proof", "-o", oleans / f"{module}.olean",
              f"proof/{module}.lean"], cwd=ROOT, env=lean_env)
+    with (oleans / "dom-bindings.json").open("w") as out:
+        run(["lean", "--run", "proof/BrowserBoundary.lean", "bindings"], cwd=ROOT, env=lean_env, stdout=out)
+    with (oleans / "dom-checked.mjs").open("w") as out:
+        run(["lean", "--run", "proof/BrowserBoundary.lean", "js"], cwd=ROOT, env=lean_env, stdout=out)
+    return oleans
+
+
+def build(bundle, rust_env, temp, host, example, crate, files):
+    """Return a site folder with the page, the app and its own copy of the host."""
+    run = partial(subprocess.run, check=True)
     site = temp / f"{example}-site"
     dist = site / "dist"
     dist.mkdir(parents=True, exist_ok=True)
-    bindings = temp / f"{example}-bindings.json"
-    with bindings.open("w") as out:
-        run(["lean", "--run", "proof/BrowserBoundary.lean", "bindings"], cwd=ROOT, env=lean_env, stdout=out)
-    with (dist / "dom-checked.mjs").open("w") as out:
-        run(["lean", "--run", "proof/BrowserBoundary.lean", "js"], cwd=ROOT, env=lean_env, stdout=out)
     llbc = temp / f"{example}.llbc"
     run([Path(bundle) / "charon", "cargo", "--merge-crates", "--merged-crate-name", crate,
          "--preset=aeneas", "--sysroot=default", "--no-dedup-serialized-ast", f"--dest-file={llbc}",
@@ -64,22 +74,76 @@ def build(bundle, rust_env, temp, example, crate, files):
         cwd=ROOT / "examples" / example,
         env=dict(rust_env, CARGO_TARGET_DIR=str(ROOT / "target" / example),
                  CARGO_PROFILE_DEV_OVERFLOW_CHECKS="true"))
-    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, dist / f"{example}.mjs", bindings], cwd=ROOT)
-    for name in ["scalar.mjs", "dom-idl.mjs"]:
-        shutil.copyfile(ROOT / "dist" / name, dist / name)
+    run([ROOT / "target/emitter/debug/llbc-emit-js", llbc, dist / f"{example}.mjs", host / "dom-bindings.json"],
+        cwd=ROOT)
+    shutil.copyfile(host / "dom-checked.mjs", dist / "dom-checked.mjs")
+    shutil.copyfile(ROOT / "dist/dom-idl.mjs", dist / "dom-idl.mjs")
     for name in files:
         shutil.copyfile(ROOT / "browser" / example / name, site / name)
     return site
 
 
 def verify(bundle, rust_env, temp, chrome, no_sandbox):
+    host = build_host(rust_env, temp)
     for example, crate, files, expected, message in EXAMPLES:
-        verify_example(bundle, rust_env, temp, chrome, no_sandbox, example, crate, files, expected)
+        site = build(bundle, rust_env, temp, host, example, crate, files)
+        verify_example(site, temp, chrome, no_sandbox, example, expected)
         print(message)
+    check_dom_guards(ROOT / "target/emitter/debug/llbc-emit-js", temp, host / "dom-bindings.json")
 
 
-def verify_example(bundle, rust_env, temp, chrome, no_sandbox, example, crate, files, expected):
-    site = build(bundle, rust_env, temp, example, crate, files)
+def check_dom_guards(emitter, temp, policy):
+    """Exercise the live state boundary and mutate the actual merged callback crate."""
+    subprocess.run(["node", ROOT / "tools/verify_dom_state.mjs",
+                    temp / "events-dom-site/dist/events-dom.mjs",
+                    temp / "fetch-dom-site/dist/fetch-dom.mjs"], check=True, timeout=30)
+    source = json.loads((temp / "events-dom.llbc").read_bytes())
+
+    def named(name):
+        [decl] = [d for d in llbc_decls(source["translated"]["fun_decls"])
+                  if d and d["item_meta"]["is_local"]
+                  and llbc_path(d["item_meta"]["name"])[-1].get("Ident") == [name, 0]]
+        return decl
+
+    def reject(label, record, key, replacement, diagnostic):
+        with tempfile.TemporaryDirectory(dir=temp) as folder:
+            llbc, output = (Path(folder) / name for name in ["input.llbc", "output.mjs"])
+            original = record[key]
+            try:
+                record[key] = replacement
+                llbc.write_text(json.dumps(source, separators=(",", ":")))
+            finally:
+                record[key] = original
+            result = subprocess.run([emitter, llbc, output, policy], text=True,
+                                    capture_output=True, timeout=30)
+            require_rejection(result, label, diagnostic)
+            if output.exists() or output.with_suffix(".d.mts").exists():
+                raise AssertionError(f"{label} wrote a rejected module")
+
+    steps = named("mount")["body"]["Structured"]["body"]["statements"]
+    cast = next(i for i, step in enumerate(steps) if isinstance(step["kind"], dict)
+                and "Assign" in step["kind"] and "UnaryOp" in step["kind"]["Assign"][1])
+    operand = steps[cast]["kind"]["Assign"][1]["UnaryOp"][1]["Const"]["Untagged"]
+    unwind = steps[cast + 1]["kind"]["Call"]["on_unwind"]
+    unmount = named("unmount")
+    reject("altered callback identity", operand["kind"]["FnDef"]["kind"], "Fun", unmount["def_id"],
+           "invalid callback FnDef constant, bound identity or reification")
+    reject("unsafe callback", named("on_input")["signature"], "is_unsafe", True,
+           "callback path requires safe local named Rust functions")
+    reject("shared state mutation", unmount["signature"]["inputs"][0]["Untagged"]["Ref"], 2, "Shared",
+           "invalid DOM constructor or unmount signature")
+    write = unmount["body"]["Structured"]["body"]["statements"][1]
+    reject("effect in callback unwind", unwind, "statements", [write, *unwind["statements"]],
+           "expected a drop-only DOM cleanup")
+    listen = next(step["kind"]["Call"]["call"] for step in steps[cast + 2:]
+                  if isinstance(step["kind"], dict) and "Call" in step["kind"])
+    # The first two arguments are both &str. Only ownership distinguishes
+    # moving the same temporary a second time from moving the event name.
+    reject("second move of a listener argument", listen["args"], 1, listen["args"][0],
+           "invalid or uninitialized DOM place")
+
+
+def verify_example(site, temp, chrome, no_sandbox, example, expected):
     handler = partial(QuietHandler, directory=site)
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -102,7 +166,6 @@ def verify_example(bundle, rust_env, temp, chrome, no_sandbox, example, crate, f
 if __name__ == "__main__":
     import argparse
     import os
-    import tempfile
     parser = argparse.ArgumentParser()
     parser.add_argument("--aeneas-dir", type=Path, required=True)
     parser.add_argument("--chrome", required=True)

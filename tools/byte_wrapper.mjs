@@ -2,6 +2,7 @@
 // pinned compiler's optimized, scalar, little-endian LLVM IR for a single
 // fn(&[u8]) -> [u8; N]. Only the configured block ABI may leave this module.
 // Reject instructions outside this straight-line/forward-branch subset.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -66,8 +67,8 @@ function blocks(state, data, count) {
 // Validate the selected LLBC body separately from the rustc call site. The
 // binding still asserts semantic equivalence between two Rust functions.
 function checkKernel(llbc, path, words, stride) {
-  const functions = llbc.translated.fun_decls.filter(fn =>
-    fn?.item_meta.name.map(id => id.Ident?.[0]).join('::') === path);
+  const functions = llbcDecls(llbc.translated.fun_decls).filter(fn =>
+    fn && llbcPath(fn.item_meta.name).map(id => id.Ident?.[0]).join('::') === path);
   const signature = functions[0]?.signature;
   const unit = signature?.output.Untagged.Adt;
   requireShape(!llbc.has_errors && functions.length === 1 && signature.abi === 'Rust' &&
@@ -90,7 +91,7 @@ export function lower(ir, bindings, blockFile, llbc) {
   const validName = s => typeof s === 'string' && /^[a-zA-Z_][a-zA-Z_0-9]*$/.test(s);
   const root = bindings.dependency_root.split('::');
   const symbol = external.split('::');
-  requireShape(validName(entry) && !['view','offset','blocks','swap','kernel','Uint8Array','BigInt','Number','DataView','Array','Uint32Array','Error','TypeError','RangeError'].includes(entry) &&
+  requireShape(validName(entry) && !['then','view','offset','blocks','swap','kernel','Uint8Array','BigInt','Number','DataView','Array','Uint32Array','Error','TypeError','RangeError'].includes(entry) &&
     root.every(validName) && symbol.every(validName) &&
     symbol[0] === root[0] && !bindings.exports, 'invalid linkage');
   requireShape([words, stride].every(n => Number.isSafeInteger(n) && n > 0 && n <= 65536),

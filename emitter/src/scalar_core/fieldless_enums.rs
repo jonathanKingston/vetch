@@ -39,11 +39,15 @@ impl Enums {
     pub(crate) fn identify(source: &l::Source) -> Self {
         let mut table = Self::default();
         for declaration in source.translated.type_decls.iter().flatten() {
+            // Route explicit integer layouts through the same schema check.
+            // A selected narrow enum then reports the unsupported repr at its
+            // declaration, before its discriminant looks like a generic effect.
             if declaration.kind.get("Enum").is_some()
                 && declaration.layout.as_array().is_some_and(|entries| {
                     entries.iter().any(|entry| {
-                        entry.pointer("/value/repr/explicit_discr_type/Unsigned")
-                            == Some(&json!("U32"))
+                        entry
+                            .pointer("/value/repr/explicit_discr_type/Unsigned")
+                            .is_some_and(Value::is_string)
                     })
                 })
             {

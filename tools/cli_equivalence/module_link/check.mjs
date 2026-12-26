@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {join,resolve} from 'node:path';
 import {absent,artifacts,Contracts,hash,load,matchPair,moduleAt,pair,refusal,run,save,success}
@@ -127,8 +128,8 @@ for(const width of ['host','wasm32']){
     ['step','LLBC dependency body: invalid value: map, expected map with a single key'],
     ['extern','standalone input cannot carry host authority']]) {
     const source=load(input);
-    const root=source.translated.fun_decls.find(d=>d?.item_meta.is_local&&
-      d.item_meta.name.at(-1).Ident[0]===(name==='extern'?'read':name));
+    const root=llbcDecls(source.translated.fun_decls).find(d=>d?.item_meta.is_local&&
+      d.item_meta.name.Untagged.elem.Ident[0]===(name==='extern'?'read':name));
     if(name==='extern') root.item_meta.is_extern=true;
     else root.body={};
     const forged=save(file(width+'-'+name+'.llbc'),source);

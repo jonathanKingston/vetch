@@ -1,8 +1,8 @@
 # Signed and binary64 operations on shared LLBC
 
-This is opt-in through `scalar-unit-emit llbc` with
-`checked_rust_scalars`. The selected private counter kernel, production CLI,
-host capabilities, storage policy and binding defaults stay unchanged.
+The default LLBC compiler and `scalar-unit-emit llbc` with
+`checked_rust_scalars` support signed and binary64 operations.
+The checks below compare these two entry points with native Rust.
 
 ## Source and target contract
 
@@ -55,15 +55,14 @@ cargo build --locked --offline -j 1 --manifest-path emitter/Cargo.toml \
 ```
 
 Each of the three existing fixture checks in `tools/verify.py` already has a
-fresh Charon input, overflow-checked native executable, legacy JS and sibling
-declarations. Keep the original checks and the legacy scalar dependency for
-generics. Run the following additional check once per fixture, with a distinct
+fresh Charon input, overflow-checked native executable, default compiler JS
+and sibling declarations. Run the following check once per fixture, with a distinct
 new output directory for each. The last argument is the pinned TypeScript
 compiler script.
 
 ```sh
 node tools/verify_shared_signed_float.mjs "$TARGET/debug" "$LLBC" "$NATIVE" \
-  "$LEGACY_MJS" "$NEW_DIR" node_modules/typescript/bin/tsc
+  "$DEFAULT_MJS" "$NEW_DIR" node_modules/typescript/bin/tsc
 ```
 
 | LLBC input | Whole module | Additional differential coverage |
@@ -72,7 +71,7 @@ node tools/verify_shared_signed_float.mjs "$TARGET/debug" "$LLBC" "$NATIVE" \
 | `bit_ops.llbc` | 19 exports | Seven signed operations and shift counts |
 | `generics.llbc` | 14 exports | Signed selection and pair construction |
 
-The verifier compares Rust, Core, legacy JS and the exact generated JS.
+The verifier compares Rust, Core, default compiler JS and direct unit JS.
 It checks invalid arguments, error class and message, deterministic bytes,
 export sets and bidirectional strict TypeScript assignability. The signed
 fixture additionally pins the Rust file, JS and declaration SHA-256 values,

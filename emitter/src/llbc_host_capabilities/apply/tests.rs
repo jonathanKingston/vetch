@@ -95,7 +95,7 @@ fn unchanged_apply_separates_save_model_from_fresh_render_model_and_editing() {
     assert_eq!(sites.render_function, 137);
     assert_eq!(sites.render_call, 154);
 
-    let root = "/translated/fun_decls/100/body/Structured/body/statements";
+    let root = "/translated/fun_decls/100/Ok/body/Structured/body/statements";
     let saved = format!("{root}/3/kind/Switch/branches/0/statements");
     let skipped = format!("{root}/3/kind/Switch/branches/1/statements");
     for (path, replacement) in [

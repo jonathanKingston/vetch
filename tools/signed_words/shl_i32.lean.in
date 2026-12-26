@@ -1,0 +1,28 @@
+def wrong_shl_i32 : Sample :=
+  ⟨"shl_i32", [.num (-3), .num 1], word (fun v : I32 => v.val)
+    (SignedModel.shl_i32 (I32.ofIntCore (-3) (by decide)) (U32.ofNatCore 1 (by decide))), false⟩
+
+def upper_shl_i32 : Sample :=
+  ⟨"shl_i32", [.num (-3), .num 32], overflow
+    (SignedModel.shl_i32 (I32.ofIntCore (-3) (by decide)) (U32.ofNatCore 32 (by decide))) rfl, false⟩
+
+def shl_i32_agreement (p : Program) : Prop :=
+  ∀ (x : I32) (y : U32),
+    WordAgreement (SignedModel.shl_i32 x y) signed p "shl_i32" [.num x.val, .num y.val]
+
+theorem shl_i32_agrees (p : Program)
+    (he : (entry p "shl_i32" [.i32,.u32]).isSome = true)
+    (hop : ∀ x y : Int, body p "shl_i32" [.i32,.u32] [.num x, .num y] =
+      if y < 0 ∨ y >= 32 then .error .thrown else .ok (.num
+        (ofInt32Bits ((toUint32 x <<< (toUint32 y % 32)) % 4294967296)), []))
+    : shl_i32_agreement p := by
+  intro x y
+  refine checkedWord he (validIU x y) ?_
+  rw [hop]
+  change Matches (x.shiftLeft y.val) signed _
+  unfold IScalar.shiftLeft
+  by_cases hy : y.val < 32
+  · rw [ite_eq_left (show y.val < IScalarTy.I32.numBits from hy), ite_eq_right (by omega), shiftBits x y hy]
+    exact .inl ⟨_, rfl, rfl⟩
+  · rw [ite_eq_right (show ¬y.val < IScalarTy.I32.numBits from hy), ite_eq_left (by omega)]
+    exact .inr ⟨rfl, rfl⟩

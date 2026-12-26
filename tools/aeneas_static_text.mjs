@@ -1,8 +1,10 @@
 // The complete, unchanged Rust host crate. Extract once for the original,
 // shared LLBC and both opt-in Aeneas artifacts. Only the two externs are opaque.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {checkEffects, prepareEffects} from './aeneas_static_text_effects.mjs';
@@ -119,11 +121,11 @@ for (const [key,reason,edit] of [
   ['different-global',mismatch,({label})=>label.value.Untagged.kind.Str='other'],
 ]) {
   const t=load(llbc).translated;
-  const find=name=>t.fun_decls.find(fn=>fn?.item_meta.name.at(-1)?.Ident?.[0]===name);
+  const find=name=>llbcDecls(t.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem?.Ident?.[0]===name);
   const statements=find('render').body.Structured.body.statements.map(s=>s.kind);
   const sink=statements.filter(s=>s.Call)[1].Call;
   const promoted=statements.find(s=>s.Assign?.[1]?.Ref?.place.kind.Global).Assign[1].Ref;
-  edit({producer:find('format_count'),sink,label:t.global_decls[promoted.place.kind.Global.id]});
+  edit({producer:find('format_count'),sink,label:t.global_decls[promoted.place.kind.Global.id].Ok});
   const replacement=save(file(key+'.llbc'),{...load(llbc),translated:t});
   const bound=save(file(key+'-selection.json'),{...selection,source_artifacts:{...artifacts,llbc:read(replacement)}});
   reject(key,save(file(key+'.json'),{...raw,source_target:{...header,llbc_sha256:hash(replacement),
@@ -144,7 +146,7 @@ prepareEffects(controls);
 let expected;
 for (const name of ['legacy','llbc','ordinary','compact']) {
   const js=file('dist/'+name+'.mjs');
-  if (name==='legacy') f.run(name,join(bin,'llbc-emit-js'),[llbc,js,join(root,'bindings.json')]);
+  if (name==='legacy') f.run(name,legacyReference(bin),[llbc,js,join(root,'bindings.json')]);
   else if (name==='llbc') f.run(name,emit,['llbc',llbc,llbcSpec,js,'--host-bindings',policy]);
   else {
     const again=file('dist/'+name+'-repeat.mjs');

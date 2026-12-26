@@ -19,6 +19,7 @@ pub(super) fn check_declaration(id: l::Id, d: &l::Declaration) -> Result<()> {
 pub(super) enum StandardVecMethod {
     Len,
     Remove,
+    Pop(l::Id),
 }
 
 pub(super) fn check_standard_vec_method(
@@ -36,6 +37,11 @@ pub(super) fn check_standard_vec_method(
             json!([{"Untagged":{"Ref":[{"Var":{"Free":0}},ty,"Shared"]}}]),
             usize_type,
         ),
+        StandardVecMethod::Pop(option) => (
+            "pop",
+            json!([{"Untagged":{"Ref":[{"Var":{"Free":0}},ty,"Mut"]}}]),
+            json!({"Untagged":{"Adt":{"id":option,"generics":super::args(var),"builtin":null}}}),
+        ),
         StandardVecMethod::Remove => (
             "remove",
             json!([{"Untagged":{"Ref":[{"Var":{"Free":0}},ty,"Mut"]}}, usize_type]),
@@ -45,7 +51,7 @@ pub(super) fn check_standard_vec_method(
     let mut generics = parameters(
         json!([{"index":0,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true}]),
     );
-    generics["outlives"] = json!((0..2).map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
+    generics["outlives"] = json!((0..2).map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
     let expected_impl = json!({"Impl":{"Ty":{"params":parameters(json!([])),"skip_binder":vector(id,bound),"kind":"InherentImplBlock"}}});
     if !matches!(d.item_meta.name.as_slice(), [a,b,l::PathPart::Other(value),m]
         if a.ident()==Some("alloc") && b.ident()==Some("vec") && m.ident()==Some(name)

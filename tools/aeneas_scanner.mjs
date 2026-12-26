@@ -41,7 +41,7 @@ try {
   assert.equal(report.source,'79ccca1eefe5eaa010bd687c1219b8e9028bcf3c4a43993cec337917536caf77','scanner source must remain unchanged');
   const llbcBytes=fs.readFileSync(llbc), leanBytes=fs.readFileSync(leanSource);
   const extraction=JSON.parse(llbcBytes),targets=extraction.translated.target_information;
-  assert.equal(extraction.has_errors,false);assert.equal(extraction.charon_version,'0.1.336');assert.equal(extraction.translated.preset,'Aeneas');
+  assert.equal(extraction.has_errors,false);assert.equal(extraction.charon_version,'0.1.343');assert.equal(extraction.translated.preset,'Aeneas');
   assert.equal(targets.length,1);assert.equal(targets[0].value.target_pointer_size,8);
   const widthSource=path.join(out,'Width.lean');fs.writeFileSync(widthSource,'def main : IO Unit := IO.println System.Platform.numBits\n');
   const observed=run('runtime-width','lean',['-DwarningAsError=true','--run',widthSource]).stdout.trim();assert.equal(observed,'64');

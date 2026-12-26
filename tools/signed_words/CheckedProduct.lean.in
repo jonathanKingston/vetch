@@ -1,0 +1,23 @@
+theorem checked_@fn@ (x y : I32) :
+    OptionAgreement (SignedModel.@fn@ x y) signed ((I32.checked_mul x y).map signed)
+      Actual.program "@fn@" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_@fn@ (pairOk x y) ?_
+  have left := product_operand x
+  have right := product_operand y
+  have info := rounded_checked_product x y
+  cases h : I32.checked_mul x y with
+  | none =>
+    rw [h] at info
+    refine ⟨@fallback@, by simp [SignedModel.@fn@, Aeneas.Std.lift, h@unwrap@], ?_⟩
+    rcases info with under | over
+    · option_body
+    have lo : ¬ roundDouble (x.val * y.val) < -2147483648 := by omega
+    option_body
+  | some z =>
+    rw [h] at info
+    change roundDouble (x.val * y.val) = z.val at info
+    have hz : -2147483648 ≤ z.val ∧ z.val < 2147483648 := z.hBounds
+    have lo : ¬ z.val < -2147483648 := by omega
+    have hi : ¬ z.val > 2147483647 := by omega
+    refine ⟨z, by simp [SignedModel.@fn@, Aeneas.Std.lift, h@unwrap@], ?_⟩
+    option_body

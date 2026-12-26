@@ -1,6 +1,8 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {createHash} from 'node:crypto';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
@@ -41,7 +43,7 @@ const read = 'expected matching checked u32 operands and live record reads';
 const loan = 'expected a closed scalar field update';
 function changeLoan(u, s) {
   const src = JSON.parse(s.source_artifacts.llbc);
-  const edit = src.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === 'flip');
+  const edit = llbcDecls(src.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === 'flip');
   edit.signature.inputs[0].Untagged.Ref[2] = 'Shared';
   const bytes = JSON.stringify(src);
   s.source_artifacts.llbc = bytes;
@@ -80,7 +82,7 @@ const bindings = save(file('bindings.json'), {owned_collections: true, export_on
 copyFileSync(runtime, file('scalar.mjs'));
 assert.equal(hash(runtime), hash(file('scalar.mjs')));
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on',
   join(root, 'tools/aeneas_sections_native.rs'), '-o', native]);
