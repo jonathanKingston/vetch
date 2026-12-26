@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 charon=${1:?path to the pinned Charon binary}
 runtime=${2:?path to the generated scalar.mjs}
-[[ $("$charon" version) == *e24d723784bbaf54f33165d3b50ef1fe056de168* ]] || {
+[[ $("$charon" version) == *bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9* ]] || {
   echo "Use the Charon revision pinned in tools/build.sh" >&2
   exit 1
 }

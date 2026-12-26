@@ -2,6 +2,7 @@
 // Work only on a fresh extraction. Charon is used for declaration identity,
 // effects and the bytes of promoted strings. Lean checks both values against
 // the original functional definition, independently of the candidate trace.
+import { llbcPath, llbcTables } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {ownedSequence} from './aeneas_promoted_printer.mjs';
@@ -41,13 +42,13 @@ function calls(fn, funs) {
 export function vectorInput(raw, doc) {
   const {source, bytes} = ownedSequence(raw, doc);
   assert(bytes.length <= 8, 'constructor bound');
-  const {fun_decls: funs, type_decls: types, trait_decls: traits, crate_name: crate} = doc.translated;
-  const named = funs.filter(f => f?.item_meta.is_local && f.item_meta.name.length === 2);
+  const {fun_decls: funs, type_decls: types, trait_decls: traits, crate_name: crate} = llbcTables(doc.translated);
+  const named = funs.filter(f => f?.item_meta.is_local && llbcPath(f.item_meta.name).length === 2);
   assert.equal(named.length, 3);
   const name = f => {
     assert(named.includes(f), 'expected a local function');
-    const key = serial(f.item_meta.name[1].Ident[0]);
-    assert.deepEqual(f.item_meta.name, [ident(crate), ident(key)]);
+    const key = serial(llbcPath(f.item_meta.name)[1].Ident[0]);
+    assert.deepEqual(llbcPath(f.item_meta.name), [ident(crate), ident(key)]);
     assert(!f.signature.is_unsafe && !f.signature.is_variadic && f.body.Structured);
     return key;
   };
@@ -66,7 +67,7 @@ export function vectorInput(raw, doc) {
   assert.equal(consume.signature.inputs.length, 2);
   assert.deepEqual(calls(consume, funs), []);
   function vector(f, method, borrow) {
-    const path = f.item_meta.name;
+    const path = llbcPath(f.item_meta.name);
     assert(!f.item_meta.is_local && !f.signature.is_unsafe && !f.signature.is_variadic);
     assert.equal(f.body, 'Opaque');
     assert.deepEqual(path, [ident('alloc'), ident('vec'), path[2], ident(method)]);
@@ -74,16 +75,16 @@ export function vectorInput(raw, doc) {
     if (method === 'index') {
       assert.equal(impl.Trait.is_negative, false);
       const tr = impl.Trait.impl_trait.Untagged.skip_binder;
-      assert.deepEqual(traits[tr.id].item_meta.name, ['core', 'ops', 'index', 'Index'].map(ident));
+      assert.deepEqual(llbcPath(traits[tr.id].item_meta.name), ['core', 'ops', 'index', 'Index'].map(ident));
     } else {
       const id = impl.Ty.skip_binder.Untagged.Adt.id;
-      assert.deepEqual(types[id].item_meta.name, ['alloc', 'vec', 'Vec'].map(ident));
+      assert.deepEqual(llbcPath(types[id].item_meta.name), ['alloc', 'vec', 'Vec'].map(ident));
     }
     const {inputs, output} = f.signature;
     if (borrow) assert.equal(inputs[0].Untagged.Ref[2], borrow);
     else assert.deepEqual(inputs, []);
     const id = (borrow ? inputs[0].Untagged.Ref[1] : output).Untagged.Adt.id;
-    assert.deepEqual(types[id].item_meta.name, ['alloc', 'vec', 'Vec'].map(ident));
+    assert.deepEqual(llbcPath(types[id].item_meta.name), ['alloc', 'vec', 'Vec'].map(ident));
     return id;
   }
   const construction = calls(make, funs);
@@ -93,7 +94,7 @@ export function vectorInput(raw, doc) {
   assert.equal(vector(index, 'index', 'Shared'), id);
   for (const i of bytes.keys()) {
     // ownedSequence checks the shared borrow, trait and move of each from call.
-    assert.equal(construction[1 + 2 * i].item_meta.name.at(-1).Ident[0], 'from');
+    assert.equal(construction[1 + 2 * i].item_meta.name.Untagged.elem.Ident[0], 'from');
     assert.equal(vector(construction[2 + 2 * i], 'push', 'Mut'), id);
   }
   const bound = bindBorrowedText(source);

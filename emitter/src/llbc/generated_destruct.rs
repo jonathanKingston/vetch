@@ -82,7 +82,7 @@ pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
     }
     expected_trait_generics["types"] = json!([]);
     expected_trait_generics["regions"] = json!([{"index":0,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true}]);
-    expected_trait_generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":0}}}},{"Var":{"Bound":[1,0]}}]}]);
+    expected_trait_generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":0}}}},{"Var":{"Bound":[1,0]}}]}]);
     if trait_method["params"] != expected_trait_generics {
         return Err(refusal());
     }
@@ -251,7 +251,7 @@ pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
     }
     let mut expected_generics = entry["generics"].clone();
     expected_generics["regions"] = json!([region]);
-    expected_generics["outlives"] = json!((0..types.len()).map(|i|json!({"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":i}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
+    expected_generics["outlives"] = json!((0..types.len()).map(|i|json!({"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":i}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
     if serde_json::to_value(&function.generics).ok() != Some(expected_generics)
         || function.src
             != json!({"TraitImpl":{"impl_ref":{"id":id,"generics":args(json!([]),json!(generic_types))},"trait_ref":entry["impl_trait"],"item_id":0,"reuses_default":false}})

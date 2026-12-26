@@ -134,7 +134,7 @@ for(const width of ['host','wasm32']){
     ['copy','payload Copy witness mismatch',(_,s)=>{s[5].Assign[1].Use[0].Copy[1].Untagged.kind.TraitImpl.id=999;}],
     ['place','payload local annotation mismatch',(_,s)=>{s[6].Assign[0].ty.Untagged.Adt.generics.types.reverse();}],
   ]){
-    const doc=load(input),s=doc.translated.fun_decls[20].body.Structured.body.statements.map(x=>x.kind);
+    const doc=load(input),s=doc.translated.fun_decls[20].Ok.body.Structured.body.statements.map(x=>x.kind);
     change(s[6].Assign[1].Aggregate,s);
     const id=width+'-bad-'+label;
     reject(id,save(file(id+'.llbc'),doc),file(width+'-flip.json'),'Result input 20: '+reason);

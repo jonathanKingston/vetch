@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -41,7 +42,7 @@ const read = 'expected matching checked u32 operands and live record reads';
 const loan = 'expected a closed scalar field update';
 function changeLoan(u, s) {
   const src = JSON.parse(s.source_artifacts.llbc);
-  const edit = src.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === 'flip');
+  const edit = llbcDecls(src.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === 'flip');
   edit.signature.inputs[0].Untagged.Ref[2] = 'Shared';
   const bytes = JSON.stringify(src);
   s.source_artifacts.llbc = bytes;

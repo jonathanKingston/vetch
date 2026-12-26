@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 // Return-only fieldless enum layouts. No authority for enum inputs, a host
 // adapter or a bare record is implied by an owned collection selection.
 import assert from 'node:assert/strict';
@@ -78,7 +79,7 @@ for(const width of ['host','wasm32']) {
         ['layout',d=>d.layout=[],'scalar Core refuses statement/effect'],
       ]) {
         const doc=load(source);
-        const [decl,...others]=doc.translated.type_decls.filter(d=>d?.item_meta.is_local&&d.kind?.Enum);
+        const [decl,...others]=llbcDecls(doc.translated.type_decls).filter(d=>d?.item_meta.is_local&&d.kind?.Enum);
         assert(decl && !others.length);
         alter(decl);
         const input=save(file(id+'-'+label+'.llbc'),doc);

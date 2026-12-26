@@ -126,7 +126,7 @@ of 196 js-dom host calls guarded.
 | Input | Pin |
 | --- | --- |
 | Rust and components | `rust-toolchain.toml`: `nightly-2026-11-25` |
-| Charon and Aeneas | `nightly-2026.12.06-7d2dc39` release bundle; versions checked by `tools/build.sh` |
+| Charon and Aeneas | `nightly-2026.12.21-6aaefc2` release bundle; versions checked by `tools/build.sh` |
 | Lean | `lean-toolchain`: `leanprover/lean4:v4.36.0` |
 | Lean dependencies | The release bundle's `lake-manifest.json` revisions and matching Mathlib cache |
 | Elan installer | `v4.5.0` |

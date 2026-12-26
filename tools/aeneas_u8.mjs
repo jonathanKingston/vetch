@@ -87,7 +87,7 @@ for (const [label, change, diagnostic] of [
 for (const op of ['Add','Mul','Div','Rem']) {
   const name = op.toLowerCase() + '_u8';
   const raw = load(llbc);
-  const decl = raw.translated.fun_decls.find(d => d?.item_meta.name.at(-1)?.Ident?.[0] === name);
+  const decl = raw.translated.fun_decls.find(slot => slot.Ok?.item_meta.name.Untagged.elem.Ident?.[0] === name)?.Ok;
   const binary = decl.body.Structured.body.statements.find(s => s.kind.Assign?.[1].BinaryOp).kind.Assign[1].BinaryOp;
   assert.equal(binary[0][op], 'Panic');
   binary[0][op] = 'Wrap';

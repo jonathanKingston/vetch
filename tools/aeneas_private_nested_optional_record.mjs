@@ -55,7 +55,7 @@ requireProcessSuccess(checkLean('checked-source', 'NestedOptional.lean', ['-o', 
 run('native-compile', rustc, ['--edition=2024', '-C', 'overflow-checks=on', '--test', source, '-o', 'native']);
 assert.match(run('native-tests', join(out, 'native'), []), /3 passed; 0 failed/);
 const extracted = json(llbc);
-assert.equal(extracted.charon_version, '0.1.336');
+assert.equal(extracted.charon_version, '0.1.343');
 assert.equal(extracted.translated.preset, 'Aeneas');
 assert.equal(extracted.has_errors, false);
 assert.equal(extracted.translated.target_information.length, 1);

@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 // The readable-order regression has kind-only assignments. Only complete
 // absence of an envelope is recoverable. Never overwrite partial metadata,
 // change a statement, or infer an ID referenced by a function or local.
@@ -39,7 +40,7 @@ export function envelope(input) {
     token.startsWith('"') ? JSON.stringify(JSON.parse(token)) : '');
   assert.equal(compact === JSON.stringify(source), true, 'lossy statement input');
   const original = structuredClone(source);
-  const owners = source.translated.fun_decls.filter(f => f?.item_meta.is_local);
+  const owners = llbcDecls(source.translated.fun_decls).filter(f => f?.item_meta.is_local);
   assert.equal(owners.length, 1);
   const fn = owners[0], {body, locals} = fn.body.Structured;
   let high = 0, missing = 0;
@@ -81,7 +82,7 @@ export function envelope(input) {
   const projected = JSON.stringify(source);
   const restored = JSON.parse(projected);
   for (const {owner,block,at,id} of entries) {
-    const list = restored.translated.fun_decls[owner].body.Structured.body.statements[block].kind.Loop.statements;
+    const list = restored.translated.fun_decls[owner].Ok.body.Structured.body.statements[block].kind.Loop.statements;
     assert.equal(list[at].id, id);
     list[at] = {kind:list[at].kind};
   }
@@ -118,9 +119,9 @@ export function challengeEnvelope(input) {
     row => { row.kind.Assign[1].Use[0].Const.Untagged.kind.Integer.Unsigned[1] = '4294967296'; },
   ]) {
     const changed = JSON.parse(input);
-    tamper(changed.translated.fun_decls[owner].body.Structured.body.statements[block].kind.Loop.statements[at]);
+    tamper(changed.translated.fun_decls[owner].Ok.body.Structured.body.statements[block].kind.Loop.statements[at]);
     assert.throws(() => envelope(Buffer.from(JSON.stringify(changed))), {code:'ERR_ASSERTION'});
   }
-  const duplicate = input.toString('utf8').replace('{', '{"charon_version":"0.1.336",');
+  const duplicate = input.toString('utf8').replace('{', '{"charon_version":"0.1.343",');
   assert.throws(() => envelope(Buffer.from(duplicate)), /lossy statement input/);
 }

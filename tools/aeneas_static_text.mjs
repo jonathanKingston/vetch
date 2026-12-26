@@ -1,5 +1,6 @@
 // The complete, unchanged Rust host crate. Extract once for the original,
 // shared LLBC and both opt-in Aeneas artifacts. Only the two externs are opaque.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -119,11 +120,11 @@ for (const [key,reason,edit] of [
   ['different-global',mismatch,({label})=>label.value.Untagged.kind.Str='other'],
 ]) {
   const t=load(llbc).translated;
-  const find=name=>t.fun_decls.find(fn=>fn?.item_meta.name.at(-1)?.Ident?.[0]===name);
+  const find=name=>llbcDecls(t.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem?.Ident?.[0]===name);
   const statements=find('render').body.Structured.body.statements.map(s=>s.kind);
   const sink=statements.filter(s=>s.Call)[1].Call;
   const promoted=statements.find(s=>s.Assign?.[1]?.Ref?.place.kind.Global).Assign[1].Ref;
-  edit({producer:find('format_count'),sink,label:t.global_decls[promoted.place.kind.Global.id]});
+  edit({producer:find('format_count'),sink,label:t.global_decls[promoted.place.kind.Global.id].Ok});
   const replacement=save(file(key+'.llbc'),{...load(llbc),translated:t});
   const bound=save(file(key+'-selection.json'),{...selection,source_artifacts:{...artifacts,llbc:read(replacement)}});
   reject(key,save(file(key+'.json'),{...raw,source_target:{...header,llbc_sha256:hash(replacement),

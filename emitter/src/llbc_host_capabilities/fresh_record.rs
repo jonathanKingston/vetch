@@ -453,7 +453,7 @@ pub(crate) fn check(
 ) -> Result<Witness> {
     use l::StatementKind::{Call, StorageDead};
     let wrong = || "fresh host write requires its original scoped owner and host call".to_owned();
-    if source.charon_version != "0.1.336"
+    if source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
         || source.has_errors
     {

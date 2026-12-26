@@ -1,5 +1,6 @@
 // Exercise actual checked LLBC, the reference interpreter, restricted Oxc
 // and the production implementation over one native Rust oracle.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -71,7 +72,7 @@ for(const op of ['div_u32','rem_u32']) assert.throws(()=>live[op](0,-0),/^Error:
 const raw=JSON.parse(readFileSync(source));
 function refuse(selected,tag,edit){
   const changed=structuredClone(raw);
-  const declaration=changed.translated.fun_decls.find(d=>d?.item_meta.name.at(-1)?.Ident?.[0]===selected);
+  const declaration=llbcDecls(changed.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem?.Ident?.[0]===selected);
   const expression=declaration.body.Structured.body.statements.map(s=>s.kind.Assign?.[1].BinaryOp)
     .find(x=>x && typeof x[0]==='object');
   assert(expression);

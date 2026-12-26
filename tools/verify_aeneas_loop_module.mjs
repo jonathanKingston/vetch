@@ -131,7 +131,7 @@ async function replay(out,whole) {
 function adversarial(view,choose,whole) {
   const change=(input,edit)=>{
     const doc=JSON.parse(input);
-    const decl=doc.translated.fun_decls[view.ids[0]];
+    const decl=doc.translated.fun_decls[view.ids[0]].Ok;
     edit(decl.body.Structured.body.statements,decl);
     const result=Buffer.from(JSON.stringify(doc));
     assert(!result.equals(input));

@@ -36,8 +36,8 @@ download \
     "$root/downloads/elan.tar.gz"
 if (( ! quick )); then
     download \
-        https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.06-7d2dc39/aeneas-linux-x86_64.tar.gz \
-        c9f6cd72aa7c83dee711df34cea76002f34b03729bc60b7f74166725226c6225 \
+        https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.21-6aaefc2/aeneas-linux-x86_64.tar.gz \
+        95f26748677273e24d451bc9e2e02367343121b0a6011b6f842f9f166b40ee97 \
         "$root/downloads/aeneas.tar.gz"
     download \
         https://storage.googleapis.com/chrome-for-testing-public/131.0.6778.85/linux64/chrome-headless-shell-linux64.zip \

@@ -565,6 +565,11 @@ test('combined Option captures bind current model and positive source bytes',()=
   if(!['AeneasScalar','AeneasEncoding'].includes(model))assert.equal(row.sourceSha256,vecReplay.models[model].sourceSha256,model);
   assert.match(row.compiledSha256,/^[0-9a-f]{64}$/);
  }
+ const charon=JSON.parse(readCapture('charon-343-loop-replay'));
+ assert.deepEqual(charon,{kernelFlags:vecReplay.kernelFlags,actualSourceSha256:vecReplay.actualSourceSha256,
+  sourceBase:'8ace853f4b125c4fac2fa5a8c9941bd43520d747',previousSha256:hash(readCapture('decisions-vec-loop-replay')),
+  models:charon.models,charon343RefusalsMatch:'text-map-values-loop-result-adapter-refusals'});
+ assert.deepEqual(Object.keys(charon.models).sort(),Object.keys(vecReplay.models).sort());
  for(const [model,row] of Object.entries(replay.models)){
   const active=joined64.models[model].sourceSha256;
   const mapSource=combinedReplay.models[model].sourceSha256;
@@ -572,12 +577,19 @@ test('combined Option captures bind current model and positive source bytes',()=
   const latestSource=hash(readFileSync(new URL('../proof/'+model+'.lean',import.meta.url),'utf8'));
   const parseSource=parse.models[model].sourceSha256;
   const vecSource=vec.models[model].sourceSha256;
-  const decisionsSource=vecReplay.models[model].sourceSha256;
-  assert.equal(mutString.models[model].sourceSha256,latestSource,model);
-  if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(latestSource,decisionsSource,model);
-  else assert.equal(latestSource,decisionsSource,model);
+  // The two replays share a parent. Only the toolchain changed SourceTarget,
+  // and only the mutable string work changed Scalar and Encoding.
+  const prior=vecReplay.models[model].sourceSha256;
+  const pin=charon.models[model].sourceSha256;
+  const edit=mutString.models[model].sourceSha256;
+  assert.equal(latestSource,model==='AeneasSourceTarget'?pin:edit,model);
+  if(model==='AeneasSourceTarget')assert.notEqual(pin,prior,model);
+  else assert.equal(pin,prior,model);
+  if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(edit,prior,model);
+  else assert.equal(edit,prior,model);
+  assert.match(charon.models[model].compiledSha256,/^[0-9a-f]{64}$/);
   assert.match(vecReplay.models[model].compiledSha256,/^[0-9a-f]{64}$/);
-  assert.equal(decisionsSource,model==='AeneasSourceTarget'?mapSource:vecSource,model);
+  assert.equal(prior,model==='AeneasSourceTarget'?mapSource:vecSource,model);
   if(['AeneasScalar','AeneasEncoding'].includes(model))assert.notEqual(vecSource,parseSource,model);
   else assert.equal(vecSource,parseSource,model);
   assert.match(parseReplay.models[model].compiledSha256,/^[0-9a-f]{64}$/);
@@ -713,7 +725,8 @@ test('combined Option captures bind current model and positive source bytes',()=
  assert.equal(hash(live),textMapValues.positiveSourceSha256);
  assert.deepEqual(textMapValues.kernelFlags,u64Values.kernelFlags);
  // The mut-string link has since rewritten AeneasScalar and AeneasEncoding.
- const textMapModels={AeneasScalar:'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1',
+ const textMapModels={AeneasSourceTarget:vec.models.AeneasSourceTarget.sourceSha256,
+  AeneasScalar:'fbf84ae0aea078e9fea476386661789a000872f3fdec9c6a189e624529b18db1',
   AeneasEncoding:'07c0268fb25ce511bb3bf36a0c2d57cb7ca03337ad2c51e0ac5d41433a8a7f19'};
  for(const [model,row] of Object.entries(textMapValues.models))
   assert.equal(row.sourceSha256,textMapModels[model]??decimal.models[model].sourceSha256,model);

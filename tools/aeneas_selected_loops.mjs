@@ -24,12 +24,12 @@ const {bytes, selected, witness} = replaySelection(f, file, bundle, source, 'loo
 // These checks use the unmodified original as authority, including its
 // private helper. Neither reordered roots nor forged replacements are inputs.
 const original = load(file('Full.llbc')).translated;
-const symbol = id => original.fun_decls[id].item_meta.name.at(-1).Ident[0];
+const symbol = id => original.fun_decls[id].Ok.item_meta.name.Untagged.elem.Ident[0];
 assert.deepEqual(witness.hidden.map(symbol).sort(), ['endless','nested']);
 assert.deepEqual(witness.functions.map(symbol), ['calls','advance',...names.slice(1)]);
 const helper = witness.functions[1];
 for (const id of witness.functions)
-  assert.deepEqual(JSON.parse(selected).translated.fun_decls[id], original.fun_decls[id]);
+  assert.deepEqual(JSON.parse(selected).translated.fun_decls[id].Ok, original.fun_decls[id].Ok);
 for (const roots of [[], ['calls','calls'], ['advance'], ['missing']])
   assert.throws(() => selectLocalRoots(bytes, roots), /expected (distinct nonempty roots|public root)/);
 const changed = (buf, edit) => {
@@ -37,7 +37,7 @@ const changed = (buf, edit) => {
   edit(item.translated);
   return Buffer.from(JSON.stringify(item));
 };
-assert.throws(() => selectLocalRoots(changed(bytes, t => { t.fun_decls[helper].body = 'Opaque'; }), names),
+assert.throws(() => selectLocalRoots(changed(bytes, t => { t.fun_decls[helper].Ok.body = 'Opaque'; }), names),
   /local transparent definition/);
 assert.throws(() => selectLocalRoots(changed(bytes, t => {
   t.ordered_decls = t.ordered_decls.filter(g => g.Fun?.NonRec !== helper);
@@ -45,8 +45,8 @@ assert.throws(() => selectLocalRoots(changed(bytes, t => {
 assert.throws(() => checkLocalRoots(bytes, names.toReversed(), selected, witness), /selection witness/);
 assert.throws(() => checkLocalRoots(bytes, names, selected, {...witness, functions:witness.roots}), /selection witness/);
 for (const edit of [
-  t => { t.fun_decls[helper].body = 'Opaque'; },
-  t => { t.fun_decls[witness.roots[0]].body = original.fun_decls[witness.roots[1]].body; },
+  t => { t.fun_decls[helper].Ok.body = 'Opaque'; },
+  t => { t.fun_decls[witness.roots[0]].Ok.body = original.fun_decls[witness.roots[1]].Ok.body; },
   t => { t.ordered_decls.pop(); },
 ]) assert.throws(() => checkLocalRoots(bytes, names, changed(selected, edit), witness), /selected LLBC/);
 

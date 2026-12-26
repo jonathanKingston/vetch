@@ -2,6 +2,7 @@
 // pinned compiler's optimized, scalar, little-endian LLVM IR for a single
 // fn(&[u8]) -> [u8; N]. Only the configured block ABI may leave this module.
 // Reject instructions outside this straight-line/forward-branch subset.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -66,8 +67,8 @@ function blocks(state, data, count) {
 // Validate the selected LLBC body separately from the rustc call site. The
 // binding still asserts semantic equivalence between two Rust functions.
 function checkKernel(llbc, path, words, stride) {
-  const functions = llbc.translated.fun_decls.filter(fn =>
-    fn?.item_meta.name.map(id => id.Ident?.[0]).join('::') === path);
+  const functions = llbcDecls(llbc.translated.fun_decls).filter(fn =>
+    fn && llbcPath(fn.item_meta.name).map(id => id.Ident?.[0]).join('::') === path);
   const signature = functions[0]?.signature;
   const unit = signature?.output.Untagged.Adt;
   requireShape(!llbc.has_errors && functions.length === 1 && signature.abi === 'Rust' &&

@@ -1,5 +1,6 @@
 // Reuse the historical overlay's checks for the integrated opt-in command.
 // Only the historical mode consumes a separate candidate binary and receipt.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { functionalFixture } from './aeneas_functional_fixture.mjs';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -157,7 +158,7 @@ if (integrated) {
   ];
   for (const [id, change] of badRow) {
     const data = JSON.parse(raw);
-    const decl = data.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='append_record');
+    const decl = llbcDecls(data.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='append_record');
     const assignments = decl.body.Structured.body.statements.map(s=>s.kind.Assign?.[1]).filter(Boolean);
     const copies = assignments.map(x=>x.Use?.[0].Copy).filter(Boolean);
     assert.equal(copies.length,2);

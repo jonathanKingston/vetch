@@ -1,6 +1,7 @@
 // Small structured-LLBC prepass for the pinned Aeneas loop restrictions.
 // Keep every pre-existing operation, including cleanup on unwind, and assign
 // distinct IDs to duplicated blocks. The original input stays authoritative.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 
 const has = (s,name) => s.kind===name || Object.hasOwn(s.kind,name);
@@ -118,10 +119,10 @@ export function normalizeLoops(doc) {
     }
     for (const value of Object.values(node)) visit(value,assign);
   }
-  visit(doc.fun_decls,false);
+  visit(llbcDecls(doc.fun_decls),false);
   const counts = {outer:0,joins:0,returns:0};
   for (const group of doc.ordered_decls) {
-    const body = doc.fun_decls[group.Fun?.NonRec]?.body?.Structured;
+    const body = doc.fun_decls[group.Fun?.NonRec]?.Ok?.body?.Structured;
     if (!body) continue;
     const before = counts.outer+counts.returns;
     closeReturns(body.body,[],counts);

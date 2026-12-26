@@ -13,7 +13,7 @@ const [bundle, build, work, out] = process.argv.slice(2).map(p => resolve(p));
 const original = join(work, 'inventory');
 const inventory = load(join(original, 'audit.json'));
 assert.equal(createHash('sha256').update(JSON.stringify(inventory)).digest('hex'),
-  '5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11');
+  '9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2');
 const reference = new Map(inventory.map(([id, bindings, expected]) => [id, {bindings, expected}]));
 assert.equal(reference.size, 512);
 const {identities} = load(join(build, 'replay/report.json'));

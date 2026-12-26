@@ -156,6 +156,7 @@ fn replay(path: &Path, actual: bool) {
             .as_array_mut()
             .unwrap()
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|x| x["def_id"] == witness.editor)
             .unwrap();
         *statement(&mut editor["body"]["Structured"]["body"], id)

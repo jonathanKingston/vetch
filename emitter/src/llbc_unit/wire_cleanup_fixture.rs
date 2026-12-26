@@ -225,11 +225,12 @@ fn declarations(doc: &mut Json) -> &mut Vec<Json> {
     doc["translated"]["fun_decls"].as_array_mut().unwrap()
 }
 fn last_name(value: &Json) -> Option<&str> {
-    value["item_meta"]["name"].as_array()?.last()?["Ident"][0].as_str()
+    value["item_meta"]["name"]["Untagged"]["elem"]["Ident"][0].as_str()
 }
 fn caller(doc: &mut Json) -> &mut Vec<Json> {
     declarations(doc)
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|value| last_name(value) == Some("occupied_length"))
         .unwrap()["body"]["Structured"]["body"]["statements"]
         .as_array_mut()
@@ -287,6 +288,7 @@ fn closed_wire_observations_retire_an_unborrowed_occupied_model() {
                 let glue=caller(d)[7]["kind"]["Call"]["on_unwind"]["statements"][0]["kind"]["Drop"]["fn_ptr"]["kind"]["Fun"].clone();
                 let decl = declarations(d)
                     .iter_mut()
+                    .filter_map(|slot| slot.get_mut("Ok"))
                     .find(|f| f["def_id"] == glue)
                     .unwrap();
                 decl["body"]["Structured"]["body"]["statements"][1]["kind"]["Drop"]["place"]["kind"]
@@ -308,7 +310,7 @@ fn retained_restore_retires_its_live_private_accumulator_on_wire_exceptions() {
     let file = std::env::var_os("LLBC_MODEL_CLEANUP_RESTORE").unwrap();
     let source: l::Source = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
     assert!(!source.has_errors);
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     let option = l::option_schema::identify(&source).unwrap();
     let snapshot = source

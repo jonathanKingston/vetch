@@ -1,4 +1,5 @@
 // Exercise genuine public roots. No browser driver or private helper exports.
+import { llbcDecls } from './llbc.mjs';
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -219,7 +220,7 @@ for (const [label, change, refusal] of [
     "conditional vector update requires a public mutable record root"],
 ]) {
   const doc = JSON.parse(input);
-  const fn = name => doc.translated.fun_decls.find(d => d?.item_meta.name.at(-1)?.Ident?.[0] === name);
+  const fn = name => llbcDecls(doc.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem?.Ident?.[0] === name);
   const loop = f => f.body.Structured.body.statements.find(s => s.kind.Loop).kind.Loop.statements.map(s => s.kind);
   const set = fn("set_all"), clear = loop(fn("clear_completed"));
   change(loop(set), clear, clear[28].Switch.branches[0].statements.map(s => s.kind), set);

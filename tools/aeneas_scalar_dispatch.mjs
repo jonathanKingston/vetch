@@ -1,5 +1,6 @@
 // The Aeneas result describes the returned state. Only an independent
 // check of the original Rust body can grant the external write.
+import { llbcDecls } from './llbc.mjs';
 import {createHash} from 'node:crypto';
 import {names,expected,check} from './aeneas_scalar_dispatch_cases.mjs';
 import assert from 'node:assert/strict';
@@ -126,7 +127,7 @@ const reject=[
 function rustEdit(change) {
   return (d,m) => {
     const original=JSON.parse(m.source_artifacts.llbc);
-    const body=name=>original.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1).Ident?.[0]===name)
+    const body=name=>llbcDecls(original.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem.Ident?.[0]===name)
       .body.Structured.body.statements.map(s=>s.kind);
     const [call,clear,copy]=body('receive')[16].Switch.branches.map(b=>b.statements.map(s=>s.kind));
     change({call,clear,copy,helper:body('save')});

@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from '../../tools/llbc.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -5,11 +6,11 @@ import { pathToFileURL } from 'node:url';
 
 const url = pathToFileURL(process.argv[2]);
 const llbc = JSON.parse(readFileSync(new URL(url.href.replace(/\.mjs$/, '.llbc'))));
-const functions = llbc.translated.fun_decls.filter(f => f?.body?.Structured);
+const functions = llbcDecls(llbc.translated.fun_decls).filter(f => f?.body?.Structured);
 for (const method of ['compress', 'sha256_digest_block_u32', 'sha256_digest_round_x2', 'schedule']) {
   const path = 'sha2::sha256::soft::' + method;
   assert(functions.some(f => !f.item_meta.is_local &&
-    f.item_meta.name.map(p => p.Ident?.[0]).join('::') === path), path);
+    llbcPath(f.item_meta.name).map(p => p.Ident?.[0]).join('::') === path), path);
 }
 const cases = execFileSync('cargo', ['run', '--quiet', '--locked', '--example', 'oracle'], {
   cwd: new URL('.', import.meta.url), encoding: 'utf8',

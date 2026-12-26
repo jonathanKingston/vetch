@@ -211,10 +211,10 @@ fn leaf_body(doc: &mut Json) -> &mut Vec<Json> {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|item| {
             item["item_meta"]["name"]
-                .as_array()
-                .and_then(|path| path.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == "count")
         })
         .unwrap();
@@ -308,7 +308,7 @@ fn unchanged_restore_retains_its_live_model_cleanup() {
     let input = std::env::var_os("LLBC_WIRE_VECTOR_RESTORE").unwrap();
     let source: l::Source = serde_json::from_slice(&fs::read(input).unwrap()).unwrap();
     assert!(!source.has_errors);
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     let snapshot = source
         .translated

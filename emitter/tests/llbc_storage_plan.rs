@@ -17,6 +17,7 @@ fn function(v: &mut Value, id: usize) -> &mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|f| f["def_id"] == id)
         .unwrap()
 }

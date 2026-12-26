@@ -54,7 +54,7 @@ impl<'source> Witness<'source> {
         checked_consumer: impl FnOnce(ReadonlyUse) -> bool,
     ) -> Result<Self> {
         if source.has_errors
-            || source.charon_version != "0.1.336"
+            || source.charon_version != "0.1.343"
             || source.translated.preset != "Aeneas"
         {
             return Err(FLOW.into());

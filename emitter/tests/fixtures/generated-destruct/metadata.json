@@ -425,7 +425,7 @@
               "outlives": [],
               "skip_binder": [
                 {
-                  "Lub": {
+                  "Llo": {
                     "Untagged": {
                       "TypeVar": {
                         "Free": 0

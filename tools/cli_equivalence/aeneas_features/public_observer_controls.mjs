@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from '../../llbc.mjs';
 // Public inputs cannot supply a layout, a functional document or a proof.
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -14,9 +15,9 @@ const source = load(join(work, 'inputs/try_from_enum.llbc'));
 const unsupported = 'only local fieldless #[repr(u32)] enums are supported';
 for (const [id, reason, change] of [
   ['identity', 'invalid fieldless enum declaration identity', a => { a.def_id++; }],
-  ['foreign', 'invalid private enum owner', a => { a.item_meta.name[0].Ident[0] = 'other'; }],
+  ['foreign', 'invalid private enum owner', a => { llbcPath(a.item_meta.name)[0].Ident[0] = 'other'; }],
   ['duplicate', 'duplicate private enum identity', (a, b) => { b.item_meta.name = a.item_meta.name; }],
-  ['owner', 'invalid private enum owner', a => { a.item_meta.name[1].Ident[1]++; }],
+  ['owner', 'invalid private enum owner', a => { llbcPath(a.item_meta.name)[1].Ident[1]++; }],
   ['payload', unsupported, a => { a.kind.Enum[0].fields.push({}); }],
   ['order', 'fieldless enum variant order mismatch', a => a.kind.Enum.reverse()],
   ['width', unsupported, a => { a.layout[0].value.repr.explicit_discr_type.Unsigned = 'U8'; }],
@@ -30,7 +31,7 @@ for (const [id, reason, change] of [
   }],
 ]) {
   const input = structuredClone(source), t = input.translated;
-  const [first, second] = t.type_decls.filter(d => d?.item_meta.is_local);
+  const [first, second] = llbcDecls(t.type_decls).filter(d => d?.item_meta.is_local);
   change(first, second, t);
   const dest = file(id + '.mjs'), evidence = file(id + '-proof');
   const result = run(exe, [save(file(id + '.llbc'), input), dest, config],

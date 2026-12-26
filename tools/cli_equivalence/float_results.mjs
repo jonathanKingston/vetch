@@ -135,8 +135,8 @@ for(const width of ['host','wasm32']) {
     ['copy','Result input 20: payload Copy witness mismatch',(_,s)=>{s[3].Assign[1].Use[0].Copy[1].Untagged.kind.TraitImpl.id=999;}],
     ['wrong-arm','Result input 20: Result projection outside selected arm',(_,s)=>{s[3].Assign[1].Use[0].Copy[0].kind.Projection[1].Field[0]=1;}],
   ]){
-    const doc=load(input),t=doc.translated,f=t.fun_decls[20];
-    edit(t.type_decls[f.signature.inputs[0].Untagged.Adt.id],f.body.Structured.body.statements.map(s=>s.kind));
+    const doc=load(input),t=doc.translated,f=t.fun_decls[20].Ok;
+    edit(t.type_decls[f.signature.inputs[0].Untagged.Adt.id].Ok,f.body.Structured.body.statements.map(s=>s.kind));
     assert.notDeepEqual(doc,load(input));
     const id=width+'-bad-'+label,js=file(id+'.mjs');
     absent(pair(js));

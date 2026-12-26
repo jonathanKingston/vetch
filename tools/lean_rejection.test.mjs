@@ -148,7 +148,11 @@ test('kernel false-claim guard recognizes the observed apply unification failure
 
 test('captured trait-table refusals bind the repaired checker and remain closed',async()=>{
  const {createHash}=await import('node:crypto');
- const receipt=JSON.parse(readFileSync(new URL('./fixtures/pr41-nominal-trait-refusals.json',import.meta.url)));
+ const previous=readFileSync(new URL('./fixtures/pr41-nominal-trait-refusals.json',import.meta.url));
+ const receipt=JSON.parse(readFileSync(new URL('./fixtures/charon-343-nominal-trait-refusals.json',import.meta.url)));
+ assert.equal(receipt.previousSha256,createHash('sha256').update(previous).digest('hex'));
+ const diagnostics=({label,expected,status,signal,stdout,stderr})=>({label,expected,status,signal,stdout,stderr});
+ assert.deepEqual(receipt.receipts.map(diagnostics),JSON.parse(previous).receipts.map(diagnostics));
  assert.equal(receipt.checkerHash,createHash('sha256').update(readFileSync(new URL('../proof/AeneasNominal.lean',import.meta.url))).digest('hex'));
  assert.equal(receipt.receipts.length,18);
  for(const row of receipt.receipts){

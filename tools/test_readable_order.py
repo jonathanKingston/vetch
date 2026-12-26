@@ -62,8 +62,8 @@ print("Readable emission kept the comparison before an intervening source write.
 source = json.loads(llbc.read_text())
 body = next(
     decl["body"]["Structured"]
-    for decl in source["translated"]["fun_decls"]
-    if decl and decl["item_meta"]["is_local"]
+    for slot in source["translated"]["fun_decls"]
+    if (decl := slot.get("Ok")) and decl["item_meta"]["is_local"]
 )
 locals_ = body["locals"]["locals"]
 headings = next(local for local in locals_ if local["name"] == "headings")

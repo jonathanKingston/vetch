@@ -148,7 +148,7 @@ pub(crate) fn identify(source: &l::Source) -> Result<Intrinsics> {
             let mut generics = params(
                 json!([{"index":0,"name":null,"variance":if is_len {"Covariant"} else {"Invariant"},"mutability":"Unknown","late_bound":true}]),
             );
-            generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":variable()},{"Var":{"Free":0}}]}]);
+            generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":variable()},{"Var":{"Free":0}}]}]);
             if serde_json::to_value(&d.generics).map_err(|e| e.to_string())? != generics {
                 return Err("byte slice intrinsic generic signature mismatch".into());
             }
@@ -452,6 +452,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|d| d["def_id"] == id)
             .unwrap()
     }
@@ -596,11 +597,11 @@ mod tests {
                 15 => loop_body(&mut v).insert(25, json!({"kind":{"StorageDead":21}})),
                 16 => decl(&mut v, 22)["item_meta"]["is_local"] = json!(true),
                 17 => {
-                    v["translated"]["trait_impls"][0]["methods"][4]["skip_binder"]["id"] =
+                    v["translated"]["trait_impls"][0]["Ok"]["methods"][4]["skip_binder"]["id"] =
                         json!(999)
                 }
                 18 => {
-                    v["translated"]["trait_decls"][0]["item_meta"]["name"][3] =
+                    v["translated"]["trait_decls"][0]["Ok"]["item_meta"]["name"]["Untagged"]["elem"] =
                         json!({"Ident":["OtherTrait",0]})
                 }
                 19 => {
@@ -615,12 +616,12 @@ mod tests {
                 }
                 23 => decl(&mut v, 20)["generics"]["regions"][0]["index"] = json!(1),
                 24 => {
-                    v["translated"]["trait_decls"][0]["methods"][4]["skip_binder"]["signature"]["output"] =
-                        uint("U8")
+                    v["translated"]["trait_decls"][0]["Ok"]["methods"][4]["skip_binder"]["signature"]
+                        ["output"] = uint("U8")
                 }
                 _ => {
-                    v["translated"]["trait_impls"][0]["methods"][4]["skip_binder"]["generics"]["types"] =
-                        json!([uint("U32")])
+                    v["translated"]["trait_impls"][0]["Ok"]["methods"][4]["skip_binder"]["generics"]
+                        ["types"] = json!([uint("U32")])
                 }
             }
             assert!(
@@ -638,7 +639,7 @@ mod tests {
         v["translated"]["fun_decls"]
             .as_array_mut()
             .unwrap()
-            .push(unused);
+            .push(json!({"Ok":unused}));
         compile(&v).unwrap();
         loop_body(&mut v)[24]["kind"]["Call"]["call"]["func"]["Regular"]["kind"]["Fun"] =
             json!(999);

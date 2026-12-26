@@ -1,4 +1,5 @@
 // Fresh, ordinary standalone Charon inputs only. The browser has distinct capabilities.
+import { llbcDecls } from './llbc.mjs';
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -47,8 +48,8 @@ function emit(label, roots, { flags = external, llbc = input, refusal, names = r
 }
 
 const model = ["new_model", "dispatch", "edit", "set_all", "clear_completed", "view", "snapshot", "restore"];
-const hasJson = JSON.parse(source).translated.fun_decls.some(fn =>
-  fn?.item_meta.is_local && fn.item_meta.attr_info.public && fn.item_meta.name.at(-1)?.Ident?.[0] === "encode");
+const hasJson = llbcDecls(JSON.parse(source).translated.fun_decls).some(fn =>
+  fn?.item_meta.is_local && fn.item_meta.attr_info.public && fn.item_meta.name.Untagged.elem?.Ident?.[0] === "encode");
 const roots = hasJson ? [...model, "encode", "decode"] : model;
 assert.deepEqual(Object.keys(legacy).sort(), [...roots].sort());
 
@@ -421,7 +422,7 @@ for (const [label, mutate, refusal] of [
     "conditional vector update requires a public mutable record root"],
 ]) {
   const doc = JSON.parse(source);
-  const fn = doc.translated.fun_decls.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === "edit");
+  const fn = llbcDecls(doc.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === "edit");
   const kinds = b => b.statements.map(s => s.kind);
   const loop = kinds(kinds(kinds(fn.body.Structured.body)[12].Switch.branches[1])[5].Loop);
   mutate(loop, ...loop[35].Switch.branches.map(kinds), fn);
@@ -438,7 +439,7 @@ for (const [label, mutate, refusal] of [
     "dispatch prefix requires the exact pure u32 TryFrom conversion"],
 ]) {
   const doc = JSON.parse(source);
-  const d = doc.translated.fun_decls.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === "dispatch");
+  const d = llbcDecls(doc.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === "dispatch");
   const kinds = b => b.statements.map(s => s.kind);
   const steps = kinds(d.body.Structured.body);
   mutate(steps, steps[10].Switch.branches.map(kinds));
@@ -446,7 +447,7 @@ for (const [label, mutate, refusal] of [
 }
 function refuseSource(label, name, mutate, refusal) {
   const doc = JSON.parse(source);
-  const fn = doc.translated.fun_decls.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === name);
+  const fn = llbcDecls(doc.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === name);
   mutate(fn.body.Structured.body.statements.map(s => s.kind), fn);
   emit(label, roots, { llbc: json(label + ".llbc", doc), refusal });
 }

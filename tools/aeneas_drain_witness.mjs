@@ -1,5 +1,6 @@
 // Derive and replay the canonical functional-source plan, then require the
 // existing LLBC witness independently for live caller effects.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -97,8 +98,8 @@ ensureRefusal('reformatted witness',kernel('reformatted',source,false,{
 }),'Aeneas drain witness differs from exact checked bytes');
 
 const modified = json(llbc);
-const originalRoot = modified.translated.fun_decls.find(
-  declaration => declaration?.item_meta.name.at(-1)?.Ident?.[0] === 'unmount');
+const originalRoot = llbcDecls(modified.translated.fun_decls).find(
+  declaration => declaration?.item_meta.name.Untagged.elem?.Ident?.[0] === 'unmount');
 function site(node, id) {
   if (!node || typeof node !== 'object') return undefined;
   if (node.id === id && node.kind?.Call) return node;

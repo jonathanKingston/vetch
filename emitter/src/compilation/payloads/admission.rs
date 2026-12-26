@@ -67,9 +67,10 @@ fn copy(source: &l::Source, ty: &Value) -> Result<Value> {
     let binder = |v: Value| json!({"regions":[],"outlives":[],"skip_binder":v});
     let kind = if scalar_core::vectors::external_remove::canonical_unit(source, ty) {
         let clone = marker(source, "Clone", &["core", "clone", "Clone"])?;
-        let builtin = |name: &str, parents: Value| json!({"BuiltinOrAuto":{"builtin_data":name,"parent_trait_refs":parents,"types":[],"vtable":null}});
-        let parent = json!({"Untagged":{"kind":builtin("Clone",json!([])),"trait_decl_ref":{"id":clone,"generics":args(json!([ty]))}}});
-        builtin("Copy", json!([binder(parent)]))
+        let trait_ref = json!({"id":clone,"generics":args(json!([ty]))});
+        let implementation = crate::llbc_generated_clone::unit(source, &trait_ref)?;
+        let parent = json!({"Untagged":{"kind":{"TraitImpl":{"id":implementation,"generics":args(json!([]))}},"trait_decl_ref":trait_ref}});
+        json!({"BuiltinOrAuto":{"builtin_data":"Copy","parent_trait_refs":[binder(parent)],"types":[],"vtable":null}})
     } else {
         let result = l::result_schema::identify(source)?
             .ok_or("copy of non-Copy payload")?

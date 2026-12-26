@@ -203,10 +203,10 @@ fn body(doc: &mut Json) -> &mut Vec<Json> {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|f| {
             f["item_meta"]["name"]
-                .as_array()
-                .and_then(|name| name.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|item| item["Ident"][0] == "read_element")
         })
         .unwrap()["body"]["Structured"]["body"]["statements"]
@@ -296,6 +296,7 @@ fn wire_index_captures_one_checked_element_before_its_field_read() {
             .as_array_mut()
             .unwrap()
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|f| f["def_id"] == method)
             .unwrap();
         definition["signature"]["is_unsafe"] = json!(true);
@@ -312,7 +313,7 @@ fn unchanged_restore_index_refuses_its_occupied_model_cleanup() {
     let path = std::env::var_os("LLBC_WIRE_INDEX_RESTORE").unwrap();
     let source: l::Source = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert!(!source.has_errors);
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     let snapshot = source
         .translated

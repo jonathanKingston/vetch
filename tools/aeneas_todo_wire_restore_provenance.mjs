@@ -1,5 +1,6 @@
 // Operational provenance for the unchanged mount-to-restore edge and the
 // live projection schedule. The LLBC and Lean artifacts retain their own gates.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -23,7 +24,7 @@ assert.deepEqual([input.length, sha(input)], [target.llbc_bytes, target.llbc_sha
 assert.deepEqual([source.length, sha(source)], [target.lean_bytes, target.lean_sha256]);
 
 const parsed = JSON.parse(input);
-assert.equal(parsed.charon_version, '0.1.336');
+assert.equal(parsed.charon_version, '0.1.343');
 assert.equal(parsed.has_errors, false);
 const translation = parsed.translated;
 assert.equal(translation.preset, 'Aeneas');
@@ -31,7 +32,7 @@ assert.equal(translation.target_information.length, 1);
 assert.deepEqual([translation.target_information[0].key, translation.target_information[0].value.target_pointer_size],
   [target.target_key, target.pointer_bytes]);
 
-const name = declaration => declaration.item_meta.name.map(part => part.Ident?.[0]).join('::');
+const name = declaration => llbcPath(declaration.item_meta.name).map(part => part.Ident?.[0]).join('::');
 function unique(items, predicate) {
   const matches = items.filter(item => item && predicate(item));
   assert.equal(matches.length, 1, 'expected a unique extracted declaration or statement');
@@ -61,8 +62,8 @@ const local = place => place.kind.Local;
 const copy = rvalue => rvalue.Use?.[0].Copy?.[0];
 
 function check(translated) {
-  const types = translated.type_decls;
-  const funcs = translated.fun_decls;
+  const types = llbcDecls(translated.type_decls);
+  const funcs = llbcDecls(translated.fun_decls);
   const snapshot = pick(types, 'todomvc::todo::Snapshot');
   const savedTask = pick(types, 'todomvc::todo::SavedTask');
   const mount = pick(funcs, 'todomvc::mount');
@@ -114,7 +115,7 @@ function check(translated) {
     shared(receiver, layout.def_id);
     assert.equal(dereference, 'Deref');
     return [{ id: row.statement.id, path: row.path, line: data(row).beg.line,
-      field: `${layout.item_meta.name.at(-1).Ident[0]}.${member.name}`,
+      field: `${layout.item_meta.name.Untagged.elem.Ident[0]}.${member.name}`,
       receiver: local(receiver), destination: local(destination) }];
   });
   assert.deepEqual(reads.map(({ id, field, receiver }) => [id, field, receiver]), [
@@ -128,7 +129,7 @@ function check(translated) {
   const vec = snapshot.kind.Struct[2].ty.Untagged.Adt.id;
   for (const [row, id, method] of [[len, 159, 'len'], [index, 170, 'index'], [append, 156, 'push']]) {
     assert.equal(targetId(row), id);
-    const [allocation, module, implementation, callName] = byId.get(id).item_meta.name;
+    const [allocation, module, implementation, callName] = llbcPath(byId.get(id).item_meta.name);
     assert.deepEqual([allocation.Ident, module.Ident, callName.Ident], [['alloc', 0], ['vec', 0], [method, 0]]);
     if (method === 'index') {
       const trait = implementation.Impl.Trait;
@@ -161,16 +162,16 @@ function check(translated) {
 
 const facts = check(translation);
 const wrongReader = structuredClone(translation);
-const wrongMount = pick(wrongReader.fun_decls, 'todomvc::mount');
+const wrongMount = pick(llbcDecls(wrongReader.fun_decls), 'todomvc::mount');
 call(site(statements(body(wrongMount)), facts.caller.readSite)).call.func.Regular.kind.Fun = facts.caller.restore;
 assert.throws(() => check(wrongReader), /expected a unique extracted declaration or statement/);
 const wrongRecord = structuredClone(translation);
-const changedField = site(statements(body(pick(wrongRecord.fun_decls, 'todomvc::todo::restore'))), 3207);
+const changedField = site(statements(body(pick(llbcDecls(wrongRecord.fun_decls), 'todomvc::todo::restore'))), 3207);
 const projection = copy(changedField.statement.kind.Assign[1]).kind.Projection;
 projection[0].ty.Untagged.Adt.id = facts.caller.row;
 assert.throws(() => check(wrongRecord), /Expected values to be strictly deep-equal/);
 const wrongOrder = structuredClone(translation);
-const changedRestore = pick(wrongOrder.fun_decls, 'todomvc::todo::restore');
+const changedRestore = pick(llbcDecls(wrongOrder.fun_decls), 'todomvc::todo::restore');
 const loop = site(statements(body(changedRestore)), 3468).statement.kind.Loop.statements;
 const lateId = loop.findIndex(statement => statement.id === 3456);
 const advancePosition = loop.findIndex(statement => statement.id === 3459);

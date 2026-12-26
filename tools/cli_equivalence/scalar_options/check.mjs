@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
@@ -152,14 +153,14 @@ for(const width of ['host','wasm32']) {
   reject(width+'-fresh-unowned',after,[src,forwarded,optionInputOnly],forwarded,
     'LLBC emission failed: unsupported shared public signature');
   const forged=load(src);
-  const option=forged.translated.type_decls.find(t=>t?.item_meta.lang_item==='Option');
+  const option=llbcDecls(forged.translated.type_decls).find(t=>t?.item_meta.lang_item==='Option');
   assert.equal(option.kind.Enum[1].name,'Some');
   option.kind.Enum[1].name='Other';
   const bad=file(width+'-forged.mjs');
   reject(width+'-forged',after,[save(file(width+'-forged.llbc'),forged),bad,owned],bad,
     'LLBC emission failed: invalid standard Option declaration');
   const changed=load(src);
-  const read=changed.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='read');
+  const read=llbcDecls(changed.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='read');
   let edits=0;
   read.body=JSON.parse(JSON.stringify(read.body,(key,v)=>{
     if (key==='Field' && v[0]===1 && v[1]===0) {
