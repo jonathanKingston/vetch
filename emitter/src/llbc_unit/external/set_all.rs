@@ -265,7 +265,7 @@ mod tests {
             const legacyPath = pathToFileURL(process.env.LLBC_SET_ALL_LEGACY);
             const legacy = readFileSync(legacyPath,'utf8').replace(/from "(\.\/[^"]+)"/g,
                 (_, path) => 'from ' + JSON.stringify(new URL(path, legacyPath).href));
-            const {set_all} = await import(data(legacy + '\nexport { $rust_set_all as set_all };'));
+            const {set_all} = await import(data(legacy + '\nexport { $f_set_all as set_all };'));
 
             const first = ['capture:0','length:0','capture:1','length:1','index:1.0','get:first'];
             const written = [...first,'set:first:true'];

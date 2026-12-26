@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {absent,Contracts,hash,load,matchPair,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
+import {absent,Contracts,hash,load,matchPair,matchReference,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
 import {checkOptionFields} from './aeneas_option_field_checks.mjs';
 
 const [dir,pkg,reference]=process.argv.slice(2).map(s=>resolve(s));
@@ -19,7 +19,7 @@ for(const [key,exe] of [['reference',reference],['packaged',direct]]){
   const js=file(key+'.mjs');
   absent(pair(js));
   success(run(exe,[file('Fields.llbc'),js,file('bindings.json')],{PATH:''}),key);
-  matchPair(js,file(key==='reference'?'legacy.mjs':'llbc.mjs'));
+  (key==='reference'?matchReference:matchPair)(js,file(key==='reference'?'legacy.mjs':'llbc.mjs'));
 }
 mkdirSync(file('strict'));
 const contracts=new Contracts(file('strict'));

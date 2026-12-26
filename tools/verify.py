@@ -978,7 +978,7 @@ def verify_numeric_enum(bundle, rust_env, temp):
         (compact, "respond_checked", 2),
         (ROOT / "dist/todo-app.mjs", "select_filters", 1),
     ]:
-        body = re.search(rf"^function \$rust_{name}\([^\n]*\) \{{\n(.*?)^\}}",
+        body = re.search(rf"^function \$f_{name}\([^\n]*\) \{{\n(.*?)^\}}",
                          module.read_text(), re.M | re.S)
         if body is None or body[1].count("switch (") != expected:
             raise SystemExit(f"Expected {expected} switch(es) in {module.name}:{name}")
@@ -1022,7 +1022,7 @@ def verify_try_from_enum(bundle, rust_env, temp):
         }
     """, output, compact])
     emitted = compact.read_text()
-    dispatcher = re.search(r"^function \$rust_classify\([^\n]*\) \{\n(.*?)^\}",
+    dispatcher = re.search(r"^function \$f_classify\([^\n]*\) \{\n(.*?)^\}",
                            emitted, re.M | re.S)
     if dispatcher is None or dispatcher[1].count("switch (") != 1 or "try_from" in dispatcher[1]:
         raise SystemExit("Expected one switch and no converter call in the TryFrom dispatcher")

@@ -9,6 +9,9 @@ const [native, emittedFile, baselineFile, scalarFile, sharedFile, addFile] = pro
 const { scan: emitted } = await import(pathToFileURL(emittedFile));
 const { scan: baseline } = await import(pathToFileURL(baselineFile));
 const { scan: shared } = await import(pathToFileURL(sharedFile));
+// The public binding stays scan; Function.name exposes the private spelling.
+assert.equal(emitted.name, "$f_scan");
+assert.equal(emitted.length, 3);
 const inputCases = [];
 
 function add(text, phase = 0, headings = 0) {

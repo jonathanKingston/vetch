@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {absent,Contracts,hash,load,matchPair,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
+import {absent,Contracts,hash,load,matchPair,matchReference,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
 import {pairRoles,checkPair} from './aeneas_pair_checks.mjs';
 
 const [out,pkg,reference,scalar]=process.argv.slice(2).map(s=>resolve(s));
@@ -22,7 +22,7 @@ for(const [label,exe] of [['reference',reference],['llbc',direct]]){
   const target=file(label+'.mjs');
   absent(pair(target));
   success(run(exe,[file('Updates.llbc'),target,file('bindings.json')],{PATH:''}),label);
-  if(label==='reference')matchPair(target,file('legacy.mjs'));
+  if(label==='reference')matchReference(target,file('legacy.mjs'));
 }
 const [original,llbc]=await Promise.all(['reference','llbc'].map(s=>moduleAt(file(s+'.mjs'))));
 mkdirSync(file('cross-check'));

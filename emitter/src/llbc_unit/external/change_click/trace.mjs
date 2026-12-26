@@ -8,7 +8,7 @@ const imports = [...source.matchAll(/import \{ (\w+) as \$host\d+ \} from "\.\/d
 const mocked = data(imports.map(([,name]) => 'export function ' + name + '(...args) { return globalThis.hostCall("' + name + '", args); }').join("\n"));
 const legacy = await import(data(source.replace(/from "(\.\/[^"]+)"/g, (_,file) =>
   "from " + JSON.stringify(file === "./dom-checked.mjs" ? mocked : new URL(file,pathToFileURL(path)).href))
-  + "\nexport { $rust_change$104 as change, $rust_click as click };"));
+  + "\nexport { $f_change$104 as change, $f_click as click };"));
 let compiled = "";
 for await (const chunk of process.stdin) compiled += chunk;
 const generated = await import(data(compiled));

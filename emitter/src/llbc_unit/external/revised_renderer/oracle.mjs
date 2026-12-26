@@ -15,7 +15,7 @@ assert.ok(imports.length);
 writeFileSync(file("dom-checked.mjs"), imports.map(([,name]) =>
     `export function ${name}(...args){return globalThis.observe("${name}",args)}`).join("\n"));
 copyFileSync(join(dist,"scalar.mjs"), file("scalar.mjs"));
-writeFileSync(file("reference.mjs"), legacy + "\nexport { $rust_render as render };\n");
+writeFileSync(file("reference.mjs"), legacy + "\nexport { $f_render as render };\n");
 copyFileSync(generated, file("render.mjs"));
 const {render} = await import(pathToFileURL(file("reference.mjs")));
 const {render_fixture: compiled} = await import(pathToFileURL(file("render.mjs")));

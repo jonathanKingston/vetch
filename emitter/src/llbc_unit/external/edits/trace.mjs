@@ -11,7 +11,7 @@ const redirected = moduleUrl(imports.map(([, name]) =>
 ).join("\n"));
 const legacy = await import(moduleUrl(legacySource.replace(/from "(\.\/[^"]+)"/g, (_, file) =>
   "from " + JSON.stringify(file === "./dom-checked.mjs" ? redirected : new URL(file, pathToFileURL(path)).href))
-  + "\nexport { $rust_begin_edit as begin, $rust_finish_edit as finish, $rust_keyboard as keyboard };"));
+  + "\nexport { $f_begin_edit as begin, $f_finish_edit as finish, $f_keyboard as keyboard };"));
 
 let compiled = "";
 for await (const chunk of process.stdin) compiled += chunk;

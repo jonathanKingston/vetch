@@ -1,6 +1,7 @@
 // Opt-in production requests with the shared backend's canonical spelling.
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync, readdirSync} from 'node:fs';
 import {join} from 'node:path';
 // TypeScript 7 has no compatible public JavaScript compiler API.
@@ -27,6 +28,28 @@ function contents(dir,names) {
   return Object.fromEntries(names.map(name=>[name,hash(join(dir,name))]));
 }
 
+// The legacy scanner may differ from the frozen bytes only at the private
+// function declaration and the local side of its unchanged public export.
+function checkLegacyScanner(file) {
+  const source = read(file);
+  const tree = ts.createSourceFile(file,source,ts.ScriptTarget.ES2024,true);
+  assert.deepEqual(tree.parseDiagnostics,[]);
+  const uses = [];
+  function visit(node) {
+    if (ts.isIdentifier(node) && node.getText(tree) === '$f_scan') uses.push(node);
+    ts.forEachChild(node,visit);
+  }
+  visit(tree);
+  assert.equal(uses.length,2);
+  const [decl,ref] = uses;
+  assert(ts.isFunctionDeclaration(decl.parent) && decl.parent.name === decl);
+  assert(ts.isExportSpecifier(ref.parent) && ref.parent.propertyName === ref && ref.parent.name.text === 'scan');
+  const frozen = source.slice(0,decl.getStart(tree)) + '$rust_scan' +
+    source.slice(decl.end,ref.getStart(tree)) + '$rust_scan' + source.slice(ref.end);
+  assert.equal(createHash('sha256').update(frozen).digest('hex'),'6119d910169423da293418b9bb1601edc86a2a1df9b394a1f6cd31b038394c61');
+  assert.equal(hash(file),'5f8ff256d36ed4e212f37d12bd1649477d70f88d95bb955b6c14d18bff37e706');
+}
+
 async function scanners({inputs,path,cli,input,old,bridge,compare}) {
   const cases = scannerCases();
   const stdin = cases.map(({phase,headings,chunks})=>
@@ -47,7 +70,7 @@ async function scanners({inputs,path,cli,input,old,bridge,compare}) {
     const after = bridge(id+'-dist',source,config,null,canonical,join(shared,'scanner.mjs'));
     matchPair(before,path('legacy/'+id+'.mjs'));
     matchPair(after,path('direct/'+id+'.mjs'));
-    assert.equal(hash(before),'6119d910169423da293418b9bb1601edc86a2a1df9b394a1f6cd31b038394c61');
+    checkLegacyScanner(before);
     assert.equal(hash(after),'54528cbcf1e94df40aa825f41005d5ded3db3cddca57c801de7df15275c74f66');
     assert.deepEqual(imports(before),['./scalar-add.mjs']);
     assert.deepEqual(imports(after),[]);

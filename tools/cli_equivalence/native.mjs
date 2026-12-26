@@ -49,7 +49,10 @@ export function verifyNative({work,dir,inputs,files}) {
       [module('try_from_enum_compact'),'classify',1],
       [join(dir,'revised',side==='before'?'legacy':'shared','dist/todo-app.mjs'),'select_filters',1],
     ]) {
-      const match=read(file).match(new RegExp('^function \\$rust_'+name+'\\([^\\n]*\\) \\{\\n(.*?)^\\}','ms'));
+      // The frozen reference still emits $rust_ names; the shared route
+      // must not alias either spelling of the default emitter's internals.
+      const prefix=side==='before'?'rust_':'(?:rust_|f_)';
+      const match=read(file).match(new RegExp('^function \\$'+prefix+name+'\\([^\\n]*\\) \\{\\n(.*?)^\\}','ms'));
       if (side==='before') {
         assert(match,name);
         assert.equal(match[1].split('switch (').length-1,count);

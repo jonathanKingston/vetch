@@ -897,7 +897,7 @@ TS
     "$emitter" "$original_todo/todo-dom.llbc" "$original_todo/dist/todo-dom-legacy.mjs" "$original_todo/dom-bindings.json"
     cp "$original_todo/dist/todo-dom-legacy.mjs" "$original_todo/dist/scoped-todo-view.mjs"
     cat >> "$original_todo/dist/scoped-todo-view.mjs" <<'JS'
-export { $rust_view as scoped_view };
+export { $f_view as scoped_view };
 JS
     LLBC_LIVE_VIEW_ACTUAL="$original_todo/todo-dom.llbc" LLBC_LIVE_VIEW_TEST_LEGACY="$original_todo/dist/scoped-todo-view.mjs" \
         cargo test --locked --manifest-path emitter/Cargo.toml --target-dir "$app/target/emitter" \
@@ -920,7 +920,7 @@ JS
     LLBC_EDITS_ACTUAL="$original_todo/todo-dom.llbc" LLBC_EDITS_BINDINGS="$original_todo/dom-bindings.json" \
     LLBC_EDITS_LEGACY="$original_todo/dist/todo-dom-legacy.mjs" \
     LLBC_MODEL_EDIT_ACTUAL="$original_todo/todo-dom.llbc" LLBC_MODEL_EDIT_LEGACY="$original_todo/dist/todo-dom-legacy.mjs" \
-    LLBC_MODEL_EDIT_LEGACY_SYMBOL='$rust_edit' \
+    LLBC_MODEL_EDIT_LEGACY_SYMBOL='$f_edit' \
         todo_llbc_ignored \
             scalar_core::render_header:: \
             llbc_unit::external::apply:: llbc_unit::external::dispatch:: \
@@ -1042,7 +1042,7 @@ time (
                 "$1/scanner-unit-llbc.mjs" "$1/dist/scanner.mjs" "$1/checked-scanner"
             if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
                 cp "$1/scanner-unit-llbc.mjs" "$1/scanner-unit-llbc.d.mts" "$LLBC_RETIREMENT_INPUTS/"
-                check bash "$2/tools/cli_equivalence/historical_scanner.sh" "$1" "$LLBC_RETIREMENT_INPUTS/historical-scanner"
+                check bash "$2/tools/cli_equivalence/historical_scanner.sh" "$3" "$LLBC_RETIREMENT_INPUTS/historical-scanner"
             fi
         fi
         # One JavaScript specification for every validator, checked against Node

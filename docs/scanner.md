@@ -108,3 +108,8 @@ any chunking (see
 [translation-validation.md](translation-validation.md#scanner-javascript-translation-validation)).
 The emitter's general loop lowering and readability pass are still covered only
 by the differential tests.
+
+The `scan` export and its three-argument signature are unchanged. The default
+emitter names its private implementation `$f_scan`, so JavaScript reflection
+(`scan.name`) and diagnostic stack frames may show that name instead of the
+older `$rust_scan`. Import and call `scan` by its public export name.

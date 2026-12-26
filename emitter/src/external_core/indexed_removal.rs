@@ -685,7 +685,7 @@ mod tests {
             const saved = pathToFileURL(process.env.LLBC_INDEXED_REMOVAL_LEGACY);
             const oldText=readFileSync(saved,"utf8").replace(/from "(\.\/[^"]+)"/g,
                 (_,path)=>"from "+JSON.stringify(new URL(path,saved).href));
-            const reference = await import(data(oldText + "\nexport { $rust_clear_completed as clear, $rust_remove$117 as remove, $rust_toggle as toggle };"));
+            const reference = await import(data(oldText + "\nexport { $f_clear_completed as clear, $f_remove$117 as remove, $f_toggle as toggle };"));
             const cases = [
                 ["clear", [], "", false, []],
                 ["clear", [[2,false],[9,"truthy"],[8,true]], "", true, [[2,false]]],

@@ -15,7 +15,7 @@ function replaceImports(source) {
         "from " + JSON.stringify(file === "./dom-checked.mjs" ? host : new URL(file, pathToFileURL(reference)).href));
 }
 const { render_fixture: shared } = await import(url(replaceImports(generated)));
-const { oracle } = await import(url(replaceImports(legacy) + "\nexport { $rust_apply as oracle };"));
+const { oracle } = await import(url(replaceImports(legacy) + "\nexport { $f_apply as oracle };"));
 
 const markers = new Set();
 function run(render, test) {
