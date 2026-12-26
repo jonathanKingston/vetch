@@ -96,29 +96,31 @@ area locally with `bash tools/proof_areas/<name>.sh standalone`.
 ## Lean proof coverage
 
 New compiler features must ship with a Lean certificate, not only a native
-differential test. `tools/proof_coverage.py` enforces this in the quick tier.
+differential test. The quick tier checks registration and the coverage ledger.
+The [certificate job](proofs.md#reading-the-coverage-report) checks the emitted
+fixtures with Lean.
 
 - A *feature function* is a top-level `pub fn` in a fixture that tests a compiler
   feature: every `tools/NAME.rs` that `verify.py` emits with `emit_fixture`, every
   `tools/NAME.rs` with a native differential test `tools/NAME_native.rs`, and every
   fixture in `tools/certify_aeneas_units.py`.
-- It is *certified* when `certify_aeneas_units.py` lists it as an export. The full
-  gate then emits it (compact-control emitter today), and the generic Lean checker
-  must certify it, the kernel must accept the certificate and must refute every
-  mutation. Output of any emitter counts.
+- A function is *registered* when `certify_aeneas_units.py` lists it as an
+  export in `FIXTURES`. The report labels this count `certified`. The full
+  gate separately checks the selected outputs from the default and
+  compact-control emitters and runs the corresponding mutation tests.
 - Every other feature function is listed in `tools/proof_coverage.json`
   (`unproved`). On a pull request, the check fails if that list gains an entry
-  compared with the base commit, if the certified percentage drops, if an entry is
-  now certified or gone and was not removed, or if a js-dom `dom_*` host import has
+  compared with the base commit, if the registered percentage drops, if an entry is
+  now registered or gone and was not removed, or if a js-dom `dom_*` host import has
   no Lean-guarded call in `proof/BrowserBoundary.lean`.
-- After certifying a function or deleting one, run
+- After registering a function or deleting one, run
   `python3 tools/proof_coverage.py --write` and commit the ledger.
 - For a change that adds no behaviour (such as a rename), add a
   `Proof-exempt: <reason>` trailer to a commit in the pull request. Ratchet
   failures then print as warnings. Ledger consistency errors still fail.
 
 `python3 tools/proof_coverage.py` prints the current numbers. At introduction
-(15 December 2026) it was 15 of 209 feature functions (7.2%) certified, and 196
+(15 December 2026) it was 15 of 209 feature functions (7.2%) registered, and 196
 of 196 js-dom host calls guarded.
 
 ## Pinned inputs
