@@ -2,7 +2,7 @@
 // Compare published bytes before the browser imports these files.
 import assert from 'node:assert/strict';
 import {join,resolve} from 'node:path';
-import {hash,load,matchPair,root,run,save,success} from './cli_parity/checks.mjs';
+import {hash,load,matchPair,matchReference,root,run,save,success} from './cli_parity/checks.mjs';
 const [base,pkg,reference]=process.argv.slice(2).map(v=>resolve(v));
 const proof=load(join(base,'report.json'));
 assert.equal(proof.complete,true);
@@ -23,7 +23,7 @@ for (const id of ['forwarded','repeated']) {
     for (const [name,command,options] of [['reference',reference,[]],['packaged',emitter,flags]]) {
       const dest=output(name+'.mjs');
       success(run(command,[file('Named.llbc'),dest,output('bindings.json'),...options],{PATH:''}),id+' '+name);
-      matchPair(dest,output(name==='reference'?'legacy.mjs':'llbc.mjs'));
+      (name==='reference'?matchReference:matchPair)(dest,output(name==='reference'?'legacy.mjs':'llbc.mjs'));
     }
     matchPair(output('packaged.mjs'),output('aeneas.mjs'));
     rows[id+'-'+profile]={input:hash(file('Named.llbc')),bindings:hash(output('bindings.json')),

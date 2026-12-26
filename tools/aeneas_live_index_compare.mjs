@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {absent,Contracts,hash,load,matchPair,moduleAt,pair,read,root,run,save,success} from './cli_parity/checks.mjs';
+import {absent,Contracts,hash,load,matchPair,matchReference,moduleAt,pair,read,root,run,save,success} from './cli_parity/checks.mjs';
 import {groups,selection} from './aeneas_live_vector_cases.mjs';
 import {recordOptionChecks,recordOffsetChecks} from './aeneas_record_option_checks.mjs';
 import {mixedUpdateChecks} from './aeneas_mixed_update_checks.mjs';
@@ -126,7 +126,7 @@ for (const key of Object.keys(groups)){
       assert.equal(hash(js),'57502d5d451963524a9ac4006e11cc7703b53b5f0a0479256f401313ea55327d');
       assert.equal(hash(file('aeneas.mjs')),'9dbe4939796b0a9f35b0f04b683623ee47ca545f79ae69e13465b9a941e8be29');
       assert.equal(hash(pair(js)[1]),hash(file('aeneas.d.mts')));
-    }else matchPair(js,file(name==='reference'?'legacy.mjs':'aeneas.mjs'));
+    }else (name==='reference'?matchReference:matchPair)(js,file(name==='reference'?'legacy.mjs':'aeneas.mjs'));
   }
   const original=await types.surface(file('reference.mjs'),names);
   const surface=Object.fromEntries(names.map(name=>[name,name]));
