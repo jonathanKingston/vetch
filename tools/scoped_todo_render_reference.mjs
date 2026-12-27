@@ -12,7 +12,7 @@ const legacy = await readFile(legacyPath, "utf8");
 const bindings = new Set(
   Array.from(legacy.matchAll(/^import \{ (\w+) as \$host\d+ \} from "\.\/dom-checked\.mjs";$/gm), match => match[1]),
 );
-if (bindings.size === 0 || !legacy.includes("function $rust_render(")) {
+if (bindings.size === 0 || !legacy.includes("function $f_render(")) {
   throw new Error("Generated TodoMVC reference lacks its render function or DOM imports");
 }
 const hostSource = Array.from(bindings, name =>
@@ -23,4 +23,4 @@ const reference = pathToFileURL(resolve(legacyPath));
 const scoped = legacy.replace(/from "(\.\/[^"]+)"/g, (_, path) =>
   "from " + JSON.stringify(path === "./dom-checked.mjs" ? hostUrl : new URL(path, reference).href)
 );
-await writeFile(outputPath, scoped + "\nexport { $rust_render as scopedRender };\n", { flag: "wx" });
+await writeFile(outputPath, scoped + "\nexport { $f_render as scopedRender };\n", { flag: "wx" });

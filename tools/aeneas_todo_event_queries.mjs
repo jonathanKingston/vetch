@@ -183,7 +183,7 @@ requireProcessSuccess(invoke('native-build', rustc, ['--edition=2024', '--extern
 const native = requireProcessSuccess(invoke('native', join(out, 'native'), []), 'original Rust event query replay');
 copyFileSync(host, join(out, 'dom-checked.mjs'));
 copyFileSync(legacyScalar, join(out, 'scalar.mjs'));
-save('legacy.mjs', read(legacy) + '\nexport { $rust_matches as matches, $rust_target_id as targetId };\n');
+save('legacy.mjs', read(legacy) + '\nexport { $f_matches as matches, $f_target_id as targetId };\n');
 const load = name => import(pathToFileURL(join(out, name)));
 report.replay = replay(await load('dom-checked.mjs'), await load('legacy.mjs'), native);
 report.outputs = Object.fromEntries([

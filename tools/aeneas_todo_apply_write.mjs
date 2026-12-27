@@ -125,7 +125,7 @@ const scoped = artifact.find(entry => entry.path.endsWith('/legacy.mjs'));
 const legacyHost = artifact.find(entry => entry.path.endsWith('/dom-checked.mjs'));
 assert.equal(sha(scoped.path), scoped.sha256);
 assert.equal(legacyHost.sha256, sha(host));
-assert.equal(read(scoped.path), read(legacy.path) + '\nexport { $rust_apply as scopedApply };\n');
+assert.equal(read(scoped.path), read(legacy.path) + '\nexport { $f_apply as scopedApply };\n');
 const scalar = artifact.find(entry => entry.path.endsWith('/scalar.mjs'));
 assert.equal(sha(scalar.path), scalar.sha256);
 for (const [path, name] of [[scoped.path, 'legacy.mjs'], [host, 'dom-checked.mjs'], [scalar.path, 'scalar.mjs']]) {

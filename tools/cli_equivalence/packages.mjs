@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {loopRequests, checkAeneasLoops, normalizeLoopRow} from '../aeneas_loop_checks.mjs';
 import {spawnSync} from 'node:child_process';
-import {copyFileSync,cpSync,mkdirSync,readdirSync,statSync} from 'node:fs';
+import {copyFileSync,cpSync,mkdirSync,mkdtempSync,readdirSync,statSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {basename,dirname,join} from 'node:path';
 import {publicRoots} from './public_roots.mjs';
 import {livePayload} from '../observable_views/live_payload.mjs';
@@ -15,6 +16,19 @@ import {checkGuardOrder} from '../guard_order_cases.mjs';
 import {scannerCases,observeScanner,checkScannerBoundary,checkScannerChangingLength} from '../scanner_unit_cases.mjs';
 
 const command = (name,...args)=>success(run(process.execPath,[join(root,'tools',name),...args]),name).trim();
+// The strict audit's legacy packages come from the default emitter, which
+// names private functions `$f_` where the frozen reference printed `$rust_`.
+// Bundle a copy of the reference's sources with exactly that rename applied,
+// so every other byte must still match.
+function legacyBundle(dir,assets) {
+  bundle(dir,assets);
+  const copy=mkdtempSync(join(tmpdir(),'legacy-todo-'));
+  for (const name of [...assets,'todo-dom.mjs','todo-dom.d.mts']) {
+    writeFileSync(join(copy,name),read(join(dir,name)).replaceAll('$rust_','$f_'));
+  }
+  return bundle(copy,assets);
+}
+
 function stage(js,dir) {
   mkdirSync(dir,{recursive:true});
   for (const f of pair(js)) copyFileSync(f,join(dir,basename(f)));
@@ -190,7 +204,7 @@ export async function checkPackages(context) {
     const assets=['dom-checked.mjs','todo-entry.mjs'];
     if (revised) assets.push('dom-idl.mjs');
     const {before,after}=files[name];
-    const legacy=bundle(dirname(before),[...assets,'scalar.mjs']);
+    const legacy=legacyBundle(dirname(before),[...assets,'scalar.mjs']);
     assert.deepEqual(legacy,prior.todoPackages[name].legacy);
     const shared=bundle(dirname(after),assets);
     assert.deepEqual(report.cases[name].shared.imports,['./dom-checked.mjs']);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {absent,Contracts,hash,load,matchPair,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
+import {absent,Contracts,hash,load,matchPair,matchReference,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
 import {malformedWords} from './aeneas_unit_result_checks.mjs';
 import {suites,checkInputs,nativeCases} from './aeneas_result_input_checks.mjs';
 import {checkOptionResults} from './aeneas_option_result_checks.mjs';
@@ -28,7 +28,7 @@ for(const [key,exe] of [['reference',reference],['packaged',direct],['repeated',
   absent(pair(js));
   success(run(exe,[file('Options.llbc'),js,file('bindings.json')],{PATH:''}),key);
 }
-matchPair(file('reference.mjs'),file('legacy.mjs'));
+matchReference(file('reference.mjs'),file('legacy.mjs'));
 matchPair(file('packaged.mjs'),file('reviewed.mjs'));
 matchPair(file('packaged.mjs'),file('repeated.mjs'));
 matchPair(file('aeneas.mjs'),file('repeat.mjs'));

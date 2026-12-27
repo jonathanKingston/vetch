@@ -2271,6 +2271,10 @@ def verify_numeric_enum(bundle, rust_env, temp):
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "--test", source, "-o", native], env=rust_env)
     run([native])
+    # The shared emitter is compared to native Rust. Check the switch shape
+    # and private names on the historical renderer that produces them.
+    historical = temp / "numeric_enum-legacy.mjs"
+    run([ROOT / "target/emitter/debug/llbc-emit-js-legacy-reference", llbc, historical, bindings])
     oracle = temp / "numeric_enum-oracle"
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/aeneas_enum_helpers_native.rs", "-o", oracle], env=rust_env)
@@ -2282,7 +2286,17 @@ def verify_numeric_enum(bundle, rust_env, temp):
         for (const path of process.argv.slice(2)) {
             console.log(check(await import(pathToFileURL(path)), native));
         }
-    """, oracle, output, compact])
+    """, oracle, output, compact, historical])
+    for module, name, expected in [
+        (historical, "respond", 1),
+        (historical, "respond_remapped", 2),
+        (historical, "respond_checked", 2),
+        (ROOT / "target/legacy-reference/dist/todo-app.mjs", "select_filters", 1),
+    ]:
+        body = re.search(rf"^function \$f_{name}\([^\n]*\) \{{\n(.*?)^\}}",
+                         module.read_text(), re.M | re.S)
+        if body is None or body[1].count("switch (") != expected:
+            raise SystemExit(f"Expected {expected} switch(es) in {module.name}:{name}")
     unsupported = temp / "narrow_enum.rs"
     unsupported.write_text(source.read_text()
                            .replace("#[repr(u32)]", "#[repr(u8)]")
@@ -2307,6 +2321,10 @@ def verify_try_from_enum(bundle, rust_env, temp):
     source = ROOT / "tools/try_from_enum.rs"
     run(["rustc", "--edition=2024", "--test", source, "-o", native], env=rust_env)
     run([native])
+    # The shared emitter is compared to native Rust. Check the switch shape
+    # and private names on the historical renderer that produces them.
+    historical = temp / "try_from_enum-legacy.mjs"
+    run([ROOT / "target/emitter/debug/llbc-emit-js-legacy-reference", llbc, historical, bindings])
     oracle = temp / "try_from_enum-oracle"
     run(["rustc", "--edition=2024", "-C", "overflow-checks=on",
          "tools/aeneas_enum_results_native.rs", "-o", oracle], env=rust_env)
@@ -2318,7 +2336,12 @@ def verify_try_from_enum(bundle, rust_env, temp):
         for (const path of process.argv.slice(2)) {
             console.log(check(await import(pathToFileURL(path)), native));
         }
-    """, oracle, output, compact])
+    """, oracle, output, compact, historical])
+    emitted = historical.read_text()
+    dispatcher = re.search(r"^function \$f_classify\([^\n]*\) \{\n(.*?)^\}",
+                           emitted, re.M | re.S)
+    if dispatcher is None or dispatcher[1].count("switch (") != 1 or "try_from" in dispatcher[1]:
+        raise SystemExit("Expected one switch and no converter call in the TryFrom dispatcher")
     unsupported = temp / "try_from_error.rs"
     unsupported.write_text(source.read_text().replace("type Error = ();", "type Error = u32;")
                            .replace("Err(())", "Err(1)")

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {absent, Contracts, hash, load, matchPair, moduleAt, pair, read, run, save, success} from './cli_parity/checks.mjs';
+import {absent,Contracts,hash,load,matchPair,matchReference,moduleAt,pair,read,run,save,success} from './cli_parity/checks.mjs';
 import * as optionInputs from './aeneas_option_input_cases.mjs';
 import * as nestedOptions from './aeneas_nested_option_cases.mjs';
 import * as optionArithmetic from './aeneas_option_arithmetic_cases.mjs';
@@ -76,7 +76,7 @@ async function replay(directory, module, {check, names, lateInvalid}, lateCount 
     const js = file(key + '.mjs');
     absent(pair(js));
     success(run(binary, [file(module + '.llbc'), js, file('bindings.json')], {PATH: ''}), key);
-    if (key === 'reference') matchPair(js, file('legacy.mjs'));
+    if (key === 'reference') matchReference(js, file('legacy.mjs'));
   }
   const original = await types.surface(file('reference.mjs'), names);
   for (const key of ['reference', 'llbc', 'aeneas']) {
@@ -99,7 +99,7 @@ async function replay(directory, module, {check, names, lateInvalid}, lateCount 
       const js = single(key+'.mjs');
       absent(pair(js));
       success(run(binary,[single('Full.llbc'),js,single('bindings.json')],{PATH:''}),key);
-      if (key==='reference') matchPair(js,single('legacy.mjs'));
+      if (key==='reference') matchReference(js,single('legacy.mjs'));
     }
     for (const key of ['reference','llbc','aeneas']) {
       const js = single(key+'.mjs');
@@ -129,7 +129,7 @@ async function replay(directory, module, {check, names, lateInvalid}, lateCount 
         const js=file(stem+'-'+key+'.mjs');
         absent(pair(js));
         success(run(binary,[file(module+'.llbc'),js,file(stem+'-bindings.json')],{PATH:''}),key);
-        if(key==='reference')matchPair(js,file(stem+'-legacy.mjs'));
+        if(key==='reference')matchReference(js,file(stem+'-legacy.mjs'));
       }
       const ref=await types.surface(file(stem+'-reference.mjs'),selected);
       for(const key of ['reference','llbc','aeneas']) {
@@ -150,7 +150,7 @@ async function replay(directory, module, {check, names, lateInvalid}, lateCount 
         const js=file(name+'-'+route+'.mjs');
         absent(pair(js));
         success(run(binary,[file(module+'.llbc'),js,bindings],{PATH:''}),route);
-        if (route==='reference') matchPair(js,file(name+'-legacy.mjs'));
+        if (route==='reference') matchReference(js,file(name+'-legacy.mjs'));
       }
       matchPair(file(name+'.mjs'),file(name+'-llbc.mjs'));
       const ref=await types.surface(file(name+'-reference.mjs'),[name]);
@@ -169,7 +169,7 @@ async function replay(directory, module, {check, names, lateInvalid}, lateCount 
         const js = file(name + '-' + route + '.mjs');
         absent(pair(js));
         success(run(binary, [file(module + '.llbc'), js, bindings], {PATH: ''}), route);
-        if (route === 'reference') matchPair(js, file(name + '-legacy.mjs'));
+        if (route === 'reference') matchReference(js, file(name + '-legacy.mjs'));
       }
       const ref = await types.surface(file(name + '-reference.mjs'), [name]);
       for (const route of ['reference', 'llbc', 'aeneas']) {

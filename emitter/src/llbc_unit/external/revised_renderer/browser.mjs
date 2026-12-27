@@ -12,7 +12,7 @@ const files = new Map([
     ["/page.mjs", readFileSync(new URL("./page.mjs", import.meta.url))],
     ["/render.mjs", readFileSync(modulePath)],
     ["/reference.mjs", readFileSync(join(dist,"todo-dom.mjs"),"utf8") +
-        "\nexport { $rust_install as install, $rust_render as render };\n"],
+        "\nexport { $f_install as install, $f_render as render };\n"],
 ]);
 for (const name of ["scalar.mjs","dom-checked.mjs","dom-idl.mjs"]) {
     files.set("/"+name,readFileSync(join(dist,name)));

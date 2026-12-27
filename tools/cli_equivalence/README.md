@@ -1019,8 +1019,8 @@ operations and leaves source and JavaScript correspondence open.
 
 The retirement gate [replays the original scanner validator](historical_scanner.sh)
 from the same pinned Git tree used to build the archive reference.
-It checks the staged scanner bytes, compares a freshly generated
-certificate with the frozen one, kernel-checks it, and repeats the
+It builds the pinned scanner with the pinned emitter, compares a freshly
+generated certificate with the frozen one, kernel-checks it, and repeats the
 historical mutations and forgery with the current process-failure
 classifier. This private replay checks the archived scanner against a fixed
 preamble that names `scalar-add.mjs`. It does not read the imported helper

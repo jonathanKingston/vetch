@@ -5,6 +5,7 @@
 set -euo pipefail
 stage=$1
 app=$2
+bundle=$3
 check() { python3 "$app/tools/validation_timing.py" -- "$@"; }
 
 check_scanners() {
@@ -12,7 +13,7 @@ check_scanners() {
         "$stage/scanner-unit-llbc.mjs" "$stage/dist/scanner.mjs" "$stage/checked-scanner"
     if [[ -n ${LLBC_RETIREMENT_INPUTS:-} ]]; then
         cp "$stage/scanner-unit-llbc.mjs" "$stage/scanner-unit-llbc.d.mts" "$LLBC_RETIREMENT_INPUTS/"
-        check bash "$app/tools/cli_equivalence/historical_scanner.sh" "$stage" "$LLBC_RETIREMENT_INPUTS/historical-scanner"
+        check bash "$app/tools/cli_equivalence/historical_scanner.sh" "$bundle" "$LLBC_RETIREMENT_INPUTS/historical-scanner"
     fi
 }
 

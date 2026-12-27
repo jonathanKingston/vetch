@@ -839,7 +839,7 @@ TS
     "$reference" "$original_todo/todo-dom.llbc" "$original_todo/dist/todo-dom-legacy.mjs" "$original_todo/dom-bindings.json"
     cp "$original_todo/dist/todo-dom-legacy.mjs" "$original_todo/dist/scoped-todo-view.mjs"
     cat >> "$original_todo/dist/scoped-todo-view.mjs" <<'JS'
-export { $rust_view as scoped_view };
+export { $f_view as scoped_view };
 JS
     LLBC_LIVE_VIEW_ACTUAL="$original_todo/todo-dom.llbc" LLBC_LIVE_VIEW_TEST_LEGACY="$original_todo/dist/scoped-todo-view.mjs" \
         cargo test --locked --manifest-path emitter/Cargo.toml --target-dir "$app/target/emitter" \
@@ -862,7 +862,7 @@ JS
     LLBC_EDITS_ACTUAL="$original_todo/todo-dom.llbc" LLBC_EDITS_BINDINGS="$original_todo/dom-bindings.json" \
     LLBC_EDITS_LEGACY="$original_todo/dist/todo-dom-legacy.mjs" \
     LLBC_MODEL_EDIT_ACTUAL="$original_todo/todo-dom.llbc" LLBC_MODEL_EDIT_LEGACY="$original_todo/dist/todo-dom-legacy.mjs" \
-    LLBC_MODEL_EDIT_LEGACY_SYMBOL='$rust_edit' \
+    LLBC_MODEL_EDIT_LEGACY_SYMBOL='$f_edit' \
         todo_llbc_ignored \
             scalar_core::render_header:: \
             llbc_unit::external::apply:: llbc_unit::external::dispatch:: \
@@ -985,7 +985,7 @@ time (
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerJs.olean" "$2/proof/ScannerJs.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerSpec.olean" "$2/proof/ScannerSpec.lean"
         check lean -DwarningAsError=true --root="$2/proof" -o "$1/ScannerValidation.olean" "$2/proof/ScannerValidation.lean"
-        bash "$2/tools/lean_startup.sh" "$1" "$2"
+        bash "$2/tools/lean_startup.sh" "$1" "$2" "$3"
         if on_certs; then
             check python3 "$2/tools/check_byte_sums.py" "$3" --stage "$1"
             check python3 "$2/tools/check_byte_collect.py" "$3" --stage "$1"

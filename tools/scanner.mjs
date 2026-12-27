@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
+import { checkLegacyScanner } from "./cli_parity/profiles.mjs";
 import { scan as handwritten } from "./scanner_reference.mjs";
 
 const [native, installed, oracle, ordinary, readable, legacyDefault, legacyReadable,
@@ -13,6 +14,11 @@ for (const file of [installed, ordinary, readable, oracle, legacyDefault, legacy
   scanners.set(file, scan);
 }
 assert.equal(scanners.size, 7, "expected six distinct scanner files and the handwritten reference");
+// Only the historical emitter owns the legacy private name and byte pins.
+checkLegacyScanner(oracle);
+assert.equal(scanners.get(oracle).name, "$f_scan");
+assert.equal(scanners.get(oracle).length, 3);
+assert.equal(scanners.get(installed).length, 3);
 const inputCases = [];
 
 function add(text, phase = 0, headings = 0) {

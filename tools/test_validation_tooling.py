@@ -1089,6 +1089,7 @@ name=${file##*/}
 name=${name%.*}
 echo "$name" >> calls
 if [[ $name == historical_scanner ]]; then
+    [[ $5 == "$PWD/tool bundle" ]]
     [[ $(< scanner-unit-llbc.d.mts) == d.mts && $(< scanner-unit-llbc.mjs) == mjs ]]
 fi
 if [[ $VETCH_LEAN_BUILD_WORKERS == 2 && $VETCH_BUILD_SHARD != certs ]]; then
@@ -1109,7 +1110,7 @@ if [[ ,$FAIL, == *,"$name",* ]]; then
 fi
 """)
             fake.chmod(0o700)
-            result = subprocess.run(["bash", self.tools / "lean_startup.sh", stage, app],
+            result = subprocess.run(["bash", self.tools / "lean_startup.sh", stage, app, root / "tool bundle"],
                                     cwd=root, env=env, text=True, capture_output=True, timeout=20)
             return result, (root / "calls").read_text().splitlines()
 

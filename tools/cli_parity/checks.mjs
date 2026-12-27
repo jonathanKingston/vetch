@@ -43,6 +43,16 @@ export function artifacts(js) {
 export function matchPair(js, reference) {
   assert.deepEqual(artifacts(js), artifacts(reference), js+' differs from '+reference);
 }
+// The frozen reference compiler prints private functions as `$rust_name`;
+// the current compiler prints `$f_name`. Compare its output with a current
+// module after exactly that rename, so every other byte must still agree.
+export function matchReference(js, current) {
+  const renamed = pair(js).map(path => {
+    const text = Buffer.from(read(path).replaceAll('$rust_', '$f_'));
+    return {sha256:createHash('sha256').update(text).digest('hex'), bytes:text.length};
+  });
+  assert.deepEqual(renamed, artifacts(current), js+' differs from '+current+' after the private-name rename');
+}
 
 export class Contracts {
   lines = [

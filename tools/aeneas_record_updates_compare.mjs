@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
-import {absent,Contracts,hash,load,matchPair,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
+import {absent,Contracts,hash,load,matchPair,matchReference,moduleAt,pair,run,save,success} from './cli_parity/checks.mjs';
 import {checkTextStore,checkSignedStore,checkUpdates} from './aeneas_record_update_checks.mjs';
 
 const [dir,pkg,reference]=process.argv.slice(2,5).map(s=>resolve(s)),file=name=>join(dir,name);
@@ -18,7 +18,7 @@ for(const [name,exe] of [['reference',reference],['llbc',direct]]){
   const target=file(name+'.mjs');
   absent(pair(target));
   success(run(exe,[file('Updates.llbc'),target,file('bindings.json')],{PATH:''}),name);
-  if(name==='reference')matchPair(target,file('legacy.mjs'));
+  if(name==='reference')matchReference(target,file('legacy.mjs'));
 }
 const modules=await Promise.all(['reference','llbc','aeneas'].map(s=>moduleAt(file(s+'.mjs'))));
 const names=Object.keys(modules[0]);

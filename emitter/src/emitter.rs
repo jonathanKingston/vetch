@@ -1325,9 +1325,9 @@ impl Module {
         // Rust identifiers cannot contain $, so these names cannot shadow
         // parameters or collide with names disambiguated with an ID suffix.
         Ok(if shared {
-            format!("$rust_{name}${}", decl.def_id)
+            format!("$f_{name}${}", decl.def_id)
         } else {
-            format!("$rust_{name}")
+            format!("$f_{name}")
         })
     }
 

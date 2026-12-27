@@ -87,3 +87,9 @@ reads the installed `dist/scanner.mjs`. It proves the
 from the parsed program. A separate rendering check establishes
 [byte equality](../proof/CompactScannerBytes.lean) and
 [model theorems](../proof/CompactScannerArtifact.lean) on the same module.
+
+The public export is `scan` with three parameters. The legacy reference
+emitter now uses `$f_scan` internally. Its private declaration and the
+local side of the export are the only two spellings normalized for the
+frozen byte check. The installed shared implementation has its own exact
+byte check and makes no guarantee about private names.
