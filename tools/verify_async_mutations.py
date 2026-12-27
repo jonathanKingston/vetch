@@ -7,6 +7,7 @@ and certificate, and must fail at its own translation theorem in Lean's kernel.
 from dataclasses import dataclass
 import json
 from operator import add, mul, sub
+import os
 from pathlib import Path
 import re
 import tempfile
@@ -140,17 +141,50 @@ def generate(work, env, directory, cases, *, sequence=False):
         raise AssertionError(f"async mutation generation failed\n{result.stdout}{result.stderr}")
 
 
+def sequence_translation(env, js, proof, namespace):
+    """Compile the validated byte and parse declarations before loading Aeneas."""
+    header, start, body = proof.partition("\ndef javascript0 : String := ")
+    definitions, end, translation = body.partition("\n  by check_js_parse\n")
+    if not start or not end:
+        raise AssertionError("missing sequence parse declarations")
+    inputs = js.with_name("MutationInput.lean")
+    artifact = inputs.with_suffix(".olean")
+    check = js.parent / "translation" / f"{namespace}.lean"
+    with inputs.open("x") as source:
+        source.write(f"""import JsCore.Reflect
+set_option maxRecDepth 100000
+set_option maxHeartbeats 200000
+namespace {namespace}
+open JsCore JsCore.Parse
+{start}{definitions}{end}
+end {namespace}
+#print axioms {namespace}.parses
+""")
+    parsed = kernel(env, js.parent, inputs, module=artifact, memory_mb=4096)
+    if (parsed.returncode or parsed.stderr or len(parsed.stdout.splitlines()) != 1
+            or not parser_checked(parsed, namespace)):
+        raise AssertionError(f"{namespace}: sequence parse failed\n{parsed.stdout}{parsed.stderr}")
+    # The original suffix prints the imported parse theorem's axioms again.
+    check.parent.mkdir()
+    with check.open("x") as source:
+        source.write("import MutationInput\n" + header + "\n" + translation)
+    return check, dict(env, LEAN_PATH=os.pathsep.join([str(js.parent), env["LEAN_PATH"]]))
+
+
 def refute(env, js, change, *, sequence=False):
     fn = change.export
     certificate = js.with_name(f"G{fn}.lean")
     label = f"{fn}: {change.label}"
     proof = certificate.read_text()
-    lines = proof.splitlines()
     if certificate.is_symlink() or not reflected_binding(
             proof, f"G{fn}", js.name, js.name, artifact=f"Artifact{fn}"):
         raise AssertionError(f"{label}: edited JS bytes not bound to the parsed program")
+    if sequence:
+        certificate, env = sequence_translation(env, js, proof, f"G{fn}")
+        proof = certificate.read_text()
+    lines = proof.splitlines()
     options = {"memory_mb": 4096} if sequence else {}
-    checked = kernel(env, js.parent, certificate, **options)
+    checked = kernel(env, certificate.parent, certificate, **options)
     if not parser_checked(checked, f"G{fn}"):
         raise AssertionError(f"{label}: missing kernel-checked parse equality\n{checked.stdout}{checked.stderr}")
     require_kernel_refusal(checked, certificate, label)

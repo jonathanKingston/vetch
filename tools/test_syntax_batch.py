@@ -456,10 +456,36 @@ class AsyncMutationTests(unittest.TestCase):
             with patch.object(async_edits, "kernel", return_value=checked) as kernel, redirect_stdout(io.StringIO()):
                 async_edits.refute({}, folder / "edited.mjs", change)
                 self.assertEqual(kernel.call_args.kwargs, {})
-                async_edits.refute({}, folder / "edited.mjs", change, sequence=True)
-                self.assertEqual(kernel.call_args.kwargs, {"memory_mb": 4096})
+                def check_part(env, out, file, *, module=None, memory_mb):
+                    self.assertEqual(memory_mb, 4096)
+                    if module is not None:
+                        self.assertEqual(module, folder / "MutationInput.olean")
+                        self.assertNotIn("import Artifactadd", file.read_text())
+                        self.assertIn('include_str "edited.mjs"', file.read_text())
+                        self.assertIn("by check_js_parse", file.read_text())
+                        return subprocess.CompletedProcess([], 0, message.splitlines(True)[0], "")
+                    self.assertEqual(file, folder / "translation" / proof.name)
+                    self.assertTrue(file.read_text().startswith("import MutationInput\n"))
+                    self.assertEqual(env["LEAN_PATH"].split(os.pathsep), [str(folder), "deps"])
+                    location = f"{file}:{len(file.read_text().splitlines())}:2:"
+                    return subprocess.CompletedProcess([], code, message.replace(f"{proof}:{line}:2:", location), "")
+
+                kernel.side_effect = check_part
+                async_edits.refute({"LEAN_PATH": "deps"}, folder / "edited.mjs", change, sequence=True)
 
         exercise()
+        good = "'Gadd.parses' depends on axioms: [propext, Classical.choice, Quot.sound]\n"
+        for rc, stdout, stderr in ((-6, good, "lean::memory_exception"), (1, good, ""), (0, "", ""),
+                                   (0, good, "warning"), (0, good * 2, ""), (0, good.replace("propext", "sorryAx"), "")):
+            with self.subTest(rc=rc, stdout=stdout, stderr=stderr), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / proof.name).write_text(proof.read_text())
+                result = subprocess.CompletedProcess([], rc, stdout, stderr)
+                with patch.object(async_edits, "kernel", return_value=result) as checker:
+                    with self.assertRaisesRegex(AssertionError, "sequence parse failed"):
+                        async_edits.refute({"LEAN_PATH": "deps"}, root / "edited.mjs", change, sequence=True)
+                    checker.assert_called_once()
+                    self.assertFalse((root / "translation").exists())
         # The shared kernel checker rejects an unrelated theorem or export.
         # A genuine computation failure for this export passes that first
         # filter but still cannot satisfy the async translation check.
