@@ -13,6 +13,7 @@ import tempfile
 
 from certify_aeneas_units import kernel, require_kernel_refusal, run
 from certify_crate import parser_checked, reflected_binding
+from validation_timing import TIMINGS
 
 ROOT = Path(__file__).resolve().parents[1]
 U32_MAX = 0xffff_ffff
@@ -44,6 +45,7 @@ def changes(task):
         yield Change(step, "completed after cancellation", (3, 0), 3, 2)
         yield Change(wake, "lost first wake", (1, 1), True, False)
         yield Change(wake, "lost second wake", (5, 3), True, False)
+        yield Change(register, "lost first registration", (0, 0), True, False)
         yield Change(register, "lost second registration", (4, 0), True, False)
         yield Change(register, "lost second replacement", (5, 0), True, False)
         return
@@ -114,7 +116,7 @@ for (const [path, name, args, before, after] of JSON.parse(process.argv[2])) {
 """
 
 
-def generate(work, env, directory, cases):
+def generate(work, env, directory, cases, *, sequence=False):
     """One untrusted generator process, then a fresh Lean kernel per edit."""
     requests = []
     expected = []
@@ -130,14 +132,15 @@ def generate(work, env, directory, cases):
         expected.append(f"Aeneas exports certified: 1 ({fn}); not certified: 0.\n")
     manifest = directory / "requests.json"
     manifest.write_text(json.dumps(requests))
-    result = run(["lean", "-j1", "-DwarningAsError=true", "--run", ROOT / "proof/RunValidateAeneasJs.lean",
+    limit = ["-M4096"] if sequence else []
+    result = run(["lean", "-j1", *limit, "-DwarningAsError=true", "--run", ROOT / "proof/RunValidateAeneasJs.lean",
                   "--batch", manifest], env)
     if (result.returncode or result.stderr or result.stdout != "".join(expected)
             or not all(Path(r[2]).is_file() for r in requests)):
         raise AssertionError(f"async mutation generation failed\n{result.stdout}{result.stderr}")
 
 
-def refute(env, js, change):
+def refute(env, js, change, *, sequence=False):
     fn = change.export
     certificate = js.with_name(f"G{fn}.lean")
     label = f"{fn}: {change.label}"
@@ -146,7 +149,8 @@ def refute(env, js, change):
     if certificate.is_symlink() or not reflected_binding(
             proof, f"G{fn}", js.name, js.name, artifact=f"Artifact{fn}"):
         raise AssertionError(f"{label}: edited JS bytes not bound to the parsed program")
-    checked = kernel(env, js.parent, certificate)
+    options = {"memory_mb": 4096} if sequence else {}
+    checked = kernel(env, js.parent, certificate, **options)
     if not parser_checked(checked, f"G{fn}"):
         raise AssertionError(f"{label}: missing kernel-checked parse equality\n{checked.stdout}{checked.stderr}")
     require_kernel_refusal(checked, certificate, label)
@@ -173,6 +177,10 @@ def verify(module: Path, plan: dict, env: dict):
         if not cases:
             raise AssertionError("empty async mutation inventory")
         run(["node", "--input-type=module", "-e", WITNESSES, module, json.dumps(witnesses)], env)
-        generate(work, env, Path(directory), cases)
+        # Keep the normal generator and certificate budgets outside the sequence fixture.
+        sequence = all(task["kind"] == "sequence" for task in plan["tasks"])
+        with TIMINGS.stage(f"async {module.stem} mutation generation"):
+            generate(work, env, Path(directory), cases, sequence=sequence)
         for js, change in cases:
-            refute(env, js, change)
+            with TIMINGS.stage(f"async mutation kernel {change.export} {change.label}"):
+                refute(env, js, change, sequence=sequence)

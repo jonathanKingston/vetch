@@ -330,6 +330,8 @@ class AsyncMutationTests(unittest.TestCase):
         with patch.object(async_edits, "generate") as generation, patch.object(async_edits, "refute") as check:
             async_edits.verify(module, plan, os.environ)
             generation.assert_called_once()
+            self.assertFalse(generation.call_args.kwargs["sequence"])
+            self.assertTrue(all(not call.kwargs["sequence"] for call in check.call_args_list))
             self.assertEqual([c.args[2].export for c in check.call_args_list],
                              ["add", "add_step", "add_step", "add_wake"])
             self.assertEqual(module.read_text(), script)
@@ -386,6 +388,7 @@ class AsyncMutationTests(unittest.TestCase):
                     ("pair_step", (3, 0), 3, 2),
                     ("pair_wake", (1, 1), True, False),
                     ("pair_wake", (5, 3), True, False),
+                    ("pair_register", (0, 0), True, False),
                     ("pair_register", (4, 0), True, False),
                     ("pair_register", (5, 0), True, False),
                 ])
@@ -403,6 +406,7 @@ class AsyncMutationTests(unittest.TestCase):
                     (folder / "1/Gadd.lean").touch()
 
                 def invoke(command, env):
+                    self.assertFalse(any(str(arg).startswith("-M") for arg in command))
                     self.assertEqual(command[-2], "--batch")
                     rows = json.loads(command[-1].read_text())
                     self.assertEqual(len(rows), 2)
@@ -449,8 +453,11 @@ class AsyncMutationTests(unittest.TestCase):
                        f"{proof}:{line}:2: error: (kernel) application type mismatch id (Eq.refl true)\n"
                        f"argument has type true = true but function has type decide ({prop} x) = true\n")
             checked = subprocess.CompletedProcess([], code, message, "")
-            with patch.object(async_edits, "kernel", return_value=checked), redirect_stdout(io.StringIO()):
+            with patch.object(async_edits, "kernel", return_value=checked) as kernel, redirect_stdout(io.StringIO()):
                 async_edits.refute({}, folder / "edited.mjs", change)
+                self.assertEqual(kernel.call_args.kwargs, {})
+                async_edits.refute({}, folder / "edited.mjs", change, sequence=True)
+                self.assertEqual(kernel.call_args.kwargs, {"memory_mb": 4096})
 
         exercise()
         # The shared kernel checker rejects an unrelated theorem or export.

@@ -19,6 +19,7 @@ import tempfile
 
 import certify_crate
 from toolchain_preflight import extraction_env, local_pins, ROOT
+from validation_timing import TIMINGS
 
 SPIKE = ROOT / "examples/async-proof-spike"
 KINDS = {"ready": "eager", "noawait": "eager", "pending_once": "once",
@@ -207,16 +208,39 @@ theorem task{i}_ready : Receiver.Returns
 """
 
 
-def sequence_proofs(i, name, combine):
+SCOPE = """
+open Aeneas Aeneas.Std
+set_option Aeneas.customDoElab false
+namespace AsyncProtocol
+set_option maxRecDepth 100000
+set_option maxHeartbeats 20000000
+"""
+
+
+def sequence_proofs(i, name, combine, modules=None):
     rhs = "y.val" if combine == "wrapping_add" else "(4294967296 - y.val)"
     rust = f"(Sequence.source CrateModel.«{name}_step» CrateModel.«{name}_wake» CrateModel.«{name}_register»)"
     js = f'(Sequence.target program path "{name}")'
     # Give each of the seven phase checks its own kernel declaration. The
     # exhaustive split below also makes a new, unchecked phase a Lean error.
     phases = ("fresh", "waiting1", "completed", "cancelled", "signalled1", "waiting2", "signalled2")
-    rows = "\n".join(f"""
-private theorem task{i}_{phase} : Sequence.row program path "{name}" .{phase} = true := by
-  decide_closed_kernel""" for phase in phases)
+    rows = []
+    for phase in phases:
+        declaration = f'theorem task{i}_{phase} : Sequence.row program path "{name}" .{phase} = true := by'
+        if modules is None:
+            # The raw-coroutine checker embeds a single source file.
+            rows.append("\nprivate " + declaration + "\n  decide_closed_kernel")
+        else:
+            # Imported row lemmas must be visible to the exhaustive case split.
+            modules[f"AsyncRow{i}_{phase}"] = f"""import AsyncInputs
+import AsyncSequence
+{SCOPE}
+{declaration}
+  rewrite [program_eq]
+  decide_closed_kernel
+end AsyncProtocol
+"""
+    rows = "\n".join(rows)
     cases = "\n".join(f"  | {phase} => exact task{i}_{phase}" for phase in phases)
     return f"""
 {rows}
@@ -259,25 +283,40 @@ def has_sequence(plan):
     return any(task["kind"] == "sequence" for task in plan["tasks"])
 
 
-def proofs(module, plan):
+def proofs(module, plan, *, modules=None):
     name_literal = certify_crate.lean_string(module.name)
     relative = certify_crate.lean_string("../" + module.name)
     chars = certify_crate.lean_string(module.read_bytes().decode())
-    body = f"""
+    header = f"""
 import CrateModel
 import {"AsyncSequence" if has_sequence(plan) else "AsyncProtocol"}
-
-open Aeneas Aeneas.Std
-set_option Aeneas.customDoElab false
-namespace AsyncProtocol
-set_option maxRecDepth 100000
-set_option maxHeartbeats 20000000
-
-def characters : List Char := chars! {chars}
+{SCOPE}
+"""
+    staged = modules is not None and has_sequence(plan)
+    inputs = f"""def characters : List Char := {"sequenceChars!" if staged else "chars!"} {chars}
 theorem exact_bytes : String.ofList characters = include_str {relative} := by rfl
 def path := {name_literal}
 def program := (JsCore.Parse.parseProgramChars [(path, characters)]).getD []
 """
+    if staged:
+        # Check the parse once, without loading Aeneas. As in export certificates,
+        # quoting a module does not establish its equality to the actual bytes.
+        modules["AsyncInputs"] = f"""import JsCore.Reflect
+
+namespace AsyncProtocol
+set_option maxRecDepth 100000
+set_option maxHeartbeats 20000000
+local macro "sequenceChars! " text:str : term => return Lean.quote text.getString.toList
+{inputs}
+private def sequenceSource : String := {chars}
+def checkedProgram : JsCore.Program := [(path, jsCoreModule! sequenceSource)]
+theorem exact_parse : JsCore.Parse.parseProgramChars [(path, characters)] = some checkedProgram := by
+  check_js_parse
+theorem program_eq : program = checkedProgram :=
+  congrArg (fun r : Option JsCore.Program => r.getD []) exact_parse
+end AsyncProtocol
+"""
+    body = header if staged else header + inputs
     claims = ["closed_stays_closed", "signal_preserves_completions",
               "repoll_replaces", "signal_delivers_latest"]
     if any(task["kind"] == "controlled" for task in plan["tasks"]):
@@ -293,7 +332,7 @@ def program := (JsCore.Parse.parseProgramChars [(path, characters)]).getD []
         name, kind = task["name"], KINDS[task["kind"]]
         if kind == "sequence":
             claims.extend([f"task{i}_{claim}" for claim in ("traces", "value", "cancel", "ready")])
-            body += sequence_proofs(i, name, task["combine"])
+            body += sequence_proofs(i, name, task["combine"], modules)
             continue
         if kind == "controlled":
             claims.extend([f"task{i}_{claim}" for claim in ("receiver", "traces", "value", "ready")])
@@ -327,6 +366,8 @@ theorem task{i}_ready : Unary.Returns .{kind}
     for i, name in enumerate(plan["synchronous"]):
         claims.append(f"sync{i}_value")
         body += value_proof(claims[-1], name, plan["synchronous_ops"][name])
+    if modules:
+        body = "".join(f"import {part}\n" for part in modules) + body
     return body + "\nend AsyncProtocol\n", claims
 
 
@@ -385,12 +426,27 @@ def verify_proof(bundle, module, source, checker, *, mutations=False):
              "-dest", stage, "-namespace", "CrateModel"], env)
         require(model.with_suffix(".lean").read_bytes() == (work / "CrateModel.lean").read_bytes(),
                 "regenerated Aeneas model differs from certificate input")
-        body, claims = proofs(module, plan)
-        proof = stage / "AsyncProof.lean"
-        proof.write_text(body)
+        with TIMINGS.stage(f"async proof source {module.stem}"):
+            modules = {}
+            body, claims = proofs(module, plan, modules=modules)
+            proof = stage / "AsyncProof.lean"
+            proof.write_text(body)
         lean = [*LEAN, f"--root={stage}"]
-        run([*lean, "-o", model.with_suffix(".olean"), model.with_suffix(".lean")], env)
-        result = run([*lean, proof], env)
+        with TIMINGS.stage(f"async model kernel {module.stem}"):
+            run([*lean, "-o", model.with_suffix(".olean"), model.with_suffix(".lean")], env)
+        # Use only the fresh, private stage. Compile each kernel decision in a
+        # separate process and import every result into the original theorem.
+        for name, text in modules.items():
+            with TIMINGS.stage(f"async {module.stem} kernel {name}"):
+                source_file = stage / f"{name}.lean"
+                artifact = stage / f"{name}.olean"
+                source_file.write_text(text)
+                require(not os.path.lexists(artifact), f"unexpected existing {name} module")
+                part = run([*lean, "-o", artifact, source_file], env)
+                require(not part.stderr and not part.stdout and not artifact.is_symlink()
+                        and artifact.is_file() and artifact.stat().st_size, f"invalid {name} kernel result")
+        with TIMINGS.stage(f"async theorem kernel {module.stem}"):
+            result = run([*lean, proof], env)
         require(checked_claims(result, claims), "missing protocol theorem or unexpected proof axioms")
         print(result.stdout, end="", flush=True)
         if mutations:

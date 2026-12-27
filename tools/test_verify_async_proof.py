@@ -100,6 +100,43 @@ class AsyncProofTests(unittest.TestCase):
                 plan["tasks"][1] = {**task, **change}
                 proof.exports(plan)
 
+    def test_sequence_modules_preserve_every_row_and_final_claim(self):
+        plan = ready()
+        plan["tasks"].append({"name": "pair", "kind": "sequence", "ops": [],
+                              "input": ["x", "y"], "combine": "wrapping_add"})
+        with tempfile.TemporaryDirectory() as temp:
+            module = Path(temp) / "tasks.mjs"
+            module.write_text("export function kernel() {return 0;}\n")
+            whole, expected = proof.proofs(module, plan)
+            parts = {}
+            final, claims = proof.proofs(module, plan, modules=parts)
+            phases = ("fresh", "waiting1", "completed", "cancelled", "signalled1", "waiting2", "signalled2")
+            self.assertEqual(list(parts), ["AsyncInputs"] + [f"AsyncRow1_{phase}" for phase in phases])
+            inputs = parts["AsyncInputs"]
+            self.assertIn('include_str "../tasks.mjs"', inputs)
+            self.assertIn('def program := (JsCore.Parse.parseProgramChars [(path, characters)]).getD []', inputs)
+            self.assertIn('theorem exact_parse : JsCore.Parse.parseProgramChars [(path, characters)]'
+                          ' = some checkedProgram := by\n  check_js_parse', inputs)
+            self.assertIn('theorem program_eq : program = checkedProgram :=', inputs)
+            self.assertNotIn("import CrateModel", inputs)
+            self.assertEqual(claims, expected)
+            self.assertIn("-M4096", proof.LEAN)
+            for phase in phases:
+                name = f"AsyncRow1_{phase}"
+                row = parts[name]
+                self.assertIn("import AsyncInputs\n", row)
+                self.assertIn(f"import {name}\n", final)
+                self.assertIn(f"| {phase} => exact task1_{phase}", final)
+                self.assertEqual(row.count("decide_closed_kernel"), 1)
+                self.assertIn("  rewrite [program_eq]\n  decide_closed_kernel\n", row)
+                lemma = row[row.index("theorem "):row.index("\nend AsyncProtocol")]
+                self.assertIn("private " + lemma.replace("  rewrite [program_eq]\n", ""), whole)
+            self.assertEqual(final[final.index("theorem task1_table"):], whole[whole.index("theorem task1_table"):])
+            self.assertIn("theorem task0_traces", final)
+            parts = {}
+            self.assertEqual(proof.proofs(module, ready(), modules=parts), proof.proofs(module, ready()))
+            self.assertEqual(parts, {})
+
     def test_single_and_pair_claims_stay_separate(self):
         plan = ready()
         plan["tasks"] = [

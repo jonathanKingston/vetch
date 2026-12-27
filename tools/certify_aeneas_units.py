@@ -1269,11 +1269,13 @@ def reject_malformed(root, env, out, fn, js, bad, label, extra=()):
     print(f"  {fn}: {label} rejected by parser", flush=True)
 
 
-def kernel(env, out, certificate, *, module=None):
+def kernel(env, out, certificate, *, module=None, memory_mb=8192):
+    if memory_mb not in (4096, 8192):
+        raise ValueError("invalid kernel memory budget")
     if module is not None and os.path.lexists(module):
         raise AssertionError(f"certificate module already exists: {module}")
     output = ["-o", module] if module is not None else []
-    result = run(["lean", "-j1", "-M8192", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
+    result = run(["lean", "-j1", f"-M{memory_mb}", "-DElab.async=false", "-DwarningAsError=true", f"--root={out}",
                   *output, certificate], env, check=False)
     if (result.returncode == 0 and module is not None
             and (module.is_symlink() or not module.is_file() or not module.stat().st_size)):
