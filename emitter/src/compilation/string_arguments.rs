@@ -1,6 +1,6 @@
 //! Unary text arguments use the same immutable content operations as the
 //! private text paths. Admit only the exact move or loan consumed by a root.
-use super::{BoundarySpec, Program, checked_llbc, checked_manifest, close_at_boundary};
+use super::{BoundarySpec, Program, checked_manifest, close_at_boundary};
 use crate::{
     llbc as l,
     scalar_core::{
@@ -15,15 +15,19 @@ use core_ir::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
+pub(super) mod char_iter;
+pub(super) mod char_predicates;
 mod choice;
 pub(crate) use choice::project as project_choice;
+mod format;
+pub(super) use format::candidate as format_root;
 mod fresh_vector;
 pub(super) use fresh_vector::producer as produce_text_vector;
 mod moves;
 mod optional;
 pub(super) use moves::verify;
 pub(super) mod results;
-mod returns;
+pub(super) mod returns;
 
 type Result<T> = std::result::Result<T, String>;
 const BAD: &str = "expected a closed unary text argument";
@@ -48,14 +52,51 @@ pub(super) fn text_vector_root(
 
 /// None selects the ordinary route. A failed text check never falls back.
 pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<CompilationUnit>> {
+    super::LlbcInput::new(input).string_arguments(spec)
+}
+
+pub(in crate::compilation) fn compile_input(
+    decoded: &super::LlbcInput<'_>,
+    spec: &[u8],
+) -> Result<Option<CompilationUnit>> {
     let manifest = checked_manifest(spec)?;
     if !matches!(manifest.boundary, BoundarySpec::Scalars) {
         return Ok(None);
     }
-    let (source, profile) = checked_llbc(input, &manifest)?;
-    let mut text = Intrinsics::identify(&source)?;
+    let (source, profile) = decoded.checked(&manifest)?;
+    if let Some((program, boundary)) = super::byte_consumers(source, &manifest.roots)? {
+        return close_at_boundary(program, profile, manifest, vec![], None, boundary).map(Some);
+    }
+    if let Some(program) = char_predicates::lower(source, &manifest.roots, profile)? {
+        return close_at_boundary(
+            program,
+            profile,
+            manifest,
+            vec![],
+            None,
+            Boundary::CheckedRustStrings,
+        )
+        .map(Some);
+    }
+    if let Some(unit) = super::mixed::fields::selected(source, profile, &manifest)? {
+        return Ok(Some(unit));
+    }
+    if let Some(program) =
+        super::text_values::with_closures(source, decoded.bytes, &manifest.roots)?
+    {
+        return close_at_boundary(
+            program,
+            profile,
+            manifest,
+            vec![],
+            None,
+            Boundary::CheckedRustStrings,
+        )
+        .map(Some);
+    }
+    let mut text = Intrinsics::identify(source)?;
     let t = &source.translated;
-    let vectors = crate::scalar_core::vectors::Intrinsics::type_metadata(&source)?;
+    let vectors = crate::scalar_core::vectors::Intrinsics::type_metadata(source)?;
     let candidate = |d: &l::Declaration| {
         let Ok(sig) = serde_json::from_value::<l::Signature>(d.signature.clone()) else {
             return false;
@@ -63,6 +104,7 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         sig.inputs
             .iter()
             .any(|v| promoted_str::shared_ref(v.get()) || text.is_string(v.get()))
+            || format::candidate(source, d)
             || text_vector_root(&sig, &vectors, &text)
     };
     let selected = |d: &l::Declaration| {
@@ -85,6 +127,9 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
     if t.fun_decls.iter().flatten().any(|d| d.item_meta.is_extern) {
         return Err(BAD.into());
     }
+    if let Some((program, boundary)) = super::lower_text_calls(source, profile, &manifest.roots)? {
+        return close_at_boundary(program, profile, manifest, vec![], None, boundary).map(Some);
+    }
     let mut functions = Vec::new();
     // Reserve every public index before adding any private leaf. Only
     // the selected roots can be named in the manifest export table.
@@ -93,8 +138,8 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
         bindings: Vec::new(),
     };
     for name in &manifest.roots {
-        let d = selected_root(&source, name)?;
-        functions.push(lower(&source, d, &mut text, Some(&mut leaves))?);
+        let d = selected_root(source, name)?;
+        functions.push(lower(source, d, &mut text, Some(&mut leaves))?);
     }
     functions.extend(leaves.bindings.into_iter().map(|(_, body)| body));
     close_at_boundary(
@@ -112,7 +157,7 @@ pub fn compile_string_arguments(input: &[u8], spec: &[u8]) -> Result<Option<Comp
     .map(Some)
 }
 
-fn selected_root<'a>(source: &'a l::Source, name: &str) -> Result<&'a l::Declaration> {
+pub(super) fn selected_root<'a>(source: &'a l::Source, name: &str) -> Result<&'a l::Declaration> {
     let t = &source.translated;
     let mut matches = t.fun_decls.iter().flatten().filter(|d| {
         d.item_meta.is_local
@@ -131,6 +176,31 @@ fn selected_root<'a>(source: &'a l::Source, name: &str) -> Result<&'a l::Declara
         return Err(BAD.into());
     }
     Ok(d)
+}
+
+// The loans are bounded by this frame and never escape. Region
+// numbers differ on a borrow and its reborrow even for the same value.
+fn check_regions(value: &mut Value, limit: u64) -> Result<()> {
+    match value {
+        Value::Object(map) if map.contains_key("Body") => {
+            if map.len() != 1 || !map["Body"].as_u64().is_some_and(|n| n < limit) {
+                return Err(BAD.into());
+            }
+            map.insert("Body".into(), json!(0));
+        }
+        Value::Object(map) => {
+            for v in map.values_mut() {
+                check_regions(v, limit)?
+            }
+        }
+        Value::Array(items) => {
+            for v in items {
+                check_regions(v, limit)?
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn slot(id: usize, decl: &Value) -> Value {
@@ -288,6 +358,12 @@ fn lower(
     let b = &d.body["Structured"];
     let slots = b["locals"]["locals"].as_array().ok_or(BAD)?;
     let steps = b["body"]["statements"].as_array().ok_or(BAD)?;
+    if leaves.is_some() && format::candidate(source, d) {
+        return format::lower(source, d, text);
+    }
+    if leaves.is_some() && char_iter::candidate(source, d) {
+        return char_iter::lower(source, d, text);
+    }
     if leaves.is_some()
         && slots.len() == 2
         && steps.len() == 5

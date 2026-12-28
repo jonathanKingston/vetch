@@ -120,7 +120,7 @@ for (const [label, target] of profiles) {
   requireAbsent([llbc]);
   run([...command, path.join(root, 'tools/llbc_unsigned_fixture.rs')]);
   const extracted = JSON.parse(fs.readFileSync(llbc, 'utf8'));
-  assert.equal(extracted.charon_version, '0.1.336');
+  assert.equal(extracted.charon_version, '0.1.343');
   assert.equal(extracted.has_errors, false);
   const targets = extracted.translated.target_information;
   assert.equal(targets.length, 1);

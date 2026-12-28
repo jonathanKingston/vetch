@@ -18,7 +18,7 @@ fn initializer(operand: &Value, field: Element, argument: Element) -> Result<Ini
     }
     let k = &operand["Const"]["Untagged"]["kind"];
     let (init, expected) = match field {
-        Element::I32 | Element::F64 => return Err(FLOW.into()),
+        Element::U8 | Element::I32 | Element::F64 => return Err(FLOW.into()),
         Element::Bool => {
             let b = k["Bool"].as_bool().ok_or(FLOW)?;
             (Init::Bool(b), json!({"Bool":b}))

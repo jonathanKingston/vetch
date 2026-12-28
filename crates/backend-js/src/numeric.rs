@@ -110,12 +110,24 @@ pub(super) fn lower(
                 // Every in-range product and the first overflowing integers are
                 // exact binary64. Larger magnitudes cannot round into range.
                 let n = m.symbol("checked")?;
-                body.push(Stmt::constant(&n, Expr::binary(arithmetic(op), a(), b())));
+                let raw = Expr::binary(arithmetic(op), a(), b());
+                // A negative factor times zero produces -0. Adding +0
+                // normalizes that sign without wrapping an overflowing product
+                // before the range test. No later ToInt32 is needed in this case.
+                let (candidate, value) = if op == Arithmetic::Mul {
+                    (
+                        Expr::binary(Binary::Add, raw, Expr::i32(0)),
+                        Expr::local(&n),
+                    )
+                } else {
+                    (raw, int32(Expr::local(&n)))
+                };
+                body.push(Stmt::constant(&n, candidate));
                 let invalid = Expr::logical_or(
                     Expr::binary(Binary::Less, Expr::local(&n), min()),
                     Expr::binary(Binary::Greater, Expr::local(&n), max()),
                 );
-                (invalid, int32(Expr::local(&n)))
+                (invalid, value)
             };
             if matches!(result, Type::Option(core_ir::OptionPayload::I32)) {
                 Expr::conditional(

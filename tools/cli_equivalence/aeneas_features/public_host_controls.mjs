@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from '../../llbc.mjs';
 // All of these must fail before the proof worker starts. The unreviewed
 // package and the reviewed package use different link-time entry flags.
 import assert from 'node:assert/strict';
@@ -43,14 +44,14 @@ for (const [name, reason, edit] of [
 const bad = 'unexpected hosted declaration';
 check('unhosted', bad, join(work, 'inputs/checked_add.llbc'), binding);
 for (const [name, reason, edit] of [
-  ['owner', bad, d => { d.item_meta.name[0].Ident[0] = 'other'; }],
-  ['index', bad, d => { d.item_meta.name[1].Ident[1] = 1; }],
-  ['duplicate', bad, d => { d.item_meta.name[1].Ident[0] = 'query_value'; }],
+  ['owner', bad, d => { llbcPath(d.item_meta.name)[0].Ident[0] = 'other'; }],
+  ['index', bad, d => { llbcPath(d.item_meta.name)[1].Ident[1] = 1; }],
+  ['duplicate', bad, d => { llbcPath(d.item_meta.name)[1].Ident[0] = 'query_value'; }],
   ['nonlocal', bad, d => { d.item_meta.is_local = false; }],
   ['width', 'expected a 64-bit source target', (_, t) => { t.target_information[0].value.target_pointer_size = 4; }],
 ]) {
   const doc = load(src), t = doc.translated;
-  const mark = t.fun_decls.find(d => d?.item_meta.name.at(-1).Ident[0] === 'mark');
+  const mark = llbcDecls(t.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident[0] === 'mark');
   assert(mark.item_meta.is_extern);
   edit(mark, t);
   check(name, reason, save(file(name + '.llbc'), doc), binding);

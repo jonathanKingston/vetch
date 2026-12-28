@@ -9,6 +9,76 @@ fn block(result: ValueId, instructions: Vec<Instruction>) -> Block {
 }
 
 #[test]
+fn primitive_constructors_check_width_order_and_repetition_budget() {
+    let byte = Type::UInt(UInt::U8);
+    let word = Type::UInt(UInt::U32);
+    let elem = VectorElement::UInt(UInt::U8);
+    let make = |operation| Function {
+        parameters: vec![byte, byte, word],
+        result: Type::Vector(elem),
+        blocks: vec![Block {
+            parameters: vec![(ValueId(0), byte), (ValueId(1), byte), (ValueId(2), word)],
+            instructions: vec![Instruction {
+                result: ValueId(3),
+                operation,
+            }],
+            terminator: Terminator::Return(ValueId(3)),
+        }],
+    };
+    let a = Value::UInt {
+        ty: UInt::U8,
+        value: 255,
+    };
+    let b = Value::UInt {
+        ty: UInt::U8,
+        value: 0,
+    };
+    let args = |value| {
+        [
+            a.clone(),
+            b.clone(),
+            Value::UInt {
+                ty: UInt::U32,
+                value,
+            },
+        ]
+    };
+    let list = |i| {
+        make(Operation::VectorLiteral {
+            element: UInt::U8,
+            values: vec![ValueId(1), ValueId(i), ValueId(1)],
+        })
+    };
+    let repeated = |i| {
+        make(Operation::VectorRepeat {
+            element: UInt::U8,
+            value: ValueId(0),
+            count: ValueId(i),
+        })
+    };
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        assert!(list(2).validate(profile).is_err());
+        assert!(repeated(1).validate(profile).is_err());
+        let checked = list(0).validate(profile).unwrap();
+        assert_eq!(
+            checked.execute(&args(0)),
+            Ok(Value::vector(elem, vec![b.clone(), a.clone(), b.clone()]))
+        );
+        let checked = repeated(2).validate(profile).unwrap();
+        for n in [0, 1, 3] {
+            assert_eq!(
+                checked.execute_with_fuel(&args(n), 20),
+                Ok(Value::vector(elem, vec![a.clone(); n as usize]))
+            );
+        }
+        assert_eq!(
+            checked.execute_with_fuel(&args(u32::MAX.into()), 20),
+            Err(ExecutionError::StepLimit)
+        );
+    }
+}
+
+#[test]
 fn validates_the_element_tag_even_for_empty_and_unused_vectors() {
     let element = VectorElement::UInt(UInt::Usize);
     let constructor = Function {

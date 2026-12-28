@@ -1,11 +1,17 @@
-# Opt-in LLBC scalar path (shared backend PR 5)
+# Historical single-root LLBC experiment
 
-`core-counter-bindings.json` selects `scalar_core_root: "update_count"`.
-The normal build also emits `dist/counter-core.mjs`; ordinary counter output and
-bindings remain unchanged. Both public counter exports use this selected kernel.
-The mutable record method/wrapper, public input guards, and declaration emitter
-still use the existing LLBC emitter. Only the selected pure scalar function body
-passes through LLBC → validated Core IR → restricted builders → Oxc AST/codegen.
+This document describes the original PR 5 comparison. Its mixed counter
+module now lives at `target/legacy-reference/dist/counter-core.mjs`.
+The [current browser counter](SHARED-CONFORMANCE.md) uses a complete
+two-root LLBC compilation unit. The browser build installs that same
+module under both `counter.mjs` and `counter-core.mjs`.
+
+In the reference experiment, `core-counter-bindings.json` selected
+`scalar_core_root: "update_count"`. Only the selected pure function
+passed through validated Core and Oxc. The reference printer supplied
+the mutable wrapper, guards and declarations. Today the default
+compiler validates a scalar-root request and emits **all** selected
+roots through the shared backend.
 
 Selection must resolve uniquely to a local, nonexternal normal declaration.
 The adapter accepts u32/Boolean signatures and locals, typed constants, initialized
@@ -53,12 +59,13 @@ and evaluating block arguments before installing the callee's locals. The
 theorem uses normalized identifiers and modeled Number operations. Connecting
 those models to the Rust adapter and concrete JavaScript AST remains open.
 
-The complete mixed counter artifact `dist/counter-core.mjs` is checked by the
-general JsCore symbolic executor (see [translation validation](../docs/translation-validation.md)). The kernel
-parses its exact bytes, runs both exports symbolically, guards and helpers
-included, and checks that they compute the tree Aeneas exported for the counter
-model; the model theorems and the bounds corollary follow from the executor's
-soundness proof. `tools/test_counter_validation.py` mutates it 13 ways.
+The [JsCore symbolic executor](../docs/translation-validation.md#the-counter-builds)
+checks the installed shared module under `counter-core.mjs`. The kernel parses
+its exact bytes, runs both exports symbolically and checks that they compute
+the tree Aeneas exported for the counter model. The model theorems and the
+bound follow from the executor's soundness proof. The Core alias has 13 code
+mutations and one stale-byte control. The historical mixed artifact remains a
+differential input.
 
 This is per-artifact translation validation, not a general LLBC-to-Core
 preservation theorem. Native ECMAScript behaviour beyond the fuzzed JsCore
@@ -69,5 +76,5 @@ or sorry. Tests and these certificates do not complete Rust-to-JavaScript proof.
 
 Next steps are general LLBC/Core simulation and value/environment correspondence,
 concrete AST/JavaScript primitive semantics, then wider operations/control flow.
-The opt-in path deliberately does not migrate production defaults or lower
-records/references into scalar Core IR.
+This experiment excluded records and references from the private scalar
+kernel. See [shared units](SHARED-UNITS.md) for whole-module compilation.

@@ -1,5 +1,6 @@
 // Only the typed Rust resolver supplies patches. Keep Charon's original key
 // order (its OCaml reader requires this) and refuse lossy numeric decoding.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 
 export function parseChecked(bytes) {
@@ -38,7 +39,7 @@ export function project(original, edits) {
 export function repair(raw, original) {
   let text = raw;
   let markup = 0;
-  for (const global of original.translated.global_decls) {
+  for (const global of llbcDecls(original.translated.global_decls)) {
     const value = global?.value?.Untagged?.kind?.Str;
     if (!value?.includes('"') || !value.includes('\n')) continue;
     const literal = JSON.stringify(value);

@@ -39,7 +39,7 @@ pub(crate) fn check(
     source.translated.pointer_width()?;
     if source.has_errors
         || source.translated.preset != "Aeneas"
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
     {
         return Err(SHAPE.into());
     }

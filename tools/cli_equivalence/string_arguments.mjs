@@ -1,4 +1,5 @@
 // Same Charon documents, independent reference executable, no hosted authority.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -77,7 +78,7 @@ for(const width of ['host','wasm32']) {
       '--dest-file='+input,'--','--crate-type=lib','--out-dir='+out,...options,
       ...(single?['--cfg','only_empty']:[]),...(width==='host'?[]:['--target=wasm32-unknown-unknown']),source]),label);
     const digest=hash(input);
-    if(single) assert(!load(input).translated.type_decls.some(t=>t?.item_meta.lang_item==='String'));
+    if(single) assert(!llbcDecls(load(input).translated.type_decls).some(t=>t?.item_meta.lang_item==='String'));
     for(const selection of single?['empty']:['all',...names]) {
       const id=label+'-'+selection,selected=selection==='all'?names:[selection], path=side=>file(id+'-'+side+'.mjs');
       const config=save(file(id+'.json'),{owned_collections:true,...(selection==='all'?{}:{export_only:selected})});
@@ -102,7 +103,7 @@ for(const width of ['host','wasm32']) {
     for(const [name,label,expected,change] of [
       ['empty','mixed',loan,(d,s)=>{s[3].StorageDead=1;}],
       ['empty','identity','str::is_empty declaration identity or signature mismatch',(d,s,t)=>{
-        t.fun_decls[s[3].Call.call.func.Regular.kind.Fun].signature.is_unsafe=true;
+        t.fun_decls[s[3].Call.call.func.Regular.kind.Fun].Ok.signature.is_unsafe=true;
       }],
       ['empty','lifetime',loan,d=>{d.generics.regions[0].late_bound=false;}],
       ['empty','alias',loan,(d,s)=>{s[2].Assign[1].Ref.kind='Mut';}],
@@ -123,7 +124,7 @@ for(const width of ['host','wasm32']) {
       ['own','order',move,d=>{const s=d.body.Structured.body.statements;[s[1],s[2]]=[s[2],s[1]];}],
     ]) {
       const doc=load(input);
-      const decl=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name);
+      const decl=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name);
       change(decl,decl.body.Structured.body.statements.map(s=>s.kind),doc.translated);
       const id=width+'-bad-'+label;
       reject(id,save(file(id+'.llbc'),doc),config(name),expected);

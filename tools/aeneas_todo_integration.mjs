@@ -50,7 +50,7 @@ for (const [name, digest] of Object.entries(manifest.aeneas_import_companions)) 
   else assert.equal(sha(candidate), digest, name);
 }
 const extracted = json(llbc);
-assert.equal(extracted.charon_version, '0.1.336');
+assert.equal(extracted.charon_version, '0.1.343');
 assert.equal(extracted.translated.preset, 'Aeneas');
 assert.equal(extracted.has_errors, false);
 const [target] = extracted.translated.target_information;

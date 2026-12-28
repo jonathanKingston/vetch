@@ -1,5 +1,6 @@
 // Live nominal products under the unhosted entry, with the legacy
 // artifact produced separately from each unchanged Charon document.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {requireLeanRejection} from '../lean_rejection.mjs';
 import {copyFileSync,mkdirSync} from 'node:fs';
@@ -150,7 +151,7 @@ for(const width of ['host','wasm32']) {
     reject(width+'-'+name+'-strict',input,scope,
       'storage plan refuses public or returned references',strict);
     const forged=load(input);
-    const d=forged.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name);
+    const d=llbcDecls(forged.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     const scalar=type=>({Untagged:{Scalar:type}});
     d.body.Structured.locals.locals[2].ty=scalar(name==='axis'?{Integer:{Unsigned:'U32'}}:'Bool');
     reject(width+'-'+name+'-forged',save(file(width+'-'+name+'-forged.llbc'),forged),scope,
@@ -175,7 +176,7 @@ for(const width of ['host','wasm32']) {
     'public payload parameters require scalars or owned tagged values',strict,['--'+flag+'-payloads']);
   const changed=(label,apply)=>{
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='first');
+    const decl=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='first');
     const slot=decl.body.Structured.body.statements[1].kind.Assign;
     apply(slot,decl,doc);
     return save(file(width+'-'+label+'.llbc'),doc);
@@ -199,7 +200,7 @@ for(const width of ['host','wasm32']) {
     ['nominal',bodyScope,(f,b)=>{b.locals.locals[1].ty.Untagged.Ref[1].Untagged.Adt.id=999;}],
   ]) {
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='borrowed');
+    const decl=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='borrowed');
     change(decl,decl.body.Structured);
     reject(width+'-'+label,save(file(width+'-'+label+'.llbc'),doc),file(width+'-borrowed.json'),reason);
   }
@@ -210,7 +211,7 @@ for(const width of ['host','wasm32']) {
     'public payload parameters require scalars or owned tagged values',strict,['--owned-payloads']);
   // The same Core return with an additional source local cannot authorize a move.
   const doc=load(input);
-  const mover=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='transfer');
+  const mover=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='transfer');
   const body=mover.body.Structured;
   const extra=structuredClone(body.locals.locals[1]);
   extra.index=2;

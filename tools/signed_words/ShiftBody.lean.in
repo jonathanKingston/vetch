@@ -1,0 +1,16 @@
+-- Reduce only the resolved local callee. Keep the rest of the parsed
+-- program opaque while splitting the shift count's two panic tests.
+macro "shift_body " y:ident : tactic => `(tactic| (
+  conv => lhs; whnf
+  simp [callFunction, execList, execStmt, evalExpr, evalList, bindParams, lookup,
+    Bind.bind, Except.bind, pure, Except.pure, List.find?]
+  conv in resolve _ _ _ _ => whnf
+  by_cases neg : $y < 0
+  · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, neg]
+  by_cases hi : $y >= 32
+  · simp [execList, execStmt, execDecl, evalExpr, evalList, bindParams, lookup,
+      Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, neg, hi]
+  simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup,
+    Bind.bind, Except.bind, pure, Except.pure, List.find?, binary, Lit.value, neg, hi, finish]
+))

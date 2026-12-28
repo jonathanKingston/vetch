@@ -14,6 +14,11 @@ fn evaluate(operation: &str, args: &[&str]) -> String {
         "shifted" => shifted(args[0].parse().unwrap()).to_string(),
         "masked" => masked(unsigned(0)).to_string(),
         "tier" => tier(unsigned(0)).to_string(),
+        "max_distance" => max_distance(unsigned(0)).to_string(),
+        "bit_index" => bit_index(unsigned(0)).to_string(),
+        "byte_limit" => byte_limit(args[0].parse().unwrap()).to_string(),
+        "long_limit" => long_limit(args[0].parse().unwrap()).to_string(),
+        "bit_width" => bit_width(args[0].parse().unwrap()).to_string(),
         _ => unreachable!("unknown fixture operation"),
     }
 }

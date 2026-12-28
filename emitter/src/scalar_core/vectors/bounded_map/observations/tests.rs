@@ -366,7 +366,7 @@ assert.throws(() => observe(4294967295), e => e.constructor === Error && e.messa
         )
         .unwrap();
     let mut altered: Value = serde_json::from_slice(&encoded).unwrap();
-    altered["translated"]["fun_decls"].as_array_mut().unwrap().iter_mut().find(|d| d["def_id"] == glue).unwrap()
+    altered["translated"]["fun_decls"].as_array_mut().unwrap().iter_mut().filter_map(|slot| slot.get_mut("Ok")).find(|d| d["def_id"] == glue).unwrap()
         ["body"]["Structured"]["body"]["statements"][1]["kind"]["Drop"]["on_unwind"]["statements"].as_array_mut().unwrap().clear();
     let altered: l::Source = serde_json::from_value(altered).unwrap();
     let decl = find(&altered);

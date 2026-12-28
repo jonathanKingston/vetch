@@ -32,10 +32,10 @@ fn function<'a>(doc: &'a mut Value, name: &str) -> &'a mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|d| {
             d["item_meta"]["name"]
-                .as_array()
-                .and_then(|path| path.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == name)
         })
         .unwrap()

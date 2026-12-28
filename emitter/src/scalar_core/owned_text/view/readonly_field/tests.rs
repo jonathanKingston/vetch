@@ -640,6 +640,7 @@ fn check_refusals(
             .as_array_mut()
             .unwrap()
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|d| d["def_id"] == declaration)
             .unwrap();
         let owner = raw["body"]["Structured"]["locals"]["locals"]

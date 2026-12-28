@@ -1,13 +1,14 @@
 // Lean's matcher gets stuck on IScalar.mk (-n). A canonical unsigned
 // residue denotes the same BitVec 32. Restrict this repair to the literal
 // tokens, retaining the raw module and the equality for every changed tag.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 
 export function signedPatterns(source, input) {
-  assert.equal(input.charon_version, '0.1.336');
+  assert.equal(input.charon_version, '0.1.343');
   assert.equal(input.translated.preset, 'Aeneas');
   assert.equal(input.has_errors, false);
-  const switches = input.translated.fun_decls.flatMap(d => d?.body?.Structured?.body?.statements ?? [])
+  const switches = llbcDecls(input.translated.fun_decls).flatMap(d => d?.body?.Structured?.body?.statements ?? [])
     .map(s => s.kind.Switch).filter(Boolean);
   assert.equal(switches.length, 1);
   const [{data, branches}] = switches;

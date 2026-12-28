@@ -1,4 +1,5 @@
 // Live caller arrays, fresh pinned extractions, independent production oracle.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -180,7 +181,7 @@ for(const width of ['host','wasm32']) {
     ['extend','resume',cleanup,(_,s)=>{s[5].Call.on_unwind.statements.at(-1).kind='Return';}],
   ]) {
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
+    const decl=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     change(decl,decl.body.Structured.body.statements.map(step=>step.kind));
     const id=width+'-bad-'+name+'-'+label;
     reject(id,save(file(id+'.llbc'),doc),file(width+'-'+name+'.json'),reason);

@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -79,7 +80,7 @@ for (const [value, mode, expected] of [
 
 function withBranchMutation(name, mutate, diagnostic) {
     const graph = JSON.parse(readFileSync(source, 'utf8'));
-    const render = graph.translated.fun_decls.find(decl => decl?.item_meta.name.at(-1)?.Ident?.[0] === 'render');
+    const render = llbcDecls(graph.translated.fun_decls).find(decl => decl?.item_meta.name.Untagged.elem?.Ident?.[0] === 'render');
     const statements = render.body.Structured.body.statements;
     const [condition, suffix] = statements.flatMap(statement => statement.kind.Switch ?? []);
     mutate(condition, suffix, statements);

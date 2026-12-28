@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -75,8 +76,8 @@ for (const [value, mode, failure] of [
     assert.equal(trace.join(','), order);
 }
 const changed = JSON.parse(readFileSync(source, 'utf8'));
-const fn = changed.translated.fun_decls.find(entry =>
-    entry?.item_meta.name.at(-1)?.Ident?.[0] === 'save_or_observe');
+const fn = llbcDecls(changed.translated.fun_decls).find(entry =>
+    entry?.item_meta.name.Untagged.elem?.Ident?.[0] === 'save_or_observe');
 const split = fn.body.Structured.body.statements.find(statement => statement.kind.Switch).kind.Switch;
 const drop = split.branches.flatMap(arm => arm.statements).find(statement => statement.kind.Drop);
 assert(drop);

@@ -1,4 +1,5 @@
 // Check the functional HashChange arm and replay its separately witnessed live order.
+import { llbcPath, llbcTables } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -78,8 +79,8 @@ for (const rust of rustNames) {
 
 // Record the exact original Rust side of the two schedules. The compiler's
 // dedicated HashChange witness owns the more general source admission checks.
-const { fun_decls: declarations } = json(llbc).translated;
-const byName = name => declarations.find(decl => decl?.item_meta.name.map(piece => piece.Ident?.[0]).join('::') === name);
+const { fun_decls: declarations } = llbcTables(json(llbc).translated);
+const byName = name => declarations.find(decl => llbcPath(decl?.item_meta.name).map(piece => piece.Ident?.[0]).join('::') === name);
 const statements = byName('todomvc::on_event').body.Structured.body.statements;
 const dispatch = statements.find(({ kind }) => kind.Switch?.data.scrutinee.Discriminant?.ty.Untagged.Adt.id === 18).kind.Switch;
 const [, armIndex] = dispatch.data.branches.find(([key]) =>

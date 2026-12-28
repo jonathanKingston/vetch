@@ -19,8 +19,9 @@ fn source_nominals(
     root: &str,
     vector_field: usize,
 ) -> Result<(String, String), String> {
-    let source: Value = serde_json::from_slice(input).map_err(|error| error.to_string())?;
-    let definitions = &source["translated"];
+    let source: crate::llbc::wire::File =
+        serde_json::from_slice(input).map_err(|error| error.to_string())?;
+    let definitions = &source.translated;
     let decls = definitions["fun_decls"]
         .as_array()
         .ok_or("drain supplemental source has no declarations")?;

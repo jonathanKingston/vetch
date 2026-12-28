@@ -1,23 +1,31 @@
 //! Fail-closed scalar and by-value record LLBC → typed Core IR.
+mod assertions;
 pub(crate) mod byte_slices;
 mod cfg;
+mod cold_path;
+pub(crate) mod const_items;
 pub(crate) mod dispatch_prefix;
 pub(crate) mod fieldless_enums;
 pub(crate) mod fresh_host_records;
 pub(crate) mod host_calls;
 pub(crate) mod literal_panic;
+pub(crate) mod longs;
 mod moved_vectors;
 pub(crate) mod numeric;
 pub(crate) mod optional_drops;
 pub(crate) mod optional_records;
+pub(crate) mod ord_methods;
 pub(crate) mod owned_text;
 pub(crate) mod private_arrays;
 pub(crate) mod promoted_str;
+pub(crate) mod ranges;
 pub(crate) mod readonly_host_leaf;
 pub(crate) mod readonly_option;
 pub(crate) mod render_header;
 mod result_value;
+pub(crate) mod slice_iterators;
 pub(crate) mod storage;
+pub(crate) mod sum_methods;
 pub(crate) mod switch_plan;
 pub(crate) mod text_calls;
 pub(crate) mod vector_appends;
@@ -27,11 +35,23 @@ mod wire_lifetime;
 pub(crate) mod wire_views;
 pub(crate) mod word_methods;
 mod words;
+pub(crate) mod wrapping;
 use crate::llbc as l;
 use core_ir as c;
 use std::collections::{BTreeMap, BTreeSet};
 type Result<T> = std::result::Result<T, String>;
 type Env = BTreeMap<l::Id, (c::ValueId, c::Type)>;
+const BLOCK_LIMIT: usize = 128;
+
+/// Select a graph policy before lowering. The explicit scalar adapter
+/// preserves its historical path expansion and refusal budget.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum JoinPolicy {
+    #[default]
+    Paths,
+    CanonicalScalars,
+    Compiler,
+}
 
 pub(crate) fn validate_storage_switch(switch: &l::Switch, ty: c::Type) -> Result<()> {
     switch_plan::validate(switch, ty).map(|_| ())
@@ -65,6 +85,7 @@ fn unsigned(width: &str) -> Result<c::UInt> {
     match width {
         "U8" => Ok(c::UInt::U8),
         "U32" => Ok(c::UInt::U32),
+        "U64" => Ok(c::UInt::U64),
         "Usize" => Ok(c::UInt::Usize),
         _ => Err("unsupported unsigned width".into()),
     }
@@ -80,6 +101,7 @@ pub(crate) fn wire_field_type(ty: c::Type) -> Option<c::Type> {
 
 #[derive(Default)]
 pub(crate) struct RecordContext<'source> {
+    pub joins: JoinPolicy,
     pub storage_plans: BTreeMap<l::Id, crate::llbc_storage_plan::FunctionPlan>,
     // None retains the legacy selected-kernel admission, not a public usize ABI.
     pub shared_profile: Option<c::PointerWidth>,
@@ -88,6 +110,8 @@ pub(crate) struct RecordContext<'source> {
     pub ids: BTreeMap<l::Id, c::RecordId>,
     pub layouts: Vec<c::RecordLayout>,
     pub word_source: Option<&'source l::Translated>,
+    pub wrapping: wrapping::Methods,
+    pub extractions: sum_methods::Methods,
     pub byte_intrinsics: byte_slices::Intrinsics,
     pub owned_text: owned_text::Intrinsics,
     pub split_pair: Option<c::RecordId>,
@@ -127,6 +151,7 @@ pub(crate) struct RecordContext<'source> {
     pub host_regions: BTreeMap<l::Id, usize>,
     pub host_signatures: BTreeMap<l::Id, host_calls::HostSignature>,
     pub promoted_globals: BTreeMap<l::Id, &'source l::GlobalDeclaration>,
+    pub const_items: const_items::Cache,
 }
 impl RecordContext<'_> {
     pub(crate) fn text_fold(&self, body: &l::StructuredBody) -> bool {
@@ -171,6 +196,9 @@ impl RecordContext<'_> {
     }
 
     pub fn adt(&self, adt: &l::Adt) -> Result<c::RecordId> {
+        if let Some(record) = self.wrapping.record(adt) {
+            return Ok(record);
+        }
         if adt.builtin.is_some() || adt.generics.values().any(|v| !v.is_empty()) {
             return Err("record requires a nongeneric named type".into());
         }
@@ -252,7 +280,7 @@ impl RecordContext<'_> {
                 ty,
                 c::Type::I32
                     | c::Type::F64
-                    | c::Type::UInt(c::UInt::U8 | c::UInt::Usize)
+                    | c::Type::UInt(c::UInt::U8 | c::UInt::U64 | c::UInt::Usize)
                     | c::Type::ByteSlice
                     | c::Type::Str
             )
@@ -283,7 +311,9 @@ impl RecordContext<'_> {
                     (c::UInt::U32, _) | (c::UInt::Usize, Some(c::PointerWidth::Bits32)) => {
                         u32::MAX.into()
                     }
-                    (c::UInt::Usize, Some(c::PointerWidth::Bits64)) => u64::MAX,
+                    (c::UInt::U64, Some(_)) | (c::UInt::Usize, Some(c::PointerWidth::Bits64)) => {
+                        u64::MAX
+                    }
                     _ => return Err("usize requires an explicit shared profile".into()),
                 };
                 if value > max {
@@ -452,7 +482,8 @@ pub(crate) fn lower_with_arrays(
     };
     let slice_plan = byte_slices::Plan::build(&body, &decl.body, &records.byte_intrinsics)?;
     let mut vector_appends = vector_appends::Sites::bind(&body, &decl.body, records, storage_plan)?;
-    let option_captures = readonly_option::Captures::bind(&body.body, &decl.body, storage_plan)?;
+    let option_captures =
+        readonly_option::Captures::bind(&body, &decl.body, storage_plan, records)?;
     let fresh_sites = records
         .fresh_host_records
         .get(&decl.def_id)
@@ -686,7 +717,22 @@ pub(crate) fn lower_with_arrays(
         env.insert(i + 1, (v, *t));
     }
     lower.blocks.push(None);
-    if cfg::contains_loop(&body.body) {
+    let use_graph = cfg::contains_loop(&body.body)
+        || match records.joins {
+            JoinPolicy::Paths => false,
+            JoinPolicy::Compiler => cfg::needs_joins(&body.body, records.joins),
+            JoinPolicy::CanonicalScalars => {
+                storage_plan.is_none()
+                    && body.locals.locals.iter().all(|local| {
+                        matches!(
+                            ty(local.ty.get()),
+                            Ok(c::Type::Bool | c::Type::UInt(c::UInt::U32))
+                        )
+                    })
+                    && cfg::needs_joins(&body.body, records.joins)
+            }
+        };
+    if use_graph {
         for local in &body.locals.locals {
             if let l::Type::Adt(adt) = local.ty.get()
                 && records.enums.is_candidate(adt)
@@ -769,6 +815,7 @@ impl Lower<'_> {
                         &mut discarded,
                     )?;
                 }
+                l::StatementKind::Borrowck(_) if self.option_captures.erases(statement) => {}
                 l::StatementKind::Borrowck(l::Borrowck::FakeRead(place)) => {
                     if !self.storage_fake_read(place, &environment)? {
                         self.read_place(place, &environment, &mut vec![])?;
@@ -818,6 +865,10 @@ impl Lower<'_> {
                         self.preflight(&branch.statements)?;
                     }
                 }
+                l::StatementKind::Assert(site) => {
+                    self.assertion_condition(site, &environment)?;
+                }
+                l::StatementKind::Panic(panic) => self.panic_inputs(panic, &environment)?,
                 // Validate original loop bodies before CFG reachability filtering.
                 l::StatementKind::Loop(body) => self.preflight(&body.statements)?,
                 _ => {}
@@ -917,8 +968,40 @@ impl Lower<'_> {
         env: &Env,
         out: &mut Vec<c::Instruction>,
     ) -> Result<(c::ValueId, c::Type)> {
+        if let Some((is_some, receiver)) = self.option_captures.predicate(call) {
+            self.check_unwind_storage(call)?;
+            let (option, _) = self.read_place(receiver, env, out)?;
+            let tag = self.push(c::Operation::ScalarOptionIsSome(option), out);
+            let result = if is_some {
+                tag
+            } else {
+                self.push(c::Operation::Not(tag), out)
+            };
+            return Ok((result, c::Type::Bool));
+        }
+        if let Some(op) = self.records.wrapping.operation(call) {
+            return self.wrapping_operation(op, call, env, out);
+        }
+        if self.records.cold_path(call)? {
+            self.check_unwind_storage(call)?;
+            let value = self.push(c::Operation::Literal(c::Value::Unit), out);
+            return Ok((value, c::Type::Unit));
+        }
+        if let Some(from) = self.records.widening_from(call)? {
+            self.check_unwind_storage(call)?;
+            let (value, source) = self.operand(&call.call.args[0], env, out)?;
+            let target = c::UInt::U64;
+            let result = c::Type::UInt(target);
+            if source != from || self.locate(&call.dest)?.2 != result {
+                return Err("unsigned widening operand or destination mismatch".into());
+            }
+            return Ok((self.push(c::Operation::Cast { value, target }, out), result));
+        }
         if let Some(method) = self.records.word_method(call)? {
             return self.lower_word_method(method, call, env, out);
+        }
+        if let Some(method) = self.records.extraction(call)? {
+            return self.lower_extraction(method, call, env, out);
         }
 
         if self.option_drops.traversal_clone(call) {
@@ -1017,11 +1100,18 @@ impl Lower<'_> {
         if let Some(method) = self.option_drops.patterns.method(call) {
             return self.pattern_call(method, call, env, out);
         }
+        if let Some(method) =
+            owned_text::prefix::search::checked(self.records, call, self.body_regions)?
+        {
+            return self.pattern_call(method, call, env, out);
+        }
         let checked_cleanup = self.option_drops.call_has_elidable_cleanup(call);
-        if self
-            .records
-            .owned_text
-            .validate_as_str_call(call, checked_cleanup)?
+        let byte_view = self.option_drops.byte_view(call);
+        if byte_view
+            || self
+                .records
+                .owned_text
+                .validate_as_str_call(call, checked_cleanup)?
         {
             self.check_unwind_storage(call)?;
             let [l::Operand::Move(receiver)] = call.call.args.as_slice() else {
@@ -1032,13 +1122,21 @@ impl Lower<'_> {
                 return Err("String::as_str requires a planned local loan".into());
             }
             let (value, ty) = self.read_place(receiver, env, out)?;
-            if ty != c::Type::String || self.locate(&call.dest)?.2 != c::Type::Str {
+            let output = if byte_view {
+                c::Type::ByteSlice
+            } else {
+                c::Type::Str
+            };
+            if ty != c::Type::String || self.locate(&call.dest)?.2 != output {
                 return Err("String::as_str operand/destination type mismatch".into());
             }
-            return Ok((
-                self.push(c::Operation::StringAsStr(value), out),
-                c::Type::Str,
-            ));
+            let view = self.push(c::Operation::StringAsStr(value), out);
+            let result = if byte_view {
+                self.push(c::Operation::StrAsBytes(view), out)
+            } else {
+                view
+            };
+            return Ok((result, output));
         }
         if let Some(method) = self
             .records
@@ -1059,6 +1157,13 @@ impl Lower<'_> {
             let (operation, result) = match method {
                 Method::Trim => (c::Operation::StrTrim(value), c::Type::Str),
                 Method::IsEmpty => (c::Operation::StrIsEmpty(value), c::Type::Bool),
+                Method::Len => {
+                    let bytes = self.push(c::Operation::StrAsBytes(value), out);
+                    (
+                        c::Operation::ByteSliceLength(bytes),
+                        c::Type::UInt(c::UInt::Usize),
+                    )
+                }
             };
             if ty != c::Type::Str || self.locate(&call.dest)?.2 != result {
                 return Err("str method source or destination type mismatch".into());
@@ -1081,10 +1186,15 @@ impl Lower<'_> {
             let result = self.push(c::Operation::StringFromStr(value), out);
             return Ok((result, c::Type::String));
         }
-        if let Some(intrinsic) = byte_slices::intrinsic(call, &self.records.byte_intrinsics)? {
+        if let Some(intrinsic) =
+            byte_slices::validate_call(call, &self.records.byte_intrinsics, &self.option_drops)?
+        {
             self.check_unwind_storage(call)?;
             let expected: &[c::Type] = match intrinsic {
-                byte_slices::Intrinsic::Length => &[c::Type::ByteSlice],
+                byte_slices::Intrinsic::Length | byte_slices::Intrinsic::Empty => {
+                    &[c::Type::ByteSlice]
+                }
+                byte_slices::Intrinsic::AsBytes(_) => &[c::Type::Str],
                 byte_slices::Intrinsic::Index => {
                     &[c::Type::UInt(c::UInt::Usize), c::Type::ByteSlice]
                 }
@@ -1101,6 +1211,24 @@ impl Lower<'_> {
                 values.push(v);
             }
             let (op, result) = match intrinsic {
+                byte_slices::Intrinsic::AsBytes(_) => {
+                    (c::Operation::StrAsBytes(values[0]), c::Type::ByteSlice)
+                }
+                byte_slices::Intrinsic::Empty => {
+                    let left = self.push(c::Operation::ByteSliceLength(values[0]), out);
+                    let ty = c::UInt::Usize;
+                    let zero = c::Value::UInt { ty, value: 0 };
+                    let right = self.push(c::Operation::Literal(zero), out);
+                    (
+                        c::Operation::Compare {
+                            ty: c::Type::UInt(ty),
+                            op: c::Comparison::Equal,
+                            left,
+                            right,
+                        },
+                        c::Type::Bool,
+                    )
+                }
                 byte_slices::Intrinsic::Length => (
                     c::Operation::ByteSliceLength(values[0]),
                     c::Type::UInt(c::UInt::Usize),
@@ -1677,11 +1805,22 @@ impl Lower<'_> {
         env: &Env,
         out: &mut Vec<c::Instruction>,
     ) -> Result<(c::ValueId, c::Type)> {
+        if let Some(owner) = self.option_captures.payload_copy(o) {
+            let ty = self.records.ty(o.ty())?;
+            if self.type_only {
+                return Ok((self.fresh(), ty));
+            }
+            return env
+                .get(&owner)
+                .copied()
+                .filter(|(_, actual)| *actual == ty)
+                .ok_or_else(|| "Option payload copy requires a live Some arm".into());
+        }
         if let Some((payload, field)) = self.option_drops.patterns.projection(o) {
             return self.pattern_copy(payload, field, env, out);
         }
         match o {
-            l::Operand::Read(_) => Err("source const item reads are outside scalar Core".into()),
+            l::Operand::Read(place) => self.const_item(place, out),
             l::Operand::Copy(p, _) | l::Operand::Move(p) => {
                 if let l::Type::Adt(adt) = p.ty.get()
                     && self.records.enums.is_candidate(adt)
@@ -1706,6 +1845,7 @@ impl Lower<'_> {
                     return Err("optional record operands require an admitted match or move".into());
                 }
                 if matches!(o, l::Operand::Copy(..))
+                    && !self.records.wrapping.copyable(p.ty.get())
                     && (matches!(self.records.ty(p.ty.get())?, c::Type::Record(_))
                         || self.records.is_wire(p.ty.get()))
                 {
@@ -1965,8 +2105,11 @@ impl Lower<'_> {
                 let c::Type::UInt(target) = target else {
                     return Err("unsigned cast requires an unsigned target".into());
                 };
-                if !matches!(source, c::Type::UInt(_)) {
+                let c::Type::UInt(from) = source else {
                     return Err("unsigned cast requires an unsigned source".into());
+                };
+                if !from.accepts_cast(target) {
+                    return Err("unsupported fixed u64 cast".into());
                 }
                 Ok((
                     self.push(c::Operation::Cast { value, target }, out),
@@ -2031,6 +2174,12 @@ impl Lower<'_> {
                 Ok((self.push(c::Operation::Not(v), out), t))
             }
             l::Rvalue::BinaryOp(op, a, b)
+                if self.records.shared_profile.is_some()
+                    && let Some(direction) = longs::shift(op, a) =>
+            {
+                self.shift64(direction, a, b, env, out)
+            }
+            l::Rvalue::BinaryOp(op, a, b)
                 if self.records.shared_profile.is_some() && words::accepts(op, a, b) =>
             {
                 self.word_operation(op, a, b, env, out)
@@ -2052,11 +2201,14 @@ impl Lower<'_> {
                 }
                 let (op, t) = match op {
                     l::BinaryOp::Add(l::Overflow::Panic) | l::BinaryOp::Sub(l::Overflow::Panic)
-                        if let c::Type::UInt(ty @ (c::UInt::U32 | c::UInt::U8)) = at =>
+                        if let c::Type::UInt(width) = at
+                            && (matches!(width, c::UInt::U8 | c::UInt::U32 | c::UInt::U64)
+                                || (width == c::UInt::Usize
+                                    && self.records.shared_profile.is_some())) =>
                     {
                         (
                             c::Operation::Binary {
-                                ty,
+                                ty: width,
                                 op: if matches!(op, l::BinaryOp::Add(_)) {
                                     c::Arithmetic::Add
                                 } else {
@@ -2125,7 +2277,7 @@ impl Lower<'_> {
         env: &Env,
         payload: Option<optional_records::Payload>,
     ) -> Result<c::Edge> {
-        if self.blocks.len() >= 128 {
+        if self.blocks.len() >= BLOCK_LIMIT {
             return Err("scalar Core block budget exceeded".into());
         }
         let index = self.blocks.len();
@@ -2175,7 +2327,7 @@ impl Lower<'_> {
         let initial_env = first.env.clone();
         let mut tests = vec![first];
         for _ in 1..cases.len() {
-            if self.blocks.len() >= 128 {
+            if self.blocks.len() >= BLOCK_LIMIT {
                 return Err("scalar Core block budget exceeded".into());
             }
             let index = self.blocks.len();
@@ -2334,6 +2486,7 @@ impl Lower<'_> {
                     env.remove(&payload);
                 }
             }
+            l::StatementKind::Borrowck(_) if self.option_captures.erases(s) => {}
             l::StatementKind::Borrowck(l::Borrowck::FakeRead(place)) => {
                 if !self.storage_fake_read(place, env)? {
                     let (root, _, _) = self.locate(place)?;
@@ -2478,7 +2631,9 @@ impl Lower<'_> {
                             .chain(suffix.iter().copied())
                             .collect();
                         let none = self.child(none_sequence, &env)?;
-                        if option_type != c::Type::Option(c::OptionPayload::UInt(c::UInt::U32)) {
+                        if plan.payload.local == Some(plan.option_local)
+                            || option_type != c::Type::Option(c::OptionPayload::UInt(c::UInt::U32))
+                        {
                             env.remove(&plan.option_local);
                         }
                         let some_sequence =
@@ -2561,7 +2716,18 @@ impl Lower<'_> {
                     });
                     return Ok(());
                 }
-                l::StatementKind::Panic(panic) if self.records.literal_panic.panic(panic) => {
+                l::StatementKind::Assert(site) => {
+                    let success = self.child(sequence[position + 1..].to_vec(), &env)?;
+                    let terminator = self.assertion_branch(site, &env, &mut out, success)?;
+                    self.blocks[index] = Some(c::Block {
+                        parameters,
+                        instructions: out,
+                        terminator,
+                    });
+                    return Ok(());
+                }
+                l::StatementKind::Panic(panic) => {
+                    self.panic_inputs(panic, &env)?;
                     self.blocks[index] = Some(c::Block {
                         parameters,
                         instructions: out,
@@ -2691,11 +2857,16 @@ fn scan_at(
             ) => {}
             l::StatementKind::Assign(_, l::Rvalue::BinaryOp(op, a, b))
                 if records.shared_profile.is_some()
-                    && (words::accepts(op, a, b) || numeric::binary(op, a, b).is_some()) => {}
+                    && (longs::shift(op, a).is_some()
+                        || words::accepts(op, a, b)
+                        || numeric::binary(op, a, b).is_some()) => {}
             l::StatementKind::Assign(
                 _,
                 l::Rvalue::UnaryOp(l::UnaryOp::Neg(l::Overflow::Panic | l::Overflow::Wrap), _),
             ) if records.shared_profile.is_some() => {}
+            l::StatementKind::Assign(_, l::Rvalue::Use(l::Operand::Read(place), _)) => {
+                const_items::check(records, place)?;
+            }
             l::StatementKind::Assign(
                 _,
                 l::Rvalue::Use(_, _)
@@ -2728,6 +2899,7 @@ fn scan_at(
             }
             l::StatementKind::Assign(..)
                 if sites.appends.is_reservation(statement)
+                    || (!storage && sites.option_captures.erases(statement))
                     || sites.fresh_records.assignment(statement) => {}
             l::StatementKind::Assign(_, l::Rvalue::Ref(b))
                 if records.owned_text.is_string(b.place.ty.get()) => {}
@@ -2773,12 +2945,18 @@ fn scan_at(
                     .validate_drop_metadata(place, fn_ptr, kind)? => {}
             l::StatementKind::Call(call)
                 if sites.appends.field(call).is_some()
+                    || option_drops.byte_view(call)
+                    || sites.option_captures.predicate(call).is_some()
                     || option_drops.traversal_clone(call)
-                    || option_drops.patterns.method(call).is_some() => {}
+                    || option_drops.patterns.method(call).is_some()
+                    || owned_text::prefix::search::candidate(records, call).is_some() => {}
             l::StatementKind::Call(call) if records.literal_panic.constructor(call) => {}
             l::StatementKind::Call(call) if option_drops.host_text_target(call).is_some() => {}
             l::StatementKind::Call(call) => {
                 if records.word_method(call)?.is_none()
+                    && !records.cold_path(call)?
+                    && records.widening_from(call)?.is_none()
+                    && records.extraction(call)?.is_none()
                     && !records.vectors.validate_len_call(call)?
                     && !records.vectors.validate_wire_index(call)?
                     && !records
@@ -2795,7 +2973,7 @@ fn scan_at(
                         .owned_text
                         .validate_str_method(call, option_drops.call_has_elidable_cleanup(call))?
                         .is_none()
-                    && byte_slices::intrinsic(call, intrinsics)?.is_none()
+                    && byte_slices::validate_call(call, intrinsics, option_drops)?.is_none()
                     && host_calls::target_with_cleanup(
                         call,
                         records,
@@ -2828,7 +3006,13 @@ fn scan_at(
                 }
                 returned = true;
             }
-            l::StatementKind::Panic(panic) if records.literal_panic.panic(panic) => returned = true,
+            l::StatementKind::Assert(site) => assertions::check(site, records)?,
+            l::StatementKind::Panic(panic) => {
+                if !records.literal_panic.panic(panic) {
+                    assertions::check_target(&panic.call, records)?;
+                }
+                returned = true;
+            }
             l::StatementKind::Return => returned = true,
             _ => return Err("scalar Core refuses statement/effect".into()),
         }

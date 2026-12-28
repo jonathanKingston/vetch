@@ -10,16 +10,20 @@ mod byte_offsets;
 mod dispatch;
 mod external;
 mod forward;
+mod fresh_append;
 pub use external::CheckedExternalTargets;
 mod callbacks;
 mod detached;
+pub mod dom;
 mod host_imports;
 mod host_result;
 pub mod named_callbacks;
 pub mod payloads;
+pub mod procedures;
 pub use host_imports::{
     CheckedOwnedRecordImport, CheckedWireImport, CheckedWireTargets, HostImport, WireFieldTarget,
 };
+mod longs;
 mod numeric;
 mod option_boundary;
 pub mod record_options;
@@ -27,7 +31,9 @@ mod record_storage;
 mod reloop;
 mod structured;
 mod text;
+mod text_maps;
 pub use text::text_vector_transfers;
+pub mod collection_edits;
 mod unsigned;
 pub mod word_vectors;
 mod words;
@@ -179,10 +185,24 @@ fn add_helper(module: &mut ModuleBuilder, name: &Symbol) -> Result<Stmt, BuildEr
     ))
 }
 
+fn checked_word_helper(
+    m: &mut ModuleBuilder,
+    decls: &mut Vec<Stmt>,
+    subtract: bool,
+) -> Result<Symbol, BuildError> {
+    let op = if subtract {
+        Arithmetic::Sub
+    } else {
+        Arithmetic::Add
+    };
+    unsigned::Checked::kind(UInt::U32, op).declare(m, decls)
+}
+
 fn vector_append_helper(
     module: &mut ModuleBuilder,
     name: &Symbol,
     distinguish_capacity: bool,
+    in_place: bool,
 ) -> Result<Stmt, BuildError> {
     let input = module.symbol("vector")?;
     let element = module.symbol("element")?;
@@ -201,24 +221,31 @@ fn vector_append_helper(
             vec![],
         ));
     }
-    body.extend([
-        Stmt::checked_index(
-            &tail,
-            Expr::byte_slice_length(&input),
-            core_ir::VECTOR_APPEND_MAX_LENGTH,
-        ),
-        Stmt::constant(&output, Expr::record(vec![])),
-        Stmt::for_each_index(
-            &input,
-            &index,
-            vec![Stmt::indexed_write(
-                &output,
+    body.push(Stmt::checked_index(
+        &tail,
+        Expr::byte_slice_length(&input),
+        core_ir::VECTOR_APPEND_MAX_LENGTH,
+    ));
+    let target = if in_place {
+        &input
+    } else {
+        body.extend([
+            Stmt::constant(&output, Expr::record(vec![])),
+            Stmt::for_each_index(
+                &input,
                 &index,
-                Expr::indexed_read(&input, &index),
-            )],
-        ),
-        Stmt::indexed_write(&output, &tail, Expr::local(&element)),
-        Stmt::return_(Expr::local(&output)),
+                vec![Stmt::indexed_write(
+                    &output,
+                    &index,
+                    Expr::indexed_read(&input, &index),
+                )],
+            ),
+        ]);
+        &output
+    };
+    body.extend([
+        Stmt::indexed_write(target, &tail, Expr::local(&element)),
+        Stmt::return_(Expr::local(target)),
     ]);
     Ok(Stmt::function(name, vec![input, element], body))
 }
@@ -242,6 +269,7 @@ pub fn lower_scalar_private(
         &mut decls,
         None,
         ScalarTables {
+            static_bytes: &Default::default(),
             records: &[],
             enums: &[],
             host_symbols: &host_imports::Targets {
@@ -254,6 +282,7 @@ pub fn lower_scalar_private(
             copies: None,
             complete_unit: false,
             byte_reads: ByteReads::ReuseGuard,
+            decimal_parser: None,
             live_checks: &[],
         },
     )?;
@@ -269,6 +298,8 @@ struct FunctionLinks<'a> {
 }
 #[derive(Clone, Copy)]
 struct ScalarTables<'a> {
+    static_bytes: &'a BTreeMap<&'a [u8], Symbol>,
+    decimal_parser: Option<&'a [Symbol; 2]>,
     live_checks: &'a [(OptionPayload, Symbol)],
     byte_reads: ByteReads,
     complete_unit: bool,
@@ -302,12 +333,14 @@ fn scoped_kernel(
         body,
         None,
         ScalarTables {
+            static_bytes: &Default::default(),
             records: &[],
             enums: &[],
             record_objects: &[],
             copies: None,
             complete_unit: true,
             byte_reads: ByteReads::ReuseGuard,
+            decimal_parser: None,
             live_checks: &[],
             host_symbols: targets,
         },
@@ -384,7 +417,8 @@ fn scalar_into(
 struct UnitHelpers {
     arithmetic: BTreeMap<unsigned::Checked, Symbol>,
     trim: Option<Symbol>,
-    append_trapping: Option<Symbol>,
+    // The in-place helper is valid only for a uniquely owned vector.
+    append_trapping: BTreeMap<bool, Symbol>,
 }
 
 fn scalar_with_helpers(
@@ -396,6 +430,8 @@ fn scalar_with_helpers(
     shared: &mut UnitHelpers,
 ) -> Result<js_tooling::Symbol, LoweringError> {
     let ScalarTables {
+        static_bytes,
+        decimal_parser,
         live_checks,
         byte_reads,
         records,
@@ -407,6 +443,19 @@ fn scalar_with_helpers(
     } = tables;
     let ir = function.ir();
     let accepted = |t: Type| {
+        if matches!(t, Type::UInt(UInt::U64)) {
+            return complete_unit;
+        }
+        if matches!(
+            t,
+            Type::Vector(VectorElement::UInt(UInt::U64))
+                | Type::Array {
+                    element: UInt::U64,
+                    ..
+                }
+        ) {
+            return false;
+        }
         matches!(
             t,
             Type::Unit
@@ -443,6 +492,15 @@ fn scalar_with_helpers(
     if !accepted(ir.result) || ir.parameters.iter().any(|t| !accepted(*t)) {
         return Err(LoweringError::UnsupportedSignature);
     }
+    // A 32-bit usize uses the word helpers. Keep the same key when
+    // collecting and calling helpers, including in mixed-width functions.
+    let word_kind = |ty, op| {
+        let ty = match (ty, function.profile()) {
+            (UInt::Usize, core_ir::PointerWidth::Bits32) => UInt::U32,
+            _ => ty,
+        };
+        unsigned::Checked::kind(ty, op)
+    };
     let mut arithmetic = std::collections::BTreeSet::new();
     let mut vector_append = false;
     let mut vector_append_capacity = false;
@@ -465,6 +523,8 @@ fn scalar_with_helpers(
                 return Err(LoweringError::UnsupportedOperation(i.result));
             }
             match i.operation {
+                Operation::StaticByte { ref bytes, .. }
+                    if static_bytes.contains_key(bytes.as_ref()) => {}
                 Operation::Array { .. } => {}
                 Operation::ArrayLength(array)
                 | Operation::ArrayGet { array, .. }
@@ -502,7 +562,11 @@ fn scalar_with_helpers(
                     if function
                         .value_type(BlockId(index), value)
                         .is_some_and(|ty| matches!(ty, Type::Enum(id) if id.0 < enums.len())) => {}
+                Operation::TextVectorLiteral(_) => {}
                 Operation::VectorEmpty(element) if accepted(Type::Vector(element)) => {}
+                Operation::VectorLiteral { element, .. }
+                | Operation::VectorRepeat { element, .. }
+                    if matches!(element, UInt::U8 | UInt::U32) => {}
                 Operation::OptionalRecordNone(record) if accepted(Type::OptionalRecord(record)) => {
                 }
                 Operation::OptionalRecordSome(_) => {}
@@ -524,7 +588,13 @@ fn scalar_with_helpers(
                 | Operation::StrSplitOnce { .. }
                 | Operation::StringAppendStr { .. }
                 | Operation::StrStripPrefix { .. }
+                | Operation::StrAsBytes(_)
+                | Operation::StrChar { .. }
                 | Operation::StrIsEmpty(_) => {}
+                Operation::StrSearch { .. } if complete_unit => {}
+                Operation::IntegerToString(_) if complete_unit => {}
+                Operation::FormatDisplay(ref parts) if complete_unit && parts.len() <= 256 => {}
+                Operation::ParseIntegerOr { .. } if decimal_parser.is_some() => {}
                 Operation::StrTrim(_) => trim = true,
                 Operation::StrReplace { .. } => replace = true,
                 // Validated text equality is content equality; JS `===` on
@@ -552,16 +622,35 @@ fn scalar_with_helpers(
                     }
                 }
                 Operation::Binary {
-                    ty: ty @ (UInt::U32 | UInt::U8),
+                    ty: UInt::Usize,
+                    overflow: Overflow::Checked,
+                    ..
+                } if complete_unit && function.profile() == core_ir::PointerWidth::Bits64 => {}
+                Operation::Binary {
+                    ty: ty @ (UInt::U32 | UInt::U8 | UInt::Usize),
                     op: op @ (Arithmetic::Add | Arithmetic::Sub),
                     overflow: Overflow::Checked,
                     ..
                 } if complete_unit || ty == UInt::U32 => {
-                    arithmetic.insert(unsigned::Checked::kind(ty, op));
+                    arithmetic.insert(word_kind(ty, op));
                 }
                 // Keep the standalone private-kernel interface on its original subset.
-                Operation::Binary {
-                    ty: UInt::U32 | UInt::U8,
+                Operation::Shift64 { .. }
+                | Operation::Xor64 { .. }
+                | Operation::Binary {
+                    ty: UInt::U64,
+                    op: Arithmetic::Add | Arithmetic::Sub | Arithmetic::Mul,
+                    overflow: Overflow::Checked,
+                    ..
+                }
+                | Operation::Binary {
+                    ty: UInt::U64,
+                    op: Arithmetic::Mul,
+                    overflow: Overflow::Wrapping,
+                    ..
+                }
+                | Operation::Binary {
+                    ty: UInt::U32 | UInt::U8 | UInt::Usize,
                     op: Arithmetic::Mul | Arithmetic::Div | Arithmetic::Rem,
                     overflow: Overflow::Checked,
                     ..
@@ -589,7 +678,8 @@ fn scalar_with_helpers(
                         target,
                         host_imports::Target::WordVector(
                             _,
-                            core_ir::word_vectors::Effect::Read
+                            core_ir::word_vectors::Effect::Length
+                                | core_ir::word_vectors::Effect::Read
                                 | core_ir::word_vectors::Effect::Remove
                                 | core_ir::word_vectors::Effect::RemoveRow
                         )
@@ -600,13 +690,28 @@ fn scalar_with_helpers(
         }
     }
 
+    if complete_unit
+        && links.is_none()
+        && let Some(bytes) = arrays::byte_lookup(function)
+    {
+        let entry = m.symbol("block")?;
+        decls.push(arrays::lookup_body(m, &entry, bytes)?);
+        return Ok(entry);
+    }
+
+    let mut long_helpers = BTreeMap::new();
+    let mut arithmetic_helpers = words::ArithmeticHelpers::default();
+    let mut usize64_helpers = unsigned::Usize64Helpers::default();
     let mut helpers = BTreeMap::new();
     for kind in arithmetic {
         if let Some(code) = shared.arithmetic.get(&kind) {
             helpers.insert(kind, code.clone());
             continue;
         }
-        let f = kind.declare(m, decls)?;
+        let f = match kind {
+            unsigned::Checked::AddU8 => words::byte_sum(m, decls)?,
+            _ => kind.declare(m, decls)?,
+        };
         if cfg!(feature = "compact-control") {
             shared.arithmetic.insert(kind, f.clone());
         }
@@ -643,21 +748,22 @@ fn scalar_with_helpers(
         array_helpers.insert(length, symbol);
     }
 
+    let in_place = (vector_append || vector_append_capacity) && fresh_append::unique(function);
     let vector_append = if vector_append {
         let name = m.symbol("vectorAppend")?;
-        decls.push(vector_append_helper(m, &name, false)?);
+        decls.push(vector_append_helper(m, &name, false, in_place)?);
         Some(name)
     } else {
         None
     };
     let vector_append_capacity = if vector_append_capacity {
-        if let Some(code) = &shared.append_trapping {
+        if let Some(code) = shared.append_trapping.get(&in_place) {
             Some(code.clone())
         } else {
             let name = m.symbol("vectorAppendWithCapacityTrap")?;
-            decls.push(vector_append_helper(m, &name, true)?);
+            decls.push(vector_append_helper(m, &name, true, in_place)?);
             if cfg!(feature = "compact-control") {
-                shared.append_trapping = Some(name.clone());
+                shared.append_trapping.insert(in_place, name.clone());
             }
             Some(name)
         }
@@ -938,6 +1044,15 @@ fn scalar_with_helpers(
                 )?,
                 Operation::Array { ref values, .. } => {
                     Expr::record(values.iter().map(|v| Expr::local(&vars[v])).collect())
+                }
+                Operation::StaticByte { ref bytes, index } => {
+                    let token = m.numeric_index("index")?;
+                    body.push(Stmt::checked_index(
+                        &token,
+                        Expr::local(&vars[&index]),
+                        u32::try_from(bytes.len()).expect("validated static byte length"),
+                    ));
+                    Expr::indexed_read(&static_bytes[bytes.as_ref()], &token)
                 }
                 Operation::ArrayLength(array) => Expr::number(u64::from(array_length(array)))?,
                 Operation::ArrayGet { array, index } => {
@@ -1236,7 +1351,16 @@ fn scalar_with_helpers(
                     Expr::number(u64::from(discriminant))?
                 }
                 Operation::EnumDiscriminant(value) => Expr::local(&vars[&value]),
+                Operation::TextVectorLiteral(ref values) => {
+                    Expr::record(values.iter().map(|s| Expr::string(s.as_ref())).collect())
+                }
                 Operation::VectorEmpty(_) => Expr::record(vec![]),
+                Operation::VectorLiteral { ref values, .. } => {
+                    Expr::record(values.iter().map(|v| Expr::local(&vars[v])).collect())
+                }
+                Operation::VectorRepeat { value, count, .. } => {
+                    Expr::array_repeat(m, Expr::local(&vars[&value]), Expr::local(&vars[&count]))?
+                }
                 // A private record is always a dense array. `void 0` is
                 // disjoint from that representation and requires no global.
                 Operation::OptionalRecordNone(_) => Expr::unit(),
@@ -1255,7 +1379,7 @@ fn scalar_with_helpers(
                     Expr::object(vec![("value".into(), Expr::local(&vars[&value]))])?
                 }
                 Operation::Literal(Value::Unit) => Expr::unit(),
-                Operation::Literal(Value::UInt { value, .. }) => unsigned::literal(value)?,
+                Operation::Literal(Value::UInt { ty, value }) => unsigned::literal(ty, value)?,
                 Operation::Literal(Value::F64(bits)) => Expr::f64_bits(bits),
                 Operation::Literal(Value::I32(n)) => Expr::i32(n),
                 Operation::Numeric(op) => numeric::lower(
@@ -1271,6 +1395,45 @@ fn scalar_with_helpers(
                 Operation::Literal(Value::Str(ref value)) => Expr::string(value.as_ref()),
                 Operation::Copy(v) | Operation::StringFromStr(v) | Operation::StringAsStr(v) => {
                     Expr::local(&vars[&v])
+                }
+                // Both admitted widths display as exact decimal integers;
+                // neither can trigger JS exponential notation.
+                Operation::IntegerToString(value) => {
+                    Expr::binary(Binary::Add, Expr::string(""), Expr::local(&vars[&value]))
+                }
+                Operation::FormatDisplay(ref parts) => {
+                    // Ensure even adjacent numeric placeholders start a string.
+                    // Every later operand is an evaluated, checked primitive.
+                    let mut rest = parts.as_slice();
+                    let first = if let [core_ir::DisplayPart::Text(text), tail @ ..] = rest {
+                        rest = tail;
+                        Expr::string(text)
+                    } else {
+                        Expr::string("")
+                    };
+                    rest.iter().fold(first, |prefix, part| {
+                        let next = match part {
+                            core_ir::DisplayPart::Text(text) => Expr::string(text),
+                            core_ir::DisplayPart::Argument(id) => Expr::local(&vars[id]),
+                        };
+                        Expr::binary(Binary::Add, prefix, next)
+                    })
+                }
+                Operation::ParseIntegerOr { text, fallback } => {
+                    let [parse, parsed_or] = decimal_parser.expect("checked decimal parser");
+                    let signed = function.value_type(BlockId(index), fallback) == Some(Type::I32);
+                    let parsed = m.symbol("parsed")?;
+                    body.push(Stmt::constant(
+                        &parsed,
+                        Expr::call(
+                            Expr::local(parse),
+                            vec![Expr::local(&vars[&text]), Expr::boolean(signed)],
+                        ),
+                    ));
+                    Expr::call(
+                        Expr::local(parsed_or),
+                        vec![Expr::local(&parsed), Expr::local(&vars[&fallback])],
+                    )
                 }
                 Operation::StrTrim(value) => Expr::call(
                     Expr::local(trim_helper.as_ref().expect("trim helper required")),
@@ -1340,9 +1503,42 @@ fn scalar_with_helpers(
                         Expr::null(),
                     )
                 }
+                Operation::StrSearch { kind, text, needle } => {
+                    // A well-formed pattern cannot start inside the UTF-16
+                    // encoding of another scalar. No byte index escapes.
+                    let (text, needle) = (&vars[&text], &vars[&needle]);
+                    match kind {
+                        core_ir::TextSearch::Contains => Expr::binary(
+                            Binary::GreaterEqual,
+                            Expr::text_index_of(text, needle),
+                            Expr::i32(0),
+                        ),
+                        core_ir::TextSearch::StartsWith => Expr::text_starts_with(text, needle),
+                        core_ir::TextSearch::EndsWith => Expr::text_ends_with(text, needle),
+                    }
+                }
                 Operation::StrIsEmpty(value) => {
                     Expr::binary(Binary::Equal, Expr::local(&vars[&value]), Expr::string(""))
                 }
+                Operation::StrAsBytes(value) => Expr::str_as_bytes(&vars[&value]),
+                Operation::StrChar { view, part } => match part {
+                    core_ir::CharPart::CodePoint => Expr::text_first_point(&vars[&view]),
+                    core_ir::CharPart::Only => {
+                        let text = &vars[&view];
+                        let one = Expr::logical_and(
+                            Expr::binary(Binary::NotEqual, Expr::local(text), Expr::string("")),
+                            Expr::binary(
+                                Binary::Equal,
+                                Expr::text_scalar_slice(text, false),
+                                Expr::local(text),
+                            ),
+                        );
+                        body.push(Stmt::check_rust_value(one));
+                        Expr::text_first_point(text)
+                    }
+                    core_ir::CharPart::First => Expr::text_scalar_slice(&vars[&view], false),
+                    core_ir::CharPart::Rest => Expr::text_scalar_slice(&vars[&view], true),
+                },
                 Operation::VectorLength(vector) => Expr::byte_slice_length(&vars[&vector]),
                 Operation::WireVectorLength(vector) => host_symbols.lengths.read(&vars[&vector]),
                 Operation::VectorAppend { vector, value } => Expr::call(
@@ -1410,26 +1606,80 @@ fn scalar_with_helpers(
                     Expr::local(&vars[&left]),
                     Expr::local(&vars[&right]),
                 ),
+                Operation::Binary {
+                    ty: UInt::U64,
+                    op,
+                    left,
+                    right,
+                    overflow: Overflow::Checked,
+                } => {
+                    let op = match op {
+                        Arithmetic::Add => longs::Op::Add,
+                        Arithmetic::Sub => longs::Op::Sub,
+                        Arithmetic::Mul => longs::Op::Mul,
+                        _ => unreachable!("unsupported u64 arithmetic rejected in preflight"),
+                    };
+                    op.call(m, decls, &mut long_helpers, &vars[&left], &vars[&right])?
+                }
+                Operation::Binary {
+                    ty: UInt::U64,
+                    op: Arithmetic::Mul,
+                    overflow: Overflow::Wrapping,
+                    left,
+                    right,
+                } => Expr::binary(
+                    Binary::Rem,
+                    Expr::binary(
+                        Binary::Mul,
+                        Expr::local(&vars[&left]),
+                        Expr::local(&vars[&right]),
+                    ),
+                    Expr::bigint(1u128 << 64),
+                ),
+                Operation::Xor64 { left, right } => Expr::binary(
+                    Binary::BitXor,
+                    Expr::local(&vars[&left]),
+                    Expr::local(&vars[&right]),
+                ),
+                Operation::Shift64 {
+                    direction,
+                    left,
+                    right,
+                } => longs::Op::Shift(direction).call(
+                    m,
+                    decls,
+                    &mut long_helpers,
+                    &vars[&left],
+                    &vars[&right],
+                )?,
                 Operation::CheckedU32 { op, left, right } => {
                     words::checked(m, op, &vars[&left], &vars[&right], &mut body)?
                 }
                 Operation::Binary {
+                    ty: UInt::U32,
                     overflow: Overflow::Wrapping,
                     op,
                     left,
                     right,
-                    ..
                 } => words::wrapping(op, &vars[&left], &vars[&right])?,
                 Operation::Word32 { op, left, right } => {
                     words::bitwise(op, &vars[&left], &vars[&right], &mut body)?
                 }
                 Operation::Binary {
-                    ty,
+                    ty: UInt::Usize,
+                    op,
+                    left,
+                    right,
+                    ..
+                } if function.profile() == core_ir::PointerWidth::Bits64 => {
+                    usize64_helpers.call(m, decls, op, &vars[&left], &vars[&right])?
+                }
+                Operation::Binary {
                     op: op @ (Arithmetic::Mul | Arithmetic::Div | Arithmetic::Rem),
                     left,
                     right,
                     ..
-                } => words::arithmetic(m, ty, op, &vars[&left], &vars[&right], &mut body)?,
+                } => arithmetic_helpers.call(m, decls, op, &vars[&left], &vars[&right])?,
                 Operation::Binary {
                     ty,
                     op: op @ (Arithmetic::Add | Arithmetic::Sub),
@@ -1437,13 +1687,25 @@ fn scalar_with_helpers(
                     right,
                     ..
                 } => Expr::call(
-                    Expr::local(&helpers[&unsigned::Checked::kind(ty, op)]),
+                    Expr::local(&helpers[&word_kind(ty, op)]),
                     vec![Expr::local(&vars[&left]), Expr::local(&vars[&right])],
                 ),
                 _ => unreachable!("admitted scalar operation"),
             };
             let v = result_name(m)?;
             body.push(Stmt::constant(&v, expr));
+            // A byte product fits u32. Check its narrower bound immediately
+            // after the shared checked word helper and before any use.
+            if matches!(
+                i.operation,
+                Operation::Binary {
+                    ty: UInt::U8,
+                    op: Arithmetic::Mul,
+                    ..
+                }
+            ) {
+                words::check_byte(&v, &mut body)?;
+            }
             vars.insert(i.result, v);
         }
         let arguments = |edge: &core_ir::Edge, payload: Option<ValueId>| {
@@ -1630,6 +1892,7 @@ fn scalar_with_helpers(
 /// Option payloads with a JS representation here. Nominal IDs must exist.
 fn option_payload(payload: OptionPayload, records: usize, enums: usize) -> bool {
     match payload {
+        OptionPayload::UInt(UInt::U64) => false,
         OptionPayload::Record(id) => id.0 < records,
         OptionPayload::Enum(id) => id.0 < enums,
         OptionPayload::Unit
@@ -1703,6 +1966,28 @@ pub enum ByteReads {
     /// Prove each index comes from a u32. Ordinary reads still observe
     /// length. Only reuse_guard permits suppressing a redundant getter.
     BoundedWords { reuse_guard: bool },
+}
+
+fn checked_byte_offsets(unit: &core_ir::CompilationUnit) -> bool {
+    unit.boundary() == core_ir::Boundary::CheckedRustScalars
+        && unit.host_capabilities().is_empty()
+        && unit.external_abi().is_none()
+        && unit.functions().iter().all(byte_offsets::checked)
+}
+
+/// Select the direct array guard only when every offset has a checked u32
+/// origin. Keep the length observation at each read, even after a prior test.
+pub fn bounded_byte_reads(unit: &core_ir::CompilationUnit) -> Option<ByteReads> {
+    let reads_bytes = unit.functions().iter().any(|f| {
+        f.ir().blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|i| matches!(i.operation, Operation::ByteSliceGet { .. }))
+        })
+    });
+    (reads_bytes && checked_byte_offsets(unit))
+        .then_some(ByteReads::BoundedWords { reuse_guard: false })
 }
 
 /// Set the byte observation policy of a checked unhosted scalar unit.
@@ -1863,12 +2148,7 @@ fn unit_section(
         SectionPolicy::Standard(reads) => (reads, false),
         SectionPolicy::InlineClosedCalls => (ByteReads::CheckEveryRead, true),
     };
-    if matches!(byte_reads, ByteReads::BoundedWords { .. })
-        && (unit.boundary() != core_ir::Boundary::CheckedRustScalars
-            || !unit.host_capabilities().is_empty()
-            || unit.external_abi().is_some()
-            || !unit.functions().iter().all(byte_offsets::checked))
-    {
+    if matches!(byte_reads, ByteReads::BoundedWords { .. }) && !checked_byte_offsets(unit) {
         return Err(LoweringError::UnsupportedSignature);
     }
     let external = external::authorize(unit, external)?;
@@ -1956,6 +2236,7 @@ fn unit_section(
             vec![Stmt::check_bool(&b)],
         ));
     }
+    let mut check_u64 = None;
     let mut check_f64 = None;
     let mut check_i32 = None;
     let mut unsigned_guards = BTreeMap::new();
@@ -1981,6 +2262,9 @@ fn unit_section(
         })
     });
     let accepted = |ty: Type| {
+        if matches!(ty, Type::Vector(VectorElement::UInt(UInt::U64))) {
+            return false;
+        }
         matches!(
             ty,
             Type::Unit
@@ -1995,11 +2279,12 @@ fn unit_section(
             || matches!(ty, Type::Option(payload) if !matches!(payload,OptionPayload::Str|OptionPayload::I32|OptionPayload::F64|OptionPayload::OptionalString)
                 && option_payload(payload, unit.records().len(), unit.enums().len()))
     };
-    if unit
-        .records()
-        .iter()
-        .any(|record| record.fields.iter().any(|field| !accepted(field.ty)))
-    {
+    if unit.records().iter().any(|record| {
+        record
+            .fields
+            .iter()
+            .any(|field| !accepted(field.ty) || field.ty == Type::UInt(UInt::U64))
+    }) {
         return Err(LoweringError::UnsupportedSignature);
     }
     let conversions = unit
@@ -2164,7 +2449,29 @@ fn unit_section(
     } else {
         vec![]
     };
+    let has_operation = |test: fn(&Operation) -> bool| {
+        unit.functions().iter().any(|function| {
+            function
+                .ir()
+                .blocks
+                .iter()
+                .any(|block| block.instructions.iter().any(|i| test(&i.operation)))
+        })
+    };
+    let decimal_parser = has_operation(|op| matches!(op, Operation::ParseIntegerOr { .. }))
+        .then(|| m.decimal_parser(&mut decls))
+        .transpose()?;
+    let text_guard = (unit.boundary() == core_ir::Boundary::CheckedRustStrings
+        && (decimal_parser.is_some()
+            || has_operation(|op| matches!(op, Operation::FormatDisplay(_)))))
+    .then(|| text::argument_guard(&mut m, &mut decls))
+    .transpose()?;
+    // Constants must precede a recursive group, which admits functions only.
+    let mut body = vec![];
+    let static_bytes = arrays::static_bytes(&mut m, unit, &host_symbols, &mut body)?;
     let tables = ScalarTables {
+        static_bytes: &static_bytes,
+        decimal_parser: decimal_parser.as_ref(),
         live_checks: &live_checks,
         records: unit.records(),
         enums: unit.enums(),
@@ -2186,7 +2493,7 @@ fn unit_section(
             .collect::<Result<Vec<_>, _>>()?;
         for (index, function) in unit.functions().iter().enumerate() {
             if let Some(producer) = vectors.get(&index) {
-                decls.push(text::vector_return(&mut m, &entries[index], producer)?);
+                decls.extend(text::vector_return(&mut m, &entries[index], producer)?);
                 continue;
             }
             scalar_with_helpers(
@@ -2208,7 +2515,7 @@ fn unit_section(
         for (index, function) in unit.functions().iter().enumerate() {
             if let Some(producer) = vectors.get(&index) {
                 let kernel = m.symbol("kernel")?;
-                decls.push(text::vector_return(&mut m, &kernel, producer)?);
+                decls.extend(text::vector_return(&mut m, &kernel, producer)?);
                 entries.push(kernel);
             } else {
                 entries.push(scalar_with_helpers(
@@ -2264,6 +2571,13 @@ fn unit_section(
             let guard = match ty {
                 core_ir::Type::UInt(UInt::U32) => &check_u32,
                 core_ir::Type::Bool => &check_bool,
+                Type::UInt(UInt::U64) => numeric::guard(
+                    &mut m,
+                    &mut decls,
+                    &mut check_u64,
+                    "checkU64",
+                    Stmt::check_u64,
+                )?,
                 Type::F64 => numeric::guard(
                     &mut m,
                     &mut decls,
@@ -2417,7 +2731,10 @@ fn unit_section(
                         && external.is_none()
                         && unit.host_capabilities().is_empty() =>
                 {
-                    body.push(Stmt::check_rust_value(Expr::well_formed_text(&p)));
+                    body.push(match &text_guard {
+                        Some(guard) => Stmt::check_text_argument(guard, &p),
+                        None => Stmt::check_rust_value(Expr::well_formed_text(&p)),
+                    });
                     arguments.push(Expr::local(&p));
                     params.push(p);
                     continue;
@@ -2478,15 +2795,19 @@ fn unit_section(
             };
             vec![Stmt::return_(result)]
         };
-        body.extend(payload_dispatch(&dispatch, arguments, &finish)?);
+        if let Some(text::VectorReturn::Literal(constructor)) = vectors.get(&export.function.0) {
+            body.extend(constructor.emit(&mut m, &arguments)?);
+        } else {
+            body.extend(payload_dispatch(&dispatch, arguments, &finish)?);
+        }
         decls.push(Stmt::function(&entry, params, body));
         exports.push((export.name.clone(), entry));
     }
-    let body = if has_calls || !unit.records().is_empty() {
-        vec![Stmt::function_group(decls)]
+    if has_calls || !unit.records().is_empty() {
+        body.push(Stmt::function_group(decls));
     } else {
-        decls
-    };
+        body.extend(decls);
+    }
     Ok(Section {
         builder: m,
         body,

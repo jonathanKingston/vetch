@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install_backend import CERTIFICATES, RUNTIME, TODO, install
+from install_backend import CERTIFICATES, ORACLE, REFERENCE, RUNTIME, TODO, install
 
 
 class InstallBackend(unittest.TestCase):
@@ -21,14 +21,18 @@ class InstallBackend(unittest.TestCase):
         self.app = Path(temp.name) / "app"
         self.stage = Path(temp.name) / "stage"
         self.revised = self.stage / "revised-app"
-        self.names = (*TODO, *RUNTIME, "counter.mjs", "counter.d.mts",
+        self.names = (*ORACLE,
                       "counter-shared-llbc.mjs", "counter-shared-llbc.d.mts")
-        for path in ("dist/default", "proof/generated", "revised-app/dist"):
+        for path in ("dist", REFERENCE, "shared", "proof/generated", "revised-app/dist"):
             (self.stage / path).mkdir(parents=True)
         for name in self.names:
             (self.stage / "dist" / name).write_text(name)
-        for name in ("counter.mjs", "scalar.mjs"):
-            (self.stage / "dist/default" / name).write_text(name)
+        for name in ORACLE:
+            (self.stage / REFERENCE / name).write_text(name)
+        for module in ("host", "scanner", "todo"):
+            for ext in ("mjs", "d.mts"):
+                name = f"{module}.{ext}"
+                (self.stage / "shared" / name).write_text("shared-" + name)
         (self.stage / "Counter.lean").write_text("model")
         for name in CERTIFICATES:
             (self.stage / "proof/generated" / f"{name}.lean").write_text(name)
@@ -40,38 +44,42 @@ class InstallBackend(unittest.TestCase):
         (self.revised / "build.json").write_text(json.dumps(
             dict(complete=True, frontend="llbc", files=files)))
 
-    def run_install(self, mode):
+    def run_install(self, mode="shared"):
         install(mode, self.app, self.stage, self.revised, self.names)
+
+    def next_build(self):
+        for name in ("counter-shared-llbc.mjs", "counter-shared-llbc.d.mts"):
+            path = self.stage / "dist" / name
+            path.write_bytes(path.read_bytes() + b"!")
+        model = self.stage / "Counter.lean"
+        model.write_bytes(model.read_bytes() + b"!")
 
     def snapshot(self):
         return {p.relative_to(self.app): (p.read_bytes(), p.stat().st_mode)
                 for p in self.app.rglob("*") if p.is_file()}
 
-    def test_read_only_declaration_preserves_pair_and_fallback(self):
-        for old, new in (("default", "shared"), ("shared", "default")):
-            with self.subTest(old=old):
-                self.run_install(old)
-                decl = self.app / "dist/counter.d.mts"
-                decl.chmod(0o444)
-                before = self.snapshot()
-                try:
-                    with self.assertRaises(PermissionError):
-                        self.run_install(new)
-                    self.assertEqual(self.snapshot(), before)
-                finally:
-                    decl.chmod(0o644)
+    def test_read_only_declaration_preserves_pair_and_reference(self):
+        self.run_install()
+        self.next_build()
+        decl = self.app / "dist/counter.d.mts"
+        decl.chmod(0o444)
+        before = self.snapshot()
+        try:
+            with self.assertRaises(PermissionError):
+                self.run_install()
+            self.assertEqual(self.snapshot(), before)
+        finally:
+            decl.chmod(0o644)
 
     def test_publication_failure(self):
-        for old, new in (("default", "shared"), ("shared", "default"), ("shared", "shared")):
-            for fault in ("second", "declaration", "proof", "fallback", "interrupt"):
-                with self.subTest(old=old, new=new, fault=fault):
-                    self.run_install(old)
-                    # Force both files and the last proof to change on same-mode rebuilds too.
-                    for name in ("counter-shared-llbc.mjs", "counter-shared-llbc.d.mts"):
-                        path = self.stage / "dist" / name
-                        path.write_bytes(path.read_bytes() + b"!")
-                    model = self.stage / "Counter.lean"
-                    model.write_bytes(model.read_bytes() + b"!")
+        for upgrade in (False, True):
+            for fault in ("second", "declaration", "proof", "reference", "interrupt"):
+                with self.subTest(upgrade=upgrade, fault=fault):
+                    self.run_install()
+                    if upgrade:
+                        (self.app / "dist/default").mkdir()
+                        (self.app / "dist/default/counter.mjs").write_text("retired")
+                    self.next_build()
                     before = self.snapshot()
                     replace = os.replace
                     calls = []
@@ -90,20 +98,20 @@ class InstallBackend(unittest.TestCase):
                         if fault == "interrupt" and dst == self.app / "dist/counter.mjs" and not interrupted:
                             interrupted = True
                             raise KeyboardInterrupt
-                        if fault == "fallback" and self.app / "dist/default" in (src, dst):
+                        if fault == "reference" and self.app / REFERENCE in (src, dst):
                             # Simulate an interrupt after the syscall but before return.
                             if not interrupted:
                                 interrupted = True
                                 raise KeyboardInterrupt
 
                     with patch("install_backend.os.replace", inject):
-                        with self.assertRaises(KeyboardInterrupt if fault in ("fallback", "interrupt") else OSError):
-                            self.run_install(new)
+                        with self.assertRaises(KeyboardInterrupt if fault in ("reference", "interrupt") else OSError):
+                            self.run_install()
                     self.assertEqual(self.snapshot(), before)
-                    self.assertEqual((self.app / "dist/default").exists(), old == "shared")
-                    self.run_install(new)
+                    self.assertEqual((self.app / "dist/default").exists(), upgrade)
+                    self.run_install()
 
-    def test_interrupted_fallback_recovery(self):
+    def test_interrupted_reference_recovery(self):
         # Signal the real command on its first line handling a failed swap.
         # Select the event rather than a source line number. Exercise a second
         # interrupt too, when the initial failure itself is a signal.
@@ -117,7 +125,7 @@ sys.argv = sys.argv[2:]
 app = Path(sys.argv[2])
 replace = os.replace
 def stop_swap(src, dest):
-    if dest != app / 'dist/default':
+    if dest != app / 'target/legacy-reference/dist':
         return replace(src, dest)
     assert not dest.exists()
     if first == 'interrupt':
@@ -145,7 +153,7 @@ os.replace = stop_swap
 sys.settrace(trace)
 runpy.run_path(sys.argv[0], run_name='__main__')
 """
-        self.run_install("shared")
+        self.run_install()
         before = self.snapshot()
         for name in ("counter-shared-llbc.mjs", "counter-shared-llbc.d.mts"):
             (self.stage / "dist" / name).write_text("next")
@@ -163,8 +171,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 work = retained[0]
                 self.assertIn(str(work), result.stderr)
                 for rel, (data, mode) in before.items():
-                    if rel.parts[:2] == ("dist", "default"):
-                        path = work / "fallback" / rel.name
+                    if rel.parent == REFERENCE:
+                        path = work / "reference" / rel.name
                     else:
                         path = work / "old" / rel
                         if not path.exists():
@@ -172,8 +180,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                     self.assertEqual((path.read_bytes(), path.stat().st_mode), (data, mode))
 
     def test_rollback_failure_retains_recovery_files(self):
-        self.run_install("shared")
+        self.run_install()
         before = self.snapshot()
+        self.next_build()
         js = self.app / "dist/counter.mjs"
         replace = os.replace
 
@@ -184,14 +193,15 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
         with patch("install_backend.os.replace", fail):
             with self.assertRaisesRegex(RuntimeError, "Rollback incomplete"):
-                self.run_install("default")
+                self.run_install()
         work, = self.app.glob(".install-*")
         self.assertEqual((work / "old/dist/counter.mjs").read_bytes(), before[Path("dist/counter.mjs")][0])
-        self.assertEqual((self.app / "dist/default/counter.mjs").read_text(), "counter.mjs")
+        self.assertEqual((self.app / REFERENCE / "counter.mjs").read_text(), "counter.mjs")
 
     def test_failed_stage_preserves_package(self):
-        self.run_install("shared")
+        self.run_install()
         before = self.snapshot()
+        self.next_build()
         write = Path.write_bytes
         calls = []
 
@@ -203,17 +213,18 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
         with patch.object(Path, "write_bytes", fail_second):
             with self.assertRaisesRegex(OSError, "full disk"):
-                self.run_install("default")
+                self.run_install()
         self.assertEqual(self.snapshot(), before)
 
     def test_preserve_modes_and_unrelated_files(self):
-        self.run_install("default")
+        self.run_install()
         js = self.app / "dist/counter.mjs"
         js.chmod(0o640)
         other = self.app / "proof/generated/GenericAeneasCounter.lean"
         other.write_text("checked elsewhere")
-        for mode in ("shared", "shared", "default", "default"):
-            self.run_install(mode)
+        for _ in range(2):
+            self.next_build()
+            self.run_install()
             self.assertEqual(js.stat().st_mode & 0o777, 0o640)
             self.assertEqual(other.read_text(), "checked elsewhere")
 
@@ -239,7 +250,8 @@ fcntl.flock = signal_contention
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name='__main__')
 """
-        self.run_install("default")
+        self.run_install()
+        (self.app / "dist/counter.mjs").write_text("previous")
         before = self.snapshot()
         fd = os.open(self.app, os.O_RDONLY | os.O_DIRECTORY)
         process = None
@@ -268,13 +280,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         dist = self.app / "dist"
         self.assertEqual((dist / "counter.mjs").read_text(), "counter-shared-llbc.mjs")
         self.assertEqual((dist / "counter.d.mts").read_text(), "counter-shared-llbc.d.mts")
-        self.assertEqual((dist / "default/counter.mjs").read_text(), "counter.mjs")
-        self.assertEqual(list(self.app.glob(".install-*")), [])
-
-        subprocess.run([sys.executable, "-B", *self.cli_args("default")],
-                       check=True, capture_output=True, timeout=10)
+        self.assertEqual((self.app / REFERENCE / "counter.mjs").read_text(), "counter.mjs")
         self.assertFalse((dist / "default").exists())
-        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(list(self.app.glob(".install-*")), [])
 
     def test_cli_rejects_revised_tree_without_touching_warm_package(self):
         subprocess.run([sys.executable, "-B", *self.cli_args("shared")],
@@ -288,57 +296,60 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(list(self.app.glob(".install-*")), [])
 
-    def test_shared_then_default(self):
-        self.run_install("shared")
+    def test_shared_install_retires_old_fallback_and_keeps_oracles_outside_dist(self):
         dist = self.app / "dist"
-        for name in (*TODO, *RUNTIME, "counter.mjs", "counter.d.mts"):
-            self.assertEqual((dist / "default" / name).read_text(), name)
-        for ext in ("mjs", "d.mts"):
-            self.assertEqual((dist / f"counter.{ext}").read_text(), f"counter-shared-llbc.{ext}")
-        for name in TODO:
-            self.assertEqual((dist / name).read_text(), "shared-" + name)
-        self.run_install("default")
+        (dist / "default").mkdir(parents=True)
+        (dist / "default/counter.mjs").write_text("old legacy")
+        self.run_install()
         self.assertFalse((dist / "default").exists())
-        for name in self.names:
-            self.assertEqual((dist / name).read_text(), name)
-
-    def test_counter_only_and_rollback(self):
-        self.run_install("shared")
-        (self.revised / "build.json").unlink()
-        self.run_install("counter")
-        dist = self.app / "dist"
-        saved = {"counter.mjs", "counter.d.mts", "scalar.mjs"}
-        self.assertEqual({p.name for p in (dist / "default").iterdir()}, saved)
-        for name in saved:
-            self.assertEqual((dist / "default" / name).read_text(), name)
-        for name in self.names:
-            expected = name.replace("counter.", "counter-shared-llbc.")
+        self.assertEqual({f.name for f in dist.iterdir()}, set(self.names))
+        self.assertEqual({f.name for f in (self.app / REFERENCE).iterdir()}, set(ORACLE))
+        for name in ORACLE:
+            self.assertEqual((self.app / REFERENCE / name).read_text(), name)
+            if name in (*RUNTIME, "scalar-add.mjs"):
+                expected = name
+            elif name.startswith(("counter.", "counter-core.")):
+                expected = "counter-shared-llbc." + name.split(".", 1)[1]
+            else:
+                expected = "shared-" + name
             self.assertEqual((dist / name).read_text(), expected)
-        self.run_install("default")
-        self.assertFalse((dist / "default").exists())
-        for name in self.names:
-            self.assertEqual((dist / name).read_text(), name)
+
+    def test_rollback_modes_rejected_before_publication(self):
+        self.run_install()
+        before = self.snapshot()
+        self.next_build()
+        for mode in ("", "default", "counter", "unknown"):
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, "JS_BACKEND must be shared"):
+                self.run_install(mode)
+            self.assertEqual(self.snapshot(), before)
+
+    def test_oracle_drift_cannot_publish(self):
+        self.run_install()
+        before = self.snapshot()
+        self.next_build()
+        (self.stage / REFERENCE / "scanner.mjs").write_text("other scanner")
+        with self.assertRaisesRegex(ValueError, "Oracle mismatch: scanner.mjs"):
+            self.run_install()
+        self.assertEqual(self.snapshot(), before)
 
     def test_rejection_preserves_live_package(self):
-        self.run_install("shared")
+        self.run_install()
         def snapshot():
             return {p: p.read_bytes() for p in self.app.rglob("*") if p.is_file()}
         before = snapshot()
-        for mode, name in [("default", "dist/counter.d.mts"),
-                           ("shared", "revised-app/dist/todo-dom.d.mts"),
-                           ("shared", "proof/generated/CounterArtifact.lean"),
-                           ("shared", "dist/default/scalar.mjs")]:
+        for name in ("dist/counter.d.mts", "revised-app/dist/todo-dom.d.mts", "proof/generated/CounterArtifact.lean",
+                     "shared/scanner.mjs", "shared/host.d.mts", "shared/todo.mjs", REFERENCE / "scalar.mjs"):
             with self.subTest(name=name):
                 path = self.stage / name
                 data = path.read_bytes()
                 path.unlink()
                 with self.assertRaises(FileNotFoundError):
-                    self.run_install(mode)
+                    self.run_install()
                 self.assertEqual(snapshot(), before)
                 path.write_bytes(data)
         (self.revised / "dist/todo-app.mjs").write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "changed"):
-            self.run_install("shared")
+            self.run_install()
         self.assertEqual(snapshot(), before)
 
 

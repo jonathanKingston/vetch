@@ -1,5 +1,6 @@
 // Reuse the reference compiler, LLBC and native executables from verify.sh.
 // Check module and single-root requests in fresh output pairs, with no flags.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -116,7 +117,7 @@ reject('invalid-try-from',fixture('try_from_error.llbc'),bare,
 reject('unproven-unwrap',join(work,'extra/result_unwrap.llbc'),bare,
   'payload function 21: unsupported opaque call in payload unit');
 const forged = load(tuple);
-const tupleType = forged.translated.type_decls.find(t=>t?.src?.Builtin === 'Tuple');
+const tupleType = llbcDecls(forged.translated.type_decls).find(t=>t?.src?.Builtin === 'Tuple');
 assert(tupleType);
 tupleType.src = 'Normal';
 reject('tuple-identity',save(file('forged.llbc'),forged),bare,

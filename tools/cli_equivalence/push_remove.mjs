@@ -1,5 +1,6 @@
 // Compare immutable Charon inputs through both packaged modes and the
 // separately built original emitter. Keep each receiver and its committed writes.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -173,7 +174,7 @@ for(const width of ['host','wasm32']) {
   ]) {
     const doc=load(input);
     const find=n=>{
-      const defs=doc.translated.fun_decls.filter(d=>d?.item_meta.is_local&&d.item_meta.name.at(-1).Ident?.[0]===n);
+      const defs=llbcDecls(doc.translated.fun_decls).filter(d=>d?.item_meta.is_local&&d.item_meta.name.Untagged.elem.Ident?.[0]===n);
       assert.equal(defs.length,1);
       return defs[0];
     };

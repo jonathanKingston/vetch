@@ -1,0 +1,13 @@
+/-- The monomorphized worker calls the generic Copy helper once. Both the
+    extracted Rust and exact shared JavaScript return the selected argument. -/
+theorem checked_pick_i32 (first : Bool) (x y : I32) :
+    ∃ fuel, SignedModel.pick_i32 first x y = .ok (if first then x else y) ∧
+      callExport fuel Actual.program "fixture" "pick_i32" [.bool first, .num x.val, .num y.val] =
+        .ok (signed (if first then x else y), []) := by
+  have typed : valid [.bool, .i32, .i32] [.bool first, .num x.val, .num y.val] = true := pairOk x y
+  have selected : body Actual.program "pick_i32" [.bool, .i32, .i32]
+      [.bool first, .num x.val, .num y.val] = .ok (signed (if first then x else y), []) := by
+    cases first <;> rfl
+  obtain ⟨f, hf⟩ := (body_sound accepts_pick_i32 _).1 typed (by rw [selected]; intro h; cases h)
+  refine ⟨f, ?_, hf.trans selected⟩
+  cases first <;> rfl

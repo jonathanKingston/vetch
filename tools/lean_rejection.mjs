@@ -84,7 +84,7 @@ export function requireAeneasExporterRejection(result,label,reason) {
       expected=diagnostics[reason.reason];exact=true;break;
     }
     case 'checked-arithmetic-u32': expected='checked arithmetic is currently limited to u32';exact=true;break;
-    case 'shift-u32': expected='shifts are currently limited to u32';exact=true;break;
+    case 'shift-width': expected='shifts are currently limited to u32 and u64';exact=true;break;
     case 'unsupported-matcher-shape': expected='unsupported scalar matcher shape';exact=true;break;
     case 'public-product-signature': expected='public product signatures are outside current admission';exact=true;break;
     case 'signed-store':
@@ -106,7 +106,7 @@ export function requireAeneasExporterRejection(result,label,reason) {
     default: assert.fail(label+': unknown exporter admission reason');
   }
   assert(result&&typeof result.stderr==='string',label+': exporter stderr must be captured text');
-  if(exact) assert(result.stderr===marker+expected+'\n'||result.stderr===marker+expected,label+': unexpected exporter exception');
+  if(exact) assert.equal(result.stderr.replace(/\n$/, ''),marker+expected,label+': unexpected exporter exception');
   else assert(result.stderr.startsWith(marker+expected)&&result.stderr.slice((marker+expected).length).trim().length>0,label+': unexpected exporter exception');
   const checked={...result,stderr:result.stderr.slice(marker.length)};
   requireLeanRejection(checked,label,expected);

@@ -204,6 +204,7 @@ fn function(input: &mut Value, id: l::Id) -> &mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| decl["def_id"] == id)
         .unwrap()
 }
@@ -305,7 +306,7 @@ fn unchanged_render_tail_preserves_editing_and_cursor_sites() {
         })
     };
     run(&input).unwrap();
-    let tail = "/translated/fun_decls/137/body/Structured/body/statements";
+    let tail = "/translated/fun_decls/137/Ok/body/Structured/body/statements";
     let traversal = format!("{tail}/163/kind/Loop/statements");
     for (path, replacement) in [
         (

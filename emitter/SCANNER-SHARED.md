@@ -1,9 +1,13 @@
 # Unchanged scanner through shared LLBC/Core/Oxc
 
-`src/scanner.rs` now compiles through the opt-in `scalar-unit-emit llbc` path.
+The browser build compiles `src/scanner.rs` through `scalar-unit-emit llbc`
+with the shared backend’s `compact-control` feature.
 The source is unchanged from production baseline `ad0c844`: SHA256
 `79ccca1eefe5eaa010bd687c1219b8e9028bcf3c4a43993cec337917536caf77`.
-The ordinary production emitter and its scanner output remain the defaults.
+The installed `dist/scanner.mjs` must match the compact LLBC replay.
+The older scanner is retained under `target/legacy-reference/dist`
+for differential checks. Historical runs below used that comparison
+module as the shipped baseline.
 
 ## Changes consumed by this workload
 
@@ -124,8 +128,10 @@ The accepted LLBC module and declarations remained byte-identical in the
 cross-frontend runtime cohort.
 
 Source and byte claims, metadata refusals, runtime parity and browser checks
-have distinct jobs in the full gate. The gate uses the staged shipped scanner as
+have distinct jobs in the full gate. The gate uses the staged legacy scanner as
 the public boundary comparator and checks the frontend identity in the receipt.
+The installed browser scanner and declarations must match the compact-control
+LLBC replay byte for byte.
 
 ## Proof scope and remaining workload milestones
 
@@ -136,9 +142,8 @@ input hashes and behavioral parity are evidence, not extraction preservation.
 JavaScript's exotic objects, globals and mutable/detachable backing stores remain
 part of the existing public policy rather than a stronger newly proved ABI.
 
-TodoMVC through both frontends follows. Remaining emitter conformance includes
-public mutable references, Vec mutation/recursive owned data, strings, Option/Result,
-enums, host imports/callback lifetimes and remaining edge/admission cases still
-need workload-driven implementation and validation. Native Rust Wasm controls
-are not a Core-to-Wasm backend. Python validation tooling remains separate from
+The [conformance inventory](SHARED-CONFORMANCE.md) tracks the separate
+LLBC and Aeneas TodoMVC checks and the remaining admission and proof
+limits. Native Rust Wasm controls are independent of the Core backend.
+Python validation tooling remains separate from
 the Rust/Lean/Oxc compiler implementation.

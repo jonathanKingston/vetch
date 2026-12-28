@@ -55,7 +55,7 @@ def jsUnwrap : JsOption α → Except Panic α
   | .null => .error .panic
   | .object v => .ok v
 
-/-- `return option === null ? fallback : option.value;` -/
+/-- `if (option === null) return fallback; return option.value;` -/
 def jsUnwrapOr (o : JsOption α) (fallback : α) : α :=
   match o with
   | .null => fallback

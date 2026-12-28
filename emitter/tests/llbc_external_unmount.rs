@@ -135,10 +135,10 @@ fn unchanged_todomvc_unmount_and_forged_event_refusal() {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| {
             decl["item_meta"]["name"]
-                .as_array()
-                .and_then(|p| p.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == "on_event")
         })
         .unwrap();

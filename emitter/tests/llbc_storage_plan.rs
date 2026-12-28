@@ -17,6 +17,7 @@ fn function(v: &mut Value, id: usize) -> &mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|f| f["def_id"] == id)
         .unwrap()
 }
@@ -208,7 +209,7 @@ fn dead_moved_uninitialized_and_nonlocal_call_destinations_refuse() {
     assert!(analyze(&v, 21).unwrap_err().contains("uninitialized"));
 }
 #[test]
-fn legacy_javascript_bytes_ignore_retained_planning_metadata() {
+fn sparse_archived_excerpts_are_reference_inputs_only() {
     let directory = std::env::temp_dir().join(format!("llbc-storage-plan-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let bindings = directory.join("bindings.json");
@@ -250,15 +251,30 @@ fn legacy_javascript_bytes_ignore_retained_planning_metadata() {
             .args([&input, &output, &bindings])
             .output()
             .unwrap();
+        // The archived excerpt deliberately omits unrelated declarations.
+        // It is not an admissible full shared compilation unit.
+        assert_eq!(result.status.code(), Some(1));
         assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stderr)
+            String::from_utf8_lossy(&result.stderr).contains("inconsistent LLBC function identity")
         );
-        assert_eq!(
-            std::fs::read_to_string(output).unwrap(),
-            include_str!("fixtures/storage-plan/local_call.expected.mjs")
-        );
+        assert!(!output.exists() && !output.with_extension("d.mts").exists());
+        #[cfg(feature = "legacy-reference")]
+        {
+            let reference =
+                std::process::Command::new(env!("CARGO_BIN_EXE_llbc-emit-js-legacy-reference"))
+                    .args([&input, &output, &bindings])
+                    .output()
+                    .unwrap();
+            assert!(
+                reference.status.success(),
+                "{}",
+                String::from_utf8_lossy(&reference.stderr)
+            );
+            assert_eq!(
+                std::fs::read_to_string(output).unwrap(),
+                include_str!("fixtures/storage-plan/local_call.expected.mjs")
+            );
+        }
     }
     std::fs::remove_dir_all(directory).unwrap();
 }

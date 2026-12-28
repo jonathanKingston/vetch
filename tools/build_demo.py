@@ -12,7 +12,7 @@ import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
-CHARON_COMMIT = "e24d723784bbaf54f33165d3b50ef1fe056de168"
+CHARON_COMMIT = "bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9"
 TOOLCHAIN = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
 
 

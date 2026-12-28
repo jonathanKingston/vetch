@@ -1,5 +1,6 @@
 // Compare immutable Charon inputs through both packaged modes and the
 // separately built original emitter. Do not normalize observable numbers.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -172,7 +173,7 @@ for(const width of ['host','wasm32']) {
     ['real_take','method',call,(_,s)=>{s[3].Call.call.func.Regular.generics.types[0]=i32;}],
   ]) {
     const doc=load(input);
-    const find=n=>doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===n);
+    const find=n=>llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===n);
     const get=n=>find(n).body.Structured.body.statements.map(step=>step.kind);
     change(find(name),get(name),get);
     const id=width+'-bad-'+name+'-'+label;

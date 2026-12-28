@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Rust futures in the browser · Vetch</title>
+<style>
+  :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif }
+  body { margin: 5vh auto; max-width: 42rem; padding: 0 1rem }
+  h1 { font-size: 1.75rem; line-height: 1.2 }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+  td, th { padding: .6em .25em; border-bottom: 1px solid #8888; text-align: center }
+  th:first-child { text-align: left }
+  button { font: inherit; padding: .4em .7em; margin: .25em .2em .25em 0 }
+  @media (max-width: 28rem) { table { font-size: .85rem } }
+</style>
+<main>
+  <h1>Rust futures in the browser</h1>
+  <p>Vetch compiled two Rust functions. The first adds 1 to a reply,
+    such as the byte count of a file. The second waits for two replies in order
+    and adds them together.</p>
+  <table aria-label="Observed Rust task results">
+    <thead>
+      <tr><th>Task</th><th>Result</th><th>Wakes</th><th>Wait<br>drops</th><th>Frame<br>drops</th></tr>
+    </thead>
+    <tbody>
+      <tr id="promise"><th scope="row">Promise of 41</th></tr>
+      <tr id="fetch"><th scope="row">Fetch <a href="./message.txt">message</a></th></tr>
+      <tr id="short"><th scope="row">250 ms timer with 6</th></tr>
+      <tr id="pair"><th scope="row">11 then 31</th></tr>
+      <tr id="long"><th scope="row">30 s timer with 9</th></tr>
+    </tbody>
+  </table>
+  <p>Wakes count requests to poll again. Each completed or cancelled wait drops
+    its receiver. The task releases its frame once, even after two waits.</p>
+  <button type="button" id="start" disabled>Start 30 s timer</button>
+  <button type="button" id="cancel" disabled>Cancel timer</button>
+  <p role="status" id="status">Running the first four tasks…</p>
+  <noscript>Enable JavaScript to run the tasks.</noscript>
+</main>
+<script type="module" src="./demo.mjs"></script>
+</html>

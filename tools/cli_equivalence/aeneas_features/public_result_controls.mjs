@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -35,9 +36,9 @@ for (const [name, edit, reason = group, table = {}] of [
   ['rename', () => {}, 'closed groups require original public names', {exports: {guarded: 'alias'}}],
 ]) {
   const doc = structuredClone(original), t = doc.translated;
-  const get = name => t.fun_decls.find(f => f?.item_meta.name.at(-1).Ident?.[0] === name && f.item_meta.is_local);
+  const get = name => llbcDecls(t.fun_decls).find(f => f?.item_meta.name.Untagged.elem.Ident?.[0] === name && f.item_meta.is_local);
   const root = get('span'), result = root.signature.output.Untagged.Adt;
-  edit(root, t.type_decls[result.generics.types[1].Untagged.Adt.id], t.type_decls[result.id], get);
+  edit(root, t.type_decls[result.generics.types[1].Untagged.Adt.id].Ok, t.type_decls[result.id].Ok, get);
   assert(name === 'rename' || JSON.stringify(doc) !== JSON.stringify(original));
   const dest = file(name + '.mjs'), evidence = file(name + '-proof');
   const answer = run(exe, [save(file(name + '.llbc'), doc), dest, save(file(name + '.json'), table)],

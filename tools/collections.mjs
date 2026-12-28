@@ -17,6 +17,16 @@ for (const t of texts) {
     for (const keep of [false, true]) cases.push(["two_lines", t, u, keep]);
   }
 }
+// No normalization, regular expression parsing or code-unit truncation.
+for (const [left, right] of [["é", "e\u0301"], ["𝐀𝄞", "𝄞"], [".*$&", ".*"], ["a", "^a$"]]) {
+  cases.push(["same", left, right], ["different", left, right], ["mentions", left, right]);
+}
+// Probe the BMP boundary, embedded NUL, combining marks and wrapping
+// arithmetic. The native text protocol cannot encode every control byte.
+for (const text of ["\0a\uffff\u{10000}a\u{10ffff}", "e\u0301 a🦀".repeat(32)]) {
+  cases.push(["char_digest", text], ["low_bytes", text]);
+  assert.equal(js.without_spaces(text), text.replaceAll(" ", ""));
+}
 for (const n of [0, 1, 5, 100]) cases.push(["evens", n]);
 for (const l of lists) {
   cases.push(["total", l], ["weighted_slice", l]);
@@ -48,6 +58,16 @@ for (const [index, [name, ...args]] of cases.entries()) {
 assert.throws(() => js.greet(1, true), TypeError);
 assert.throws(() => js.total([1, -1]), TypeError);
 assert.throws(() => js.weighted_slice("123"), TypeError);
+const hostile = { toString() { throw new Error("unexpected string coercion"); } };
+for (const bad of [null, 1, new String("a"), "\ud800", "\udfff", hostile]) {
+  for (const method of [js.copies, js.shout, js.char_digest, js.without_spaces, js.low_bytes]) {
+    assert.throws(() => method(bad), TypeError);
+  }
+  for (const method of [js.same, js.different, js.mentions, js.opens_with]) {
+    assert.throws(() => method("", bad), TypeError);
+    assert.throws(() => method(bad, ""), TypeError);
+  }
+}
 // Shared inputs are not modified.
 const input = [1, 2, 3];
 js.total(input);

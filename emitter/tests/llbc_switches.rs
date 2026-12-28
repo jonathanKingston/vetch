@@ -16,7 +16,7 @@ fn fixture(kind: &str) -> Json {
     source
 }
 fn statements(source: &mut Json) -> &mut Vec<Json> {
-    source["translated"]["fun_decls"][0]["body"]["Structured"]["body"]["statements"]
+    source["translated"]["fun_decls"][0]["Ok"]["body"]["Structured"]["body"]["statements"]
         .as_array_mut()
         .unwrap()
 }
@@ -166,7 +166,7 @@ fn live_and_dead_bool_switches_share_tag_arm_and_subject_checks() {
 fn unsupported_subject_type_refuses_without_initializing_the_live_environment() {
     let mut source = fixture("u32");
     let unit = json!({"Untagged":{"Adt":{"id":0,"builtin":"Tuple","generics":{}}}});
-    source["translated"]["fun_decls"][0]["body"]["Structured"]["locals"]["locals"]
+    source["translated"]["fun_decls"][0]["Ok"]["body"]["Structured"]["locals"]["locals"]
         .as_array_mut()
         .unwrap()
         .push(json!({"index":3,"name":null,"ty":unit}));

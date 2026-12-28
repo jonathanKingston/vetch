@@ -10,14 +10,14 @@
 //
 // Usage:
 //   node tools/rust_js_differential.mjs --aeneas AENEAS_BUNDLE --emitter LLBC_EMIT_JS
-//       --scalar SCALAR_MJS [--programs 20] [--seed 1] [--exports 8] [--inputs 24]
+//       [--programs 20] [--seed 1] [--exports 8] [--inputs 24]
 //       [--shared | --shared-ci] [--keep DIR] [--mutants] [--depth 3] [--types LIST] [--without LIST]
 //       [--probes 6]
 //   node tools/rust_js_differential.mjs --crate FILE.rs (same tool options) to
 //       compare one hand-written crate on random inputs.
 //
-// --emitter is a built llbc-emit-js and --scalar the Lean-generated runtime
-// (tools/compile_crate.sh writes both). --shared also compiles every crate with
+// --emitter is a built llbc-emit-js. Each module must run in isolation.
+// --shared also compiles every crate with
 // `llbc-emit-js --shared` and requires at least one comparison. --shared-ci
 // runs the fixed profile with required comparisons and exact refusals by seed.
 // --keep DIR keeps every crate; failing crates are always kept in a temporary
@@ -27,13 +27,14 @@
 // uses constructs docs/rust-support.md lists as supported, so a refusal is a
 // regression (or a generator bug) and fails the run.
 //
-// Known, documented differences are not generated: `usize` is 32-bit in JS
-// (native Rust here is 64-bit), so usize values stay small.
+// Keep random `usize` inputs portable across target widths. The mixed_records
+// regression separately exercises high bits on the checked 64-bit profile.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, copyFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { checkSharedProfile, sharedProfile } from './rust_js_shared_profile.mjs';
+import { scalarExports } from './rust_js_exports.mjs';
 
 // ---------------------------------------------------------------- options
 
@@ -87,8 +88,8 @@ function weighted(entries) {
 // see docs/rust-support.md). Keep this table honest: anything listed here must
 // compile, so a refusal fails the run.
 
-// --types and --without narrow the generator, e.g. to what the shared
-// backend accepts: --types u32,bool --without generic,closure.
+// --types and --without narrow the generator, e.g. for the explicit
+// binding policy: --types u32,bool --without generic,closure.
 const TYPES = new Set((options.types ?? 'u8,u32,i32,u64,f64,bool').split(','));
 for (const t of ['u32', 'bool']) if (!TYPES.has(t)) throw new Error(`--types must include ${t}`);
 const allowed = list => list.filter(t => t === 'usize' ? on('usize') : TYPES.has(t));
@@ -96,7 +97,7 @@ const WITHOUT = new Set((options.without ?? '').split(',').filter(Boolean));
 const on = feature => !WITHOUT.has(feature);
 const INTS = ['u8', 'u32', 'i32', 'u64'].filter(t => TYPES.has(t));
 const VALUE_TYPES = [...INTS, 'f64', 'bool'].filter(t => TYPES.has(t));
-const BITS = { u8: 8, u32: 32, i32: 32, u64: 64, usize: 32 };
+const BITS = { u8: 8, u32: 32, i32: 32, u64: 64 };
 const SUPPORT = {
   u8: { arith: ['+', '-', '*', '/', '%'], bit: [], shift: false, methods: [], match: true, not: false },
   u32: {
@@ -115,8 +116,7 @@ const SUPPORT = {
 // Casts `from as to` the emitter accepts.
 const ALL_CASTS = {
   u8: ['u32', 'i32', 'f64'],
-  // `u32/i32 as usize` also compile, but a large usize then differs by design
-  // (32-bit in JS, 64-bit natively), so usize only comes from u8 and literals.
+  // Prefer u8 and small literals for platform-independent usize conversions.
   u32: ['u8', 'i32', 'f64'],
   i32: ['u8', 'u32', 'f64'],
   // Float-to-int `as` saturates and maps NaN to 0 in Rust.
@@ -246,11 +246,23 @@ class Program {
 // (a closure capturing a u64 is refused: "unsupported rvalue: Ref").
 class Scope {
   constructor(parent = null, closure = false) { this.parent = parent; this.vars = []; this.closure = closure; }
+  // A call argument can contain a loop and write to outer locals. A
+  // closure constructed before that argument already borrows its captures.
+  // Generated names are unique, so reserve only the locals the body reads.
+  whileBorrowed(body) {
+    const args = new Scope(this);
+    args.borrowed = new Set(body.match(/\b[a-z]\d+\b/g));
+    return args;
+  }
   // Variables with flags for whether a closure boundary lies between.
   visible(crossed = false) {
     const own = this.vars.map(v => ({ ...v, crossed }));
     if (!this.parent) return own;
-    return [...this.parent.visible(crossed || this.closure), ...own];
+    const outer = this.parent.visible(crossed || this.closure);
+    if (this.borrowed) {
+      for (const v of outer) if (this.borrowed.has(v.name)) v.mutable = false;
+    }
+    return [...outer, ...own];
   }
   ofType(ty) { return this.visible().filter(v => v.ty === ty && !(v.crossed && v.ty === 'u64')); }
   mutable(ty) { return this.visible().filter(v => v.mutable && !v.crossed && (!ty || v.ty === ty)); }
@@ -306,7 +318,8 @@ class Gen {
         const name = this.p.name('p');
         const inner = new Scope(scope, true);
         inner.add(name, 'u32', false);
-        return `twice(|${name}: u32| ${this.expr('u32', Math.min(d, 2), inner)}, ${this.expr('u32', d, scope)})`;
+        const body = this.expr('u32', Math.min(d, 2), inner);
+        return `twice(|${name}: u32| ${body}, ${this.expr('u32', d, scope.whileBorrowed(body))})`;
       }],
       [on('generic') ? 1 : 0, () => { this.p.features.add('generic'); return `pick(${this.expr('bool', d, scope)}, ${this.expr(ty, d, scope)}, ${this.expr(ty, d, scope)})`; }],
       [ty === 'u32' && this.p.resultHelpers.length ? 1.5 : 0, () => this.resultUse(d, scope)],
@@ -374,12 +387,11 @@ class Gen {
 
   usizeExpr(d, scope) {
     this.p.features.add('usize');
-    // Stay far below u32::MAX: usize is 32-bit in JS by design.
+    // Keep generated magnitudes in the range shared by both target widths.
     return weighted([
       [3, () => this.leaf('usize', scope)],
       [2, () => `((${this.expr('u8', d, scope)}) as usize)`],
-      // No `*`: nested products would pass u32::MAX, where 64-bit native Rust
-      // and 32-bit JS usize differ by design.
+      // Nested products can exceed u32::MAX.
       [2, () => `(${this.expr('usize', d, scope)} ${pick(['+', '/', '%', '-'])} ${this.expr('usize', d, scope)})`],
     ]);
   }
@@ -457,7 +469,8 @@ class Gen {
     inner.add(param, pt, false);
     const body = this.expr(ty, Math.min(d, 2), inner);
     const uses = 1 + int(2);
-    const calls = Array.from({ length: uses }, () => `${name}(${this.expr(pt, d, scope)})`);
+    const args = scope.whileBorrowed(body);
+    const calls = Array.from({ length: uses }, () => `${name}(${this.expr(pt, d, args)})`);
     return `{\n let ${name} = |${param}: ${pt}| -> ${ty} { ${body} };\n ${calls.join(` ${pick(SUPPORT[ty].methods.length ? ['^', '|', '&'] : ['+'])} `)}\n }`;
   }
 
@@ -472,7 +485,8 @@ class Gen {
     // A closure built inside the argument of a closure that mutably captures
     // is refused ("only non-generic named records"), so arguments have none.
     this.noClosure++;
-    const calls = Array.from({ length: 1 + int(3) }, () => `${f}(${this.expr('u32', d, scope)});`);
+    const args = scope.whileBorrowed(step);
+    const calls = Array.from({ length: 1 + int(3) }, () => `${f}(${this.expr('u32', d, args)});`);
     this.noClosure--;
     return `{\n let mut ${acc} = ${this.expr('u32', d, scope)};\n {\n let mut ${f} = |${param}: u32| { ${acc} = ${acc}.wrapping_add(${step}); };\n ${calls.join('\n ')}\n }\n ${acc}\n }`;
   }
@@ -515,7 +529,9 @@ class Gen {
 
   loopExpr(ty, d, scope) {
     this.p.features.add('loop');
-    const acc = this.p.name('a');
+    // a0, a1, ... are parameters. A loop accumulator must never shadow
+    // one of them while Scope still offers that parameter at its old type.
+    const acc = this.p.name('n');
     const inner = new Scope(scope);
     inner.add(acc, ty, true);
     const body = this.block(Math.min(d, 2), inner, 2, true);
@@ -730,8 +746,9 @@ const HEADER = `// Generated by tools/rust_js_differential.mjs.
 #![allow(warnings, arithmetic_overflow, unconditional_panic)]
 `;
 
-// Exports present in a (possibly reduced) crate body, with their signatures.
-function exportsOf(body) {
+// The generator uses fixed formatting, including during reduction. The
+// --crate path gets signatures from Charon instead.
+function generatedExports(body) {
   const out = new Map();
   for (const m of strip(body).matchAll(/pub fn (\w+)\(([^)]*)\) -> (\w+)/g)) {
     const params = m[2] ? m[2].split(',').map(x => x.split(':')[1].trim()) : [];
@@ -740,13 +757,14 @@ function exportsOf(body) {
   return out;
 }
 
-function renderNative(exports, cases) {
+function renderNative(exports, cases, library) {
   const calls = cases.map(({ fn, args }) => {
     const e = exports.get(fn);
-    return `    show(|| ${fn}(${args.map((v, i) => lit(e.params[i], v)).join(', ')}));`;
+    const target = library ? `differential::r#${fn}` : fn;
+    return `    show(|| ${target}(${args.map((v, i) => lit(e.params[i], v)).join(', ')}));`;
   });
   return `${HEADER}
-include!("lib_body.rs");
+${library ? 'extern crate differential;' : 'include!("lib_body.rs");'}
 
 trait Show {
     fn show(&self) -> String;
@@ -815,16 +833,23 @@ function run(cmd, args, opts = {}) {
   return { ok: r.status === 0 && !r.error, out: r.stdout ?? '', err: (r.stderr ?? '') + (r.error ? String(r.error) : ''), status: r.status, signal: r.signal };
 }
 
-function writeCrate(dir, body, cases) {
+function writeSource(dir, source) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, 'src'), { recursive: true });
-  const exports = exportsOf(body);
-  cases = cases.filter(c => exports.has(c.fn));
-  const plain = strip(body);
   writeFileSync(join(dir, 'Cargo.toml'), '[package]\nname = "differential"\nversion = "0.1.0"\nedition = "2024"\npublish = false\n\n[lib]\npath = "src/lib.rs"\n\n[profile.dev]\noverflow-checks = true\n');
-  writeFileSync(join(dir, 'src/lib.rs'), `${HEADER}\n${plain}`);
+  writeFileSync(join(dir, 'src/lib.rs'), source);
+}
+
+function writeCrate(dir, body, cases) {
+  const plain = strip(body);
+  writeSource(dir, `${HEADER}\n${plain}`);
   writeFileSync(join(dir, 'lib_body.rs'), plain);
-  writeFileSync(join(dir, 'native.rs'), renderNative(exports, cases));
+  const exports = generatedExports(body);
+  return writeDriver(dir, exports, cases.filter(c => exports.has(c.fn)), false);
+}
+
+function writeDriver(dir, exports, cases, library) {
+  writeFileSync(join(dir, 'native.rs'), renderNative(exports, cases, library));
   writeFileSync(join(dir, 'bindings.json'), JSON.stringify({ exports: Object.fromEntries([...exports.keys()].map(n => [n, n])), imports: {} }, null, 2) + '\n');
   writeFileSync(join(dir, 'cases.json'), JSON.stringify({
     exports: Object.fromEntries(exports),
@@ -835,10 +860,19 @@ function writeCrate(dir, body, cases) {
   return cases;
 }
 
-function nativeResults(dir) {
+function nativeResults(dir, library = false) {
   const bin = join(dir, 'native');
-  const c = run('rustc', [`+${TOOLCHAIN}`, '--edition', '2024', '-C', 'overflow-checks=on', '-C', 'opt-level=1',
-    '-o', bin, join(dir, 'native.rs')]);
+  const flags = [`+${TOOLCHAIN}`, '--edition', '2024', '-C', 'overflow-checks=on', '-C', 'opt-level=1'];
+  if (library) {
+    // Compile the same source as Charon, including inner attributes. Keep
+    // the driver and its helpers out of the source crate's namespace.
+    const lib = join(dir, 'libdifferential.rlib');
+    const built = run('rustc', [...flags, '--crate-type=rlib', '--crate-name=differential',
+      '-o', lib, join(dir, 'src/lib.rs')]);
+    if (!built.ok) return { error: `rustc failed:\n${built.err}` };
+    flags.push('--extern', `differential=${lib}`);
+  }
+  const c = run('rustc', [...flags, '-o', bin, join(dir, 'native.rs')]);
   if (!c.ok) return { error: `rustc failed:\n${c.err}` };
   const r = run(bin, [], { timeout: 60_000 });
   if (!r.ok) return { error: `native run failed (${r.status ?? r.signal}):\n${r.err}` };
@@ -856,9 +890,8 @@ function charon(dir) {
 function emit(dir, llbc, backend) {
   const outDir = join(dir, backend);
   mkdirSync(outDir, { recursive: true });
-  // The shared modules are self-contained. Never supply the historical
-  // printer's runtime or accept its output as a shared admission.
-  if (backend === 'default') copyFileSync(scalar, join(outDir, 'scalar.mjs'));
+  // Both modes must be self-contained. Never inject a runtime, even when
+  // a command saved before the cutover includes the old --scalar argument.
   const out = join(outDir, 'crate.mjs');
   const types = join(outDir, 'crate.d.mts');
   const args = backend === 'shared' ? ['--shared', llbc, out, join(dir, 'bindings.json')] : [llbc, out, join(dir, 'bindings.json')];
@@ -871,11 +904,10 @@ function emit(dir, llbc, backend) {
     }
     return { error: (r.err || r.out).trim() || `emitter failed (${r.status ?? r.signal})`, stderr: r.err };
   }
-  if (backend === 'shared') {
-    if (!existsSync(out) || !existsSync(types)) throw new Error(`incomplete shared output in ${outDir}`);
-    if (readFileSync(out, 'utf8').startsWith('// Generated from Charon LLBC.')) {
-      throw new Error(`legacy emitter output on the shared path in ${outDir}`);
-    }
+  if (!existsSync(out) || !existsSync(types)) throw new Error(`incomplete ${backend} output in ${outDir}`);
+  if (existsSync(join(outDir, 'scalar.mjs')) ||
+      readFileSync(out, 'utf8').startsWith('// Generated from Charon LLBC.')) {
+    throw new Error(`legacy emitter output on the ${backend} path in ${outDir}`);
   }
   return { module: out };
 }
@@ -898,7 +930,11 @@ function check(dir, body, cases, backend, nativeCache) {
   if (native.lines.length !== cases.length) return { kind: 'invalid', detail: 'native output length', native };
   const llbc = charon(dir);
   if (llbc.error) return { kind: 'invalid', detail: llbc.error, native };
-  const out = emit(dir, llbc.llbc, backend);
+  return compare(dir, cases, backend, native, llbc.llbc);
+}
+
+function compare(dir, cases, backend, native, llbc) {
+  const out = emit(dir, llbc, backend);
   if (out.error) return { kind: 'refused', detail: out.error, key: normalize(out.error), stderr: out.stderr, native };
   const js = jsResults(dir, out.module);
   if (js.error) {
@@ -918,42 +954,54 @@ function check(dir, body, cases, backend, nativeCache) {
 // --mutants, every compiled crate is rerun once per mutant that changes its
 // text, and the report says how often each was caught. It measures how
 // sharp the generated programs are; it does not fail the run.
+// These edits target the checked integer runtime printed by Oxc. Each
+// boundary edit admits one adjacent out-of-range value for one operation.
+function relax(kind, op, edge, mode = 'Panic') {
+  const exception = 'kind === "' + kind + '" && op === "' + op + '" && mode === "' + mode + '" && n === ' + edge + 'n';
+  return ['n !== truncated && mode !== "Wrap"', 'n !== truncated && mode !== "Wrap" && !(' + exception + ')'];
+}
 const MUTANTS = [
-  ['u8 overflow bound', /value > 255\)/g, 'value > 256)'],
-  ['shift amount bound', /amount > 31\)/g, 'amount > 32)'],
-  ['i32 division rounds down', /\(left \/ right\) \| 0/g, 'Math.floor(left / right) | 0'],
-  ['i32 remainder sign', /\(left % right\) \| 0/g, 'Math.abs(left % right) | 0'],
-  ['f64 NaN cast', /if \(value !== value\) return 0;/g, 'if (value !== value) return 1;'],
-  ['f64 to i32 saturation', /0x7fffffff\)\) \| 0/g, '0x7ffffffe)) | 0'],
-  ['checked u32 sub lower bound', /\$some\(left - right, 0, 0xffffffff\)/g, '$some(left - right, -1, 0xffffffff)'],
-  ['u64 sub underflow', /difference < 0n/g, 'difference < -1n'],
-  ['u64 add overflow', /sum > 18446744073709551615n/g, 'sum > 18446744073709551616n'],
-  ['i32 multiply', /Math\.imul\(/g, 'Math.max('],
-  ['range step', /return \{ value: range\.start\+\+ \};/g, 'return { value: ++range.start };'],
-  ['negative zero', /value: value \+ 0 \}/g, 'value: value }'],
-  ['arithmetic shift', / >> \$shift/g, ' >>> $shift'],
-  ['i32 MIN / -1', /left === -0x80000000 && right === -1/g, 'false'],
-  ['u32 product bound', /product > 0xffffffff\)/g, 'product > 0x100000000)'],
-  ['i32 overflow bound', /value > 0x7fffffff\) throw/g, 'value > 0x80000000) throw'],
-  ['f64 to u32 saturation', /0xffffffff\)\) >>> 0/g, '0xfffffffe)) >>> 0'],
-  ['u32 division rounds down', /Math\.floor\(left \/ right\)/g, 'Math.round(left / right)'],
-  ['checked i32 add bound', /\$some\(left \+ right, -0x80000000, 0x7fffffff\)/g, '$some(left + right, -0x80000000, 0x80000000)'],
+  ['u8 overflow bound', ...relax('U8', 'Add', 256)],
+  ['shift amount bound', 'n >= bits', 'n > bits'],
+  ['i32 division rounds down', 'n = left / right;', 'n = signed ? BigInt(Math.floor(a / b)) : left / right;'],
+  ['i32 remainder sign', 'n = left % right;', 'n = signed ? BigInt(Math.abs(a % b)) : left % right;'],
+  ['f64 NaN cast', 'if (Number.isNaN(x)) x = 0;', 'if (Number.isNaN(x)) x = 1;'],
+  ['f64 to i32 saturation', 'signed ? 0x7fffffff :', 'signed ? 0x7ffffffe :'],
+  ['checked u32 sub lower bound', ...relax('U32', 'Sub', -1, 'Option')],
+  ['u64 sub underflow', ...relax('U64', 'Sub', -1)],
+  ['u64 add overflow', ...relax('U64', 'Add', 18446744073709551616n)],
+  ['i32 multiply', 'Math.imul(a, b)', 'Number(BigInt.asIntN(32, BigInt(a * b)))'],
+  ['range step', 'ends[0]++', '++ends[0]'],
+  ['negative zero', 'Math.trunc(x))) || 0;', 'Math.trunc(x)));'],
+  ['arithmetic shift', 'right ? x >> Number(n)', 'right ? x >>> Number(n)'],
+  ['i32 MIN / -1', 'signed && left === -2147483648n && right === -1n', 'false'],
+  ['u32 product bound', ...relax('U32', 'Mul', 4294967296)],
+  ['i32 overflow bound', ...relax('I32', 'Add', 2147483648)],
+  ['f64 to u32 saturation', 'bits === 8 ? 255 : 0xffffffff;', 'bits === 8 ? 255 : 0xfffffffe;'],
+  ['u32 division rounds down', 'n = left / right;', 'n = kind === "U32" ? BigInt(Math.round(a / b)) : left / right;'],
+  ['checked i32 add bound', ...relax('I32', 'Add', 2147483648, 'Option')],
 ];
 
 function runMutants(dir, cases, nativeLines, tally) {
   const module = join(dir, 'default', 'crate.mjs');
   const original = readFileSync(module, 'utf8');
-  for (const [name, pattern, replacement] of MUTANTS) {
-    const mutated = original.replace(pattern, replacement);
-    if (mutated === original) continue;
-    const entry = tally.get(name) ?? { applied: 0, killed: 0 };
-    tally.set(name, entry);
-    entry.applied++;
-    writeFileSync(module, mutated);
-    const js = jsResults(dir, module);
-    if (js.error || cases.some((c, k) => js.lines[k] !== nativeLines[k])) entry.killed++;
+  const changed = join(dir, 'default', 'mutant.mjs');
+  try {
+    for (const [name, pattern, replacement] of MUTANTS) {
+      const mutated = original.replace(pattern, replacement);
+      if (mutated === original) continue;
+      const entry = tally.get(name);
+      entry.applied++;
+      writeFileSync(changed, mutated);
+      const js = jsResults(dir, changed);
+      if (js.error || js.lines.length !== cases.length) {
+        throw new Error('invalid mutant ' + name + ': ' + (js.error || 'missing results'));
+      }
+      if (js.lines.some((line, k) => line !== nativeLines[k])) entry.killed++;
+    }
+  } finally {
+    rmSync(changed, { force: true });
   }
-  writeFileSync(module, original);
 }
 
 // Shrink a failing crate while it keeps failing the same way.
@@ -1008,7 +1056,6 @@ const defaultLiteral = ty => ty === 'bool' ? 'false' : `0${ty}`;
 
 const aeneas = options.aeneas && resolve(options.aeneas);
 const emitter = options.emitter && resolve(options.emitter);
-const scalar = options.scalar && resolve(options.scalar);
 const backends = options.shared ? ['default', 'shared'] : ['default'];
 const reduceBudget = Number(options['reduce-budget'] ?? 300);
 
@@ -1018,7 +1065,7 @@ if (options['only-generate']) {
   console.log(`wrote crate for seed ${firstSeed} to ${options['only-generate']}`);
   process.exit(0);
 }
-for (const [flag, value] of [['--aeneas', aeneas], ['--emitter', emitter], ['--scalar', scalar]]) {
+for (const [flag, value] of [['--aeneas', aeneas], ['--emitter', emitter]]) {
   if (!value || !existsSync(value)) throw new Error(`${flag} is required and must exist`);
 }
 
@@ -1026,18 +1073,25 @@ const workRoot = options.keep ? resolve(options.keep) : mkdtempSync(join(tmpdir(
 
 // --crate FILE.rs: compare one hand-written crate (a regression fixture, or
 // your own code) on random inputs instead of generating crates.
-if (options.crate) {
+function compareFile() {
+  if (!Number.isSafeInteger(inputsPerExport) || inputsPerExport < 1) throw new Error('--inputs must be a positive integer');
   state = firstSeed;
-  const body = readFileSync(resolve(options.crate), 'utf8').replace(/^#!\[.*\]\n/gm, '');
-  const exports = exportsOf(body);
-  if (!exports.size) throw new Error(`${options.crate}: no \`pub fn\` with supported types`);
+  const dir = join(workRoot, 'crate-default');
+  writeSource(dir, readFileSync(resolve(options.crate), 'utf8'));
+  const llbc = charon(dir);
+  if (llbc.error) throw new Error(llbc.error);
+  const exports = scalarExports(JSON.parse(readFileSync(llbc.llbc, 'utf8')));
   const cases = [];
   for (const e of exports.values()) {
     for (let k = 0; k < inputsPerExport; k++) cases.push({ fn: e.name, args: e.params.map(t => randomValue(t)) });
   }
+  writeDriver(dir, exports, cases, true);
+  const native = nativeResults(dir, true);
+  if (native.error) throw new Error(native.error);
+  if (native.lines.length !== cases.length) throw new Error('native output length');
   let failed = false;
   for (const backend of backends) {
-    const result = check(join(workRoot, `crate-${backend}`), body, cases, backend);
+    const result = compare(dir, cases, backend, native, llbc.llbc);
     if (result.kind === 'ok') { console.log(`${options.crate} (${backend}): ${result.cases.length} calls agree`); continue; }
     failed = true;
     console.log(`${options.crate} (${backend}): ${result.kind}`);
@@ -1045,15 +1099,22 @@ if (options.crate) {
       for (const m of result.detail.slice(0, 8)) console.log(`  ${m.fn}(${m.args.map(String).join(', ')}): Rust ${m.expected}, JS ${m.got}`);
     } else console.log(String(result.detail).split('\n').slice(0, 30).join('\n'));
   }
-  if (!options.keep) rmSync(workRoot, { recursive: true, force: true });
-  process.exit(failed ? 1 : 0);
+  return failed ? 1 : 0;
+}
+if (options.crate) {
+  try {
+    process.exitCode = compareFile();
+  } finally {
+    if (!options.keep) rmSync(workRoot, { recursive: true, force: true });
+  }
+  process.exit(process.exitCode);
 }
 const totals = { programs: 0, cases: 0, panics: 0, invalid: 0 };
 const features = new Map();
 const failures = [];
 const sharedCompared = new Map();
 const sharedRefusals = new Map();
-const mutantTally = new Map();
+const mutantTally = new Map(MUTANTS.map(([name]) => [name, { applied: 0, killed: 0 }]));
 
 for (let k = 0; k < programs; k++) {
   const seed = firstSeed + k;

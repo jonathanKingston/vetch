@@ -123,7 +123,7 @@ pub(crate) fn validate(switch: &l::Switch, subject: c::Type) -> Result<SwitchPla
             }
             // Preserve the existing u32 parser and diagnostic contract.
             c::UInt::U32 => text.parse::<u32>().map_err(|_| "invalid u32 switch tag")?,
-            c::UInt::Usize => unreachable!("usize switches are not admitted"),
+            c::UInt::U64 | c::UInt::Usize => unreachable!("only u8 and u32 switches are admitted"),
         };
         if !tags.insert(value) {
             return Err(format!("duplicate {name} switch tag"));

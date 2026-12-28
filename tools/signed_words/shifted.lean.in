@@ -1,0 +1,14 @@
+theorem checked_shifted (x : I32) :
+    WordAgreement (SignedModel.shifted x) signed Actual.program "shifted" [.num x.val] := by
+  refine checkedWord accepts_shifted (unaryOk x) ?_
+  have source : SignedModel.shifted x = IScalar.tryMk .I32 (x.val + -7) := by
+    unfold SignedModel.shifted SignedModel.OFFSET
+    rfl
+  rw [source]
+  suffices h : body Actual.program "shifted" [.i32] [.num x.val] = answer (x.val + -7) by
+    rw [h]
+    exact arithmetic _
+  have hx : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+  conv => lhs; whnf
+  resolve_frame
+  arithmetic_body (x.val + -7)

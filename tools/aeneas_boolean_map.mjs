@@ -1,7 +1,9 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {names,expected,check} from './aeneas_boolean_map_cases.mjs';
 import {certifyMap,mapCertificate} from './aeneas_boolean_map_proof.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
@@ -90,7 +92,7 @@ const traversal='bounded Vec traversal data flow mismatch';
 function editRust(change) {
   return (_,m,d)=>{
     const input=JSON.parse(m.source_artifacts.llbc);
-    const decl=input.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1).Ident?.[0]==='set_all');
+    const decl=llbcDecls(input.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem.Ident?.[0]==='set_all');
     const body=decl.body.Structured.body.statements[8].kind.Loop.statements;
     change(body.map(s=>s.kind),decl,body);
     const bytes=m.source_artifacts.llbc=JSON.stringify(input);
@@ -140,7 +142,7 @@ const bindings=save(file('bindings.json'),{owned_collections:true,export_only:na
 copyFileSync(runtime,file('scalar.mjs'));
 assert.equal(hash(file('scalar.mjs')),hash(runtime));
 const legacy=file('legacy.mjs');
-f.run('legacy',join(bin,'llbc-emit-js'),[llbc,legacy,bindings]);
+f.run('legacy',legacyReference(bin),[llbc,legacy,bindings]);
 const native=file('native');
 f.run('rustc','rustc',['--edition=2024','-C','overflow-checks=on',
   join(root,'tools/cli_equivalence/boolean_map_native.rs'),'-o',native]);

@@ -1,0 +1,516 @@
+{
+  "scope": "Fresh Charon 0.1.343 LLBC and Aeneas metadata with 18 synthetic mutations of the trait table.",
+  "baseRevision": "01248866a9eff8652f2a344a23981e32b2af0ae7",
+  "previousSha256": "2d9acecaac955a0a4d606146de14dc79f45fa335bd2e6ce0d727b515aead0d24",
+  "checkerHash": "d6e716b4466585d27c4c1389d688d0951d39bc7a590ef1337b34889de0064e94",
+  "sourceHash": "14e6ab5a3546df8ffe0236b5ee4889d88e61501eb319bc38d665667b4d9acd53",
+  "originalLLBCHash": "e3c7380ff339d39d36df42ea2b4ec431d4165c178a0af2851818bad87701d0b9",
+  "originalMetadataHash": "2763513165efc5edb5b2e2262f38942442b5f860abeeb7aaa1807be6dd72712a",
+  "leanToolchain": "leanprover/lean4:v4.36.0",
+  "receipts": [
+    {
+      "label": "missing-table",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "missing-table"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-missing-table.json",
+        "$OUT/TraitRefusedmissingtable.lean",
+        "trait-refused-missing-table.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-missing-table.json",
+        "$OUT/trait-missing-table.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata requires trait implementation table\n",
+      "inputSha256": "2e10d00e1f7ad7cde775f00627b27d1fa9f25a97539a8f4dc996080c79083389",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "null-table",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "missing-table"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-null-table.json",
+        "$OUT/TraitRefusednulltable.lean",
+        "trait-refused-null-table.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-null-table.json",
+        "$OUT/trait-null-table.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata requires trait implementation table\n",
+      "inputSha256": "73f92c9990ece331b2d1222355c8a96926c0e9c8cf02c3a58aad912f8a01a3e7",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "omitted-method",
+      "expected": {
+        "kind": "erased-nominal",
+        "declaration": "EmptySource.Empty"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-omitted-method.json",
+        "$OUT/TraitRefusedomittedmethod.lean",
+        "trait-refused-omitted-method.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-omitted-method.json",
+        "$OUT/trait-omitted-method.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: unsupported or erased nominal functional type: EmptySource.Empty\n",
+      "inputSha256": "bea20fc039e0c2c88dd008de5e368ef1d014963203ba9aa81d9acd5740eea07d",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "opaque-method",
+      "expected": {
+        "kind": "erased-nominal",
+        "declaration": "EmptySource.Empty"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-opaque-method.json",
+        "$OUT/TraitRefusedopaquemethod.lean",
+        "trait-refused-opaque-method.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-opaque-method.json",
+        "$OUT/trait-opaque-method.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: unsupported or erased nominal functional type: EmptySource.Empty\n",
+      "inputSha256": "6413698621aca3d70483362a66d933e6aeb0223c1c0c8bd02f4e4c4c171f3ad3",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "drop-glue-method",
+      "expected": {
+        "kind": "erased-nominal",
+        "declaration": "EmptySource.Empty"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-drop-glue-method.json",
+        "$OUT/TraitRefuseddropgluemethod.lean",
+        "trait-refused-drop-glue-method.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-drop-glue-method.json",
+        "$OUT/trait-drop-glue-method.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: unsupported or erased nominal functional type: EmptySource.Empty\n",
+      "inputSha256": "b1d9c13728e23ee9798d38ef43f7296ecd03a513b51e3382dfe5174d23f7b3f2",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "alias-self",
+      "expected": {
+        "kind": "erased-nominal",
+        "declaration": "EmptySource.Empty"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-alias-self.json",
+        "$OUT/TraitRefusedaliasself.lean",
+        "trait-refused-alias-self.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-alias-self.json",
+        "$OUT/trait-alias-self.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: unsupported or erased nominal functional type: EmptySource.Empty\n",
+      "inputSha256": "886d40089ada1a335bb06b73c137a654718cbbbb30e51055b4e5efa6f8238134",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "unknown-self",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "unknown-self"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-unknown-self.json",
+        "$OUT/TraitRefusedunknownself.lean",
+        "trait-refused-unknown-self.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-unknown-self.json",
+        "$OUT/trait-unknown-self.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata unknown trait type identity\n",
+      "inputSha256": "3de428e4eee6a7468b895ff91be44094b3a6bbcbe4fa451f4fb04df11ffb6fa0",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "tagged-self-id",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "malformed-self-id"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-tagged-self-id.json",
+        "$OUT/TraitRefusedtaggedselfid.lean",
+        "trait-refused-tagged-self-id.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-tagged-self-id.json",
+        "$OUT/trait-tagged-self-id.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata malformed nominal trait identity\n",
+      "inputSha256": "c8be968dc1cb67b3d347432937578275657cbddcb30b463dcc51dea190c05dbb",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "opaque-self",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "opaque-self"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-opaque-self.json",
+        "$OUT/TraitRefusedopaqueself.lean",
+        "trait-refused-opaque-self.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-opaque-self.json",
+        "$OUT/trait-opaque-self.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata opaque trait Self may cover selected record\n",
+      "inputSha256": "10551fa0dd8762e18032717728e94ed7dd9a566f332d162b5181eb7381a534e6",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "generic-alias",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "generic-alias"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-generic-alias.json",
+        "$OUT/TraitRefusedgenericalias.lean",
+        "trait-refused-generic-alias.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-generic-alias.json",
+        "$OUT/trait-generic-alias.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata generic trait alias may cover selected record\n",
+      "inputSha256": "5d549af0e7383f273454e3abafa3d6ce8bd9625f6dc0a46161aedabe226d5844",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "generic-local",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "generic-local"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-generic-local.json",
+        "$OUT/TraitRefusedgenericlocal.lean",
+        "trait-refused-generic-local.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-generic-local.json",
+        "$OUT/trait-generic-local.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata generic local trait may cover selected record\n",
+      "inputSha256": "39f095d4ac8ad76c07641d5e291dd92a323406fe7889fd4b5fd1301b2994f731",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "unknown-trait",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "unknown-trait"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-unknown-trait.json",
+        "$OUT/TraitRefusedunknowntrait.lean",
+        "trait-refused-unknown-trait.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-unknown-trait.json",
+        "$OUT/trait-unknown-trait.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata unknown implemented trait identity\n",
+      "inputSha256": "f313cc2dc615f0b1f6086c4d6f10fb128dbc4545184be7d5eea2a53604f54e47",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "duplicate-impl",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "duplicate-impl"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-duplicate-impl.json",
+        "$OUT/TraitRefusedduplicateimpl.lean",
+        "trait-refused-duplicate-impl.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-duplicate-impl.json",
+        "$OUT/trait-duplicate-impl.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata duplicate trait implementation identity\n",
+      "inputSha256": "e3aac42c3cdc2a292dfb222e0959d93ad7adb930174d29b7ef3cab9f28204bda",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "mixed-kind",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "mixed-kind"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-mixed-kind.json",
+        "$OUT/TraitRefusedmixedkind.lean",
+        "trait-refused-mixed-kind.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-mixed-kind.json",
+        "$OUT/trait-mixed-kind.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata trait type must have one tag\n",
+      "inputSha256": "b9e371c89423cd34a04573cb05b50431f70cc6e1d8304c2491ab796557ae3491",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "mixed-selected-kind",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "mixed-kind"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-mixed-selected-kind.json",
+        "$OUT/TraitRefusedmixedselectedkind.lean",
+        "trait-refused-mixed-selected-kind.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-mixed-selected-kind.json",
+        "$OUT/trait-mixed-selected-kind.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata trait type must have one tag\n",
+      "inputSha256": "81c4cd1a940cbb979c04dc75410d19c26d7f56a25a2bf9d130ca765a09f90d56",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "duplicate-source-id",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "duplicate-source-id"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-duplicate-source-id.json",
+        "$OUT/TraitRefusedduplicatesourceid.lean",
+        "trait-refused-duplicate-source-id.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-duplicate-source-id.json",
+        "$OUT/trait-duplicate-source-id.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: duplicate nominal source type ID\n",
+      "inputSha256": "cb68f09a387b608ce9bc5de72f900ef875ca58078d820b7a4060f08cfb64c661",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "alias-cycle",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "depth"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-alias-cycle.json",
+        "$OUT/TraitRefusedaliascycle.lean",
+        "trait-refused-alias-cycle.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-alias-cycle.json",
+        "$OUT/trait-alias-cycle.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata trait type depth exceeded\n",
+      "inputSha256": "8454704cddfc82a6f91c7349db8df6eea7f0f7a93b79b6d4b306d24c3c13772a",
+      "jsonExists": false,
+      "certificateExists": false
+    },
+    {
+      "label": "builtin-identity",
+      "expected": {
+        "kind": "nominal-trait-metadata",
+        "reason": "builtin"
+      },
+      "command": [
+        "-DwarningAsError=true",
+        "--run",
+        "$REPO/proof/RunAeneasScalar.lean",
+        "EmptySource",
+        "EmptySource.empty",
+        "$OUT/trait-refused-builtin-identity.json",
+        "$OUT/TraitRefusedbuiltinidentity.lean",
+        "trait-refused-builtin-identity.json",
+        "--closed-calls",
+        "--nominal-types",
+        "$OUT/trait-builtin-identity.json",
+        "$OUT/trait-builtin-identity.llbc"
+      ],
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: nominal metadata unknown builtin trait type\n",
+      "inputSha256": "bc551676856809f181c1a3b4e3d86056a8214e1c8b0e6c2d7c8cac1cd108125a",
+      "jsonExists": false,
+      "certificateExists": false
+    }
+  ]
+}

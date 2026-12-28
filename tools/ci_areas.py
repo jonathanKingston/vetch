@@ -1,12 +1,12 @@
 """Choose when a PR or main push needs only the browser proof area.
 
-See docs/ci.md, "Proof areas". The pinned full gate (tools/verify.py) checks every
-proof in one ~2-hour pipeline. A proof area is a group of proofs and their
-checkers that can be built and checked on its own in minutes. A pull request
-whose every non-documentation change belongs to proof areas runs only those
-areas; anything else (the emitter, crates, build scripts, CI itself, any file
-no area claims) still runs the full gate. Main pushes require a forward Git
-range ending at the checkout and may not change the area runner itself.
+See docs/ci.md, "Proof areas". The full gate runs the main verification
+and certificate jobs in parallel. A proof area groups proofs and checkers
+that can be built and checked independently. A pull request runs only the
+affected areas when they cover every code change. Changes to the emitter,
+crates, build scripts, CI or any unclaimed code still run the full gate.
+Main pushes require a forward Git range ending at the checkout and may
+not change the area runner itself.
 
 A file belongs to an area only if:
 - the area lists it in AREAS below;

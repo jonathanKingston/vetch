@@ -1,5 +1,6 @@
 // Differential for a checked mutable scalar dispatch. The empty policy
 // grants no imports. Run the independent emitter on the exact same bytes.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -108,7 +109,7 @@ for(const width of ['host','wasm32']) {
   const direct='direct event arm requires its original scoped App and Event arguments';
   const mutation=(label,change)=>{
     const doc=load(input);
-    const body=name=>doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name)
+    const body=name=>llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name)
       .body.Structured.body.statements.map(s=>s.kind);
     const [call,clear,copy]=body('receive')[16].Switch.branches.map(b=>b.statements.map(s=>s.kind));
     const helper=body('save');

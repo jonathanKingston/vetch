@@ -12,6 +12,48 @@ import tomllib
 from upstream_toolchain_watch import ROOT, local_pins
 
 
+def check_reader_pins(pins):
+    """Compare the independently built shared frontends before extraction."""
+    # local_pins reads the first compilation.rs comparison. After a merge
+    # a later projection or a separate command can still expect an older
+    # LLBC version. Check every literal comparison in these readers.
+    source = ROOT / "emitter/src"
+    mismatches = []
+    for name in ("compilation.rs", "shared_aeneas.rs", "cargo_roots.rs"):
+        text = (source / name).read_text()
+        versions = re.findall(r'\bcharon_version(?:"\])?\s*[!=]=\s*"([^"]+)"', text)
+        if set(versions) != {pins["charon_version"]}:
+            mismatches.append(f"{name} expects {sorted(set(versions))}, need {pins['charon_version']}")
+        if name == "cargo_roots.rs":
+            expected = {"RUST": pins["rust"],
+                        "VERSION": f"{pins['charon_version']} ({pins['charon_commit']})"}
+            for key, value in expected.items():
+                literals = re.findall(rf'^const\s+{key}:\s*&str\s*=\s*"([^"]+)"\s*;', text, re.M)
+                if literals != [value]:
+                    mismatches.append(f"{name} {key} expects {literals}, need {value}")
+    if mismatches:
+        raise SystemExit("Inconsistent compiler pins\n" + "\n".join(mismatches))
+
+
+def extraction_env(bundle, *, aeneas=False):
+    """Check the extractors used for a focused run without a full Git/lock audit."""
+    pins = local_pins()
+    check_reader_pins(pins)
+    env = dict(os.environ, RUSTUP_TOOLCHAIN=pins["rust"])
+    probes = [
+        ("charon", "toolchain-version", pins["rust"]),
+        ("charon", "version", f"{pins['charon_version']} ({pins['charon_commit']})"),
+    ]
+    if aeneas:
+        probes.append(("aeneas", "-version", "aeneas " + pins["aeneas"]))
+    for tool, flag, expected in probes:
+        actual = subprocess.check_output([bundle / tool, flag], cwd=ROOT, env=env,
+                                         text=True, timeout=15).strip()
+        if actual != expected:
+            raise SystemExit(f"{tool.capitalize()} {flag}: expected {expected}, found {actual}")
+    return env
+
+
 def run(*args):
     return subprocess.check_output(
         args, cwd=ROOT, text=True, stderr=subprocess.PIPE, timeout=15,
@@ -58,6 +100,7 @@ def check_locks():
 
 def preflight(bundle):
     pins = local_pins()  # Same local reader as the upstream watch. No upstream lookup.
+    check_reader_pins(pins)
     rust = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]
     lean = bundle / "backends/lean"
     lean_version = pins["lean"].split(":v")[1]

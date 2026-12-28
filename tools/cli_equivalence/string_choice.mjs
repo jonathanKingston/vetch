@@ -1,4 +1,5 @@
 // Association between the condition, selected shared view and checked result.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -103,7 +104,7 @@ for(const width of ['host','wasm32']) {
     report.pairs[prefix]={input:digest,reference:artifacts(path('old')),candidate:artifacts(path('reviewed'))};
   }
   for(const [tag,edit] of changed) {
-    const doc=load(input),d=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='choose');
+    const doc=load(input),d=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='choose');
     const s=d.body.Structured.body.statements.map(t=>t.kind);
     const start=JSON.stringify(doc);
     edit(d,s,s[3].Switch.branches[1].statements);

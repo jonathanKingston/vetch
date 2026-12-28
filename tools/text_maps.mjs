@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-const [nativeFile, jsFile] = process.argv.slice(2);
+const [nativeFile, jsFile, mode] = process.argv.slice(2);
 const moduleUrl = pathToFileURL(jsFile).href;
-const { definitions, definition_slot, replace } = await import(moduleUrl);
+const api = await import(moduleUrl);
+const { definitions, definition_slot, replace } = api;
 const foreign = await import(moduleUrl + "?other-module");
 const maps = [definitions(), definitions()];
 const operations = [
@@ -37,12 +38,28 @@ observations.push(definition_slot(maps[0], "unseen", false));
 observations.push(definition_slot(maps[1], "missing", false));
 const native = execFileSync(nativeFile, { encoding: "utf8" }).trimEnd().split("\n");
 assert.deepEqual(observations.map(String), native);
-for (const invalid of [{}, new Map(), Object.create(maps[0]), foreign.definitions(), null, 0]) {
+if (mode === "--mixed") {
+  assert.equal(api.negate(true), false);
+  assert.equal(api.default("missing", maps[0]), true);
+  assert.equal(api.default("missing", maps[1]), false);
+  assert.equal(api.count(maps[0]), 7);
+  assert.equal(api.count(maps[1]), 3);
+  // Both inserts must run in order even though the first result is unused.
+  assert.deepEqual(api.twice(maps[1], "x", 0, 7), {value: 0});
+  assert.deepEqual(replace(maps[1], "x", 9), {value: 7});
+  assert.equal(api.count(maps[1]), 4);
+}
+for (const invalid of [{}, new Map(), Object.create(maps[0]), new Proxy(maps[0], {}), foreign.definitions(), null, 0]) {
   assert.throws(() => definition_slot(invalid, "x", true), TypeError);
+  assert.throws(() => replace(invalid, "x", 1), TypeError);
 }
 // A refused label/insert value can't add a key.
 const empty = definitions();
 assert.throws(() => definition_slot(empty, "\ud800", true), TypeError);
-assert.throws(() => replace(empty, "x", -1), RangeError);
+assert.throws(() => definition_slot(empty, "x", 1), TypeError);
+assert.throws(() => replace(empty, "\udfff", 1), TypeError);
+for (const invalid of [-1, 1.5, 0x100000000, NaN, Infinity, 1n, "1"]) {
+  assert.throws(() => replace(empty, "x", invalid), RangeError);
+}
 assert.equal(definition_slot(empty, "x", true), 1);
 console.log(`Rust and emitted JS agree on ${observations.length} map observations and reject invalid boundary values`);

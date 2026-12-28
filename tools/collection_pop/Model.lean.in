@@ -1,0 +1,74 @@
+open alloc.vec
+
+theorem pop_empty (α : Type) :
+    PopModel.alloc.vec.Vec.pop alloc.alloc.Global (Vec.new α) = .ok (none, Vec.new α) := by
+  rfl
+
+theorem pop_last {α : Type} (v : Vec α) (x : α) (h : (v.val ++ [x]).length ≤ Usize.max) :
+    PopModel.alloc.vec.Vec.pop alloc.alloc.Global (Vec.from (v.val ++ [x]) h) =
+      .ok (some x, v) := by
+  simp [PopModel.alloc.vec.Vec.pop]
+
+theorem loop_unfold (items : Vec U32) (s : U32) :
+    PopModel.pop_twice_loop items s = (do
+      let r ← PopModel.pop_twice_loop.body items s
+      match r with
+      | .cont (v, n) => PopModel.pop_twice_loop v n
+      | .done x => .ok x) := by
+  conv_lhs => unfold PopModel.pop_twice_loop; rw [loop.eq_def]
+  congr 1
+  funext r
+  rcases r with ⟨v, n⟩ | x <;> rfl
+
+theorem loop_empty (s : U32) :
+    PopModel.pop_twice_loop (Vec.new U32) s = .ok (Vec.new U32, s) := by
+  rw [loop_unfold]
+  simp [PopModel.pop_twice_loop.body, pop_empty]
+
+theorem loop_last (v : Vec U32) (x s : U32) (h : (v.val ++ [x]).length ≤ Usize.max) :
+    PopModel.pop_twice_loop (Vec.from (v.val ++ [x]) h) s = (do
+      let n ← s * 10#u32
+      let t ← n + x
+      PopModel.pop_twice_loop v t) := by
+  rw [loop_unfold]
+  simp [PopModel.pop_twice_loop.body, pop_last, bind_tc_eq]
+
+theorem push_last (v : Vec U32) (x : U32) (h : (v.val ++ [x]).length ≤ Usize.max) :
+    v.push x = .ok (Vec.from (v.val ++ [x]) h) := by
+  have small : v.val.length + 1 ≤ Usize.max := by simpa using h
+  unfold Vec.push
+  simp [small, List.concat_eq_append]
+
+theorem add_zero (b : U32) : (0#u32 + b : Result U32) = .ok b := by
+  change UScalar.tryMk .U32 (0 + b.val) = _
+  have hb : b.val < 4294967296 := b.bv.isLt
+  simp [UScalar.tryMk, UScalar.tryMkOpt, hb]
+  exact UScalar.eq_of_val_eq (by simp)
+
+theorem source (a b : U32) : PopModel.pop_twice a b = arithmetic a b := by
+  have h : ((Vec.new U32).val ++ [a]).length ≤ Usize.max := by
+    change 1 ≤ Usize.max
+    scalar_tac
+  have h' : ((Vec.from ((Vec.new U32).val ++ [a]) h).val ++ [b]).length ≤ Usize.max := by
+    change 2 ≤ Usize.max
+    scalar_tac
+  have mul_zero : (0#u32 * 10#u32 : Result U32) = .ok 0#u32 := by rfl
+  unfold PopModel.pop_twice
+  rw [push_last _ a h, bind_ok, push_last _ b h', bind_ok, loop_last,
+    mul_zero, bind_tc_ok, add_zero, bind_tc_ok, loop_last]
+  simp [arithmetic, bind_tc_eq, loop_empty, pop_empty]
+
+-- Since the final addend is unsigned, multiplication overflow also means
+-- the exact mathematical result exceeds the upper bound.
+theorem model (a b : U32) :
+    PopModel.pop_twice a b = UScalar.tryMk .U32 (b.val * 10 + a.val) := by
+  rw [source]
+  change (do
+    let p ← UScalar.tryMk .U32 (b.val * 10)
+    UScalar.tryMk .U32 (p.val + a.val)) = _
+  by_cases hp : b.val * 10 < 4294967296
+  · have mul : UScalar.tryMk .U32 (b.val * 10) = .ok (U32.ofNatCore _ hp) := by
+      simp [UScalar.tryMk, UScalar.tryMkOpt, hp, U32.ofNatCore]
+    rw [mul, bind_tc_ok, U32.ofNatCore_val_eq]
+  · have hs : ¬ b.val * 10 + a.val < 4294967296 := by omega
+    simp [UScalar.tryMk, UScalar.tryMkOpt, hp, hs]

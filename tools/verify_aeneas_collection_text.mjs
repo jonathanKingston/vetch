@@ -1,5 +1,6 @@
 // Reuse the checked, monomorphic standalone extraction. The effect witness
 // still comes from Charon. All string roles are closed before kernel replay.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {codecControls} from './aeneas_codec_controls.mjs';
@@ -88,7 +89,7 @@ for(const dest of [js,repeat]){
   f.run(dest===js?'emit':'again',compiler,['aeneas',input,manifest,dest,mode]);
 }
 matchPair(js,repeat);
-f.run('legacy',join(bin,'llbc-emit-js'),[llbc,legacy,bindings]);
+f.run('legacy',legacyReference(bin),[llbc,legacy,bindings]);
 for(const path of [js,legacy])assert.deepEqual(check(await moduleAt(path),rows),expected);
 f.run('roundtrip',process.execPath,[join(root,'tools/todo_json.mjs'),js],undefined,root);
 assert.equal(read(input),JSON.stringify(data));

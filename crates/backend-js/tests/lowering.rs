@@ -1117,6 +1117,12 @@ fn nested_loops() -> Function {
     }
 }
 
+fn breaks_loop(source: &str) -> bool {
+    source
+        .lines()
+        .any(|line| line.trim_start().starts_with("break $") && line.ends_with("_loop;"))
+}
+
 #[test]
 fn nested_loops_preserve_carried_values_and_traps() {
     let generated = backend_js::lower_scalar_private(&validated(nested_loops())).unwrap();
@@ -1132,7 +1138,10 @@ fn nested_loops_preserve_carried_values_and_traps() {
         // Two labelled loops and one join; no state machine or block calls.
         assert_eq!(source.matches(": while (true)").count(), 2);
         assert!(source.contains("continue $"));
-        assert!(source.contains("break $"));
+        // A loop exit, distinct from the labelled join at the end. The
+        // outer latch runs after the inner loop and retains its slot swap.
+        assert!(breaks_loop(&source));
+        assert!(source.contains("_join;"));
     }
     ModuleFile::new(&source).run(
         &format!(
@@ -1146,6 +1155,38 @@ fn nested_loops_preserve_carried_values_and_traps() {
         for (const n of [0, 1, 2, 5, 17]) for (const skip of [0, 3, 99])
             assert.equal(m.run(n, skip, 1, 2), expect(n, skip));
         assert.throws(() => m.run(4294967295, 99, 1, 2), /Rust panic|overflow/i);
+    "#
+        ),
+        "",
+    );
+}
+
+#[test]
+fn nested_latch_using_an_iteration_local_stays_inside_the_loop() {
+    let mut ir = nested_loops();
+    // The latch now uses the same i via an inner body const. Moving it
+    // past the inner loop would put that const out of lexical scope.
+    let inner = &mut ir.blocks[2];
+    inner
+        .instructions
+        .push(instruction(28, Operation::Copy(id(20))));
+    let Terminator::Branch { no, .. } = &mut inner.terminator else {
+        unreachable!()
+    };
+    no.arguments[0] = id(28);
+    let generated = backend_js::lower_scalar_private(&validated(ir)).unwrap();
+    let source = format!(
+        "{}\nexport {{ {} as run }};",
+        generated.module.source(),
+        generated.entry_name
+    );
+    assert!(!breaks_loop(&source));
+    ModuleFile::new(&source).run(
+        &format!(
+            r#"{LOAD}
+        import assert from "node:assert/strict";
+        assert.equal(m.run(5, 99, 1, 2), 10);
+        assert.equal(m.run(5, 1, 1, 2), 7);
     "#
         ),
         "",

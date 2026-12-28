@@ -132,8 +132,8 @@ for(const width of ['host','wasm32']) {
     ['field','Result input 20: expected product for payload field',(_,s)=>{s[3].Assign[1].Use[0].Copy[0].kind.Projection[1].Field[1]=1;}],
     ['unknown','Result input 20: unknown or unselected payload branch',(_,s)=>{s[1].Switch.data.branches[1][1]=9;}],
   ]) {
-    const doc=load(input),d=doc.translated.fun_decls[20];
-    const type=doc.translated.type_decls[d.signature.inputs[0].Untagged.Adt.id];
+    const doc=load(input),d=doc.translated.fun_decls[20].Ok;
+    const type=doc.translated.type_decls[d.signature.inputs[0].Untagged.Adt.id].Ok;
     change(type,d.body.Structured.body.statements.map(x=>x.kind));
     const id=width+'-bad-'+label;
     reject(id,save(file(id+'.llbc'),doc),file(width+'-selected.json'),reason);

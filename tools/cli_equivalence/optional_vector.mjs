@@ -1,4 +1,5 @@
 // Check optional primitive vectors using native Rust and the frozen CLI.
+import { llbcDecls } from '../llbc.mjs';
 import {requireKernelFalseClaim} from '../lean_rejection.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -164,7 +165,7 @@ for(const width of ['host','wasm32']) {
     ['double-unwind',cleanup,s=>{s[5].Call.on_unwind.statements[1].kind.Drop.on_unwind.statements.pop();}],
   ]){
     const doc=load(input);
-    const f=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='first');
+    const f=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='first');
     const steps=f.body.Structured.body.statements.map(x=>x.kind);
     const sw=steps[1].Switch;
     edit(sw.branches[1].statements.map(x=>x.kind),sw.data,sw.branches[0].statements[0].kind,steps[2].Drop);

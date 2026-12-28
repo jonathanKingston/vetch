@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
@@ -33,8 +34,8 @@ export async function checkRecords(work, out, files) {
     const original = read(join(work, source)), llbc = load(join(work, input)).translated;
     assert.equal(original, llbc.files[0].contents);
     save(file('input.rs'), original);
-    const names = llbc.fun_decls.filter(d => d?.src === 'Normal' && d.item_meta.is_local && d.item_meta.attr_info.public)
-      .map(d => d.item_meta.name.at(-1).Ident[0]);
+    const names = llbcDecls(llbc.fun_decls).filter(d => d?.src === 'Normal' && d.item_meta.is_local && d.item_meta.attr_info.public)
+      .map(d => d.item_meta.name.Untagged.elem.Ident[0]);
     const runner = {run(label, bin, args) {
       const text = success(run(bin, args), id + '/' + label);
       save(file(label + '.stdout'), text);

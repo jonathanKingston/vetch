@@ -1,7 +1,9 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {names,expected,individual,check} from './aeneas_indexed_edits_cases.mjs';
 import {certifyIndexed,indexedTemplates} from './aeneas_indexed_edits_proof.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
@@ -106,7 +108,7 @@ const traversal='bounded Vec traversal data flow mismatch';
 function editRust(name,change) {
   return (_,m,d)=>{
     const input=JSON.parse(m.source_artifacts.llbc);
-    const decl=input.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1).Ident?.[0]===name);
+    const decl=llbcDecls(input.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     const body=decl.body.Structured.body.statements;
     const ops=body.find(s=>s.kind.Loop)?.kind.Loop.statements ?? body;
     change(ops.map(s=>s.kind),decl);
@@ -183,7 +185,7 @@ for (const name of ['aeneas',...names]) {
   const single=name!=='aeneas',prefix=single?name+'-':'';
   const bindings=save(file(prefix+'bindings.json'),single?{owned_collections:true,export_only:[name]}:{owned_collections:true});
   const legacy=file(prefix+'legacy.mjs');
-  f.run(prefix+'legacy',join(bin,'llbc-emit-js'),[llbc,legacy,bindings]);
+  f.run(prefix+'legacy',legacyReference(bin),[llbc,legacy,bindings]);
   const selected=single?[name]:names;
   const result=check(await moduleAt(legacy),rows,selected);
   assert.deepEqual(check(await moduleAt(file(name+'.mjs')),rows,selected),result);

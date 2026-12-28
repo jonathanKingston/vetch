@@ -1,0 +1,5 @@
+theorem model_same {a b : Str} {x y : String}
+    (ha : decode a = some x) (hb : decode b = some y) :
+    CollectionModel.same a b = .ok (decide (x = y)) := by
+  change Result.ok (decide (a = b)) = _
+  simp [sameText ha hb]

@@ -30,7 +30,7 @@ export async function compareCommands({suite, profiles, bundle, build, inventory
   assert.equal(snapshot.charon, initial.charon);
   const pins = {
     audit: ['412ff9abcca53dc9326d3f1f89fb8502cc2993bb9e25e44c066883ce822786ff',
-      '5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11'],
+      '9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2'],
     modules: ['0773789f252a3e2e4fb8c02f6e4ff7f9adb5fec0d76182292cb503be3d78042b',
       '22b30a9e9ee5d2d41fbcba914b794006515911246dfc5d65d91442c4123cf60d'],
     isolated: ['580f8ee754b09e03b2c0089a511f5b239770b0e1555078442381d889e2304bb8',

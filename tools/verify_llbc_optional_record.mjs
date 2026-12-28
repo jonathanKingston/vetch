@@ -1,3 +1,4 @@
+import { llbcDecls, llbcTables } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -42,8 +43,8 @@ async function emitAndCompare(input, label) {
 await emitAndCompare(llbc, 'original');
 
 function sourceNodes(document) {
-  const name = entry => entry?.item_meta.name.at(-1)?.Ident?.[0];
-  const {fun_decls: functions, type_decls: types} = document.translated;
+  const name = entry => entry?.item_meta.name.Untagged.elem?.Ident?.[0];
+  const {fun_decls: functions, type_decls: types} = llbcTables(document.translated);
   const option = types.find(entry => entry?.item_meta.lang_item === 'Option');
   const root = functions.find(entry => name(entry) === 'read');
   const load = functions.find(entry => name(entry) === 'load');
@@ -161,9 +162,9 @@ assert.deepEqual(declarations, loopRoots.map(root =>
   `export function ${root}(p0: boolean, p1: number, p2: number): number;`));
 
 function loopNodes(document) {
-  const named = (entry, name) => entry?.item_meta.name.at(-1)?.Ident?.[0] === name;
-  const root = document.translated.fun_decls.find(entry => named(entry, 'loop_read'));
-  const other = document.translated.type_decls.find(entry => named(entry, 'OtherCount'));
+  const named = (entry, name) => entry?.item_meta.name.Untagged.elem?.Ident?.[0] === name;
+  const root = llbcDecls(document.translated.fun_decls).find(entry => named(entry, 'loop_read'));
+  const other = llbcDecls(document.translated.type_decls).find(entry => named(entry, 'OtherCount'));
   function find(block) {
     for (const [position, statement] of block.statements.entries()) {
       const match = statement.kind.Switch;
@@ -285,9 +286,9 @@ assert.deepEqual(readFileSync(join(directory, 'local-moves.d.mts'), 'utf8').spli
 ]);
 
 function localMoveNodes(document) {
-  const named = (entry, name) => entry?.item_meta.name.at(-1)?.Ident?.[0] === name;
-  const root = document.translated.fun_decls.find(entry => named(entry, 'loop_reassign'));
-  const other = document.translated.type_decls.find(entry => named(entry, 'OtherCount'));
+  const named = (entry, name) => entry?.item_meta.name.Untagged.elem?.Ident?.[0] === name;
+  const root = llbcDecls(document.translated.fun_decls).find(entry => named(entry, 'loop_reassign'));
+  const other = llbcDecls(document.translated.type_decls).find(entry => named(entry, 'OtherCount'));
   const body = root.body.Structured;
   const loop = body.body.statements.find(statement => statement.kind.Loop).kind.Loop;
   const match = loop.statements.find(statement => statement.kind.Switch?.data.scrutinee.Discriminant).kind.Switch;
@@ -419,12 +420,12 @@ function findPrivateCall(statements, target) {
 }
 
 function callMoveNodes(document, caller, target) {
-  const named = (entry, name) => entry?.item_meta.name.at(-1)?.Ident?.[0] === name;
-  const root = document.translated.fun_decls.find(entry => named(entry, caller));
-  const functionId = document.translated.fun_decls.find(entry => named(entry, target)).def_id;
+  const named = (entry, name) => entry?.item_meta.name.Untagged.elem?.Ident?.[0] === name;
+  const root = llbcDecls(document.translated.fun_decls).find(entry => named(entry, caller));
+  const functionId = llbcDecls(document.translated.fun_decls).find(entry => named(entry, target)).def_id;
   const {call, statements, index} = findPrivateCall(root.body.Structured.body.statements, functionId);
   const flag = root.signature.inputs[0];
-  const other = document.translated.type_decls.find(entry => named(entry, 'OtherCount')).def_id;
+  const other = llbcDecls(document.translated.type_decls).find(entry => named(entry, 'OtherCount')).def_id;
   assert.equal(flag.Untagged.Scalar, 'Bool');
   const sources = call.call.args;
   assert(Number.isInteger(sources[0].Move.kind.Local));

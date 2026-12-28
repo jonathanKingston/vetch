@@ -1,6 +1,6 @@
 //! Signature-directed selection for an explicitly owned payload.
 //! No guessed host policy and no retry after a failed compilation.
-use super::{BoundarySpec, checked_llbc, checked_manifest, close_program, llbc as l, llbc_unit};
+use super::{BoundarySpec, checked_manifest, close_program, llbc as l, llbc_unit};
 use crate::scalar_core::owned_text;
 use core_ir::{CompilationUnit, Type};
 
@@ -10,9 +10,16 @@ pub fn compile_returned_text(
     input: &[u8],
     manifest: &[u8],
 ) -> Result<Option<CompilationUnit>, String> {
+    super::LlbcInput::new(input).returned_text(manifest)
+}
+
+pub(in crate::compilation) fn compile_input(
+    decoded: &super::LlbcInput<'_>,
+    manifest: &[u8],
+) -> Result<Option<CompilationUnit>, String> {
     let manifest = checked_manifest(manifest)?;
-    let (source, profile) = checked_llbc(input, &manifest)?;
-    let text = owned_text::Intrinsics::identify(&source)?;
+    let (source, profile) = decoded.checked(&manifest)?;
+    let text = owned_text::Intrinsics::identify(source)?;
     let t = &source.translated;
     let selected = t.fun_decls.iter().flatten().any(|d| {
         if !d.item_meta.is_local
@@ -52,7 +59,7 @@ pub fn compile_returned_text(
     {
         return Err("returned text requires an unhosted scalar manifest".into());
     }
-    let program = llbc_unit::lower_returned_text(&source, &manifest.roots, profile)?;
+    let program = llbc_unit::lower_returned_text(source, &manifest.roots, profile)?;
     if program
         .functions
         .iter()

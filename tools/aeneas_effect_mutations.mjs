@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
@@ -30,7 +31,7 @@ export function corrupt(name) {
     ['partial', select, (_,s)=>s.exports.pop()],
     ['forged-copy',mismatch, (_,s,u)=>{
       const raw=JSON.parse(s.source_artifacts.llbc);
-      const d=raw.translated.fun_decls.find(x=>x?.item_meta.name.at(-1).Ident?.[0]==='plus');
+      const d=llbcDecls(raw.translated.fun_decls).find(x=>x?.item_meta.name.Untagged.elem.Ident?.[0]==='plus');
       const [step]=d.body.Structured.body.statements.filter(x=>x.kind.Assign?.[1]?.BinaryOp);
       const role=step.kind.Assign[1].BinaryOp[1].Copy[1].Untagged.kind.TraitImpl;
       assert(Number.isSafeInteger(role.id));

@@ -227,7 +227,7 @@ fn resolve_table(
     authorized: &[u8],
     primitive: bool,
 ) -> Result<Vec<ResolvedCapability>> {
-    if source.charon_version != "0.1.336"
+    if source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
         || source.has_errors
     {

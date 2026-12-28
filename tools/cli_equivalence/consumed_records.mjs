@@ -1,5 +1,6 @@
 // Differential for terminal record consumption. The empty policy
 // grants no imports. Run the independent emitter on the exact same bytes.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -153,7 +154,7 @@ for(const width of ['host','wasm32']) {
     ['additional-effect',bad,({steps})=>{steps.splice(2,0,steps[1]);}],
   ]) {
     const doc=load(input);
-    const body=name=>doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name)
+    const body=name=>llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name)
       .body.Structured.body.statements;
     const steps=body('consume'),copy=steps[1].kind.Assign[1].Use[0].Copy;
     change({steps,copy,field:copy[0].kind.Projection,drop:steps[2].kind.Drop,unit:body('retain_task_drop')});

@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -83,7 +84,7 @@ for (const cause of [new TypeError('getter'), new RangeError('getter')]) {
 
 const original = JSON.parse(readFileSync(source, 'utf8'));
 const caseView = doc => {
-    const declaration = name => doc.translated.fun_decls.find(f => f?.item_meta.name.at(-1).Ident?.[0] === name);
+    const declaration = name => llbcDecls(doc.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem.Ident?.[0] === name);
     const decl = declaration(root);
     const choice = decl.body.Structured.body.statements.find(s => s.kind.Switch).kind.Switch;
     const statements = choice.branches.find(block => block.statements.some(s => s.kind.Assign?.[1]?.Ref)).statements;

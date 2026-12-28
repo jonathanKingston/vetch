@@ -1,4 +1,5 @@
 // Fresh Charon enum layouts, causal refusals, and native-versus-Oxc tags.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -60,10 +61,10 @@ select(['code', 'zero']);
 const source = JSON.parse(readFileSync(llbc, 'utf8'));
 function selected(document) {
   const t = document.translated;
-  const name = declaration => declaration?.item_meta.name.at(-1)?.Ident?.[0];
-  const layout = t.type_decls.find(declaration => name(declaration) === 'Filter');
-  const copy = t.trait_decls.find(declaration => declaration?.item_meta.lang_item === 'Copy');
-  const code = t.fun_decls.find(declaration => name(declaration) === 'code');
+  const name = declaration => declaration?.item_meta.name.Untagged.elem?.Ident?.[0];
+  const layout = llbcDecls(t.type_decls).find(declaration => name(declaration) === 'Filter');
+  const copy = llbcDecls(t.trait_decls).find(declaration => declaration?.item_meta.lang_item === 'Copy');
+  const code = llbcDecls(t.fun_decls).find(declaration => name(declaration) === 'code');
   const selector = code.body.Structured.body.statements.find(statement => statement.kind.Switch);
   const constructor = selector.kind.Switch.branches.flatMap(branch => branch.statements)
     .map(statement => statement.kind.Assign?.[1]?.Aggregate)
@@ -113,8 +114,8 @@ for (const [label, reason, mutate] of [
     data => { data.branches.pop(); data.fallback = null; }],
 ]) {
   const changed = structuredClone(source);
-  const declaration = changed.translated.fun_decls.find(function_ =>
-    function_?.item_meta.name.at(-1)?.Ident?.[0] === 'dispatch');
+  const declaration = llbcDecls(changed.translated.fun_decls).find(function_ =>
+    function_?.item_meta.name.Untagged.elem?.Ident?.[0] === 'dispatch');
   const data = declaration.body.Structured.body.statements.find(statement =>
     statement.kind.Switch?.data?.scrutinee?.Discriminant).kind.Switch.data;
   assert(data.branches.length >= 2);

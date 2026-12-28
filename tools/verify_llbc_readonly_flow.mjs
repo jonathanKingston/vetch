@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -98,8 +99,8 @@ for (const [root, cases] of suites) {
 }
 
 function bodyOf(module, name) {
-    const decl = module.translated.fun_decls.find(entry =>
-        entry?.item_meta.name.at(-1)?.Ident?.[0] === name);
+    const decl = llbcDecls(module.translated.fun_decls).find(entry =>
+        entry?.item_meta.name.Untagged.elem?.Ident?.[0] === name);
     assert(decl, name);
     return decl.body.Structured;
 }

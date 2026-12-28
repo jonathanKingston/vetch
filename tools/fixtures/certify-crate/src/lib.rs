@@ -1,4 +1,4 @@
-//! A crate for `compile_crate.sh --certify`: some exports the checker reads, one it does not.
+//! The shared compiler checks these three exports in the same emitted module.
 
 /// Swaps `a` and `b` `n` times. Certified.
 pub fn rotate(mut n: u32, mut a: u32, mut b: u32) -> u32 {
@@ -20,7 +20,7 @@ pub fn flip(mut n: u32, mut flag: bool) -> bool {
     flag
 }
 
-/// Multiplication is outside the checked subset, so this stays unverified.
+/// Checked multiplication panics on overflow.
 pub fn area(width: u32, height: u32) -> u32 {
     width * height
 }

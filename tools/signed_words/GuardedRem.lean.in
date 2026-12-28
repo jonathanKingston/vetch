@@ -1,0 +1,48 @@
+/- Concrete JsCore calls on whole shared modules, including the public i32
+   checks. The unguarded pinned source at MIN % -1 is a counterexample.
+   No agreement for all calls or behavior on unsupported JS is asserted. -/
+namespace RemEdges
+open JsCore
+set_option Aeneas.customDoElab false
+set_option maxRecDepth 28000
+set_option maxHeartbeats 3200000
+
+@quote@
+@parsed@
+
+def run (p : Program) (x y : Int) : Except Fault JsCore.Value := do
+  return (← callExport 80 p "fixture" "@symbol@" [.num x, .num y]).1
+
+-- Each pair also occurs in the native comparison matrix.
+def edges : List (Int × Int × Except Fault JsCore.Value) :=
+  [(-23, 3, .ok (.num (-2))), (-23, -3, .ok (.num (-2))), (7, -3, .ok (.num 1)),
+   (-6, 3, .ok (.num 0)), (-2147483647, -1, .ok (.num 0)), (-2147483648, -3, .ok (.num (-2))),
+   (-2147483648, -1, @failure@), (-2147483648, 0, @failure@)]
+
+def matchesEdges (js : String) (p : Program) : Prop :=
+  JsCore.Parse.parseProgram [("fixture", js)] = some p ∧
+  edges.map (fun (x,y,_) => run p x y) = edges.map (·.2.2)
+
+theorem sharedEdges :
+    matchesEdges Llbc.javascript Llbc.program ∧
+    matchesEdges Ordinary.javascript Ordinary.program ∧
+    matchesEdges Compact.javascript Compact.program :=
+  ⟨⟨Llbc.parsed, by check_js_parse⟩,
+   ⟨Ordinary.parsed, by check_js_parse⟩,
+   ⟨Compact.parsed, by check_js_parse⟩⟩
+
+-- Moving the divisor guard to -3 skips an overflow and rejects a valid remainder.
+theorem changedGuard :
+    RemSource.@symbol@ ((-2147483648)#i32) ((-1)#i32) = .ok 0#i32 ∧
+    @guard@ ∧
+    JsCore.Parse.parseProgram [("fixture", Compact.javascript)] = some Compact.program ∧
+    JsCore.Parse.parseProgram [("fixture", Changed.javascript)] = some Changed.program ∧
+    run Compact.program (-2147483648) (-1) = @failure@ ∧
+    run Changed.program (-2147483648) (-1) = .ok (.num 0) ∧
+    run Compact.program (-2147483648) (-3) = .ok (.num (-2)) ∧
+    run Changed.program (-2147483648) (-3) = @failure@ :=
+  ⟨actualMinimum, actualChecked, Compact.parsed, Changed.parsed, rfl, rfl, rfl, rfl⟩
+
+#print axioms sharedEdges
+#print axioms changedGuard
+end RemEdges

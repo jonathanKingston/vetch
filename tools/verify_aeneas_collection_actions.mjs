@@ -1,4 +1,5 @@
 // The same unhosted public function in the plain model and larger codec crate.
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -138,7 +139,7 @@ for (const codec of [false,true]) {
     f.run(dest===js?'emit':'again',compiler,['aeneas',unit,manifest,dest,option]);
   }
   matchPair(js,repeat);
-  f.run('legacy',join(bin,'llbc-emit-js'),[full,legacy,bindings]);
+  f.run('legacy',legacyReference(bin),[full,legacy,bindings]);
   for (const path of [js,legacy]) assert.deepEqual(check(await moduleAt(path),rows),expected);
   assert.equal(read(unit),JSON.stringify(data));
   assert.equal(read(cert),proof);

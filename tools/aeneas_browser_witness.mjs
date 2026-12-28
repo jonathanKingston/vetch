@@ -49,7 +49,7 @@ export function browserWitness({original, out, root, full, bundle, lean, run, en
     // from even one retained declaration must stop both projections.
     const captured = structuredClone(original);
     const id = sites.sites[0].target;
-    const body = captured.translated.fun_decls[id].body.Structured.body;
+    const body = captured.translated.fun_decls[id].Ok.body.Structured.body;
     const edge = body.statements.find(s=>Number.isSafeInteger(s.kind.Call?.call.func.Regular?.kind.Fun));
     assert(edge,'expected a direct call in the checked handler');
     edge.kind.Call.call.func.Regular.kind.Fun = declarationSelection.omitted[0];

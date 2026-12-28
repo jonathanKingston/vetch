@@ -1,4 +1,5 @@
 // Check borrowed vector fields using native Rust and the frozen CLI.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -142,8 +143,8 @@ for(const width of ['host','wasm32']) {
     ['cleanup','word vector release or unwind mismatch',s=>{s[4].Call.on_unwind.statements.shift();}],
   ]){
     const doc=load(input);
-    const f=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='head');
-    const field=doc.translated.type_decls[f.signature.inputs[0].Untagged.Ref[1].Untagged.Adt.id].kind.Struct[0];
+    const f=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='head');
+    const field=doc.translated.type_decls[f.signature.inputs[0].Untagged.Ref[1].Untagged.Adt.id].Ok.kind.Struct[0];
     edit(f.body.Structured.body.statements.map(x=>x.kind),field);
     const id=width+'-'+tag,js=file(id+'.mjs');
     absent(pair(js));

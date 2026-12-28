@@ -821,17 +821,43 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  const vecPin=new URL('./fixtures/vec-macro-enum-replay.json',import.meta.url);
  assert.equal(hash(decisionsParse),'4986d48fde031c927001de36a5b011839fade5814dc47a0a92debe46a1e06f32');
  assert.equal(hash(vecPin),'50cce82bfe2492883355a515643e9cff4c2e73b8a60ebdb66cc9fae2591f16e7');
- assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-vec-enum-replay.json',import.meta.url))),{
+ const decisionsVec=new URL('./fixtures/decisions-vec-enum-replay.json',import.meta.url);
+ assert.equal(hash(decisionsVec),'4af5dae3cf5e6089592b3b2bcf143918d58c1e35a06a62770f3f8f2ff39458d5');
+ assert.deepEqual(JSON.parse(fs.readFileSync(decisionsVec)),{
   ...JSON.parse(fs.readFileSync(decisionsParse)),sourceBase:'4562758d2b6fd0eca489d91b9bb77a2b95574d44',otherParent:'b8caf482f1ea56a115bf38b5547b67f8e09ef129',
   previousSha256:hash(decisionsParse),mainSha256:hash(vecPin),
   exporterSha256:'3e23e5003c31dde4672ef12065bffd3d3cbfa62f7dc9d24090ee133a1072598c',
  });
+ const scalarSyntax=new URL('./fixtures/scalar-syntax-enum-replay.json',import.meta.url);
+ assert.equal(hash(scalarSyntax),'84e5b8656fd124d03121c04173a105b8998e49c84986a681616af32219cb7e80');
+ assert.deepEqual(JSON.parse(fs.readFileSync(scalarSyntax)),{
+  ...JSON.parse(fs.readFileSync(vecPin)),sourceBase:'01248866a9eff8652f2a344a23981e32b2af0ae7',previousSha256:hash(vecPin),
+  exporterSha256:'f020ef551db5ee5adc633a6de03bd704e7b380c875c9122be37f4f5e95b5210f',
+ });
+ // Both enum refusals were replayed with the combined exporter.
+ const mergedEnum=new URL('./fixtures/decisions-scalar-syntax-enum-replay.json',import.meta.url);
+ assert.equal(hash(mergedEnum),'c37914a928193ba498246c5c367a2b664b2a470bfa91c5ed186b902e558f3e04');
+ assert.deepEqual(JSON.parse(fs.readFileSync(mergedEnum)),{
+  ...JSON.parse(fs.readFileSync(scalarSyntax)),sourceBase:'d063e3d2693b6c1571ff1d9c4d0ac4256f63dac3',otherParent:'8ace853f4b125c4fac2fa5a8c9941bd43520d747',
+  previousSha256:hash(scalarSyntax),mainSha256:hash(decisionsVec),
+  exporterSha256:'72c0894bdef29e5dfb7296dfc8f9d7c3865a3510f605d2a13f9b812e0f2bfd35',
+ });
+ // The narrowLong exporter retains both exact enum refusals across the merge.
+ const narrowEnum=new URL('./fixtures/narrow-long-enum-replay.json',import.meta.url);
+ assert.equal(hash(narrowEnum),'10463de0f6195ee29aaa79e1c4af59d88f2195d20a137f4f0ccea6c2efed4ac8');
+ assert.deepEqual(JSON.parse(fs.readFileSync(narrowEnum)),{
+  ...JSON.parse(fs.readFileSync(scalarSyntax)),sourceBase:'e79b32926aa78b59633584d33df90b372b0e7e4d',previousSha256:hash(scalarSyntax),
+  exporterSha256:'4f6abf36a17c1b7b479077b66b27dfa3267eba9f02e5b6972375ce98d99c04b5',
+ });
+ assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/decisions-narrow-long-enum-replay.json',import.meta.url))),{
+  ...JSON.parse(fs.readFileSync(narrowEnum)),sourceBase:'944299c16bce237d9e95dd412a3ecc8b30b24644',otherParent:'fbba0ca934a6aca01c457d4a9730ed4d30671522',
+  previousSha256:hash(narrowEnum),mainSha256:hash(mergedEnum),
+  exporterSha256:'1696f23e0d6e1186b36e008482b27f94f5f62f734a2212308947675cb4e67ab8',
+ });
  // Reading String edits (Tree.stringEdit, the `--mut-string` policy) leaves both refusals unchanged.
- const decisionsVec=new URL('./fixtures/decisions-vec-enum-replay.json',import.meta.url);
- assert.equal(hash(decisionsVec),'4af5dae3cf5e6089592b3b2bcf143918d58c1e35a06a62770f3f8f2ff39458d5');
  assert.deepEqual(JSON.parse(fs.readFileSync(new URL('./fixtures/mut-string-enum-replay.json',import.meta.url))),{
   ...JSON.parse(fs.readFileSync(decisionsVec)),sourceBase:'f33942c111fa130179b75574b9862feb48db2e0a',previousSha256:hash(decisionsVec),
-  exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
+  exporterSha256:'2527e05bfcda31a781929ea42833eb277ff2a06c752a10273a5d17a5c71e885a',
  });
  assert.deepEqual(latestProduct.cases,product.cases);
  assert.equal(latestProduct.generatedSourceSha256,product.generatedSourceSha256);
@@ -887,6 +913,15 @@ test('actual enum admission captures bind their exact fixture and exporter',()=>
  assert.deepEqual(signed.cases,captured.loadedReplay.cases);
  assert.equal(hash(new URL('./fixtures/aeneas-enum-constructor.rs',import.meta.url)),captured.fixtureSha256);
  const original=JSON.parse(fs.readFileSync(new URL('./fixtures/aeneas-enum-refusals.json',import.meta.url)));
+ const sharedReplay=JSON.parse(fs.readFileSync(new URL('./fixtures/shared-charon-343-enum-replay.json',import.meta.url)));
+ assert.deepEqual(sharedReplay,{
+  parents:Object.fromEntries(['decisions-narrow-long','mut-string'].map(name=>[
+   name,hash(new URL('./fixtures/'+name+'-enum-replay.json',import.meta.url))])),
+  fixtureSha256:captured.fixtureSha256,
+  exporterSha256:hash(new URL('../proof/ExportAeneasScalar.lean',import.meta.url)),
+  generatedSourceSha256:original.generatedSourceSha256,
+  cases:original.cases,
+ });
  assert.equal(captured.loadedReplay.generatedSourceSha256,original.generatedSourceSha256);
  assert.deepEqual(Object.keys(captured.loadedReplay.cases),Object.keys(captured.cases));
  for(const [label,row]of Object.entries(captured.cases)){

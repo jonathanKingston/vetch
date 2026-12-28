@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 // Match a checked import into a fresh vector, with a shared fallback
 // constructor for malformed versions, counters, keys or titles.
 import assert from 'node:assert/strict';
@@ -72,8 +73,8 @@ export function stateClaims(p,theorem) {
 // comparison schedule. Rebind changed LLBC bytes before asking the join.
 export function changeSource(text,role,which) {
   const source=JSON.parse(text);
-  const functions=source.translated.fun_decls.filter(d=>d&&
-    d.item_meta.name.at(-1)?.Ident?.[0]===role.split('.').at(-1));
+  const functions=llbcDecls(source.translated.fun_decls).filter(d=>d&&
+    d.item_meta.name.Untagged.elem?.Ident?.[0]===role.split('.').at(-1));
   assert.equal(functions.length,1);
   const ops=[],literals=[];
   function scan(x){

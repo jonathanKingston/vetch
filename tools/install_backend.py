@@ -21,6 +21,10 @@ CERTIFICATES = ("CounterArtifact", "ScannerArtifact", "CoreCounterArtifact",
                 "AeneasScalarArtifact", "AeneasCounterArtifact", "SharedLlbcCounterArtifact")
 TODO = ("todo-dom.mjs", "todo-dom.d.mts", "todo-app.mjs")
 RUNTIME = ("scalar.mjs", "dom-checked.mjs", "dom-idl.mjs", "todo-entry.mjs")
+REFERENCE = Path("target/legacy-reference/dist")
+MODULES = ("counter", "counter-core", "host", "scanner", "todo")
+ORACLE = (*TODO, *RUNTIME, "scalar-add.mjs",
+          *(f"{name}.{ext}" for name in MODULES for ext in ("mjs", "d.mts")))
 
 
 def required(path):
@@ -54,8 +58,10 @@ def publish(app, outputs):
 
 
 def publish_locked(app, outputs):
-    fallback = app / "dist/default"
-    for folder in (app / "dist", app / "proof", app / "proof/generated", fallback):
+    reference = app / REFERENCE
+    obsolete = app / "dist/default"
+    for folder in (app / "dist", app / "proof", app / "proof/generated", obsolete,
+                   app / "target", reference.parent, reference):
         if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
             raise ValueError(f"Invalid install directory: {folder}")
 
@@ -65,18 +71,18 @@ def publish_locked(app, outputs):
         pending = []
         # Prepare every byte, mode and rollback copy before the first overwrite.
         for root, entries in outputs:
-            root.mkdir(parents=True, exist_ok=True)
+            (root.parent if root == reference else root).mkdir(parents=True, exist_ok=True)
             for name, data in entries.items():
                 dest = root / name
                 mode = writable_mode(dest)
-                if dest.parent != fallback and mode is not None and dest.read_bytes() == data:
+                if root != reference and mode is not None and dest.read_bytes() == data:
                     continue
                 staged = work / "new" / dest.relative_to(app)
                 staged.parent.mkdir(parents=True, exist_ok=True)
                 staged.write_bytes(data)
                 if mode is not None:
                     staged.chmod(mode)
-                if dest.parent == fallback:
+                if root == reference:
                     continue
                 backup = None
                 if mode is not None:
@@ -85,14 +91,15 @@ def publish_locked(app, outputs):
                     shutil.copy2(dest, backup)
                 pending.append((staged, dest, backup))
 
-        # Move the fallback as a whole, last. Reverse both moves on failure.
-        if fallback.exists():
-            pending.append((fallback, work / "fallback", None))
-        replacement = work / "new/dist/default"
-        if replacement.exists():
-            if fallback.exists():
-                replacement.chmod(fallback.stat().st_mode & 0o777)
-            pending.append((replacement, fallback, None))
+        # Retire a previous release's fallback. Keep the oracle together outside
+        # the browser package and restore both directories on an interrupted swap.
+        if obsolete.exists():
+            pending.append((obsolete, work / "obsolete", None))
+        replacement = work / "new" / REFERENCE
+        if reference.exists():
+            replacement.chmod(reference.stat().st_mode & 0o777)
+            pending.append((reference, work / "reference", None))
+        pending.append((replacement, reference, None))
 
         undo = []
         # An interrupt can arrive before the first line of the exception
@@ -129,8 +136,8 @@ def publish_locked(app, outputs):
 
 
 def install(backend, app, stage, revised, artifacts):
-    if backend not in ("default", "counter", "shared"):
-        raise ValueError("JS_BACKEND must be default, counter or shared")
+    if backend != "shared":
+        raise ValueError("JS_BACKEND must be shared")
     artifacts = tuple(artifacts)
     if any(Path(name).name != name or name in ("", ".", "..", "default") for name in artifacts):
         raise ValueError("Expected artifact basenames")
@@ -138,34 +145,31 @@ def install(backend, app, stage, revised, artifacts):
     proofs = {f"{name}.lean": required(stage / "proof/generated" / f"{name}.lean")
               for name in CERTIFICATES}
     proofs["Counter.lean"] = required(stage / "Counter.lean")
-    if backend in ("counter", "shared"):
-        # Keep the legacy counter and its relative import at their checked paths.
-        for name in ("counter.mjs", "scalar.mjs"):
-            if required(stage / "dist/default" / name) != files[name]:
-                raise ValueError(f"Oracle mismatch: {name}")
-        for name in ("counter.mjs", "counter.d.mts", "scalar.mjs"):
-            files["default/" + name] = files[name]
+    oracle = {name: required(stage / REFERENCE / name) for name in ORACLE}
+    for name, data in oracle.items():
+        if data != files[name]:
+            raise ValueError(f"Oracle mismatch: {name}")
+    for module in MODULES:
         for ext in ("mjs", "d.mts"):
-            files["counter." + ext] = files["counter-shared-llbc." + ext]
-    if backend == "shared":
-        for name in (*TODO, *RUNTIME):
-            files["default/" + name] = files[name]
-        report = json.loads(required(revised / "build.json"))
-        if report.get("complete") is not True or report.get("frontend") != "llbc":
-            raise ValueError("Incomplete revised LLBC build")
-        for name in (*TODO, *RUNTIME):
-            data = required(revised / "dist" / name)
-            if hashlib.sha256(data).hexdigest() != report["files"]["dist/" + name]:
-                raise ValueError(f"Revised artifact changed: {name}")
-            if name in RUNTIME and files[name] != data:
-                raise ValueError(f"Runtime mismatch: {name}")
-            files[name] = data
+            name = f"{module}.{ext}"
+            if module in ("counter", "counter-core"):
+                files[name] = files["counter-shared-llbc." + ext]
+            else:
+                files[name] = required(stage / "shared" / name)
 
-    publish(app, ((app / "dist", files), (app / "proof/generated", proofs)))
-    if backend == "counter":
-        print("Shipped only the counter from the shared Core IR -> Oxc backend")
-    if backend == "shared":
-        print("Shipped TodoMVC and the counter from the shared Core IR -> Oxc backend")
+    report = json.loads(required(revised / "build.json"))
+    if report.get("complete") is not True or report.get("frontend") != "llbc":
+        raise ValueError("Incomplete revised LLBC build")
+    for name in (*TODO, *RUNTIME):
+        data = required(revised / "dist" / name)
+        if hashlib.sha256(data).hexdigest() != report["files"]["dist/" + name]:
+            raise ValueError(f"Revised artifact changed: {name}")
+        if name in RUNTIME and files[name] != data:
+            raise ValueError(f"Runtime mismatch: {name}")
+        files[name] = data
+
+    publish(app, ((app / "dist", files), (app / "proof/generated", proofs), (app / REFERENCE, oracle)))
+    print("Installed shared Core IR → Oxc browser modules")
 
 
 if __name__ == "__main__":

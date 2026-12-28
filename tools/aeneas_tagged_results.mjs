@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
@@ -69,7 +70,7 @@ const rows=f.run('rows',native,[],commands);
 function legacy(stem,bindings) {
   const dest=file(stem+'.mjs');
   absent(pair(dest));
-  f.run(stem,join(bin,'llbc-emit-js'),[llbc,dest,bindings]);
+  f.run(stem,legacyReference(bin),[llbc,dest,bindings]);
   files.push(stem+'.mjs',stem+'.d.mts');
   return dest;
 }

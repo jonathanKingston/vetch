@@ -54,7 +54,7 @@ def replay(inputs, stage, bundle, target, env):
          "--crate-name=forward_payload", "--crate-type=lib", "--edition=2024", "-C",
          "overflow-checks=on", "--out-dir", inputs, ROOT / "tools/observable_views/forward_payload.rs"])
     forward = stage / "forward"
-    run(["node", "tools/observable_views/forward_payload.mjs", source, tools / "llbc-emit-js",
+    run(["node", "tools/observable_views/forward_payload.mjs", source, tools / "llbc-emit-js-legacy-reference",
          comparison / "scalar.mjs", owned, live, tsc, forward])
     # Rebuilt with the production compiler at 3769bd9c on the same source.
     for file, digest in {

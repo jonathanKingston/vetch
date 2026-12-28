@@ -1,9 +1,14 @@
 //! Source authority for one live scalar vector receiver. Reuse the ordinary
 //! Index, push, Copy and drop witnesses before assigning a Core role.
+mod byte_index;
 mod field;
+pub(crate) mod fresh_loops;
+mod mutation;
 mod nested;
+mod observations;
 mod optional;
 mod paired;
+mod pop;
 mod rows;
 mod series;
 use super::{Intrinsics, Result, external_remove::canonical_unit, l, vector};
@@ -21,6 +26,7 @@ fn word() -> Value {
 }
 fn scalar(kind: Element) -> Value {
     match kind {
+        Element::U8 => json!({"Untagged":{"Scalar":{"Integer":{"Unsigned":"U8"}}}}),
         Element::U32 => word(),
         Element::Bool => json!({"Untagged":{"Scalar":"Bool"}}),
         Element::I32 => json!({"Untagged":{"Scalar":{"Integer":{"Signed":"I32"}}}}),
@@ -30,6 +36,7 @@ fn scalar(kind: Element) -> Value {
 fn witness(source: &l::Source, element: Element) -> Result<Value> {
     match element {
         Element::Bool => readonly_host_leaf::copy_bool(source),
+        Element::U8 => readonly_host_leaf::copy_u8(source),
         Element::U32 => readonly_host_leaf::copy_u32(source),
         Element::I32 => readonly_host_leaf::copy_i32(source),
         Element::F64 => readonly_host_leaf::copy_f64(source),
@@ -608,14 +615,23 @@ impl Frame<'_> {
 
 impl Intrinsics {
     pub(crate) fn word_element(&self, d: &l::Declaration) -> Option<Element> {
+        if let Some(kind) = observations::slice_element(d) {
+            return Some(kind);
+        }
         let first = &d.signature["inputs"][0]["Untagged"];
         let ty = first.get("Ref").map_or(first, |r| &r[1]["Untagged"]);
         if ty["Adt"]["id"] != self.vector? {
             return None;
         }
-        [Element::U32, Element::Bool, Element::I32, Element::F64]
-            .into_iter()
-            .find(|&kind| ty["Adt"]["generics"]["types"][0] == scalar(kind))
+        [
+            Element::U8,
+            Element::U32,
+            Element::Bool,
+            Element::I32,
+            Element::F64,
+        ]
+        .into_iter()
+        .find(|&kind| ty["Adt"]["generics"]["types"][0] == scalar(kind))
     }
 
     pub(crate) fn word_action(
@@ -624,6 +640,16 @@ impl Intrinsics {
         d: &l::Declaration,
         kind: Element,
     ) -> Result<Action> {
+        let slice = observations::slice_element(d).is_some();
+        if slice
+            || (kind == Element::U32
+                && d.signature["inputs"][0]["Untagged"]["Ref"][2] == "Shared"
+                && kinds(&d.body["Structured"]["body"])?
+                    .iter()
+                    .any(|s| s.get("Loop").is_some()))
+        {
+            return observations::action(self, source, d, kind, slice);
+        }
         let element = scalar(kind);
         let vector = vector(self.vector.ok_or(ROOT)?, element.clone());
         let b = &d.body["Structured"];
@@ -637,6 +663,20 @@ impl Intrinsics {
             element: element.clone(),
             args,
         };
+        if kind == Element::U8 && by_ref && d.signature["output"] == word() {
+            let mode = &d.signature["inputs"][0]["Untagged"]["Ref"][2];
+            if args == 2 && mode == "Shared" {
+                return byte_index::read(source, d, &frame, &s);
+            }
+            if args == 1 && mode == "Mut" {
+                return pop::action(source, d, &frame, &s);
+            }
+        }
+        if d.signature["inputs"][0]["Untagged"]["Ref"][2] == "Mut"
+            && s.iter().any(|step| mutation::is_index_mut(source, step))
+        {
+            return mutation::action(source, d, &frame, kind);
+        }
         if args == 1 && !by_ref && d.signature["output"] == vector {
             return frame.transfer(d, &s);
         }

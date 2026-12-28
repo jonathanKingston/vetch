@@ -156,7 +156,7 @@ pub(super) fn bound_width(
     }
     let source: llbc::Source = serde_json::from_value(source_json)
         .map_err(|e| format!("Aeneas source artifact LLBC: {e}"))?;
-    if source.charon_version != "0.1.336"
+    if source.charon_version != "0.1.343"
         || source.has_errors
         || source.translated.preset != "Aeneas"
     {
@@ -240,7 +240,7 @@ mod tests {
 
     fn fixture(pointer_bytes: u8) -> (Value, SourceArtifacts) {
         // Synthetic schema fixture, not an extracted Rust/source-proof claim.
-        let llbc = json!({"charon_version":"0.1.336","has_errors":false,"translated":{
+        let llbc = json!({"charon_version":"0.1.343","has_errors":false,"translated":{
             "preset":"Aeneas","target_information":[{"key":"recorded-target","value":{"target_pointer_size":pointer_bytes}}],
             "trait_impls":[],"fun_decls":[],"type_decls":[],"global_decls":[]
         }}).to_string();

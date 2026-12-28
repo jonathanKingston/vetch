@@ -1,8 +1,10 @@
+import { llbcDecls } from './llbc.mjs';
 import {vectorGroups as groups} from './aeneas_module_groups.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {bindFrontRemoval} from './aeneas_front_removal.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
@@ -78,7 +80,7 @@ function alter(i, edit) {
 function changeCopy(edit) {
   return (sections, manifest) => {
     const data = JSON.parse(manifest.source_artifacts.llbc);
-    const source = data.translated.fun_decls.filter(fn => fn?.item_meta.name.at(-1).Ident?.[0] === 'source');
+    const source = llbcDecls(data.translated.fun_decls).filter(fn => fn?.item_meta.name.Untagged.elem.Ident?.[0] === 'source');
     assert.equal(source.length, 1);
     const copies = source[0].body.Structured.body.statements
       .map(s => s.kind.Assign?.[1].Use?.[0].Copy).filter(Boolean);
@@ -138,7 +140,7 @@ for (const [name, change, message] of controls) {
 }
 const bindings = save(file('bindings.json'), {owned_collections: true});
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 copyFileSync(join(root, 'tools/aeneas_vector_module_native.rs'), file('native.rs'));
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on',

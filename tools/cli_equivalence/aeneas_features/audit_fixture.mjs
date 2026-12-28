@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {Contracts, artifacts, hash, load, moduleAt, read, root, run, success}
   from '../../cli_parity/checks.mjs';
 import {functionalFixture} from '../../aeneas_functional_fixture.mjs';
+import {legacyReference} from '../../aeneas_legacy_reference.mjs';
 
 export function fixture(id, bundle, build, work, out) {
   const stage = join(build, 'stage');
@@ -32,7 +33,7 @@ export function fixture(id, bundle, build, work, out) {
   assert.equal(hash(join(work, 'reference/tools', id + '.rs')), original);
   const history = load(join(work, 'inventory/audit.json'));
   assert.equal(createHash('sha256').update(JSON.stringify(history)).digest('hex'),
-    '5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11');
+    '9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2');
   const prefix = 'audit/' + id + '/';
   const rows = history.filter(([key]) => key.startsWith(prefix));
   assert.deepEqual(rows.map(([key]) => [key.slice(prefix.length)]), commands);
@@ -48,7 +49,8 @@ export function fixture(id, bundle, build, work, out) {
     assert.equal(hash(dest), pins.get(dest));
   }
   install(scalar, file('scalar.mjs'));
-  install(oracle, join(bin, 'llbc-emit-js'));
+  // Only the differential calls can resolve the archived compiler.
+  install(oracle, legacyReference(bin));
   install(emitter, join(bin, 'scalar-unit-emit'));
 
   const types = new Contracts(out);

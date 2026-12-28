@@ -113,10 +113,10 @@ fn actual_readonly_frame_and_consumed_loan_refusal() {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| {
             decl["item_meta"]["name"]
-                .as_array()
-                .and_then(|path| path.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == "reconcile_row")
         })
         .unwrap();

@@ -15,6 +15,7 @@ function value(v) {
   if (Object.hasOwn(v, 'v') && Object.keys(v).length !== 2) return false;
   switch (v.t) {
     case 'num': return Number.isInteger(v.v) || (typeof v.v === 'string' && /^big:-?[0-9]+$/.test(v.v));
+    case 'bigint': return typeof v.v === 'string' && /^(0|-?[1-9]\d*)$/.test(v.v);
     case 'bool': return typeof v.v === 'boolean';
     case 'str': return typeof v.v === 'string';
     case 'bytes': return Array.isArray(v.v) && v.v.every(n => Number.isInteger(n) && n >= 0 && n <= 255);
@@ -44,8 +45,13 @@ export function checkComparison(run, cases, shipped) {
   assert.deepEqual(Object.keys(record).sort(), ['first', 'rejected', 'seed', 'tally']);
   const { seed, rejected, tally, first } = record;
   assert.equal(seed, 11);
-  assert.equal(rejected, 63, 'syntax refusal set incomplete');
-  const sizes = { dense: 18, shipped, generated: cases };
+  // Keep independent expectations for js_core_fuzz.mjs. A report for the
+  // historical 63-refusal, 18-dense corpus cannot attest today's coverage.
+  assert.equal(rejected, 100, 'syntax refusal set incomplete');
+  assert.ok(Number.isSafeInteger(cases) && cases > 0, 'expected a positive generated case count');
+  assert.ok([0, 200, 400].includes(shipped), 'expected 200 cases per optional module');
+  // The three throwing map calls run even when neither module is supplied.
+  const sizes = { dense: 99, shipped: shipped + 3, generated: cases };
   assert.deepEqual(Object.keys(tally).sort(), Object.keys(sizes).filter(name => sizes[name]).sort());
   let mismatches = 0;
   for (const [name, size] of Object.entries(sizes)) {

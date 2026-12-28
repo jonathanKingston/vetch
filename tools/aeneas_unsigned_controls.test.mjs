@@ -23,7 +23,7 @@ test('source forgery requires real checking failure and never resource/process o
 });
 test('normal exact exporter refusals remain distinct and every output absence is checked',()=>{
  const dir=mkdtempSync(join(tmpdir(),'unsigned-refusals-'));const paths=[join(dir,'refused.json'),join(dir,'Refused.lean')];
- const diagnostics={unsupported_add:'shifts are currently limited to u32',unsupported_usize:'unsupported or erased nominal functional type: Aeneas.Std.Usize',unsupported_signed:'unsupported or erased nominal functional type: Aeneas.Std.I32'};
+ const diagnostics={unsupported_add:'shifts are currently limited to u32 and u64',unsupported_usize:'unsupported or erased nominal functional type: Aeneas.Std.Usize',unsupported_signed:'unsupported or erased nominal functional type: Aeneas.Std.I32'};
  try{
   for(const name of Object.keys(unsignedRefusals)){
    const good={status:1,signal:null,stdout:'',stderr:'uncaught exception: '+diagnostics[name]+'\n'};runUnsignedRefusal(name,paths,()=>good);
@@ -31,11 +31,15 @@ test('normal exact exporter refusals remain distinct and every output absence is
    for(const path of paths){writeFileSync(path,'sentinel');let called=false;assert.throws(()=>runUnsignedRefusal(name,paths,()=>{called=true;return good}));assert.equal(called,false);assert.equal(readFileSync(path,'utf8'),'sentinel');rmSync(path);}
    assert.throws(()=>runUnsignedRefusal(name,paths,()=>{writeFileSync(paths[0],'unexpected');return good}));rmSync(paths[0]);
   }
+  const stale={status:1,signal:null,stdout:'',stderr:'uncaught exception: shifts are currently limited to u32\n'};
+  assert.throws(()=>runUnsignedRefusal('unsupported_add',paths,()=>stale),{
+   actual:stale.stderr.trimEnd(),expected:'uncaught exception: '+diagnostics.unsupported_add,
+  });
   assert.throws(()=>runUnsignedRefusal('other',paths,()=>assert.fail('unknown refusal invoked')));
  }finally{rmSync(dir,{recursive:true,force:true})}
 });
-test('prepared arithmetic refusal is bound to the exact exporter throw, not labelled captured',()=>{
- const source=readFileSync(new URL('../proof/ExportAeneasScalar.lean',import.meta.url),'utf8');assert.equal(source.split('throwError "checked arithmetic is currently limited to u32"').length,2);
+test('the u8 shift control matches the current exporter diagnostic',()=>{
+ const source=readFileSync(new URL('../proof/ExportAeneasScalar.lean',import.meta.url),'utf8');assert.equal(source.split('throwError "shifts are currently limited to u32 and u64"').length,2);
  const harness=readFileSync(new URL('./aeneas_unsigned.mjs',import.meta.url),'utf8');assert(harness.includes("mkdtempSync(join(outputRoot,'run-'))"));assert(!harness.includes('rmSync'));assert(harness.indexOf('report.complete=true')<harness.indexOf("copyFileSync(join(out,'report.json')"));assert(harness.includes("exporter=join(root,'proof/RunAeneasScalar.lean')"));assert(harness.includes('requireProcessSuccess(result,label)'));
  const build=readFileSync(new URL('./build.sh',import.meta.url),'utf8');assert(build.indexOf('-o "$1/ExportAeneasScalar.olean"')<build.indexOf('check node "$2/tools/aeneas_unsigned.mjs"'));
 

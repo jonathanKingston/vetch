@@ -1,0 +1,63 @@
+open JsCore.Scalar JsCore.Sym
+
+def tree : Tree :=
+  .bind .mul (.lit 0) (.lit 10) <|
+  .bind .add (.local 0) (.param 1) <|
+  .bind .mul (.local 1) (.lit 10) <|
+  .bind .add (.local 2) (.param 0) <|
+  .ret (.local 3)
+
+def inputs (a b : U32) : List Input := [.num a.val, .num b.val]
+
+theorem typed (a b : U32) :
+    allOk [] [.num a.val, .num b.val] [.u32, .u32] = true := by
+  have ha : a.val < 4294967296 := a.bv.isLt
+  have hb : b.val < 4294967296 := b.bv.isLt
+  simp [allOk, okTy, u32Max]
+  omega
+
+theorem evaluate (a b : U32) :
+    evalT ⟨[.num a.val, .num b.val], [], 0⟩ [] tree =
+      if b.val * 10 + a.val < 4294967296 then .ok (.num (b.val * 10 + a.val : Nat))
+      else .panic := by
+  have ha : a.val < 4294967296 := a.bv.isLt
+  have hb : b.val < 4294967296 := b.bv.isLt
+  have bound : b.val ≤ 4294967295 := by omega
+  simp [tree, evalT, evalE, checked, Op.apply, u32Max, bound]
+  by_cases hp : (b.val : Int) * 10 ≤ 4294967295
+  · have av : a.val ≤ 4294967295 := by omega
+    have sum : (b.val : Int) * 10 + a.val ≤ 4294967295 ↔
+        b.val * 10 + a.val < 4294967296 := by omega
+    have nonneg : 0 ≤ (b.val : Int) * 10 + a.val := by omega
+    simp [hp, av, sum, nonneg]
+    split_ifs <;> rfl
+  · have hs : ¬ b.val * 10 + a.val < 4294967296 := by omega
+    simp [hp, hs]
+
+theorem reflected :
+    symExport 100 Actual.program "fixture" "pop_twice" [.u32, .u32] = some tree := by
+  decide_closed_kernel
+
+theorem checked_pop_twice (a b : U32) :
+    (∃ r fuel heap, PopModel.pop_twice a b = .ok r ∧
+      callExport fuel Actual.program "fixture" "pop_twice" (inputs a b) = .ok (.num r.val, heap)) ∨
+    (PopModel.pop_twice a b = .fail .integerOverflow ∧
+      ∃ fuel, callExport fuel Actual.program "fixture" "pop_twice" (inputs a b) = .error .thrown) := by
+  have run := (symExport_sound reflected (inputs a b)).1 (typed a b) 0
+  have alloc : allocateAll [] (inputs a b) = ([.num a.val, .num b.val], []) := rfl
+  rw [alloc, evaluate] at run
+  rw [model]
+  by_cases hs : b.val * 10 + a.val < 4294967296
+  · simp only [hs, ↓reduceIte] at run
+    obtain ⟨f, heap, call⟩ := run
+    refine .inl ⟨U32.ofNatCore _ hs, f, heap, ?_, ?_⟩
+    · simp [UScalar.tryMk, UScalar.tryMkOpt, hs, U32.ofNatCore]
+    · rw [U32.ofNatCore_val_eq]
+      exact call
+  · simp only [hs, ↓reduceIte] at run
+    exact .inr ⟨by simp [UScalar.tryMk, UScalar.tryMkOpt, hs], run⟩
+
+theorem guards_pop_twice (args : List Input)
+    (bad : allOk (allocateAll [] args).2 (pad 2 (allocateAll [] args).1) [.u32, .u32] = false) :
+    ∃ f, callExport f Actual.program "fixture" "pop_twice" args = .error .thrown :=
+  (symExport_sound reflected args).2 bad (by decide)

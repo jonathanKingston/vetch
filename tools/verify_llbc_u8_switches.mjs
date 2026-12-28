@@ -19,8 +19,9 @@ const installed=invoke(['rustup','target','list','--installed']).trim().split('\
 attempt=freshRunDirectory(output);console.log('Fresh LLBC U8 switch attempt: '+attempt);
 const inputs=['tools/verify_llbc_u8_switches.mjs','tools/llbc_u8_switch_fixture.rs','tools/llbc_u8_switch_bridge.rs','tools/llbc_u8_switch_native.rs','tools/llbc_u8_switch_wasm.rs','tools/llbc_u8_switch_assertions.mjs','tools/llbc_u8_switch_checks.mjs','tools/llbc_u8_switch_mutations.mjs','tools/lean_rejection.mjs','tools/llbc_unsigned_outputs.mjs','dist/scalar.mjs'];
 const sourceInputHashes=Object.fromEntries(inputs.map(file=>[file,hash(path.join(root,file))]));
-invoke(['cargo','build','--locked','--manifest-path','emitter/Cargo.toml','--target-dir',target,'--bins']);
-const emit=path.join(target,'debug/scalar-unit-emit'),checker=path.join(target,'debug/scalar-unit-check'),legacy=path.join(target,'debug/llbc-emit-js');
+invoke(['cargo','build','--locked','--manifest-path','emitter/Cargo.toml','--target-dir',target,
+ '--features','legacy-reference','--bin','scalar-unit-emit','--bin','scalar-unit-check','--bin','llbc-emit-js-legacy-reference']);
+const emit=path.join(target,'debug/scalar-unit-emit'),checker=path.join(target,'debug/scalar-unit-check'),legacy=path.join(target,'debug/llbc-emit-js-legacy-reference');
 const rows=cases(),bridgeRows=bridgeCases(),native=path.join(attempt,'native'),wasm=path.join(attempt,'control.wasm');
 invoke(['rustc','--edition=2024','-C','overflow-checks=on','tools/llbc_u8_switch_native.rs','-o',native]);
 invoke(['rustc','--edition=2024','--target=wasm32-unknown-unknown','--crate-type=cdylib','-C','overflow-checks=on','tools/llbc_u8_switch_wasm.rs','-o',wasm]);
@@ -33,7 +34,7 @@ fs.copyFileSync(path.join(root,'dist/scalar.mjs'),copiedRuntime);
 assert.equal(hash(copiedRuntime),sourceInputHashes['dist/scalar.mjs'],'runtime changed between source hash and copy');
 function extract(label,source,expectedProfile,targetName){
  const file=path.join(attempt,label+'.llbc');requireAbsent([file]);invoke([path.join(bundle,'charon'),'rustc','--preset=aeneas','--sysroot=default','--no-dedup-serialized-ast','--dest-file='+file,'--','--crate-name=llbc_u8_switch_fixture','--crate-type=lib','--edition=2024','-C','overflow-checks=on',...(targetName?['--target='+targetName]:[]),path.join(root,source)]);
- const data=JSON.parse(fs.readFileSync(file));assert.equal(data.charon_version,'0.1.336');assert.equal(data.has_errors,false);const targets=data.translated.target_information;assert.equal(targets.length,1);assert(targets[0].key.length>0);assert.equal(targets[0].value.target_pointer_size*8,expectedProfile);if(targetName)assert.equal(targets[0].key,targetName);return {file,data,target:targets[0].key};
+ const data=JSON.parse(fs.readFileSync(file));assert.equal(data.charon_version,'0.1.343');assert.equal(data.has_errors,false);const targets=data.translated.target_information;assert.equal(targets.length,1);assert(targets[0].key.length>0);assert.equal(targets[0].value.target_pointer_size*8,expectedProfile);if(targetName)assert.equal(targets[0].key,targetName);return {file,data,target:targets[0].key};
 }
 function manifest(label,roots){const file=path.join(attempt,label+'.json');fs.writeFileSync(file,JSON.stringify({roots,exports:roots.map((name,functionId)=>({name,function:functionId})),boundary:'checked_rust_scalars'}));return file;}
 function emitModule(file,selected,module,diagnostic){const outputs=[module,module.replace(/\.mjs$/,'.d.mts')];requireAbsent(outputs);invoke([emit,'llbc',file,selected,module],{diagnostic});if(diagnostic)requireAbsent(outputs);else for(const output of outputs)assert(fs.statSync(output).isFile()&&fs.statSync(output).size>0);}

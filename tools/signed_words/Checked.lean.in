@@ -1,0 +1,139 @@
+import SignedSource
+import JsCoreParse
+import JsCoreSymSound
+
+set_option maxRecDepth 20000
+set_option maxHeartbeats 4000000
+set_option Aeneas.customDoElab false
+namespace SignedCheck
+
+open Aeneas Aeneas.Std JsCore JsCore.Scalar JsCore.Sym
+
+/-! All typed Rust inputs must yield a successful Aeneas result and the same
+    value in the exported JsCore function. No negative-zero input is modeled. -/
+def Agrees {α : Type} (rust : Result α) (encode : α → JsCore.Value)
+    (program : Program) (exported : String) (inputs : List Input) : Prop :=
+  ∃ r fuel heap, rust = .ok r ∧ callExport fuel program "fixture" exported inputs = .ok (encode r, heap)
+
+theorem agrees {α : Type} {rust : Result α} {encode : α → JsCore.Value}
+    {p : Program} {exported : String} {inputs : List Input} {tys : List Ty} {tree : Tree}
+    (hs : symExport 100 p "fixture" exported tys = some tree)
+    (typed : allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = true)
+    (r : α) (hr : rust = .ok r)
+    (value : evalT ⟨(allocateAll [] inputs).1, (allocateAll [] inputs).2, 0⟩ [] tree =
+        .ok (encode r)) :
+    Agrees rust encode p exported inputs := by
+  have run := (symExport_sound hs inputs).1 typed 0
+  rw [value] at run
+  obtain ⟨fuel, heap, outcome⟩ := run
+  exact ⟨r, fuel, heap, hr, outcome⟩
+
+def signed (x : I32) := JsCore.Value.num x.val
+
+theorem signedOk (x : I32) : okTy [] (signed x) .i32 = true := by
+  change decide (-2147483648 ≤ x.val ∧ x.val < 2147483648) = true
+  exact decide_eq_true ⟨x.hmin, x.hmax⟩
+
+theorem pairOk (x y : I32) :
+    allOk [] [signed x, signed y] [.i32, .i32] = true := by
+  simp only [allOk, signedOk, Bool.true_and]
+
+theorem bits (x : I32) : toUint32 x.val = x.bv.toNat := by
+  change (x.bv.toInt % 4294967296).toNat = x.bv.toNat
+  rw [BitVec.toInt_eq_toNat_cond]
+  have h : x.bv.toNat < 4294967296 := x.bv.isLt
+  change ((if 2 * x.bv.toNat < 4294967296 then (x.bv.toNat : Int)
+    else x.bv.toNat - 4294967296) % 4294967296).toNat = x.bv.toNat
+  split <;> omega
+
+theorem signedBits (v : BitVec 32) : ofInt32Bits (v.toNat % 4294967296) = v.toInt := by
+  rw [Nat.mod_eq_of_lt (show v.toNat < 4294967296 from v.isLt), BitVec.toInt_eq_toNat_cond]
+  unfold ofInt32Bits
+  split <;> split <;> omega
+
+theorem andBits (x y : I32) : bitwise Nat.land x.val y.val = signed (x &&& y) := by
+  unfold bitwise
+  rw [bits, bits]
+  congr 1
+  have h := signedBits (x.bv &&& y.bv)
+  rw [BitVec.toNat_and] at h
+  exact h
+
+theorem orBits (x y : I32) : bitwise Nat.lor x.val y.val = signed (x ||| y) := by
+  unfold bitwise
+  rw [bits, bits]
+  congr 1
+  have h := signedBits (x.bv ||| y.bv)
+  rw [BitVec.toNat_or] at h
+  exact h
+
+theorem xorBits (x y : I32) : bitwise Nat.xor x.val y.val = signed (x ^^^ y) := by
+  unfold bitwise
+  rw [bits, bits]
+  congr 1
+  have h := signedBits (x.bv ^^^ y.bv)
+  rw [BitVec.toNat_xor] at h
+  exact h
+
+theorem equalBits (x y : I32) : decide (x.val = y.val) = decide (x = y) := by
+  simp [show x.val = y.val ↔ x = y from ⟨IScalar.eq_of_val_eq, by rintro rfl; rfl⟩]
+
+theorem u32Ok (x : U32) : okTy [] (.num x.val) .u32 = true := by
+  have h : x.val < 4294967296 := x.hmax
+  change decide (0 ≤ (x.val : Int) ∧ (x.val : Int) ≤ 4294967295) = true
+  exact decide_eq_true (by omega)
+
+theorem toSigned (x : U32) : bitwise Nat.lor x.val 0 = signed (UScalar.hcast .I32 x) := by
+  have h : x.val < 4294967296 := x.hmax
+  have ht : toUint32 x.val = x.val := by unfold toUint32; omega
+  change JsCore.Value.num (ofInt32Bits ((toUint32 x.val ||| 0) % 4294967296)) =
+    .num (UScalar.hcast .I32 x).val
+  rw [ht, Nat.or_zero]
+  congr 1
+  have equal : (UScalar.hcast .I32 x).bv = x.bv := by
+    change BitVec.zeroExtend 32 x.bv = x.bv
+    exact BitVec.setWidth_eq x.bv
+  unfold IScalar.val
+  rw [equal]
+  exact signedBits x.bv
+
+/- A kernel control needs both a symbolic refusal and a concrete disagreement.
+   Parse failures, missing functions, panics and stuck evaluations never count. -/
+structure Spec where
+  exported : String
+  tys : List Ty
+  expr : SExpr
+  args : List Input
+  expected : Option JsCore.Value
+
+def model {α : Type} (encode : α → JsCore.Value) (rust : Result α) : Option JsCore.Value :=
+  match rust.match with
+  | .ok v => some (encode v)
+  | _ => none
+
+def Spec.accepts (s : Spec) (p : Program) : Bool :=
+  decide (symExport 100 p "fixture" s.exported s.tys = some (.ret s.expr))
+
+def Spec.witness (s : Spec) (p : Program) : Option JsCore.Value :=
+  match callExport 100 p "fixture" s.exported s.args with
+  | .ok (v, _) => some v
+  | _ => none
+
+def Spec.refutes (s : Spec) (p altered : Program) : Bool :=
+  !s.accepts altered &&
+  match s.expected, s.witness p, s.witness altered with
+  | some r, some v, some wrong => decide (r = v ∧ r ≠ wrong)
+  | _, _, _ => false
+
+theorem Spec.symbol {s : Spec} {p : Program} (h : s.accepts p = true) :
+    symExport 100 p "fixture" s.exported s.tys = some (.ret s.expr) :=
+  of_decide_eq_true h
+
+def Spec.Guarded (s : Spec) (p : Program) : Prop :=
+  ∀ inputs : List Input,
+    allOk (allocateAll [] inputs).2 (pad s.tys.length (allocateAll [] inputs).1) s.tys = false →
+    ∃ fuel, callExport fuel p "fixture" s.exported inputs = .error .thrown
+
+theorem Spec.guarded {s : Spec} {p : Program} (h : s.accepts p = true)
+    (plain : plainTys s.tys = true) : s.Guarded p :=
+  fun inputs invalid => (symExport_sound (Spec.symbol h) inputs).2 invalid plain

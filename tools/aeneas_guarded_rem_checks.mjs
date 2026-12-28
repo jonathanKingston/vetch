@@ -1,3 +1,4 @@
+// Shared by Chromium and Node. File access and proof construction stay in the Node driver.
 // Compare against exact integers. Check Object.is to catch a JS -0 result.
 export const minimum = -(2**31);
 const words=[minimum,minimum+1,-65536,-23,-6,-3,-1,0,1,2,3,7,65536,2**31-1];

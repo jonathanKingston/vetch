@@ -187,7 +187,7 @@ impl<'a> Scope<'a> {
 }
 
 pub(crate) fn check(source: &l::Source, root: &l::Declaration) -> Result<Prefix> {
-    if source.charon_version != "0.1.336"
+    if source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
         || source.has_errors
         || !std::ptr::eq(root, nominals::function(source, root.def_id)?)

@@ -81,7 +81,7 @@ function header(run, dir, llbc, lean) {
   assert.equal(bits, '64');
   const doc = load(llbc);
   assert.equal(doc.has_errors, false);
-  assert.equal(doc.charon_version, '0.1.336');
+  assert.equal(doc.charon_version, '0.1.343');
   assert.equal(doc.translated.preset, 'Aeneas');
   const targets = doc.translated.target_information;
   assert.equal(targets.length, 1);

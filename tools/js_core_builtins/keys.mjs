@@ -32,7 +32,15 @@ for (const input of [{t:'null'},{t:'undef'}]) cases.push([keys,[input],{throw:tr
 for (const input of [record(['b','b']),record(['__proto__']),{t:'str',v:'abc'},{t:'bytes',v:[1]},{t:'num',v:2}])
  cases.push([keys,[input],{fault:'stuck'}]);
 cases.push(['export function entry() { return Object.keys([]); }',[],{fault:'stuck'}]);
-cases.push([lengthCircuit,[record(['ok'])],{fault:'stuck'}]);
+cases.push([lengthCircuit,[record(['ok'])],{value:{t:'str',v:'ok'}}]);
+cases.push([lengthCircuit,[record(['err'])],{value:{t:'str',v:'err'}}]);
+cases.push([lengthCircuit,[record([])],{throw:true}]);
+cases.push([lengthCircuit,[record(['ok','err'])],{throw:true}]);
+cases.push(['export function entry() { return [].length; }',[],{value:{t:'num',v:0}}]);
+cases.push(['export function entry() { return [9, 8].length; }',[],{value:{t:'num',v:2}}]);
+cases.push(['export function entry() { return [][0]; }',[],{fault:'stuck'}]);
+cases.push(['export function entry() { let xs = []; xs.length = 2; return xs.length; }',[],{fault:'stuck'}]);
+cases.push(['export function entry() { let xs = []; xs[0] = 1; return xs.length; }',[],{fault:'stuck'}]);
 for (const text of [
  'export function entry(Object) { return Object.keys({}); }',
  'export function entry() { let Object = {}; return Object.keys({}); }',
@@ -59,7 +67,7 @@ for(const [i,[text,args,expected,exp]] of cases.entries()){
  const mod=await import('data:text/javascript,'+encodeURIComponent(text));
  const call=()=>mod[exp??'entry'](...args.map(val));
  if(expected.throw)assert.throws(call,TypeError);
- else assert.deepEqual(call(),expected.value.v.map(val));
+ else assert.deepEqual(call(),expected.value.t==='array'?expected.value.v.map(val):expected.value.v);
  compared++;
 }
 const gap=await import('data:text/javascript,'+encodeURIComponent(lengthCircuit));
@@ -67,4 +75,4 @@ assert.equal(gap.entry({ok:1}),'ok');
 const special={visible:1,[Symbol('s')]:2};Object.defineProperty(special,'hidden',{value:3});
 assert.deepEqual(Object.keys(special),['visible']);
 const held=Object.keys;try{Object.keys=()=>['forged'];assert.deepEqual(Object.keys({ok:1}),['forged'])}finally{Object.keys=held}
-console.log(cases.length+' cases passed; '+compared+' Node-vs-Lean comparisons. Node succeeds but Lean is stuck on real keys-array length access. Symbols, non-enumerables and external monkey patch are outside the model.');
+console.log(cases.length+' cases passed; '+compared+' Node-vs-Lean comparisons. The Result guard prefix checks the generated keys array length and reads index zero. Symbols, non-enumerables and external monkey patch are outside the model.');

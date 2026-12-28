@@ -253,7 +253,9 @@ fn scalar_manifest_and_original_bytes() {
             .unwrap()
             .iter()
             .position(|d| {
-                let Some(path) = d["item_meta"]["name"].as_array() else {
+                let Ok(serde_json::Value::Array(path)) =
+                    crate::llbc::wire::path(d["Ok"]["item_meta"]["name"].clone())
+                else {
                     return false;
                 };
                 path.len() == 4
@@ -262,12 +264,12 @@ fn scalar_manifest_and_original_bytes() {
                     && path[3]["Ident"][0] == method
             })
             .unwrap();
-        document["translated"]["fun_decls"][slot]["signature"]["is_unsafe"] = json!(true);
+        document["translated"]["fun_decls"][slot]["Ok"]["signature"]["is_unsafe"] = json!(true);
         assert!(
             compile(&serde_json::to_vec(&document).unwrap(), &manifest).is_err(),
             "{method}"
         );
-        document["translated"]["fun_decls"][slot]["signature"]["is_unsafe"] = json!(false);
+        document["translated"]["fun_decls"][slot]["Ok"]["signature"]["is_unsafe"] = json!(false);
     }
     manifest["boundary"] = json!("checked_rust_text");
     assert_eq!(

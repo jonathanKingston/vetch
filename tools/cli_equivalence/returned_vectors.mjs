@@ -1,5 +1,6 @@
 // Positive programs outside the historical command inventory. All calls use
 // the real unhosted package with only the ordinary collection setting.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {observe} from './push_observer.mjs';
 import {spawnSync} from 'node:child_process';
@@ -158,7 +159,7 @@ for (const width of ['host','wasm32']) {
     ['stale-push',bad,({s})=>{s[30].Call.call.args[1]=s[15].Call.call.args[1];}],
   ]) {
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='pairs');
+    const decl=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='pairs');
     const s=decl.body.Structured.body.statements.map(step=>step.kind);
     assert.equal(s.length,40);
     const copy=s.find(k=>k.Assign?.[1].Use?.[0].Copy).Assign[1].Use[0].Copy;
@@ -180,7 +181,7 @@ for (const width of ['host','wasm32']) {
     ['other-move',bad,({s})=>{s[31].Assign[1].Use[0].Move.kind.Local=2;}],
   ]) {
     const doc=load(input);
-    const steps=name=>doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name)
+    const steps=name=>llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name)
       .body.Structured.body.statements.map(t=>t.kind);
     const s=steps('flags');
     const copy=s[8].Assign[1].Use[0].Copy;

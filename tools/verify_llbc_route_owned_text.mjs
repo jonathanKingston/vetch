@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -129,7 +130,7 @@ function refuse(label, diagnostic, input = source, authority = bindings, optIn =
 }
 const original = JSON.parse(readFileSync(source, 'utf8'));
 function named(doc, name) {
-    return doc.translated.fun_decls.find(entry => entry?.item_meta.name.at(-1)?.Ident?.[0] === name);
+    return llbcDecls(doc.translated.fun_decls).find(entry => entry?.item_meta.name.Untagged.elem?.Ident?.[0] === name);
 }
 function findCall(statements, callee) {
     for (const {kind} of statements) {

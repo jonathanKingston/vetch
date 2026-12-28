@@ -61,7 +61,7 @@ run('charon', charon, ['rustc', '--preset=aeneas', '--sysroot=default', '--no-de
 run('aeneas', aeneas, ['-backend', 'lean', freshArtifact, '-dest', out, '-namespace', 'Writeback']);
 const extracted = json(freshArtifact);
 const targets = extracted.translated.target_information;
-assert.equal(extracted.charon_version, '0.1.336');
+assert.equal(extracted.charon_version, '0.1.343');
 assert.equal(extracted.has_errors, false);
 assert.equal(extracted.translated.preset, 'Aeneas');
 assert.equal(targets.length, 1);

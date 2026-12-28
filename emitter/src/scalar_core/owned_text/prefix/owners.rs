@@ -1,6 +1,7 @@
 //! Allocation-only local String temporaries in a checked pattern expression.
 //! Conditional drops retain their *slots* after a move. The live payload,
 //! separately, is consumed by the Lower environment and CFG transfer.
+mod bytes;
 mod fields;
 mod returned;
 use super::{Method, Plan, Result, arguments, l, wire_views};
@@ -20,6 +21,7 @@ pub(crate) struct Owners {
     strings: BTreeSet<*const l::Switch>,
     fields: BTreeSet<*const l::Operand>,
     receivers: BTreeSet<l::Id>,
+    pub(in crate::scalar_core) byte_view: Option<*const l::CallStatement>,
     tail_tests: BTreeSet<*const l::CallStatement>,
     operands: BTreeSet<*const l::Operand>,
     calls: BTreeSet<*const l::CallStatement>,
@@ -57,8 +59,13 @@ impl Owners {
         plan: &Plan,
     ) -> Result<Self> {
         let mut owners = Self::default();
+        let byte_view = body.body.statements.iter().any(|step| {
+            matches!(&step.kind, l::StatementKind::Call(call)
+                if records.owned_text.as_bytes.contains_key(&crate::scalar_core::byte_slices::function_id(call)))
+        });
         let returned = records.returned_text_fields && returned::check(body, records)?;
         if !returned
+            && !byte_view
             && (plan.is_empty()
                 || (!plan.has_fields()
                     && !body.locals.locals.iter().any(|local| {
@@ -83,6 +90,10 @@ impl Owners {
                 .collect(),
             args: body.locals.arg_count,
         };
+        if byte_view {
+            witness.byte_window(&body.body, &mut owners)?;
+            return Ok(owners);
+        }
         witness.walk(&body.body, &raw["body"], vec![], &mut owners)?;
         Ok(owners)
     }

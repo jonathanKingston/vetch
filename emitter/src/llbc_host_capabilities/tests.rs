@@ -23,10 +23,11 @@ fn revised_todo_host_result_contracts() {
         .as_array_mut()
         .unwrap();
     for function in functions {
-        if let Some(symbol) = function["body"]["Extern"]["symbol"].as_str()
+        if let Some(symbol) = function["Ok"]["body"]["Extern"]["symbol"].as_str()
             && !expected.contains_key(symbol)
         {
-            *function = Value::Null;
+            *function =
+                json!({"Err":{"name":function["Ok"]["item_meta"]["name"],"reason":"Removed"}});
         }
     }
     for field in ["imports", "host_signatures"] {
@@ -53,14 +54,15 @@ fn revised_todo_host_result_contracts() {
     assert_eq!(query.parameters[0].contract, "u32");
     assert_eq!(query.parameters[1].contract, "text");
     assert!(query.parameters[1].borrowed);
-    let output = &extraction["translated"]["fun_decls"][query.declaration]["signature"]["output"];
+    let output =
+        &extraction["translated"]["fun_decls"][query.declaration]["Ok"]["signature"]["output"];
     let result_id = output["Untagged"]["Adt"]["id"].as_u64().unwrap() as usize;
     let types = &extraction["translated"]["type_decls"];
     assert!(query.result.nominal_types.contains(&result_id));
     assert_eq!(query.result.nominal_types.len(), 3); // Result, DomError, String
 
     let mut rejected = extraction.clone();
-    rejected["translated"]["type_decls"][result_id]["kind"]["Enum"][1]["fields"][0]["ty"] =
+    rejected["translated"]["type_decls"][result_id]["Ok"]["kind"]["Enum"][1]["fields"][0]["ty"] =
         json!({"Untagged":{"TypeVar":{"Free":0}}});
     assert_eq!(
         run(&rejected, &bindings).unwrap_err(),
@@ -70,7 +72,7 @@ fn revised_todo_host_result_contracts() {
     let mut rejected = extraction.clone();
     let mut duplicate = types[result_id].clone();
     let declarations = rejected["translated"]["type_decls"].as_array_mut().unwrap();
-    duplicate["def_id"] = json!(declarations.len());
+    duplicate["Ok"]["def_id"] = json!(declarations.len());
     declarations.push(duplicate);
     assert_eq!(
         run(&rejected, &bindings).unwrap_err(),
@@ -78,8 +80,8 @@ fn revised_todo_host_result_contracts() {
     );
 
     let mut rejected = extraction.clone();
-    rejected["translated"]["fun_decls"][query.declaration]["signature"]["output"]["Untagged"]["Adt"]
-        ["generics"]["types"][0] = output.clone();
+    rejected["translated"]["fun_decls"][query.declaration]["Ok"]["signature"]["output"]["Untagged"]
+        ["Adt"]["generics"]["types"][0] = output.clone();
     assert_eq!(
         run(&rejected, &bindings).unwrap_err(),
         "host result of dom_query: host payload requires a closed local record"
@@ -117,7 +119,7 @@ fn revised_todo_host_callback_contracts() {
     );
 
     let pointer = format!(
-        "/translated/fun_decls/{}/signature/inputs/0/Untagged/FnPtr",
+        "/translated/fun_decls/{}/Ok/signature/inputs/0/Untagged/FnPtr",
         event.declaration
     );
     let mut wrong_region = extraction.clone();
@@ -146,10 +148,10 @@ fn revised_todo_host_callback_contracts() {
         .unwrap();
     let mount = declarations
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| {
             decl["item_meta"]["name"]
-                .as_array()
-                .and_then(|name| name.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|path| path["Ident"][0] == "mount")
         })
         .unwrap();

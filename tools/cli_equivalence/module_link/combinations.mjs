@@ -1,5 +1,6 @@
 // Execute the exact reviewed and production pairs retained by the inventory.
 // Keep these commands fixed even when more combinations become admissible.
+import { llbcDecls, llbcPath } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -97,13 +98,13 @@ for(const [name,root,mode,reason] of [
   const id=[name,root,mode].join('-');
   const module=join(dir,'modules-'+name);
   const doc=load(join(module,'input.llbc'));
-  const target=doc.translated.fun_decls.filter(f=>f?.item_meta.is_local&&f.item_meta.name.at(-1).Ident[0]===root);
+  const target=llbcDecls(doc.translated.fun_decls).filter(f=>f?.item_meta.is_local&&f.item_meta.name.Untagged.elem.Ident[0]===root);
   assert.equal(target.length,1);
   const [d]=target;
   if(mode==='body') d.body={};
   if(mode==='unsafe') d.signature.is_unsafe=true;
   if(mode==='extern') d.item_meta.is_extern=true;
-  if(mode==='foreign') d.item_meta.name[0].Ident[0]='other';
+  if(mode==='foreign') llbcPath(d.item_meta.name)[0].Ident[0]='other';
   const src=save(join(dir,id+'.llbc'),doc),js=join(dir,id+'.mjs');
   absent(pair(js));
   refusal(run(driver,[src,js,join(module,'all.json')],{PATH:''}),id,'LLBC emission failed: '+reason,pair(js));

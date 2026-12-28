@@ -1,0 +1,18 @@
+end @namespace@
+open @namespace@ JsCore
+
+private def readModule (file : String) : IO Program := do
+  let some p := Parse.parseProgram [("fixture", ← IO.FS.readFile file)]
+    | throw (IO.userError s!"invalid module {file}")
+  return p
+
+def main (files : List String) : IO Unit := do
+  let original :: changes := files | throw (IO.userError "no module")
+  let p ← readModule original
+  unless changes.length = selected.length do
+    throw (IO.userError "wrong number of edited modules")
+  for (s, file) in selected.zip changes do
+    let changed ← readModule file
+    unless s.accepts p && s.refutes p changed do
+      throw (IO.userError s!"failed agreement or edit for {s.exported}")
+    IO.println s.exported

@@ -160,10 +160,10 @@ fn original_change_and_click_preserve_selector_priority_and_live_capture_order()
         ],
         [541, 631, 637, 650, 558, 570, 579, 587, 605]
     );
-    let change = "/translated/fun_decls/104/body/Structured/body/statements";
+    let change = "/translated/fun_decls/104/Ok/body/Structured/body/statements";
     let all = format!("{change}/11/kind/Switch/branches/1/statements");
     let toggle = format!("{change}/22/kind/Switch/branches/0/statements");
-    let click = "/translated/fun_decls/105/body/Structured/body/statements";
+    let click = "/translated/fun_decls/105/Ok/body/Structured/body/statements";
     let destroy = format!("{click}/9/kind/Switch/branches/1/statements");
     for (path, replacement, click) in [
         (

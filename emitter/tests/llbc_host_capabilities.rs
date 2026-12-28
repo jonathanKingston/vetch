@@ -14,6 +14,7 @@ fn read_json_mut(s: &mut Value) -> &mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|f| f["body"]["Extern"]["symbol"] == "dom_read_json")
         .unwrap()
 }
@@ -77,23 +78,25 @@ fn forged_foreign_declarations_and_capability_mappings_refuse() {
             14 => table["imports"]["dom_read_json"][1] = json!("wrong_export"),
             15 => table["host_signatures"]["dom_read_json"][1] = json!("text"),
             16 => {
-                source["translated"]["type_decls"][25]["kind"]["Struct"][0]["ty"] =
+                source["translated"]["type_decls"][25]["Ok"]["kind"]["Struct"][0]["ty"] =
                     json!({"Untagged":{"Scalar":"Bool"}})
             }
             17 => {
-                source["translated"]["type_decls"][25]["kind"] =
+                source["translated"]["type_decls"][25]["Ok"]["kind"] =
                     json!({"Alias":{"Untagged":{"Scalar":"Bool"}}})
             }
-            18 => source["translated"]["type_decls"][4]["kind"]["Enum"][1]["fields"] = json!([]),
+            18 => {
+                source["translated"]["type_decls"][4]["Ok"]["kind"]["Enum"][1]["fields"] = json!([])
+            }
             19 => {
                 let duplicate = read_json_mut(&mut source).clone();
                 source["translated"]["fun_decls"]
                     .as_array_mut()
                     .unwrap()
-                    .push(duplicate);
+                    .push(json!({"Ok":duplicate}));
             }
             20 => {
-                source["translated"]["type_decls"][25]["kind"]["Struct"][1]["name"] =
+                source["translated"]["type_decls"][25]["Ok"]["kind"]["Struct"][1]["name"] =
                     json!("version")
             }
             21 => {
@@ -101,30 +104,30 @@ fn forged_foreign_declarations_and_capability_mappings_refuse() {
                     [0]["Untagged"]["Adt"]["id"] = json!(99999)
             }
             23 => {
-                source["translated"]["type_decls"][4]["kind"]["Enum"][0]["discriminant"] =
+                source["translated"]["type_decls"][4]["Ok"]["kind"]["Enum"][0]["discriminant"] =
                     json!({"Unsigned":["U32","0"]})
             }
-            24 => source["translated"]["type_decls"][4]["src"] = json!("Builtin"),
+            24 => source["translated"]["type_decls"][4]["Ok"]["src"] = json!("Builtin"),
             25 => {
-                let mut duplicate = source["translated"]["type_decls"][4].clone();
+                let mut duplicate = source["translated"]["type_decls"][4]["Ok"].clone();
                 duplicate["def_id"] = json!(999);
                 source["translated"]["type_decls"]
                     .as_array_mut()
                     .unwrap()
-                    .push(duplicate);
+                    .push(json!({"Ok":duplicate}));
             }
             26 => {
-                source["translated"]["type_decls"][4]["kind"]["Enum"][1]["fields"][0]["is_positional"] =
+                source["translated"]["type_decls"][4]["Ok"]["kind"]["Enum"][1]["fields"][0]["is_positional"] =
                     json!(false)
             }
             27 => {
                 read_json_mut(&mut source)["signature"]["output"]["Untagged"]["Adt"]["builtin"] =
                     json!("Tuple")
             }
-            28 => source["translated"]["type_decls"][4]["generics"]["unknown"] = json!([]),
+            28 => source["translated"]["type_decls"][4]["Ok"]["generics"]["unknown"] = json!([]),
             29 => {
-                source["translated"]["type_decls"][9]["item_meta"]["name"] =
-                    json!([{"Builtin":["Wrong",0]}])
+                source["translated"]["type_decls"][9]["Ok"]["item_meta"]["name"] =
+                    json!({"Untagged":{"parent":null,"elem":{"Builtin":["Wrong",0]}}})
             }
             30 => source["has_errors"] = json!(true),
             31 => source["charon_version"] = json!("unknown"),
@@ -132,10 +135,12 @@ fn forged_foreign_declarations_and_capability_mappings_refuse() {
             33 => source["translated"]["target_information"] = json!([]),
             34 => table["imports"]["dom_read_json"][0] = json!(""),
             35 => {
-                source["translated"]["type_decls"][9]["kind"] =
+                source["translated"]["type_decls"][9]["Ok"]["kind"] =
                     json!({"Alias":{"Untagged":{"Scalar":"Bool"}}})
             }
-            _ => source["translated"]["type_decls"][26]["item_meta"]["is_local"] = json!(true),
+            _ => {
+                source["translated"]["type_decls"][26]["Ok"]["item_meta"]["is_local"] = json!(true)
+            }
         }
         assert!(
             resolve_json(&source, &table).is_err(),

@@ -1,0 +1,8 @@
+-- A literal list keeps parsing fast. Each exact_file and parsed theorem
+-- still binds the quoted AST to the original file in the kernel.
+open Lean in
+elab "literalChars! " doc:ident : term => do
+  let .const c _ ← Elab.Term.elabTerm doc none | throwError "expected a constant"
+  let .defnInfo d ← getConstInfo c | throwError "expected a definition"
+  let .lit (.strVal source) := d.value | throwError "expected a literal"
+  return toExpr source.toList

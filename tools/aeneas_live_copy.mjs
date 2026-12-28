@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import {createHash} from 'node:crypto';
 import {requireKernelFalseClaim,requireLeanRejection} from './lean_rejection.mjs';
 import * as copies from './aeneas_live_copy_cases.mjs';
@@ -5,6 +6,7 @@ import * as selections from './aeneas_live_selection_cases.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {certifySnapshot,certifySelection,snapshotTemplate,selectionTemplate} from './aeneas_live_copy_proof.mjs';
 import {absent,hash,load,matchPair,moduleAt,pair,read,refusal,root,save} from './cli_parity/checks.mjs';
@@ -148,7 +150,7 @@ function replace(s,a,b) {
 function editSource(change) {
   return (_,m,d)=>{
     const source=JSON.parse(m.source_artifacts.llbc);
-    const find=name=>source.translated.fun_decls.find(fn=>fn?.item_meta.name.at(-1).Ident?.[0]===name);
+    const find=name=>llbcDecls(source.translated.fun_decls).find(fn=>fn?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     const decl=find(roles.root),helper=find(roles.copy??roles.version);
     const body=decl.body.Structured.body.statements;
     const ops=body.find(s=>s.kind.Loop).kind.Loop.statements;
@@ -254,7 +256,7 @@ for (const [label,settings] of [
   const bindings=save(file(label==='legacy'?'bindings.json':'selected.json'),settings);
   const dest=file(label+'.mjs');
   absent(pair(dest));
-  f.run(label,join(bin,'llbc-emit-js'),[llbc,dest,bindings]);
+  f.run(label,legacyReference(bin),[llbc,dest,bindings]);
 }
 matchPair(file('legacy.mjs'),file('selected.mjs'));
 for (const name of ['legacy','selected','direct','aeneas']) {

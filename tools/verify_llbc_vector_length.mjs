@@ -1,4 +1,5 @@
 // Actual extracted Rust fixture, native/Core/Oxc parity; no public Vec/ref input ABI.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdtempSync,existsSync} from 'node:fs';
@@ -29,11 +30,11 @@ for (const [index,root] of ['local_length','record_length'].entries()) {
  positives.push({root,output,jsSha256:sha(output),declarationsSha256:sha(output.replace(/\.mjs$/,'.d.mts')),expected:expected[index]});
 }
 const manifest=join(directory,'local_length.json');
-function selected(document){const root=document.translated.fun_decls.find(d=>d?.item_meta.name.at(-1)?.Ident?.[0]==='local_length');const body=root.body.Structured;const statements=body.body.statements;const borrow=statements.find(s=>s.kind.Assign?.[1]?.Ref);const call=statements[statements.indexOf(borrow)+1].kind.Call;const callee=document.translated.fun_decls.find(d=>d?.def_id===call.call.func.Regular.kind.Fun);const transfer=statements.find(s=>s.kind.Assign?.[1]?.Use?.[0]?.Move);const drops=statements.filter(s=>s.kind.Drop);return {root,body,statements,borrow,call,callee,transfer,drops};}
+function selected(document){const root=llbcDecls(document.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem?.Ident?.[0]==='local_length');const body=root.body.Structured;const statements=body.body.statements;const borrow=statements.find(s=>s.kind.Assign?.[1]?.Ref);const call=statements[statements.indexOf(borrow)+1].kind.Call;const callee=llbcDecls(document.translated.fun_decls).find(d=>d?.def_id===call.call.func.Regular.kind.Fun);const transfer=statements.find(s=>s.kind.Assign?.[1]?.Use?.[0]?.Move);const drops=statements.filter(s=>s.kind.Drop);return {root,body,statements,borrow,call,callee,transfer,drops};}
 const controls=[
  ['foreign-signature','Vec::len declaration identity or signature mismatch',c=>{c.callee.signature.is_unsafe=true;}],
  ['foreign-src','Vec::len declaration identity or signature mismatch',c=>{c.callee.src='Normal';}],
- ['foreign-path','scalar Core refuses generic calls',c=>{c.callee.item_meta.name.at(-1).Ident[0]='fake_len';}],
+ ['foreign-path','scalar Core refuses generic calls',c=>{c.callee.item_meta.name.Untagged.elem.Ident[0]='fake_len';}],
  ['wrong-allocator','Vec::len call instantiation mismatch',c=>{c.call.call.func.Regular.generics.types[1]=c.call.call.func.Regular.generics.types[0];}],
  ['wrong-element','Vec::len call instantiation mismatch',c=>{c.call.call.func.Regular.generics.types[0]=c.call.call.func.Regular.generics.types[1];}],
  ['unknown-region','Vec::len region out of scope',c=>{c.call.call.func.Regular.generics.regions[0].Body=999;}],

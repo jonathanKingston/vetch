@@ -72,7 +72,7 @@ def helper? (fn : Function) : Option Op :=
   | _, _ => none
 
 /-- A checked `u64` helper on BigInts:
-`const s = l op r; if (s out of range) throw ...; return s;` for `+` and `-`. -/
+`const s = l op r; if (s out of range) throw ...; return s;` for `+`, `-` and `*`. -/
 def helper64? (fn : Function) : Option Op :=
   match fn.params, fn.body with
   | [l, r], [.decl true [(s, some (.bin bop (.var l') (.var r')))],
@@ -81,8 +81,36 @@ def helper64? (fn : Function) : Option Op :=
         isEmptyElse no = true then
       if bop = .add ∧ cop = .gt ∧ bound = 18446744073709551615 then some .add
       else if bop = .sub ∧ cop = .lt ∧ bound = 0 then some .sub
+      else if bop = .mul ∧ cop = .gt ∧ bound = 18446744073709551615 then some .mul
       else none
     else none
+  | _, _ => none
+
+/-- A checked BigInt shift. Recognise the count guard before the shift and
+the exact reduction to the low 64 bits on a left shift. -/
+def shift64? (fn : Function) : Option Bool :=
+  match fn.params, fn.body with
+  | [l, r], [.branch (.bin .le (.lit (.big 64)) (.var r')) yes no, .ret (some e)] =>
+    if r' = r ∧ l ≠ r ∧ isThrow yes = true ∧ isEmptyElse no = true then
+      match e with
+      | .bin .rem (.bin .shl (.var a) (.var b)) (.lit (.big 18446744073709551616)) =>
+        if a = l ∧ b = r then some true else none
+      | .bin .shr (.var a) (.var b) => if a = l ∧ b = r then some false else none
+      | _ => none
+    else none
+  | _, _ => none
+
+/-- The shared cast helper also accepts a pointer-width Number. Here the
+symbolic argument must be a checked `u64`. Check both moduli, the type
+test and the temporary carrying the reduced value to `Number`. -/
+def narrow64? (fn : Function) : Option Nat :=
+  match fn.params, fn.body with
+  | [v], [.branch (.bin .strictEq (.typeOf (.var a)) (.lit (.str "bigint")))
+        (.block [.decl true [(r, some (.bin .rem (.var b) (.lit (.big m))))],
+          .ret (some (.toNumber (.var s)))]) (some (.block [])),
+      .ret (some (.bin .rem (.var c) (.lit (.num k))))] =>
+    if a = v ∧ b = v ∧ c = v ∧ s = r ∧ r ≠ v ∧ k = m ∧ (m = 256 ∨ m = 4294967296)
+    then some m.toNat else none
   | _, _ => none
 
 /-- An entry guard, in the shapes the emitters print. -/
@@ -342,6 +370,27 @@ def _root_.JsCore.Scalar.Ty.concat (a b : Ty) : Prop :=
 
 instance (a b : Ty) : Decidable (a.concat b) := by unfold JsCore.Scalar.Ty.concat; exact inferInstance
 
+/-- The shared emitter multiplies the low and high 16-bit halves separately,
+then keeps the low 32 bits. Neither product can be rounded as a Number.
+Read only this complete expression, with both operands repeated verbatim.
+For BigInts, require the exact product and reduction modulo 2^64. -/
+def wrappingMul (env : SEnv) : Expr → Option SVal
+  | .bin .ushr (.bin .add
+      (.bin .mul (.bin .band (.var a) (.lit (.num 65535))) (.var b))
+      (.bin .shl (.bin .mul (.bin .ushr (.var x) (.lit (.num 16))) (.var y)) (.lit (.num 16))))
+      (.lit (.num 0)) =>
+    if a = x ∧ b = y then
+      match lookupS env a, lookupS env b with
+      | some (.scalar s .u32), some (.scalar t .u32) => some (.scalar (.toU32 (.sum .mul s t)) .u32)
+      | _, _ => none
+    else none
+  | .bin .rem (.bin .mul (.var a) (.var b)) (.lit (.big 18446744073709551616)) =>
+    match lookupS env a, lookupS env b with
+    | some (.scalar s .u64), some (.scalar t .u64) =>
+      some (.scalar (.rem (.sum .mul s t) (.big 18446744073709551616)) .u64)
+    | _, _ => none
+  | _ => none
+
 /-- The string cell argument `i` holds: the last one written, else its own
 (none after a write to another cell). -/
 def cellNow (sh : SHeap) (i : Nat) : Option SExpr :=
@@ -367,6 +416,9 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       else none
     | some (.pcell i) => if k = "value" then (cellNow sh i).map (.scalar · .text) else none
     | _ => none
+  | .toBigInt a => match pureE env sh a with
+    | some (.scalar s .u32) => some (.scalar (.toBig s) .u64)
+    | _ => none
   | .not a => match pureE env sh a with
     | some (.scalar s .bool) => some (.scalar (.not s) .bool)
     | _ => none
@@ -383,10 +435,16 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       | .rem => match sb with
         | .lit m => if ta = .u32 ∧ tb = .u32 ∧ 0 < m then some (.scalar (.rem sa sb) .u32) else none
         | _ => none
+      -- Preserve the existing symbolic reading of unsigned `(x % literal) | 0`.
+      | .remI32 => match sb with
+        | .lit m => if ta = .u32 ∧ tb = .u32 ∧ 0 < m then
+            some (.scalar (.bit .or (.rem sa sb) (.lit 0)) .i32) else none
+        | _ => none
       -- Bitwise operators on 32-bit operands give a signed 32-bit result.
       | .band => if ta.word ∧ tb.word then some (.scalar (.bit .and sa sb) .i32) else none
       | .bor => if ta.word ∧ tb.word then some (.scalar (.bit .or sa sb) .i32) else none
-      | .bxor => if ta.word ∧ tb.word then some (.scalar (.bit .xor sa sb) .i32) else none
+      | .bxor => if ta.word ∧ tb.word then some (.scalar (.bit .xor sa sb) .i32)
+        else if ta = .u64 ∧ tb = .u64 then some (.scalar (.bit .xor sa sb) .u64) else none
       -- `x >>> 0` reads an integer below `2^34` back as a u32; other counts shift a word.
       | .ushr => match sb with
         | .lit 0 => if (ta.word ∨ ta = .wide) ∧ tb = .u32 then some (.scalar (.toU32 sa) .u32) else none
@@ -396,7 +454,7 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       | .add => if ta.word ∧ tb.word then some (.scalar (.sum .add sa sb) .wide)
         else if ta.concat tb then some (.scalar (.concat sa sb) .text) else none
       | .sub => if ta.word ∧ tb.word then some (.scalar (.sum .sub sa sb) .wide) else none
-      | .mul => none
+      | .mul | .mulAddZero | .shr => none
     -- `"..." + x`: a string literal joined with a string or a 32-bit integer.
     | some (.str sa), some (.scalar sb tb) =>
       if op = .add ∧ Ty.concat .text tb then some (.scalar (.concat (.str sa) sb) .text) else none
@@ -407,7 +465,7 @@ def pureE (env : SEnv) (sh : SHeap) : Expr → Option SVal
       | .strictEq, some b => some (.scalar (.boolean b) .bool)
       | .strictNe, some b => some (.scalar (.boolean !b) .bool)
       | _, _ => none
-    | _, _ => none
+    | _, _ => wrappingMul env (.bin op a b)
   | _ => none
 
 def pureFields (env : SEnv) (sh : SHeap) : List (Name × Expr) → Option SRecord
@@ -586,7 +644,7 @@ def SExpr.below (b : Nat) : SExpr → Bool
   | .less x y | .greater x y | .lessEq x y | .greaterEq x y | .equal x y | .different x y | .plus x y
   | .rem x y | .bit _ x y | .sum _ x y | .shl x y | .shr x y | .concat x y | .parseOr _ x y =>
     SExpr.below b x && SExpr.below b y
-  | .not x | .toU32 x => SExpr.below b x
+  | .not x | .toU32 x | .toBig x | .narrowBig _ x => SExpr.below b x
   | .byteLen _ => true
   | .byteAt _ x => SExpr.below b x
   | .null | .undef | .str _ | .pfield _ _ | .tagIs _ _ | .big _ => true
@@ -753,12 +811,15 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
     match resolve p (p.length + 1) path g with
     | none => none
     | some (path', fn) =>
-      match helper? fn, helper64? fn, args with
-      | some op, _, [.scalar a .u32, .scalar b .u32] =>
+      match helper? fn, helper64? fn, shift64? fn, args with
+      | some op, _, _, [.scalar a .u32, .scalar b .u32] =>
         some (.bind op a b (.leaf (.scalar (.local n) .u32, sh, n + 1)))
-      | _, some op, [.scalar a .u64, .scalar b .u64] =>
+      | _, some op, _, [.scalar a .u64, .scalar b .u64] =>
         some (.bind op a b (.leaf (.scalar (.local n) .u64, sh, n + 1)))
-      | _, _, [.pmap s i, .scalar key .text, .scalar val .u32] =>
+      | _, _, some shl, [.scalar a .u64, .scalar b .u64] =>
+        some (.branch (.lessEq (.big 64) b) .panic
+          (.leaf (.scalar (if shl then .shl a b else .shr a b) .u64, sh, n)))
+      | _, _, _, [.pmap s i, .scalar key .text, .scalar val .u32] =>
         if mapInsert? p path' fn = true ∧ sh.cell = none then do
           let w ← logWrites sh s i
           let log : MapLog := ⟨s, i, w ++ [(n, n + 1)]⟩
@@ -768,7 +829,7 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
                 ⟨sh.objs ++ [⟨.record, [("value", .scalar (.local (n + 2)) .u32)]⟩], some log, sh.cell⟩, n + 3)))
             (.leaf (.null, { sh with log := some log }, n + 2))))
         else none
-      | _, _, _ =>
+      | _, _, _, _ =>
       -- The decimal parsing helpers: the first local only makes the tree stuck
       -- on texts too long for the helper's index arithmetic.
       match ParseHelper.parseHelper? fn, ParseHelper.parsedOrHelper? fn, args with
@@ -778,9 +839,10 @@ def symCall : Nat → Program → String → SHeap → Nat → Name → List SVa
         if ty = (if sg then .i32 else .u32) then
           some (.let_ (.parseOr sg t f) (.leaf (.scalar (.local n) ty, sh, n + 1)))
         else none
-      | _, _, _ => match guardTy? fn, args with
-        | some t, [.scalar _ t'] => if t = t' then some (.leaf (.undef, sh, n)) else none
-        | _, _ =>
+      | _, _, _ => match guardTy? fn, narrow64? fn, args with
+        | some t, _, [.scalar _ t'] => if t = t' then some (.leaf (.undef, sh, n)) else none
+        | _, some m, [.scalar a .u64] => some (.leaf (.scalar (.narrowBig m a) .u32, sh, n))
+        | _, _, _ =>
           if fn.params.length = args.length then do
             let body ← symList k p path' ⟨paramSlots fn.params args, sh, n⟩ fn.body
             body.graft endCall
@@ -1127,6 +1189,8 @@ def _root_.JsCore.Scalar.SExpr.canon : SExpr → SExpr
   | .rem a b => .rem a.canon b.canon
   | .bit op a b => .bit op a.canon b.canon
   | .toU32 a => .toU32 a.canon
+  | .toBig a => .toBig a.canon
+  | .narrowBig m a => .narrowBig m a.canon
   | .sum op a b => .sum op a.canon b.canon
   | .shl a b => .shl a.canon b.canon
   | .shr a b => .shr a.canon b.canon
@@ -1177,6 +1241,8 @@ def _root_.JsCore.Scalar.SExpr.unbind (n i : Nat) : SExpr → SExpr
   | .rem a b => .rem (a.unbind n i) (b.unbind n i)
   | .bit op a b => .bit op (a.unbind n i) (b.unbind n i)
   | .toU32 a => .toU32 (a.unbind n i)
+  | .toBig a => .toBig (a.unbind n i)
+  | .narrowBig m a => .narrowBig m (a.unbind n i)
   | .sum op a b => .sum op (a.unbind n i) (b.unbind n i)
   | .shl a b => .shl (a.unbind n i) (b.unbind n i)
   | .shr a b => .shr (a.unbind n i) (b.unbind n i)

@@ -1,5 +1,6 @@
 // Run the original public Rust function and a different literal lookup.
 // The new route receives the exact LLBC file for every positive case.
+import { llbcTables } from './llbc.mjs';
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -109,8 +110,8 @@ for (const [label, reason, change] of [
   ["slice-link", standard, ({ sliceImpl }) => { sliceImpl.is_unsafe = true; }],
 ]) {
   const doc = JSON.parse(raw);
-  const { fun_decls: functions, trait_impls: impls } = doc.translated;
-  const root = functions.find(d => d?.item_meta.name.at(-1)?.Ident?.[0] === "indexed_value");
+  const { fun_decls: functions, trait_impls: impls } = llbcTables(doc.translated);
+  const root = functions.find(d => d?.item_meta.name.Untagged.elem?.Ident?.[0] === "indexed_value");
   const body = root.body.Structured;
   const steps = body.body.statements.map(s => s.kind);
   const call = steps[12].Call.call;

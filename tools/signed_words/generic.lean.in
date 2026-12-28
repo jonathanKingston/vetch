@@ -1,0 +1,83 @@
+private def genericTree : Tree :=
+  .bind .add (.param 0) (.param 1)
+    (.bind .mul (.param 0) (.lit 2)
+      (.bind .mul (.local 1) (.lit 2)
+        (.bind .add (.local 0) (.local 2) (.ret (.local 3)))))
+
+private def wordResult (n : Nat) : Outcome :=
+  if n < 4294967296 then .ok (.num n) else .panic
+
+private theorem wordHit {n : Nat} (h : n < 4294967296) : wordResult n = .ok (.num n) :=
+  ite_eq_left h
+
+private theorem wordMiss {n : Nat} (h : ¬ n < 4294967296) : wordResult n = .panic :=
+  ite_eq_right h
+
+private theorem addStep (a b : Nat) (ha : a < 4294967296) (hb : b < 4294967296) :
+    checked .add (some (.num a)) (some (.num b)) = wordResult (a + b) := by
+  have top : u32Max = 4294967295 := rfl
+  have sum : Op.add.apply a b = ((a + b : Nat) : Int) := by simp [Op.apply]
+  simp only [checked]
+  rw [ite_eq_left (by omega)]
+  by_cases h : a + b < 4294967296
+  · rw [ite_eq_left (by omega), sum, wordHit h]
+  · rw [ite_eq_right (by omega), wordMiss h]
+
+private theorem doubleStep (a : Nat) (ha : a < 4294967296) :
+    checked .mul (some (.num a)) (some (.num (2 : Nat))) = wordResult (a * 2) := by
+  simp [checked, Op.apply, u32Max, wordResult]
+  split_ifs <;> first | rfl | omega
+
+private theorem generic_eval (x k : U32) :
+    evalT ⟨[.num x.val, .num k.val], [], 0⟩ [] genericTree =
+      wordResult (x.val + k.val + x.val * 2 * 2) := by
+  have hx : x.val < 4294967296 := x.hmax
+  have hk : k.val < 4294967296 := k.hmax
+  simp only [genericTree, evalT, evalE, addStep _ _ hx hk, doubleStep _ hx,
+    List.getElem?_cons_zero, List.getElem?_cons_succ, List.nil_append, List.cons_append,
+    ite_eq_left (show ((2 : Nat) : Int) ≤ u32Max from by decide)]
+  by_cases a : x.val + k.val < 4294967296
+  · rw [wordHit a]
+    by_cases b : x.val * 2 < 4294967296
+    · rw [wordHit b]
+      simp only [doubleStep _ b]
+      by_cases c : x.val * 2 * 2 < 4294967296
+      · rw [wordHit c]
+        simp only [addStep _ _ a c]
+        by_cases d : x.val + k.val + x.val * 2 * 2 < 4294967296
+        · rw [wordHit d]
+        · rw [wordMiss d]
+      · rw [wordMiss c, wordMiss (n := x.val + k.val + x.val * 2 * 2) (by omega)]
+    · rw [wordMiss b, wordMiss (n := x.val + k.val + x.val * 2 * 2) (by omega)]
+  · rw [wordMiss a, wordMiss (n := x.val + k.val + x.val * 2 * 2) (by omega)]
+
+/-- The shared entry first checks the captured addition, then doubles twice,
+    then checks the final addition. Retain all four checks in the tree. -/
+private theorem generic_calls :
+    symExport 100 Actual.program "fixture" "generic" [.u32, .u32] = some genericTree := by
+  decide_closed_kernel
+
+theorem checked_generic (x k : U32) :
+    let n := 5 * x.val + k.val
+    let js := fun f => callExport f Actual.program "fixture" "generic" [.num x.val, .num k.val]
+    if n < 4294967296 then
+      ∃ z fuel heap, SignedModel.generic x k = .ok z ∧ z.val = n ∧ js fuel = .ok (.num n, heap)
+    else SignedModel.generic x k = .fail .integerOverflow ∧ ∃ fuel, js fuel = .error .thrown := by
+  have typed : allOk [] [.num x.val, .num k.val] [.u32, .u32] = true := by
+    simp only [allOk, u32Ok, Bool.true_and]
+  let inputs : List Input := [.num x.val, .num k.val]
+  have run := (symExport_sound generic_calls inputs).1 typed 0
+  have h : evalT ⟨(allocateAll [] inputs).1, (allocateAll [] inputs).2, 0⟩ [] genericTree =
+      wordResult (x.val + k.val + x.val * 2 * 2) := generic_eval x k
+  have formula : x.val + k.val + x.val * 2 * 2 = 5 * x.val + k.val := by omega
+  rw [h, formula] at run
+  dsimp only
+  rw [generic_source, formula, tryWord]
+  by_cases safe : 5 * x.val + k.val < 4294967296
+  · rw [wordHit safe] at run
+    obtain ⟨f, heap, eq⟩ := run
+    rw [ite_eq_left safe, dite_eq_left safe]
+    exact ⟨_, f, heap, rfl, rfl, eq⟩
+  · rw [wordMiss safe] at run
+    rw [ite_eq_right safe, dite_eq_right safe]
+    exact ⟨rfl, run⟩

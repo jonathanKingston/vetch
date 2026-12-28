@@ -1,0 +1,18 @@
+theorem checked_checked_rem_u32 (x y : U32) :
+    OptionAgreement (SignedModel.checked_rem_u32 x y) unsigned ((U32.checked_rem x y).map unsigned)
+      Actual.program "checked_rem_u32" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_checked_rem_u32 (validUU x y) ?_
+  have info := U32.checked_rem_bv_spec x y
+  cases h : U32.checked_rem x y with
+  | none =>
+    rw [h] at info
+    change y.val = 0 at info
+    refine ⟨0#u32, by simp [SignedModel.checked_rem_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    option_body
+  | some z =>
+    rw [h] at info
+    have nz : y.val ≠ 0 := info.1
+    have pos : 0 < y.val := by omega
+    have val : z.val = x.val % y.val := info.2.1
+    refine ⟨z, by simp [SignedModel.checked_rem_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    option_body

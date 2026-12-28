@@ -3,6 +3,7 @@ import {requireClosedCompletion} from './aeneas_completion.mjs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {mkdirSync,writeFileSync,readFileSync,copyFileSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 import {requireLeanRejection,requireKernelFalseClaim,requireAeneasExporterRejection} from './lean_rejection.mjs';
@@ -89,7 +90,7 @@ for(const frontend of ['aeneas','llbc']){
 }
 const legacy=join(out,'legacy.mjs'),legacyConfig=join(out,'legacy.json');
 writeFileSync(legacyConfig,JSON.stringify({owned_collections:true,export_only:['snapshot','rewrite']}));
-run(join(root,'target/emitter/debug/llbc-emit-js'),[llbc,legacy,legacyConfig]);
+run(legacyReference(join(root,'target/emitter/debug')),[llbc,legacy,legacyConfig]);
 copyFileSync(join(stage,'dist/scalar.mjs'),join(out,'scalar.mjs'));
 const legacyModule=await import(pathToFileURL(legacy));
 const native=join(out,'native');run('rustc',['--edition=2024','-C','overflow-checks=on',join(root,'tools/record_frontend_native.rs'),'-o',native],rustEnv);
@@ -121,23 +122,6 @@ m.advance(s.before);
 `);
 run('node',[join(root,'node_modules/typescript/bin/tsc'),'--noEmit','--strict','--module','NodeNext',join(out,'types.mts')]);
 console.log('48 fresh Aeneas record cases matched native Rust, both Core interpreters, both Oxc paths and the existing emitter; four source bodies/callee links and exact layout/body bytes kernel checked, with forgery and erased/foreign-record refusal checks.');
-run('node',[join(root,'tools/aeneas_live_products.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'products')]);
-run('node',[join(root,'tools/aeneas_record_updates.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'updates')]);
-run('node',[join(root,'tools/aeneas_record_updates.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'signed-updates'),'--signed-stores']);
-run('node',[join(root,'tools/aeneas_record_updates.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'text-updates'),'--text-stores']);
-run('node',[join(root,'tools/aeneas_pair_updates.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'pairs'),join(out,'scalar.mjs')]);
-run('node',[join(root,'tools/aeneas_option_values.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'choices')]);
-run('node',[join(root,'tools/aeneas_text_presence.mjs'),stage,bundle,join(root,'target/emitter/debug'),
-  join(root,'target/compact-scanner/debug/scalar-unit-emit'),join(out,'presence')]);
-run('node',[join(root,'tools/aeneas_static_text.mjs'),stage,bundle,join(root,'target/emitter/debug'),
-  join(root,'target/compact-scanner/debug/scalar-unit-emit'),join(out,'static-text')]);
-run('node',[join(root,'tools/aeneas_fresh_records.mjs'),stage,bundle,join(root,'target/emitter/debug'),
-  join(root,'target/compact-scanner/debug/scalar-unit-emit'),join(out,'fresh-records')]);
-run('node',[join(root,'tools/aeneas_guarded_rem.mjs'),stage,bundle,join(root,'target/emitter/debug'),
-  join(root,'target/compact-scanner/debug/scalar-unit-emit'),join(out,'guarded-rem')]);
-run('node',[join(root,'tools/aeneas_guarded_rem.mjs'),stage,bundle,join(root,'target/emitter/debug'),
-  join(root,'target/compact-scanner/debug/scalar-unit-emit'),join(out,'checked-rem'),'--checked-method']);
-run('node',[join(root,'tools/aeneas_option_fields.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'fields')]);
-run('node',[join(root,'tools/aeneas_option_results.mjs'),bundle,join(root,'target/emitter/debug'),join(out,'results')]);
-for(const suite of ['result_inputs','returned_results','signed_results','result_records','text_result_flow','unit_results'])
-  run('node',[join(root,'tools/aeneas_option_results.mjs'),bundle,join(root,'target/emitter/debug'),join(out,suite),suite]);
+// Child suites consume the verified scalar.mjs above. Only the dispatcher
+// is reloaded in workers, never this directory reset or the mutation checks.
+await import('./aeneas_record_suites.mjs');

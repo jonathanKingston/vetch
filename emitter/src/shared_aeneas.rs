@@ -3,7 +3,6 @@
 //! restrictions. Checked live witnesses additionally require the original
 //! Charon graph for borrows, host effects and cleanup order.
 use super::{HostTargets, Result, Route, Type, UInt, compilation, llbc, profiles, unit_output};
-use std::collections::BTreeSet;
 use std::path::Path;
 
 const STATIC_TEXT: &[u8] = include_bytes!("../../counter-host-bindings.json");
@@ -186,7 +185,7 @@ fn emit_hosted(
         let raw = super::manifest(
             source,
             &mut bindings,
-            &mut BTreeSet::new(),
+            &mut super::Selection::default(),
             Route::External,
             None,
         )?;
@@ -237,7 +236,13 @@ fn emit_hosted(
     if foreign != hosts {
         return Err("unexpected hosted declaration".into());
     }
-    let raw = super::manifest(source, &mut bindings, &mut BTreeSet::new(), route, None)?;
+    let raw = super::manifest(
+        source,
+        &mut bindings,
+        &mut super::Selection::default(),
+        route,
+        None,
+    )?;
     if !bindings.exports.is_empty() {
         return Err("unused shared rename or import".into());
     }
@@ -291,7 +296,7 @@ pub fn emit(
     let source: llbc::Source =
         serde_json::from_slice(input).map_err(|e| format!("LLBC JSON: {e}"))?;
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
     {
         return Err("unexpected Charon format".into());
@@ -329,9 +334,9 @@ pub fn emit(
     let raw = super::manifest(
         &source,
         &mut bindings,
-        &mut BTreeSet::new(),
+        &mut super::Selection::default(),
         Route::Extended,
-        collection.then_some(input),
+        collection.then_some(super::RootEvidence::Raw(input)),
     )?;
     if !bindings.exports.is_empty() || !bindings.imports.is_empty() {
         return Err("unused shared rename or import".into());
@@ -580,7 +585,15 @@ pub fn emit(
             .flatten()
             .any(|d| d.item_meta.is_local && needs_preflight(&d.body, policy == "scalar"))
     {
-        compilation::compile("llbc", input, raw.as_bytes())?;
+        // Keep the reviewed value boundary for scalar signatures with private
+        // payloads. Direct Core lowering can now accept Result::unwrap, which
+        // the functional scalar exporter cannot certify.
+        if policy == "scalar" && compilation::payloads::uses_value_layout(&source, raw.as_bytes())?
+        {
+            check_value_source(input, raw.as_bytes(), bindings.owned_collections)?;
+        } else {
+            compilation::compile("llbc", input, raw.as_bytes())?;
+        }
     }
     let checked = extract(&roots, &hosts, policy, None)?;
     let document = if !bounded && !fixed32 && !byte_controls && !methods && hosts.is_empty() {

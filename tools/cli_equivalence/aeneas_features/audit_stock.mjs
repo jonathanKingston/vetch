@@ -12,7 +12,7 @@ assert.equal(process.argv.length, 5, 'expected BUNDLE CLI_WORK NEW_DIRECTORY');
 const [bundle, work, out] = process.argv.slice(2).map(path => resolve(path));
 const src = join(work, 'inventory');
 const translator = join(bundle, 'aeneas');
-const version = 'aeneas nightly-2026.12.06-7d2dc39';
+const version = 'aeneas nightly-2026.12.21-6aaefc2';
 assert.equal(success(run(translator, ['-version']), 'Aeneas version').trim(), version);
 const snapshot = load(join(src, 'report.json'));
 assert.equal(snapshot.reference, '3769bd9cf01e5d05ab036a0cef144ded7c1ea92b');
@@ -22,7 +22,7 @@ assert.equal(hash(corpus), '412ff9abcca53dc9326d3f1f89fb8502cc2993bb9e25e44c0668
 const rows = read(corpus).trim().split('\n').map(JSON.parse);
 const history = load(join(src, 'audit.json'));
 assert.equal(createHash('sha256').update(JSON.stringify(history)).digest('hex'),
-  '5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11');
+  '9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2');
 
 const failures = {
   loop_fixture: [

@@ -1,6 +1,8 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {checkOffsetClaim} from './aeneas_offset_claim.mjs';
@@ -138,7 +140,7 @@ for (const [name, body, spec] of [['fresh', 'owned', ownedSpec], ['ignore', 'ign
   absent(pair(js));
   f.run(name + '-read', emit, ['aeneas', file(body + '.json'), spec, js, '--live-products']);
   const bindings = save(file(name + '-bindings.json'), {owned_collections: true, export_only: [name]});
-  f.run(name + '-reference', join(bin, 'llbc-emit-js'), [llbc, file(name + '-legacy.mjs'), bindings]);
+  f.run(name + '-reference', legacyReference(bin), [llbc, file(name + '-legacy.mjs'), bindings]);
 }
 // Neither a mutating loan nor a by-value setter followed by a reload is
 // interchangeable with the apparently identical pure result above.
@@ -156,7 +158,7 @@ for (const [index, diagnostic] of [[0, 'unsupported payload type'], [5, 'unsuppo
 function forged(change) {
   return (u, s) => {
     const src = JSON.parse(s.source_artifacts.llbc);
-    change(name => src.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name));
+    change(name => llbcDecls(src.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name));
     const bytes = JSON.stringify(src);
     s.source_artifacts.llbc = bytes;
     u.source_target.llbc_bytes = Buffer.byteLength(bytes);
@@ -236,7 +238,7 @@ copyFileSync(runtime, file('scalar.mjs'));
 assert.equal(hash(runtime), hash(file('scalar.mjs')));
 assert.doesNotMatch(read(js), /\bimport\b/);
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin, 'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-C', 'overflow-checks=on',
   join(root, 'tools/aeneas_field_stores_native.rs'), '-o', native]);

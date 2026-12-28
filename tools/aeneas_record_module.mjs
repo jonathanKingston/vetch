@@ -1,3 +1,4 @@
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {recordGroups as groups} from './aeneas_module_groups.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
@@ -122,7 +123,7 @@ const bindings = save(file('bindings.json'), {owned_collections:true});
 copyFileSync(runtime,file('scalar.mjs'));
 assert.equal(hash(runtime),hash(file('scalar.mjs')));
 const legacy = file('legacy.mjs');
-f.run('legacy',join(bin,'llbc-emit-js'),[llbc,legacy,bindings]);
+f.run('legacy',legacyReference(bin),[llbc,legacy,bindings]);
 copyFileSync(join(root,'tools/aeneas_record_module_native.rs'),file('native.rs'));
 const native = file('native');
 f.run('rustc','rustc',['--edition=2024','-Dwarnings','-C','overflow-checks=on',file('native.rs'),'-o',native]);

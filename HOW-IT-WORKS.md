@@ -20,7 +20,7 @@ result is a number. A proof can tell you which numbers are possible.
 
 ## One source, two questions
 
-![The default counter build splits at Charon LLBC. The emitter produces JavaScript and Aeneas produces a Lean model. Lean checks the files against the model.](docs/counter.svg)
+![The default counter build splits at Charon LLBC. The emitter produces JavaScript and Aeneas produces a Lean model. Lean checks the module against the model.](docs/counter.svg)
 
 **What should happen?** Charon reads the Rust compiler’s representation
 and writes `counter.llbc`, a structured description of the branches, calls
@@ -28,10 +28,10 @@ and assignments. Aeneas turns it into functions in Lean, a language for
 writing programs and checking proofs. The [bounds proof](proof/Bounded.lean)
 shows that a count from 0 to 10 stays in that range after either operation.
 
-**What will the page import?** The default emitter reads the same LLBC.
-It writes `counter.mjs` and a TypeScript declaration file. The module imports
-`scalar.mjs`, a small library of comparisons and checked arithmetic generated
-by a [Lean program](proof/ScalarEmitMain.lean).
+**What will the page import?** The compiler turns the same LLBC into
+[typed Core](crates/core-ir/README.md). Oxc builds and prints the JavaScript
+module. The browser build installs `counter.mjs` and `counter.d.mts`. The
+module contains its own argument checks and checked arithmetic.
 
 ## Follow one click
 
@@ -45,37 +45,35 @@ Here is the increment branch in [the Rust source](src/update.rs).
         }
 ```
 
-Charon makes the intermediate values explicit. The emitter gives these
-temporary values short names. In this excerpt from the generated
-`dist/counter.mjs`, `v1` holds the incoming count and `v0` holds the result.
+Charon makes the intermediate values explicit. Core divides the branch
+into blocks. In this excerpt from the checked module, `$s37_argument`
+holds the incoming count. The comparison chooses which block runs next.
 
 ```js
-  v5 = v1;
-  v4 = $lt(v5, 10);
-  if (v4) {
-    v6 = v1;
-    v7 = $add(v6, 1);
-    v0 = v7;
-  } else {
-    v0 = v1;
-  }
-  return v0;
+const $s40_value = $s37_argument;
+const $s41_value = 10;
+const $s42_value = $s40_value < $s41_value;
+if ($s42_value) {
+  return $s19_block($s37_argument, $s38_argument, $s39_argument, $s42_value, $s40_value);
+} else {
+  return $s29_block($s37_argument, $s38_argument, $s39_argument, $s42_value, $s40_value);
+}
 ```
 
-At nine, the comparison succeeds and the helper adds one. At ten, execution
-takes the other branch and never calls the helper. The [bindings](bindings.json)
-give Rust’s `update_count` the public name `update`. A second export,
-`update_mut`, constructs a local record, calls a method that mutates it and
-returns its count. Both take a number and a flag, as `dist/counter.d.mts` shows.
+At nine, the first block calls the checked addition helper. At ten, the
+second block returns the incoming count. The [counter manifest](shared-llbc-counter.json)
+gives Rust’s `update_count` the public name `update`. A second export,
+`update_mut`, constructs a local record, calls a method that mutates it
+and returns its count. Both take a number and a flag.
 
 ```ts
-export function update(count: number, increment: boolean): number;
-export function update_mut(count: number, increment: boolean): number;
+export function update(p0: number, p1: boolean): number;
+export function update_mut(p0: number, p1: boolean): number;
 ```
 
 ### Try the boundary
 
-Follow [Rebuild and verify](README.md#rebuild-and-verify) for the pinned
+Follow [the Linux build instructions](docs/ci.md#reproduce-on-linux-x86-64) for the pinned
 tools and build. From the repository root, run this in a shell with Node.
 
 ```sh
@@ -101,14 +99,14 @@ The emitter discards the original message and skips Rust stack unwinding.
 counts and both flag values in the Aeneas model. That link to Rust assumes
 the compiler, Charon and Aeneas translated the source faithfully.
 
-**Artifact validation.** The [counter certificate](proof/generated/CounterArtifact.lean)
-includes the exact text of both JavaScript files. Lean checks the parse and
-how the two exports behave under [a model of JavaScript](docs/translation-validation.md#assumptions-shared-by-every-certificate).
-For every unsigned 32-bit count and Boolean, each export returns the model’s
-answer. This checks a particular output. A compiler change needs a fresh
-check. To review a deployment, [replay the build](docs/translation-validation.md#running-and-testing)
-and compare both files byte for byte with the deployed copies. A bundler
-or minifier can produce a different program that needs its own evidence.
+**Artifact validation.** The [shared counter certificate](proof/generated/SharedLlbcCounterArtifact.lean)
+checks the exact bytes of `dist/counter-shared-llbc.mjs`. Lean parses the
+module under [a model of JavaScript](docs/translation-validation.md#assumptions-shared-by-every-certificate)
+and checks both exports against the Rust model for every unsigned 32-bit
+count and Boolean. The [installer](tools/install_backend.py) uses the same
+bytes for `dist/counter.mjs`. To review a deployment, [replay the build](docs/translation-validation.md#running-and-testing)
+and compare the served module with the checked copy. Bundling or minifying
+can change the program and requires separate evidence.
 
 **Tests.** The [native comparison](tools/compare.mjs) exercises 30 transitions
 per export. TypeScript checks declarations. Chromium drives the page, including
@@ -128,16 +126,17 @@ correct count cannot make a missing DOM element appear.
 The build produces several files for comparison. The [counter certificates](docs/translation-validation.md#the-counter-builds)
 identify exactly which modules each check reads.
 
-- **Default · `counter.mjs`.** The Rust emitter writes JavaScript directly
-  from LLBC. Keep `scalar.mjs` beside it.
-- **Opt-in · `counter-core.mjs`.** Only the selected calculation passes
-  through [Core IR](emitter/SCALAR-CORE.md), a typed intermediate language.
-  Oxc builds and prints JavaScript syntax. The original emitter still handles
-  the wrapper and its mutable record.
-- **Experimental · `counter-shared-llbc.mjs` and `counter-aeneas.mjs`.**
-  Separate frontends take LLBC or a program exported from the Lean model
-  through [the shared backend](emitter/SHARED-UNITS.md). Here the backend
-  also generates the public guards and exports.
+- **Browser counter.** `counter.mjs`, `counter-core.mjs` and
+  `counter-shared-llbc.mjs` use the same two-root LLBC module. The
+  application imports `counter.mjs`.
+- **Other checked builds.** `counter-unit-llbc.mjs` and `counter-aeneas.mjs`
+  exercise direct LLBC and Lean-exported input. Their manifests expose
+  one pure function under both public names. The browser counter compiles
+  the real mutable wrapper separately.
+- **Historical comparisons.** The feature-gated reference emitter supplies
+  older outputs under `target/legacy-reference/dist`, including the
+  [mixed counter experiment](emitter/SCALAR-CORE.md). The application
+  compiler never switches to it after a failure.
 - **Still open.** Extending those checks to every accepted Rust program,
   every translation step and the final optimised bytes requires further
   work. See the [conformance inventory](emitter/SHARED-CONFORMANCE.md).
@@ -155,8 +154,8 @@ Two examples show how the property changes with the application.
 
 - The [streaming scanner](docs/scanner.md) counts line-start heading markers.
   Split a hash and the following space across two chunks and it still counts
-  the marker. Its own certificate covers the scanner and helper under byte
-  and state assumptions, including what happens on count overflow.
+  the marker. The [compact scanner checks](docs/shared-scanner-proof.md)
+  cover particular bytes and modeled input views under stated assumptions.
 - In [TodoMVC](docs/todo-demo.md#supported-rust-and-verification), Lean checks
   properties of task IDs in the Rust model. Browser tests exercise editing
   and rendering. The model proof stops before the generated UI and DOM.

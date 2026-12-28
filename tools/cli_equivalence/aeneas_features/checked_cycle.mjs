@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from '../../llbc.mjs';
 // Authorize a silent self-edge from the original whole Charon module.
 // The fresh exit and dispatch slot are private to the extracted program.
 // Source equality is for the projection. The separate invariant proves
@@ -25,14 +26,14 @@ function outerExit(block) {
 export function projectCycle(input, names) {
   assert(names.every(name => /^AuditSource\.[a-zA-Z_][a-zA-Z0-9_]*$/.test(name)));
   const selected = names.map(n => n.slice('AuditSource.'.length));
-  const local = JSON.parse(input).translated.fun_decls.filter(f => f?.item_meta.is_local);
+  const local = llbcDecls(JSON.parse(input).translated.fun_decls).filter(f => f?.item_meta.is_local);
   const candidates = local.filter(f => {
     const rows = f.body.Structured.body.statements;
     const loop = rows[1]?.kind.Loop?.statements;
     return rows.length === 2 && loop?.length === 1 && loop[0].kind.Continue === 0;
   });
   assert.equal(candidates.length, 1, 'expected one isolated cycle');
-  const name = candidates[0].item_meta.name[1].Ident[0], index = selected.indexOf(name);
+  const name = llbcPath(candidates[0].item_meta.name)[1].Ident[0], index = selected.indexOf(name);
   assert(index >= 0, 'expected an exported cycle');
   const exits = local.some(f => outerExit(f.body.Structured.body));
   const {witness, ids, changes, projected} = selectCycles(input, selected, [name], exits);

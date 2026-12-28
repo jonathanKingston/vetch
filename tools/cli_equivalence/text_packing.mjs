@@ -1,4 +1,5 @@
 // Check moved text Result and borrowed text Option using native Rust and the frozen CLI.
+import { llbcDecls } from '../llbc.mjs';
 import {requireKernelFalseClaim} from '../lean_rejection.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -128,7 +129,7 @@ for(const width of ['host','wasm32']) {
     ['borrowed_reverse','after',shape,s=>{edge(s,1)[10].StorageDead=2;}],
   ]){
     const doc=load(input);
-    const f=doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name&&d.item_meta.is_local);
+    const f=llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name&&d.item_meta.is_local);
     edit(f.body.Structured.body.statements.map(x=>x.kind));
     assert.notDeepEqual(doc,load(input));
     const id=width+'-'+tag,js=file(id+'.mjs');

@@ -112,6 +112,137 @@ struct Loop<'a> {
     header: usize,
     slots: Vec<Symbol>,
     exit: Option<(js_tooling::Label, usize)>,
+    epilogue: Option<Epilogue>,
+}
+
+/// A functional loop starts with invariant arguments, but an LLBC loop can
+/// update an argument on a back edge. Find the invariant prefix by following
+/// slots through the same copies and identity casts as `lower_block`. The
+/// cut graph and its path count have already been bounded by `header`.
+fn invariant_prefix(function: &ValidatedFunction, header: usize) -> usize {
+    let ir = function.ir();
+    let mut first = ir.parameters.len();
+    let mut pending = vec![(header, (0..first).map(Some).collect::<Vec<_>>())];
+    while let Some((index, args)) = pending.pop() {
+        let block = &ir.blocks[index];
+        let mut slots: BTreeMap<_, _> = block
+            .parameters
+            .iter()
+            .zip(args)
+            .filter_map(|((id, _), slot)| slot.map(|i| (*id, i)))
+            .collect();
+        for instr in &block.instructions {
+            if let Operation::Copy(v) | Operation::Cast { value: v, .. } = instr.operation
+                && let Some(&slot) = slots.get(&v)
+            {
+                slots.insert(instr.result, slot);
+            }
+        }
+        for edge in super::reloop::successors(&block.terminator) {
+            let forwarded = edge.arguments.iter().map(|id| slots.get(id).copied());
+            if edge.target.0 == header {
+                first = forwarded
+                    .take(first)
+                    .enumerate()
+                    .take_while(|(i, slot)| *slot == Some(*i))
+                    .count();
+            } else {
+                pending.push((edge.target.0, forwarded.collect()));
+            }
+        }
+    }
+    first
+}
+
+struct Epilogue {
+    label: js_tooling::Label,
+    index: usize,
+    inputs: BTreeMap<ValueId, Operand>,
+}
+
+/// A record computed on the only returning path belongs after the loop if
+/// its inputs are carried slots. Trace each live parameter back through raw
+/// forwarding edges. A join, an iteration-local computation or a second
+/// return keeps the original in-loop emission.
+fn record_exit(
+    f: &ValidatedFunction,
+    header: usize,
+) -> Option<(usize, BTreeMap<ValueId, Operand>)> {
+    if !matches!(f.ir().result, Type::Record(_)) {
+        return None;
+    }
+    let blocks = &f.ir().blocks;
+    let mut returns = blocks.iter().enumerate().filter_map(|(i, b)| {
+        if let Terminator::Return(v) = b.terminator {
+            Some((i, v))
+        } else {
+            None
+        }
+    });
+    let (index, result) = returns.next()?;
+    if returns.next().is_some() || index == header {
+        return None;
+    }
+    // Packing existing slots is already a direct return. Keep its compact
+    // control flow and certified bytes. Only move computed fields past
+    // the loop when an arithmetic postcondition needs its own block.
+    if !blocks[index]
+        .instructions
+        .iter()
+        .any(|i| matches!(i.operation, Operation::Binary { .. }))
+    {
+        return None;
+    }
+    let mut reads = std::collections::BTreeSet::from([result]);
+    for i in &blocks[index].instructions {
+        match &i.operation {
+            Operation::Literal(_) => {}
+            Operation::Copy(v) => {
+                reads.insert(*v);
+            }
+            Operation::Binary { left, right, .. } => {
+                reads.extend([*left, *right]);
+            }
+            Operation::Record { fields, .. } => reads.extend(fields),
+            _ => return None,
+        }
+    }
+    let mut sources: Vec<_> = blocks[index]
+        .parameters
+        .iter()
+        .filter(|(id, _)| reads.contains(id))
+        .map(|(id, _)| (*id, *id))
+        .collect();
+    let mut at = index;
+    while at != header {
+        let mut predecessors = blocks
+            .iter()
+            .enumerate()
+            .flat_map(|(i, b)| {
+                super::reloop::successors(&b.terminator)
+                    .into_iter()
+                    .map(move |e| (i, e))
+            })
+            .filter(|(_, e)| e.target.0 == at);
+        let (from, edge) = predecessors.next()?;
+        if predecessors.next().is_some() {
+            return None;
+        }
+        for (_, id) in &mut sources {
+            let pos = blocks[at].parameters.iter().position(|p| p.0 == *id)?;
+            *id = edge.arguments[pos];
+        }
+        at = from;
+    }
+    let mut inputs = BTreeMap::new();
+    for (id, source) in sources {
+        let slot = blocks[header]
+            .parameters
+            .iter()
+            .position(|p| p.0 == source)?;
+        inputs.insert(id, Operand::Slot(slot));
+    }
+    Some((index, inputs))
 }
 
 impl Loop<'_> {
@@ -180,8 +311,18 @@ impl Loop<'_> {
         args: Vec<Operand>,
     ) -> Result<Vec<Stmt>, BuildError> {
         let block = &self.function.ir().blocks[index];
-        let mut vars: BTreeMap<ValueId, Operand> =
+        let vars: BTreeMap<ValueId, Operand> =
             block.parameters.iter().map(|p| p.0).zip(args).collect();
+        self.lower_block(m, index, vars)
+    }
+
+    fn lower_block(
+        &self,
+        m: &mut ModuleBuilder,
+        index: usize,
+        mut vars: BTreeMap<ValueId, Operand>,
+    ) -> Result<Vec<Stmt>, BuildError> {
+        let block = &self.function.ir().blocks[index];
         let mut body = vec![];
         let mut predicate = None;
         for (pos, instr) in block.instructions.iter().enumerate() {
@@ -193,7 +334,7 @@ impl Loop<'_> {
                 }
                 Operation::Literal(ref v) => {
                     let literal = match v {
-                        Value::UInt { value, .. } => unsigned::literal(*value)?,
+                        Value::UInt { ty, value } => unsigned::literal(*ty, *value)?,
                         Value::Bool(b) => Expr::boolean(*b),
                         _ => unreachable!("planned literal"),
                     };
@@ -272,6 +413,11 @@ impl Loop<'_> {
             vars.insert(instr.result, Operand::Local(value));
         }
         let mut edge = |e: &Edge| -> Result<Vec<Stmt>, BuildError> {
+            if let Some(tail) = &self.epilogue
+                && e.target.0 == tail.index
+            {
+                return Ok(vec![Stmt::break_to(&tail.label)]);
+            }
             let args: Vec<_> = e.arguments.iter().map(|v| vars[v].clone()).collect();
             if e.target.0 != self.header {
                 return self.block(m, e.target.0, args);
@@ -285,7 +431,10 @@ impl Loop<'_> {
             }
             let carried = (0..self.slots.len()).map(Operand::Slot).collect();
             let body = self.block(m, self.header, carried)?;
-            if let Some((label, slot)) = &self.exit {
+            if let Some(tail) = &self.epilogue {
+                init.push(Stmt::labeled_loop(&tail.label, body));
+                init.extend(self.lower_block(m, tail.index, tail.inputs.clone())?);
+            } else if let Some((label, slot)) = &self.exit {
                 init.push(Stmt::labeled_loop(label, body));
                 init.push(Stmt::return_(Expr::local(&self.slots[*slot])));
             } else {
@@ -337,22 +486,32 @@ pub(super) fn lower(
         .iter()
         .map(|_| m.symbol("carried"))
         .collect::<Result<_, _>>()?;
-    // On functional loops the invariant parameters precede the carried
-    // locals. Only reuse a slot of the result type on a terminating edge.
+    // Use the first carried word on an exit. Its old value is dead after
+    // the result expression, and the loop checker reads this slot back.
     let ir = function.ir();
-    let first = ir.parameters.len();
-    let exit = if word_offsets
-        && ir.result == Type::UInt(core_ir::UInt::U32)
-        && ir.blocks[header]
+    let exit = if word_offsets && ir.result == Type::UInt(core_ir::UInt::U32) {
+        let first = invariant_prefix(function, header);
+        if ir.blocks[header]
             .parameters
             .get(first)
             .is_some_and(|p| p.1 == ir.result)
-    {
-        Some((m.label("done")?, first))
+        {
+            Some((m.label("done")?, first))
+        } else {
+            None
+        }
     } else {
         None
     };
     let plan = Loop {
+        epilogue: match record_exit(function, header) {
+            Some((index, inputs)) => Some(Epilogue {
+                index,
+                inputs,
+                label: m.label("done")?,
+            }),
+            None => None,
+        },
         exit,
         function,
         bounds,
@@ -367,4 +526,61 @@ pub(super) fn lower(
         parameters.iter().cloned().map(Operand::Local).collect(),
     )?;
     Ok(Stmt::function(entry, parameters, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_ir::{Block, Function, Instruction, PointerWidth, UInt};
+
+    #[test]
+    fn forwarded_copies_are_invariant_but_a_swap_on_one_back_edge_is_not() {
+        let word = Type::UInt(UInt::U32);
+        let params = |a, b, c| {
+            vec![
+                (ValueId(a), Type::Bool),
+                (ValueId(b), word),
+                (ValueId(c), word),
+            ]
+        };
+        let edge = |target, ids: [usize; 3]| Edge {
+            target: BlockId(target),
+            arguments: ids.map(ValueId).to_vec(),
+        };
+        // The second back edge passes through another block, renumbers
+        // the parameters and copies a word before forwarding it.
+        for (back, expected) in [([4, 7, 6], 3), ([4, 6, 7], 1)] {
+            let f = Function {
+                parameters: vec![Type::Bool, word, word],
+                result: word,
+                blocks: vec![
+                    Block {
+                        parameters: params(10, 11, 12),
+                        instructions: vec![],
+                        terminator: Terminator::Jump(edge(1, [10, 11, 12])),
+                    },
+                    Block {
+                        parameters: params(0, 1, 2),
+                        instructions: vec![],
+                        terminator: Terminator::Branch {
+                            condition: ValueId(0),
+                            yes: edge(1, [0, 1, 2]),
+                            no: edge(2, [0, 1, 2]),
+                        },
+                    },
+                    Block {
+                        parameters: params(4, 5, 6),
+                        instructions: vec![Instruction {
+                            result: ValueId(7),
+                            operation: Operation::Copy(ValueId(5)),
+                        }],
+                        terminator: Terminator::Jump(edge(1, back)),
+                    },
+                ],
+            }
+            .validate(PointerWidth::Bits64)
+            .unwrap();
+            assert_eq!(invariant_prefix(&f, 1), expected);
+        }
+    }
 }

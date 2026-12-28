@@ -1,4 +1,5 @@
 // Complete input, all roots, both panic sites and the observable join.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -60,7 +61,7 @@ for(const m of [old,js]) {
 }
 assert.equal(touches,0);
 const doc=JSON.parse(readFileSync(source));
-const body=(d,n)=>d.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===n).body.Structured.body.statements;
+const body=(d,n)=>llbcDecls(d.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===n).body.Structured.body.statements;
 const choice=s=>s.find(v=>v.kind.Switch).kind.Switch;
 // Change the actual increment. Normal continuations must observe the write
 // exactly once. The early return must not observe it and panic must not join.

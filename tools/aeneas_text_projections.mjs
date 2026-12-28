@@ -1,9 +1,11 @@
 // Select the unchanged pass and norm roots. The Pattern-dependent
 // functions in this source are outside the scope of this extraction.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {checkViewOffsets} from './aeneas_view_offsets.mjs';
 import {copyFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {createHash} from 'node:crypto';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
@@ -85,7 +87,7 @@ reject('missing-authority', bare, plain, 'expected closed text operations or sha
 // signature and the borrow itself, beyond merely authenticating its bytes.
 function editLoan(id, mutate, error) {
   const original = load(llbc);
-  const pass = original.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === 'pass');
+  const pass = llbcDecls(original.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === 'pass');
   const input = pass.signature.inputs[0].Untagged.Ref, result = pass.signature.output.Untagged.Ref;
   assert.deepEqual(input, result);
   assert.equal(result[2], 'Shared');
@@ -102,7 +104,7 @@ editLoan('wrong-lifetime', (_, result) => { result[0] = 'Static'; }, 'expected a
 const bindings = save(file('bindings.json'), {owned_collections:true, export_only:names});
 copyFileSync(runtime, file('scalar.mjs'));
 const legacy = file('legacy.mjs');
-f.run('legacy', join(bin,'llbc-emit-js'), [llbc, legacy, bindings]);
+f.run('legacy', legacyReference(bin), [llbc, legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024','-C','overflow-checks=on','--cfg','native_oracle',source,'-o',native]);
 const results = f.run('rows', native, []);

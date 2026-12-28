@@ -13,10 +13,10 @@ fn find(source: &Value, name: &str) -> l::Id {
         .as_array()
         .unwrap()
         .iter()
+        .filter_map(|slot| slot.get("Ok"))
         .find(|d| {
             d["item_meta"]["name"]
-                .as_array()
-                .and_then(|path| path.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|last| last["Ident"][0] == name)
         })
         .unwrap()["def_id"]
@@ -61,10 +61,11 @@ fn actual_set_all_preserves_distinct_captures_checked_index_and_setter() {
             2649
         ]
     );
-    let block = "/translated/fun_decls/121/body/Structured/body/statements/8/kind/Loop/statements";
+    let block =
+        "/translated/fun_decls/121/Ok/body/Structured/body/statements/8/kind/Loop/statements";
     let changed = format!("{block}/35/kind/Switch/branches/0/statements");
     let inherited =
-        "/translated/trait_impls/34/implied_trait_refs/0/skip_binder/Untagged/kind/TraitImpl/id";
+        "/translated/trait_impls/34/Ok/implied_trait_refs/0/skip_binder/Untagged/kind/TraitImpl/id";
     for (path, replacement) in [
         (format!("{block}/12/kind/Switch/data/fallback"), json!(1)),
         (

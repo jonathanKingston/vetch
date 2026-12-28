@@ -33,7 +33,7 @@ fn fixture(bytes: u8) -> Json {
     source
 }
 fn statements(s: &mut Json) -> &mut Vec<Json> {
-    s["translated"]["fun_decls"][0]["body"]["Structured"]["body"]["statements"]
+    s["translated"]["fun_decls"][0]["Ok"]["body"]["Structured"]["body"]["statements"]
         .as_array_mut()
         .unwrap()
 }
@@ -191,7 +191,7 @@ fn u8_dead_valid_switches_emit_no_work_and_live_initializedness_is_preserved() {
 fn u8_switches_in_loops_transfer_changed_local_state_without_u8_arithmetic() {
     for bytes in [4, 8] {
         let mut source = fixture(bytes);
-        let f = &mut source["translated"]["fun_decls"][0];
+        let f = &mut source["translated"]["fun_decls"][0]["Ok"];
         f["signature"]["inputs"][1] = ty("U32");
         f["body"]["Structured"]["locals"]["locals"][2]["ty"] = ty("U32");
         f["body"]["Structured"]["locals"]["locals"]

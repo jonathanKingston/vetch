@@ -153,6 +153,7 @@ fn run(path: &Path, exact: bool) {
         let functions = raw["translated"]["fun_decls"].as_array_mut().unwrap();
         let original = functions
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|d| d["def_id"] == declaration.def_id)
             .unwrap();
         let atom = original.pointer_mut(&pointer).unwrap();
@@ -170,6 +171,7 @@ fn run(path: &Path, exact: bool) {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|d| d["def_id"] == witness.clone.declaration)
         .unwrap();
     let helper_body = helper["body"]["Structured"]["body"]["statements"]

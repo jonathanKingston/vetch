@@ -65,7 +65,7 @@ private def loadWidth (slice32 : Bool) (moduleName headerPath llbcPath leanPath 
     throw (IO.userError "source target artifact byte count mismatch")
   let llbc ← checked (Json.parse (← IO.FS.readFile llbcPath))
   let (targetKey,pointerBytes) ← checked (do
-    unless (← text llbc "charon_version") == "0.1.336" && (← (← llbc.getObjVal? "has_errors").getBool?) == false do
+    unless (← text llbc "charon_version") == "0.1.343" && (← (← llbc.getObjVal? "has_errors").getBool?) == false do
       throw "source target Charon version/errors mismatch"
     let translated ← llbc.getObjVal? "translated"
     unless (← text translated "preset") == "Aeneas" do throw "source target Charon preset mismatch"

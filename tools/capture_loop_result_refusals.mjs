@@ -15,7 +15,7 @@ assert(stage&&root&&output&&scope,'usage: capture_loop_result_refusals.mjs STAGE
 const hash=data=>createHash('sha256').update(data).digest('hex');
 const flags=['-j1','-M4096','-DElab.async=false','-DwarningAsError=true'];
 const env={...process.env,LEAN_PATH:join(root,'target/aeneas-loop-proof')+':'+stage+':'+process.env.LEAN_PATH};
-const models=['AeneasSourceTarget','AeneasScalar','AeneasEncoding','AeneasUnsigned','AeneasLoopState','AeneasLoopResult'];
+const models=['AeneasSourceTarget','AeneasBorrowedText','AeneasScalar','AeneasEncoding','AeneasUnsigned','AeneasLoopState','AeneasLoopResult'];
 const capture={scope,kernelFlags:flags,models:Object.fromEntries(models.map(model=>[model,{
  sourceSha256:hash(readFileSync(join(root,'proof',model+'.lean'))),
  compiledSha256:hash(readFileSync(join(stage,model+'.olean')))}]))};

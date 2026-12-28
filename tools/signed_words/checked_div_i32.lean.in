@@ -1,0 +1,74 @@
+theorem checked_checked_div_i32 (x y : I32) :
+    OptionAgreement (SignedModel.checked_div_i32 x y) signed ((I32.checked_div x y).map signed)
+      Actual.program "checked_div_i32" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_checked_div_i32 (pairOk x y) ?_
+  have hx : -2147483648 ≤ x.val ∧ x.val ≤ 2147483647 := by
+    have h : -2147483648 ≤ x.val ∧ x.val < 2147483648 := x.hBounds
+    omega
+  have hy : -2147483648 ≤ y.val ∧ y.val ≤ 2147483647 := by
+    have h : -2147483648 ≤ y.val ∧ y.val < 2147483648 := y.hBounds
+    omega
+  have info := I32.checked_div_bv_spec x y
+  simp only [I32.min_eq] at info
+  cases h : I32.checked_div x y with
+  | none =>
+    unfold I32.checked_div at h
+    rw [h] at info
+    change y.val = 0 ∨ (x.val = -2147483648 ∧ y.val = -1) at info
+    refine ⟨7#i32, by simp [SignedModel.checked_div_i32, Aeneas.Std.lift, I32.checked_div, h], ?_⟩
+    rcases info with zero | ⟨minimum, minus⟩ <;> option_body
+  | some z =>
+    unfold I32.checked_div at h
+    rw [h] at info
+    have nz : y.val ≠ 0 := info.1
+    have over : ¬ (x.val = -2147483648 ∧ y.val = -1) := info.2.1
+    have val : z.val = x.val.tdiv y.val := info.2.2.1
+    have hz : -2147483648 ≤ z.val ∧ z.val < 2147483648 := z.hBounds
+    have norm := normalize (x.val.tdiv y.val) (by omega)
+    refine ⟨z, by simp [SignedModel.checked_div_i32, Aeneas.Std.lift, I32.checked_div, h], ?_⟩
+    conv => lhs; whnf
+    resolve_frame
+    let ls : Locals := [⟨"$s5_argument", false, .num x.val⟩, ⟨"$s6_argument", false, .num y.val⟩,
+                        ⟨"$s9_value", true, .num x.val⟩, ⟨"$s10_value", true, .num y.val⟩]
+    let test := Expr.or (.bin .strictEq (.var "$s10_value") (.lit (.num 0)))
+      (.and (.bin .strictEq (.var "$s9_value") (.lit (.num (-2147483648))))
+        (.bin .strictEq (.var "$s10_value") (.lit (.num (-1)))))
+    have pass : evalExpr 20 Actual.program "fixture" ls [] test = .ok (.bool false, []) := by
+      by_cases minimum : x.val = -2147483648
+      · have ne : y.val ≠ -1 := fun eq => over ⟨minimum, eq⟩
+        simp [test, ls, evalExpr, lookup, List.find?, binary, Lit.value, minimum, ne,
+          nz, Bind.bind, Except.bind, pure, Except.pure]
+      simp [test, ls, evalExpr, lookup, List.find?, binary, Lit.value, minimum, nz,
+        Bind.bind, Except.bind, pure, Except.pure]
+    let record := Expr.object .record [("value", Parse.signedQuotient "$s9_value" "$s10_value")]
+    have q := quotient_eval (p := Actual.program) (path := "fixture") (ls := ls) (h := [])
+      (f := 7) (a := "$s9_value") (b := "$s10_value") (by rfl) (by rfl) hx hy nz
+    rw [(quotient_exact x.val y.val hx hy nz).2.2.2.2, norm, ← val] at q
+    have cell : evalExpr 20 Actual.program "fixture" ls [] record =
+        .ok (.ref 0, privateHeap (some (signed z))) := by
+      unfold record
+      rw [evalExpr, evalFields, q]
+      rfl
+    have evaluated : evalExpr 21 Actual.program "fixture" ls [] (.cond test .null record) =
+        .ok (.ref 0, privateHeap (some (signed z))) := by
+      rw [evalExpr, pass]
+      exact cell
+    let decl := Stmt.decl true [("$s11_value", some (.cond test .null record))]
+    have step : execStmt 23 Actual.program "fixture" ls [] decl =
+        .ok (.next, ls ++ [⟨"$s11_value", true, .ref 0⟩], privateHeap (some (signed z))) := by
+      unfold decl
+      simp only [execStmt, execDecl, evaluated]
+      rfl
+    have bindValues (rest : List Stmt) :
+        execList 26 Actual.program "fixture"
+          (bindParams ["$s5_argument", "$s6_argument"] [.num x.val, .num y.val]) []
+          (.decl true [("$s9_value", some (.var "$s5_argument"))] ::
+           .decl true [("$s10_value", some (.var "$s6_argument"))] :: decl :: rest) =
+        execList 23 Actual.program "fixture" (ls ++ [⟨"$s11_value", true, .ref 0⟩])
+          (privateHeap (some (signed z))) rest := by
+      change execList 24 Actual.program "fixture" ls [] (decl :: rest) = _
+      rw [execList, step]
+      rfl
+    dsimp [decl, record, test, Parse.signedQuotient] at bindValues
+    simp only [bindValues]
+    rfl

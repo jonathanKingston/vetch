@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -11,8 +12,8 @@ const snapshotVector = root === 'observe_snapshot_vec';
 const observesAppend = root === 'observe_vec_append' || snapshotVector;
 const observesText = root === 'observe_text_helper' || observesAppend;
 const original = JSON.parse(readFileSync(source, 'utf8'));
-const hasTextHost = original.translated.fun_decls.some(declaration =>
-    declaration?.item_meta.is_extern && declaration.item_meta.name.at(-1)?.Ident?.[0] === 'text_word');
+const hasTextHost = llbcDecls(original.translated.fun_decls).some(declaration =>
+    declaration?.item_meta.is_extern && declaration.item_meta.name.Untagged.elem?.Ident?.[0] === 'text_word');
 
 const snapshot = root === 'observe_snapshot';
 const staticHost = root === 'observe_static_host';
@@ -37,8 +38,8 @@ if (hasTextHost) {
     targets.imports.text_word = ['./fixture-host.mjs', 'text_word'];
     targets.host_signatures.text_word = [['text'], 'u32'];
 }
-if (original.translated.fun_decls.some(declaration =>
-    declaration?.item_meta.is_extern && declaration.item_meta.name.at(-1)?.Ident?.[0] === 'read_host')) {
+if (llbcDecls(original.translated.fun_decls).some(declaration =>
+    declaration?.item_meta.is_extern && declaration.item_meta.name.Untagged.elem?.Ident?.[0] === 'read_host')) {
     targets.imports.read_host = ['./fixture-host.mjs', 'read_host'];
     targets.host_signatures.read_host = [['u32', 'text', 'u32'], 'u32'];
 }
@@ -151,8 +152,8 @@ if (snapshot) {
 }
 
 function inventory(doc) {
-    const declaration = doc.translated.fun_decls.find(f =>
-        f?.item_meta.name.at(-1).Ident?.[0] === root);
+    const declaration = llbcDecls(doc.translated.fun_decls).find(f =>
+        f?.item_meta.name.Untagged.elem.Ident?.[0] === root);
     const originals = declaration.body.Structured.body.statements;
     const site = originals.find(s => {
         const borrow = s.kind.Assign?.[1]?.Ref;
@@ -163,8 +164,8 @@ function inventory(doc) {
     assert(site, 'missing original two-phase receiver');
     const borrow = site.kind.Assign[1].Ref;
     const receiver = borrow.place.kind.Projection?.[0] ?? borrow.place;
-    const callee = readonly && doc.translated.fun_decls.find(f =>
-        f?.item_meta.name.at(-1)?.Ident?.[0] === (staticHost ? 'observe_static' : readonlyHost ? 'observe' : 'read_shared')).def_id;
+    const callee = readonly && llbcDecls(doc.translated.fun_decls).find(f =>
+        f?.item_meta.name.Untagged.elem?.Ident?.[0] === (staticHost ? 'observe_static' : readonlyHost ? 'observe' : 'read_shared')).def_id;
     const call = originals.find(s => readonly
         ? s.kind.Call?.call.func.Regular.kind.Fun === callee
         : s.kind.Call?.call.args.some(a => a.Move?.kind.Local === site.kind.Assign[0].kind.Local));
@@ -287,8 +288,8 @@ if (root === 'observe_release' || observesAppend) {
     );
 }
 if (observesText) {
-    const describe = docName => original.translated.fun_decls.find(f =>
-        f?.item_meta.name.at(-1)?.Ident?.[0] === docName);
+    const describe = docName => llbcDecls(original.translated.fun_decls).find(f =>
+        f?.item_meta.name.Untagged.elem?.Ident?.[0] === docName);
     const target = describe(observesAppend ? 'prepare_append' : 'load_word').def_id;
     controls.push(
         ['wrong-text-call-region', 'storage call region instantiation mismatch', ({originals}) => {
@@ -297,11 +298,11 @@ if (observesText) {
             helper.kind.Call.call.func.Regular.generics.regions[0].Body = 1000000;
         }],
         ['foreign-text-callee-abi', 'closed text callee requires exact readonly regions and an owned result', (_, copy) => {
-            const helper = copy.translated.fun_decls.find(f => f?.def_id === target);
+            const helper = llbcDecls(copy.translated.fun_decls).find(f => f?.def_id === target);
             helper.signature.abi = 'C';
         }],
         ['escaping-text-result', 'closed text callee requires exact readonly regions and an owned result', (_, copy) => {
-            const helper = copy.translated.fun_decls.find(f => f?.def_id === target);
+            const helper = llbcDecls(copy.translated.fun_decls).find(f => f?.def_id === target);
             helper.signature.output = structuredClone(helper.signature.inputs[0]);
         }],
     );
@@ -310,8 +311,8 @@ if (observesText) {
     installText(() => { throw textFailure; });
     assert.throws(() => observe_and_update(1), error => error === textFailure);
 }
-const nominal = name => original.translated.type_decls.find(
-    type => type?.item_meta.name.at(-1)?.Ident?.[0] === name,
+const nominal = name => llbcDecls(original.translated.type_decls).find(
+    type => type?.item_meta.name.Untagged.elem?.Ident?.[0] === name,
 )?.def_id;
 const constructor = (statements, id) => statements.find(statement =>
     statement.kind.Assign?.[1]?.Aggregate?.[0]?.Adt?.[0].id === id &&

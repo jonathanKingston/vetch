@@ -42,7 +42,7 @@ fn retained_mount_drops(body: &Value, app: l::Id) -> Vec<&Value> {
 fn verify(input: &Value, retained: bool) -> Result<bool, String> {
     let source: l::Source = serde_json::from_value(input.clone()).map_err(|e| e.to_string())?;
     assert!(!source.has_errors);
-    assert_eq!(source.charon_version, "0.1.336");
+    assert_eq!(source.charon_version, "0.1.343");
     assert_eq!(source.translated.preset, "Aeneas");
     let option = l::option_schema::identify(&source)?;
     let app = source
@@ -109,11 +109,11 @@ fn named_local<'a>(input: &'a Value, table: &str, name: &str) -> &'a Value {
         .as_array()
         .unwrap()
         .iter()
+        .filter_map(|slot| slot.get("Ok"))
         .filter(|decl| {
             decl["item_meta"]["is_local"] == true
                 && decl["item_meta"]["name"]
-                    .as_array()
-                    .and_then(|path| path.last())
+                    .pointer("/Untagged/elem")
                     .and_then(|leaf| leaf["Ident"][0].as_str())
                     == Some(name)
         });
@@ -152,6 +152,7 @@ fn actual_app_destructor(input: &mut Value) -> &mut Vec<Value> {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| decl["def_id"] == destructor)
         .unwrap();
     declaration["body"]["Structured"]["body"]["statements"]
@@ -215,6 +216,7 @@ fn retained_app_drops_model_then_listener_storage_and_preserves_unwind_order() {
                     .as_array_mut()
                     .unwrap()
                     .iter_mut()
+                    .filter_map(|slot| slot.get_mut("Ok"))
                     .find(|t| t["def_id"] == listener_id)
                     .unwrap();
                 listener["kind"]["Struct"][0]["ty"]["Untagged"]["Scalar"] = json!({
@@ -229,6 +231,7 @@ fn retained_app_drops_model_then_listener_storage_and_preserves_unwind_order() {
                 let table = d["translated"]["trait_impls"].as_array_mut().unwrap();
                 let mut impl_ = table
                     .iter()
+                    .filter_map(|slot| slot.get("Ok"))
                     .find(|entry| {
                         entry["src"] == "Normal"
                             && entry["impl_trait"]["generics"]["types"][0]["Untagged"]["Adt"]["id"]
@@ -239,7 +242,7 @@ fn retained_app_drops_model_then_listener_storage_and_preserves_unwind_order() {
                 impl_["def_id"] = json!(99999);
                 impl_["impl_trait"]["generics"]["types"][0]["Untagged"]["Adt"]["id"] =
                     json!(listener_id);
-                table.push(impl_);
+                table.push(json!({"Ok":impl_}));
             },
         ),
         ("unexpected generated wire drop body", |d| {
@@ -250,6 +253,7 @@ fn retained_app_drops_model_then_listener_storage_and_preserves_unwind_order() {
                 .as_array_mut()
                 .unwrap()
                 .iter_mut()
+                .filter_map(|slot| slot.get_mut("Ok"))
                 .find(|t| t["def_id"] == app_id)
                 .unwrap();
             app["kind"]["Struct"][1]["ty"]["Untagged"]["Adt"]["generics"]["types"][0]["Untagged"]

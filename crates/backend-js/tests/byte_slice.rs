@@ -137,6 +137,92 @@ fn run(source: &str, checks: &str) {
     assert!(p.status.success(), "{}", String::from_utf8_lossy(&p.stderr));
 }
 #[test]
+fn utf8_views_preserve_native_length_bytes_and_bounds() {
+    for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let len = function(
+            vec![Type::Str],
+            t(),
+            vec![
+                instruction(1, Operation::StrAsBytes(v(0))),
+                instruction(2, Operation::ByteSliceLength(v(1))),
+            ],
+            2,
+        );
+        let get = function(
+            vec![Type::Str, t()],
+            Type::UInt(UInt::U8),
+            vec![
+                instruction(2, Operation::StrAsBytes(v(0))),
+                instruction(
+                    3,
+                    Operation::ByteSliceGet {
+                        slice: v(2),
+                        index: v(1),
+                    },
+                ),
+            ],
+            3,
+        );
+        let unit = CompilationUnit::validate(
+            vec![len, get],
+            vec![
+                Export {
+                    name: "length".into(),
+                    function: FunctionId(0),
+                },
+                Export {
+                    name: "get".into(),
+                    function: FunctionId(1),
+                },
+            ],
+            Boundary::CheckedRustText,
+            profile,
+        )
+        .unwrap();
+        let module = backend_js::lower_unit(&unit).unwrap();
+        let mut script = String::new();
+        for text in ["", "abc", "a\0z", "é", "e\u{301}", "\u{feff}🦀あ"] {
+            let input = Value::Str(text.into());
+            let literal: String = text.encode_utf16().map(|u| format!("\\u{u:04x}")).collect();
+            assert_eq!(
+                unit.execute(FunctionId(0), std::slice::from_ref(&input), 100),
+                Ok(Value::UInt {
+                    ty: UInt::Usize,
+                    value: text.len() as u64
+                })
+            );
+            script += &format!("assert.equal(m.length('{literal}'),{});", text.len());
+            for index in 0..=text.len() {
+                let args = [
+                    input.clone(),
+                    Value::UInt {
+                        ty: UInt::Usize,
+                        value: index as u64,
+                    },
+                ];
+                let got = unit.execute(FunctionId(1), &args, 100);
+                if let Some(&byte) = text.as_bytes().get(index) {
+                    assert_eq!(
+                        got,
+                        Ok(Value::UInt {
+                            ty: UInt::U8,
+                            value: u64::from(byte)
+                        })
+                    );
+                    script += &format!("assert.equal(m.get('{literal}',{index}),{byte});");
+                } else {
+                    assert_eq!(got, Err(ExecutionError::Trap(Trap::IndexOutOfBounds)));
+                    script +=
+                        &format!("assert.throws(()=>m.get('{literal}',{index}),/Rust panic/);");
+                }
+            }
+        }
+        script += r"for (const s of ['\ud800', 'x\udc00', 1, null]) assert.throws(()=>m.length(s), TypeError);";
+        run(module.source(), &script);
+    }
+}
+
+#[test]
 fn byte_views_length_checked_get_copies_and_closed_calls_match_core_both_profiles() {
     for profile in [PointerWidth::Bits32, PointerWidth::Bits64] {
         let unit = unit(profile);
@@ -504,6 +590,14 @@ fn bounded_byte_offsets_check_every_private_argument_and_both_widths() {
         )
     };
     for width in [PointerWidth::Bits32, PointerWidth::Bits64] {
+        let bounded = bounded_unit(vec![caller(v(1)), getter.clone()], width);
+        assert!(matches!(
+            backend_js::bounded_byte_reads(&bounded),
+            Some(backend_js::ByteReads::BoundedWords { reuse_guard: false })
+        ));
+        let from_getter = bounded_unit(vec![caller(v(4)), getter.clone()], width);
+        assert!(backend_js::bounded_byte_reads(&from_getter).is_none());
+        assert!(backend_js::bounded_byte_reads(&unit(width)).is_none());
         for reuse_guard in [true, false] {
             let read = |fs| {
                 backend_js::lower_unit_with_byte_reads(

@@ -226,7 +226,7 @@ impl<'a> Body<'a> {
         let app = reference(local_type(slots, 1)?, "Mut", bound)?;
         let event = reference(local_type(slots, 2)?, "Shared", bound)?;
         if source.has_errors
-            || source.charon_version != "0.1.336"
+            || source.charon_version != "0.1.343"
             || source.translated.preset != "Aeneas"
             || !unit_type(unit)
             || raw["locals"]["arg_count"] != 2

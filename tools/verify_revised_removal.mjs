@@ -1,5 +1,6 @@
 // Fresh revised app through the normal opt-in CLI. This compares only the
 // fixed-order teardown. Neither generated module is edited for execution.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
@@ -134,7 +135,7 @@ for(const mode of ['invalid','bad-unit','throw-result']){
 }
 
 const input=JSON.parse(readFileSync(source,'utf8'));
-const steps=(doc,name)=>doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name)
+const steps=(doc,name)=>llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name)
   .body.Structured.body.statements.map(row=>row.kind);
 const calls=(doc,name)=>steps(doc,name).filter(k=>k.Call).map(k=>k.Call);
 let refused=0;

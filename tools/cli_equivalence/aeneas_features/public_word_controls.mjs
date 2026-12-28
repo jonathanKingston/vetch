@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 // Reject invalid public word signatures before invoking the proof worker.
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
@@ -21,7 +22,7 @@ for (const [id, reason, edit] of [
 ]) {
   const doc = load(join(work, 'inputs/bit_ops.llbc'));
   const t = doc.translated;
-  const decl = t.fun_decls.find(d => d?.item_meta.name.at(-1).Ident[0] === 'and_i32');
+  const decl = llbcDecls(t.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident[0] === 'and_i32');
   assert.equal(decl.signature.output.Untagged.Scalar.Integer.Signed, 'I32');
   edit(decl, t);
   const dest = file(id + '.mjs'), evidence = file(id + '-proof');

@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -41,9 +42,9 @@ assert.equal(readFileSync(join(out, 'unit.d.mts'), 'utf8'),
     'export function make_output(p0: number): $Record0;\n');
 
 function inventory(doc) {
-    const functions = doc.translated.fun_decls;
+    const functions = llbcDecls(doc.translated.fun_decls);
     const constructor = functions.find(f => f?.item_meta.diagnostic_item === 'vec_new');
-    const entry = functions.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === 'make_output');
+    const entry = functions.find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === 'make_output');
     const body = entry.body.Structured.body.statements;
     const invocation = body.find(s => s.kind.Call?.call.func.Regular.kind.Fun === constructor.def_id).kind.Call;
     const generated = invocation.on_unwind.statements.find(s => s.kind.Drop).kind.Drop;

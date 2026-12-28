@@ -2,7 +2,8 @@
 
 The reference is the production compiler at `3769bd9cf01e5d05ab036a0cef144ded7c1ea92b`,
 tree `6f282140f402bd888eead287bcb3ac435e43e85f`. [Reconstruction](../archive_oracle.sh)
-checks the Git tree before [building it separately](../reference.sh).
+checks the Git tree and applies the [Charon 0.1.343 input adapter](../charon-343.patch)
+before [building it separately](../reference.sh).
 The candidate here is **llbc-emit-js-reviewed**, invoked with three positional paths
 and no compiler on PATH. It is opt-in. The ordinary `--shared` command and the
 standalone binary have different authority. Neither the default nor the old printer
@@ -29,6 +30,15 @@ candidate bytes, and requires exit 1, exact stderr, no process fault and no
 outputs on a refusal. A new admission needs a reviewed change to its expected
 outcome plus its own source, runtime and refusal tests. Keep the original
 fingerprints and sets fixed when adding probes.
+
+The Charon 0.1.336 audit fingerprint was
+`5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11`.
+Replaying all 512 commands with 0.1.343 changed 15 JavaScript files, all
+for `generics`. Its function table grew from 63 to 67 slots. Private names
+`$f56` and `$f57` moved up by two and `$f63` through `$f89` moved up by
+four. Applying just these renames to the old outputs reproduces the new
+fingerprint. All declarations and bindings stayed byte-identical. The
+runner checks the new bytes directly.
 
 | Frozen selection at candidate `89b82350` | Both emit | Only reference | Only candidate | Both refuse |
 |---|---:|---:|---:|---:|
@@ -135,8 +145,14 @@ assumes the state actions agree with their implementations.
   declaration checks. Vectors include NaN, signed zero, overflow, empty
   arrays, payload variants, Unicode and mutable arguments. Observations
   include state on failure and whether the result aliases a direct input.
-* The two isolated sets still have six and two additional admissions. The
-  three selected-root differences with an unsupported sibling remain.
+* The reviewed package now emits 11 isolated commands, six extra commands
+  and four module commands that the reference refuses. The [regression
+  checks](admissions.mjs) exercise ten changes since the earlier inventory.
+  These cover both byte-sum bindings, two mutable vector writes, five
+  text functions and both exports of `bad_unknown`. The checks include
+  bounds failures, mutation state, UTF-8 lengths and integer overflow.
+  These ten commands have no reference output and stay outside the
+  paired totals. The three selected-root differences remain.
   Outputs for the two invalid CLI references stay separate. See the
   [binding and late-read restrictions](../README.md) before evaluating a
   switch. Generated examples cannot decide arbitrary getter behavior,

@@ -7,6 +7,7 @@ import {artifacts,Contracts,load,moduleAt,save} from '../../cli_parity/checks.mj
 import {calls,observe} from '../module_link/vectors.mjs';
 
 import {isolated} from './isolated_calls.mjs';
+import {checkAdmissions} from './admissions.mjs';
 
 const [dir,scalar]=process.argv.slice(2).map(x=>resolve(x));
 const report=load(join(dir,'report.json'));
@@ -44,6 +45,7 @@ for(const [cohort,expected,vectors] of [['isolated',45,isolated],['extra',42,cal
   assert.equal(comparisons,cohort==='isolated'?130:112);
   outcomes[cohort]={commands:rows.length,comparisons};
 }
+await checkAdmissions(dir,report,types);
 types.check();
 save(join(dest,'results.json'),outcomes);
 console.log('Isolated LLBC runtime and TS',outcomes);

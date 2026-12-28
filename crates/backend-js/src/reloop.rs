@@ -15,7 +15,7 @@
 //! destination still reads, then jumps. Other blocks alias their
 //! predecessor's evaluated arguments. Every emitted path ends in a return,
 //! throw, `break` or `continue`, so no labelled body falls through.
-use core_ir::{Edge, Function, Terminator};
+use core_ir::{Block, Edge, Function, Operation, Terminator};
 use js_tooling::{BuildError, Expr, Label, ModuleBuilder, Stmt, Symbol};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,6 +81,8 @@ pub(super) struct Shape {
     /// The forward predecessor of a block emitted in place.
     pub single: Vec<Option<usize>>,
     children: Vec<Vec<usize>>,
+    /// Nearest strictly dominating loop header, i.e. the enclosing JS loop.
+    enclosing: Vec<Option<usize>>,
 }
 
 impl Shape {
@@ -200,8 +202,15 @@ impl Shape {
             }
         }
         let mut children = vec![vec![]; n];
+        let mut enclosing = vec![None; n];
         for &b in order.iter().skip(1) {
-            children[idom[b]].push(b);
+            let parent = idom[b];
+            children[parent].push(b);
+            enclosing[b] = if header[parent] {
+                Some(parent)
+            } else {
+                enclosing[parent]
+            };
         }
         Some(Self {
             order,
@@ -210,6 +219,7 @@ impl Shape {
             merge,
             single,
             children,
+            enclosing,
         })
     }
 
@@ -239,6 +249,9 @@ pub(super) enum Exit {
 
 pub(super) struct Emitter<'a> {
     pub shape: &'a Shape,
+    ir: &'a Function,
+    /// Inner loop header -> unique in-place step emitted after that loop.
+    steps: BTreeMap<usize, usize>,
     pub bodies: Vec<Option<Vec<Stmt>>>,
     pub exits: Vec<Option<Exit>>,
     pub slots: Vec<Vec<Symbol>>,
@@ -250,7 +263,7 @@ impl Emitter<'_> {
     pub fn new<'a>(
         m: &mut ModuleBuilder,
         shape: &'a Shape,
-        ir: &Function,
+        ir: &'a Function,
     ) -> Result<Emitter<'a>, BuildError> {
         let n = ir.blocks.len();
         let mut slots = vec![vec![]; n];
@@ -273,6 +286,8 @@ impl Emitter<'_> {
         }
         Ok(Emitter {
             shape,
+            ir,
+            steps: BTreeMap::new(),
             bodies: (0..n).map(|_| None).collect(),
             exits: (0..n).map(|_| None).collect(),
             slots,
@@ -303,7 +318,19 @@ impl Emitter<'_> {
             Exit::Done(_) => unreachable!("an edge leaves the predecessor"),
         };
         debug_assert_eq!(out.target, block);
-        std::mem::take(&mut out.args)
+        let args = std::mem::take(&mut out.args);
+        // A single-predecessor latch that jumps straight to the outer
+        // header can follow the inner loop. Only its original incoming
+        // edge may break that loop. All other paths still transfer away.
+        let step = &self.ir.blocks[block];
+        if let Some(inner) = self.shape.enclosing[block]
+            && let Terminator::Jump(next) = &step.terminator
+            && self.shape.enclosing[inner] == Some(next.target.0)
+            && visible_after_loop(step, next, &args, &self.slots[inner])
+        {
+            self.steps.entry(inner).or_insert(block);
+        }
+        args
     }
 
     /// The whole function body, starting at the entry block.
@@ -331,10 +358,14 @@ impl Emitter<'_> {
         // The latest join is outermost, so its code comes last.
         joins.sort_by_key(|&c| std::cmp::Reverse(self.shape.rank[c]));
         let inner = self.within(m, x, &joins)?;
-        Ok(match self.loops.get(&x) {
-            Some(label) => vec![Stmt::labeled_loop(label, inner)],
-            None => inner,
-        })
+        let Some(label) = self.loops.get(&x) else {
+            return Ok(inner);
+        };
+        let mut body = vec![Stmt::labeled_loop(label, inner)];
+        if let Some(&step) = self.steps.get(&x) {
+            body.extend(self.tree(m, step)?);
+        }
+        Ok(body)
     }
 
     fn within(
@@ -385,6 +416,11 @@ impl Emitter<'_> {
     ) -> Result<Vec<Stmt>, BuildError> {
         let t = out.target;
         if !self.shape.slotted(t) {
+            if let Some(inner) = self.shape.enclosing[t]
+                && self.steps.get(&inner) == Some(&t)
+            {
+                return Ok(vec![Stmt::break_to(&self.loops[&inner])]);
+            }
             // The target's parameters were bound from these arguments.
             return self.tree(m, t);
         }
@@ -407,6 +443,32 @@ impl Emitter<'_> {
         });
         Ok(body)
     }
+}
+
+/// The inner header slots are declared outside its loop. The condition
+/// and other iteration-local bindings go out of scope on break. LLBC can
+/// forward dead parameters for those bindings, so inspect actual uses.
+/// A payload projection is observable even if its parameter is unused.
+fn visible_after_loop(block: &Block, next: &Edge, args: &[Arg], slots: &[Symbol]) -> bool {
+    let mut hidden = BTreeSet::new();
+    for ((id, _), arg) in block.parameters.iter().zip(args) {
+        let Arg::Local(local) = arg else { return false };
+        if !slots
+            .iter()
+            .any(|slot| slot.generated_name() == local.generated_name())
+        {
+            hidden.insert(*id);
+        }
+    }
+    next.arguments.iter().all(|id| !hidden.contains(id))
+        && block.instructions.iter().all(|i| match &i.operation {
+            Operation::Literal(_) => true,
+            Operation::Copy(value) | Operation::Not(value) => !hidden.contains(value),
+            Operation::Binary { left, right, .. } | Operation::Compare { left, right, .. } => {
+                !hidden.contains(left) && !hidden.contains(right)
+            }
+            _ => false,
+        })
 }
 
 fn read(arg: Arg) -> Expr {

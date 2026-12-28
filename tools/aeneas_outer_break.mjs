@@ -83,7 +83,7 @@ export function selectLoopExits(bytes,names) {
   visit(input.translated.fun_decls);
   const changes=[];
   for(const id of witness.functions){
-    const body=input.translated.fun_decls[id].body.Structured;
+    const body=input.translated.fun_decls[id].Ok.body.Structured;
     const len=body.locals.locals.length;
     checkLocals(body.body,len);
     transform(body,body.body,0);

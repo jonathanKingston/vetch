@@ -68,7 +68,7 @@ pub(super) fn check_declaration(
     }
     let mut expected_generics = parameters;
     expected_generics["regions"] = json!([{"index":0,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true}]);
-    expected_generics["outlives"] = json!([0,1].map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})));
+    expected_generics["outlives"] = json!([0,1].map(|n| json!({"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":n}}}},{"Var":{"Free":0}}]})));
     expected_generics["trait_clauses"] =
         json!([clause(destruct, json!({"Untagged":{"TypeVar":{"Free":1}}}))]);
     let mut generics = serde_json::to_value(&d.generics).map_err(|_| wrong())?;

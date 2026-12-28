@@ -1,0 +1,15 @@
+/-- The generic helper swaps the reversed pair. Both intermediate arrays
+    and the final object are fresh, with the signed inputs in named fields. -/
+theorem checked_make_pair (x y : I32) :
+    ∃ fuel, SignedModel.make_pair x y = .ok ⟨x, y⟩ ∧
+      callExport fuel Actual.program "fixture" "make_pair" [.num x.val, .num y.val] =
+        .ok (.ref 2, [.dense [("0", signed y), ("1", signed x)],
+          .dense [("0", signed x), ("1", signed y)],
+          .record [("left", signed x), ("right", signed y)]]) := by
+  have result : body Actual.program "make_pair" [.i32, .i32] [.num x.val, .num y.val] =
+      .ok (.ref 2, [.dense [("0", signed y), ("1", signed x)],
+        .dense [("0", signed x), ("1", signed y)],
+        .record [("left", signed x), ("right", signed y)]]) := by rfl
+  obtain ⟨f, hf⟩ := (body_sound accepts_make_pair [.num x.val, .num y.val]).1 (pairOk x y)
+    (by rw [result]; intro h; cases h)
+  exact ⟨f, rfl, hf.trans result⟩

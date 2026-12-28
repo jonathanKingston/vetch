@@ -179,6 +179,9 @@ fn invoke(r: &RecordContext<'_>, call: &l::CallStatement) -> Result<Value> {
         [a] => match s.validate_str_method(call, true)? {
             Some(Method::Trim) => Ok(Trim(moved(a)?)),
             Some(Method::IsEmpty) => Ok(Empty(moved(a)?)),
+            // The restore schedule models vector length only. A string length
+            // cannot stand in for either that operation or a callback.
+            Some(Method::Len) => Err(MISMATCH.into()),
             None => Ok(Apply(id, moved(a)?)),
         },
         _ => Err(MISMATCH.into()),

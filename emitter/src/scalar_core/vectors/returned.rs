@@ -1,4 +1,4 @@
-//! A single fresh vector returned after straight-line pushes. The
+//! A fresh vector returned after straight-line pushes or a byte-slice loop. The
 //! unhosted argument path accepts copied scalars and trivial u32/Boolean rows.
 //! A reservation may surround scalar calls, including authorized imports.
 //! No argument can observe the owner. Check the drop on each unwind edge
@@ -15,6 +15,7 @@ use crate::scalar_core::{
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+mod byte_loop;
 
 impl super::Intrinsics {
     pub(in crate::scalar_core) fn validate_returned_push(
@@ -65,7 +66,7 @@ struct Owner<'a, 's> {
     id: l::Id,
     vector: &'a l::Type,
     region_count: u64,
-    arguments: usize,
+    retired: &'a [l::Statement],
     types: BTreeMap<l::Id, &'a l::Type>,
     records: &'a RecordContext<'s>,
 }
@@ -82,7 +83,11 @@ impl Owner<'_, '_> {
             return Err(CLEANUP.into());
         };
         if !matches!(last.kind, l::StatementKind::UnwindResume)
-            || !retire_arguments(prefix, self.arguments)
+            || prefix.len() != self.retired.len()
+            || !prefix.iter().zip(self.retired).all(|(a, b)| {
+                matches!((&a.kind, &b.kind), (l::StatementKind::StorageDead(i),
+                    l::StatementKind::StorageDead(j)) if i == j)
+            })
         {
             return Err(CLEANUP.into());
         }
@@ -135,6 +140,25 @@ pub(in crate::scalar_core) fn bind<'a>(
 ) -> Result<Option<Returned<'a>>> {
     use l::StatementKind as S;
     let arguments = body.locals.arg_count;
+    if arguments == 1
+        && body
+            .body
+            .statements
+            .iter()
+            .any(|s| matches!(s.kind, S::Loop(_)))
+        && body
+            .locals
+            .locals
+            .iter()
+            .any(|l| l.index == 1 && super::super::byte_slices::slice(l.ty.get()))
+        && let Some(output) = body.locals.locals.iter().find(|l| l.index == 0)
+        && records
+            .vectors
+            .element(output.ty.get())?
+            .is_some_and(|t| super::super::byte_slices::byte(t.get()))
+    {
+        return byte_loop::bind(body, raw, records).map(Some);
+    }
     let Some((ret, prefix)) = body.body.statements.split_last() else {
         return Ok(None);
     };
@@ -207,6 +231,7 @@ pub(in crate::scalar_core) fn bind<'a>(
             let boolean = matches!(ty, l::Type::Scalar(l::Scalar::Bool));
             if let std::collections::btree_map::Entry::Vacant(entry) = witnesses.entry(boolean) {
                 entry.insert(match super::super::ty(ty) {
+                    Ok(c::Type::UInt(c::UInt::U8)) => copy::copy_u8(source)?,
                     Ok(c::Type::UInt(c::UInt::U32)) => copy::copy_u32(source)?,
                     Ok(c::Type::Bool) => copy::copy_bool(source)?,
                     Ok(c::Type::I32) => copy::copy_i32(source)?,
@@ -219,7 +244,7 @@ pub(in crate::scalar_core) fn bind<'a>(
     let vector = *types.get(&id).ok_or(BAD)?;
     let owner = Owner {
         id,
-        arguments,
+        retired,
         vector,
         types,
         records,
@@ -227,9 +252,13 @@ pub(in crate::scalar_core) fn bind<'a>(
             .as_u64()
             .ok_or(BAD)?,
     };
+    // The normal exit is the reference for all unwind paths. Validate its
+    // argument order before reporting a cleanup mismatch against it.
+    if !retire_arguments(retired, arguments) {
+        return Err(BAD.into());
+    }
     owner.resume(&new.on_unwind.statements)?;
     if id <= arguments
-        || !retire_arguments(retired, arguments)
         || mode != "Yes"
         || !matches!(start.kind, S::StorageLive(0))
         || !matches!(live.kind,S::StorageLive(k) if k==id)

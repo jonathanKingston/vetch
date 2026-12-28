@@ -1,4 +1,5 @@
 // Actual fresh Rust → LLBC → shared Core → Oxc, with native and legacy controls.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {readFileSync,writeFileSync,mkdirSync,copyFileSync,existsSync} from 'node:fs';
@@ -25,7 +26,7 @@ const arities=[3,2,1,2,2,2,2];
 run(join(bundle,'charon'),['rustc','--preset=aeneas','--sysroot=default','--no-dedup-serialized-ast',`--dest-file=${llbc}`,'--','--crate-name=loop_source','--crate-type=lib','--edition=2024','-C','overflow-checks=on','tools/loop_fixture.rs']);
 writeFileSync(manifest,JSON.stringify({roots,exports:roots.map((name,functionId)=>({name,function:functionId})),boundary:'checked_rust_scalars'}));
 run(emit,['llbc',llbc,manifest,output]);
-run(join(root,'target/emitter/debug/llbc-emit-js'),[llbc,legacy,join(root,'bindings.json')]);
+run(join(root,'target/emitter/debug/llbc-emit-js-legacy-reference'),[llbc,legacy,join(root,'bindings.json')]);
 run('rustc',['--edition=2024','-C','overflow-checks=on','tools/loop_native.rs','-o',native]);
 const requests=[];
 for(let id=0;id<arities.length;id++)for(const n of [0,1,2,3,7,16])for(const a of [0,1,7,2147483648,4294967294,4294967295])requests.push({id,n,a,b:9});
@@ -53,7 +54,7 @@ for(const [name,mutate] of [
  ['missing-fallback',data=>{u32Switch(data).fallback=null}],
  ['unknown-arm',data=>{u32Switch(data).branches[0][1]=999}],
  ['wide-tag',data=>{u32Switch(data).branches[0][0].Untagged.kind.Integer.Unsigned[1]='4294967296'}],
- ['uninitialized',data=>{const f=data.translated.fun_decls.find(f=>f&&f.item_meta.name.some(p=>JSON.stringify(p).includes('rotate')));let done=false;walk(f.body,x=>{if(!done&&x.Use&&x.Use[0]?.Move){x.Use[0].Move.kind={Local:0};done=true;}});assert(done)}],
+ ['uninitialized',data=>{const f=llbcDecls(data.translated.fun_decls).find(f=>f&&llbcPath(f.item_meta.name).some(p=>JSON.stringify(p).includes('rotate')));let done=false;walk(f.body,x=>{if(!done&&x.Use&&x.Use[0]?.Move){x.Use[0].Move.kind={Local:0};done=true;}});assert(done)}],
 ]){
  const data=structuredClone(source);mutate(data);const input=join(stage,`${name}.llbc`),out=join(stage,`${name}.mjs`);writeFileSync(input,JSON.stringify(data));
  const outputs=[out,out.replace(/\.mjs$/,'.d.mts')];requireAbsent(outputs,name);

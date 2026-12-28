@@ -1,0 +1,8 @@
+theorem checked_different {a b : Str} {x y : String}
+    (ha : decode a = some x) (hb : decode b = some y) :
+    Agreement (CollectionModel.different a b) .bool Actual.program "different" [.str x, .str y] := by
+  refine ⟨_, model_different ha hb, ?_⟩
+  change Except.ok (Value.bool (decide (Value.str x ≠ Value.str y)), []) = _
+  simp
+
+theorem guards_different : Guarded Actual.program "different" 2 := by guard_two

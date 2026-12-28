@@ -1,3 +1,4 @@
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
@@ -82,9 +83,9 @@ for (const ext of ['mjs', 'd.mts']) {
 
 const original = JSON.parse(readFileSync(source, 'utf8'));
 function parts(document) {
-    const functions = document.translated.fun_decls;
+    const functions = llbcDecls(document.translated.fun_decls);
     const declaration = functions.find(f => f?.item_meta.diagnostic_item === 'string_as_str');
-    const root = functions.find(f => f?.item_meta.name.at(-1)?.Ident?.[0] === 'restore_title');
+    const root = functions.find(f => f?.item_meta.name.Untagged.elem?.Ident?.[0] === 'restore_title');
     const body = root.body.Structured.body.statements;
     const arms = body.find(row => row.kind.Switch).kind.Switch.branches;
     const statements = arms.find(arm => arm.statements.some(row =>
@@ -214,11 +215,11 @@ for (const [name, type, column] of methodModes) {
 }
 
 function methodParts(document, rootName, method) {
-    const functions = document.translated.fun_decls;
-    const declaration = functions.find(fun => fun?.item_meta.name.at(-1)?.Ident?.[0] === method &&
-        fun.item_meta.name[1]?.Ident?.[0] === 'str');
+    const functions = llbcDecls(document.translated.fun_decls);
+    const declaration = functions.find(fun => fun?.item_meta.name.Untagged.elem?.Ident?.[0] === method &&
+        llbcPath(fun.item_meta.name)[1]?.Ident?.[0] === 'str');
     const bodyName = rootName === 'select_saved_title' ? 'select_title' : rootName;
-    const root = functions.find(fun => fun?.item_meta.name.at(-1)?.Ident?.[0] === bodyName);
+    const root = functions.find(fun => fun?.item_meta.name.Untagged.elem?.Ident?.[0] === bodyName);
     const matches = row => row.kind.Call?.call.func.Regular.kind.Fun === declaration.def_id;
     function findCall(statements) {
         const index = statements.findIndex(matches);

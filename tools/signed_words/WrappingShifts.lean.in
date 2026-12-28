@@ -1,0 +1,33 @@
+/-- The explicit unsigned mask is performed before the two checked-shift
+    branches. Neither branch can throw, even for u32::MAX. -/
+theorem wrappingCount (n : Nat) (hn : n < 4294967296) :
+    bitwise Nat.land n 31 = .num (n % 32 : Nat) := by
+  have word : toUint32 n = n := by unfold toUint32; omega
+  have mask : n &&& 31 = n % 32 := Nat.and_two_pow_sub_one_eq_mod n 5
+  change JsCore.Value.num (ofInt32Bits ((toUint32 n &&& 31) % 4294967296)) = _
+  rw [word, mask, Nat.mod_eq_of_lt (show n % 32 < 4294967296 from by omega)]
+  unfold ofInt32Bits
+  rw [ite_eq_left (by omega)]
+
+theorem countWord (n : Nat) : toUint32 (n % 32 : Nat) = n % 32 := by
+  unfold toUint32
+  omega
+
+macro "wrapping_shift " count:term : tactic => `(tactic| (
+  conv => lhs; whnf
+  resolve_frame
+  have mask := wrappingCount ($count).val ($count).hmax
+  have word := countWord ($count).val
+  have zero : toUint32 0 = 0 := rfl
+  have lo : ¬ ((($count).val % 32 : Nat) : Int) < 0 := by omega
+  have hi : ¬ ((($count).val % 32 : Nat) : Int) ≥ 32 := by omega
+  -- Keep the count as a Nat until each guard is discharged. Additional
+  -- cast rewrites can make simp unfold the unreachable panic path.
+  simp only [execList, Bind.bind, Except.bind, execStmt, execDecl, bindParams,
+    List.any_cons, String.reduceBEq, List.any_nil, Bool.or_self, Bool.false_eq_true,
+    ↓reduceIte, evalExpr, lookup, BEq.rfl, List.find?_cons_of_pos, pure, Except.pure,
+    List.cons_append, List.nil_append, List.find?, Lit.value, binary, mask, word, zero,
+    Nat.zero_mod, Nat.shiftRight_zero, lo, decide_false, ge_iff_le, hi,
+    List.length_cons, List.length_nil, Nat.zero_add, Nat.reduceAdd, List.take_succ_cons,
+    List.take_nil, Nat.dvd_refl, Nat.mod_mod_of_dvd, finish]
+))

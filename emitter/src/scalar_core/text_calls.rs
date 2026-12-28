@@ -1,11 +1,12 @@
-//! Closed, value-only calls borrowing an immutable Rust string view.
+//! Closed, value-only calls borrowing immutable string or byte views.
 //! No source reference is materialized in Core or returned from these callees.
 use super::{RecordContext, Result, l, promoted_str, wire_views};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) struct Callee {
-    strings: Vec<usize>,
+    views: Vec<usize>,
+    bytes: bool,
     regions: usize,
 }
 
@@ -36,10 +37,31 @@ pub(crate) fn describe(decl: &l::Declaration) -> Option<Result<Callee>> {
     {
         return None;
     }
-    Some(check(decl, &signature))
+    Some(check(decl, &signature, false))
 }
 
-fn check(decl: &l::Declaration, signature: &l::Signature) -> Result<Callee> {
+/// Reuse the same exact lifetime and call-site checks for immutable byte
+/// inputs. Scope this separately to unhosted scalar callers.
+pub(crate) fn describe_bytes(decl: &l::Declaration) -> Option<Result<Callee>> {
+    let sig: l::Signature = serde_json::from_value(decl.signature.clone()).ok()?;
+    if !decl.item_meta.is_local
+        || decl.item_meta.is_extern
+        || decl.src != "Normal"
+        || !sig
+            .inputs
+            .iter()
+            .any(|ty| super::byte_slices::slice(ty.get()))
+        || sig
+            .inputs
+            .iter()
+            .any(|ty| matches!(ty.get(), l::Type::Ref(..)) && !super::byte_slices::slice(ty.get()))
+    {
+        return None;
+    }
+    Some(super::byte_slices::source_regions(decl).and_then(|()| check(decl, &sig, true)))
+}
+
+fn check(decl: &l::Declaration, signature: &l::Signature, bytes: bool) -> Result<Callee> {
     const REFUSAL: &str = "closed text callee requires exact readonly regions and an owned result";
     if matches!(signature.output.get(), l::Type::Ref(..))
         || decl.signature["is_unsafe"] != false
@@ -64,7 +86,7 @@ fn check(decl: &l::Declaration, signature: &l::Signature) -> Result<Callee> {
     }
     let regions = decl.generics.get("regions").ok_or(REFUSAL)?;
     let mut used = BTreeSet::new();
-    let mut strings = Vec::new();
+    let mut views = Vec::new();
     for (index, ty) in signature.inputs.iter().enumerate() {
         let l::Type::Ref(region, _, _) = ty.get() else {
             continue;
@@ -77,7 +99,7 @@ fn check(decl: &l::Declaration, signature: &l::Signature) -> Result<Callee> {
             return Err(REFUSAL.into());
         }
         used.insert(id);
-        strings.push(index);
+        views.push(index);
     }
     for (index, region) in regions.iter().enumerate() {
         if !used.contains(&(index as u64))
@@ -90,7 +112,8 @@ fn check(decl: &l::Declaration, signature: &l::Signature) -> Result<Callee> {
         }
     }
     Ok(Callee {
-        strings,
+        views,
+        bytes,
         regions: regions.len(),
     })
 }
@@ -122,13 +145,18 @@ pub(super) fn call(
     {
         return Err("closed text call requires exact readonly body regions".into());
     }
-    for &index in &callee.strings {
+    let accepts = if callee.bytes {
+        super::byte_slices::slice
+    } else {
+        promoted_str::shared_ref
+    };
+    for &index in &callee.views {
         let Some(l::Operand::Move(place) | l::Operand::Copy(place, _)) = call.call.args.get(index)
         else {
             return Err("closed text call requires a local string view".into());
         };
         if !matches!(place.kind, l::PlaceKind::Local(_))
-            || !promoted_str::shared_ref(place.ty.get())
+            || !accepts(place.ty.get())
             || !matches!(place.ty.get(), l::Type::Ref(region, ..) if wire_views::body_region(region, bound))
         {
             return Err("closed text call requires a local string view".into());

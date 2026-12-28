@@ -62,7 +62,7 @@ const leanWidth = Number(run('runtime-width', lean, [...kernel, '--run', join(ou
 const extraction = JSON.parse(read('Lengths.llbc'));
 const targets = extraction.translated.target_information;
 assert.equal(extraction.has_errors, false);
-assert.equal(extraction.charon_version, '0.1.336');
+assert.equal(extraction.charon_version, '0.1.343');
 assert.equal(extraction.translated.preset, 'Aeneas');
 assert.equal(targets.length, 1);
 assert.equal(targets[0].value.target_pointer_size, 8);

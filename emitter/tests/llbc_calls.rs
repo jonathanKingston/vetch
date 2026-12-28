@@ -1,3 +1,4 @@
+mod support;
 use core_ir::{FunctionId, UInt, Value};
 use llbc_emit_js::compilation;
 use serde_json::{Value as Json, json};
@@ -19,7 +20,7 @@ fn call(id: usize) -> Json {
     )
 }
 fn fixture() -> Json {
-    json!({"charon_version":"0.1.336","translated":{"preset":"Aeneas","target_information":[{"key":"synthetic64","value":{"target_pointer_size":8}}],"fun_decls":[
+    json!({"charon_version":"0.1.343","translated":{"preset":"Aeneas","target_information":[{"key":"synthetic64","value":{"target_pointer_size":8}}],"fun_decls":[
         function(41,"root",vec![call(3),statement(json!("Return"))]),
         function(3,"helper",vec![statement(json!({"Assign":[place(0),{"Use":[{"Copy":[place(1),null]},null]}]})),statement(json!("Return"))])
     ],"type_decls":[],"global_decls":[]}})
@@ -29,7 +30,7 @@ fn compile(
     roots: &[&str],
     export: usize,
 ) -> Result<core_ir::CompilationUnit, String> {
-    compilation::compile("llbc", &serde_json::to_vec(source).unwrap(), &serde_json::to_vec(&json!({"roots":roots,"exports":[{"name":"run","function":export}],"boundary":"checked_rust_scalars"})).unwrap())
+    compilation::compile("llbc", &support::synthetic_llbc(source), &serde_json::to_vec(&json!({"roots":roots,"exports":[{"name":"run","function":export}],"boundary":"checked_rust_scalars"})).unwrap())
 }
 #[test]
 fn sparse_declaration_ids_are_linked_without_exposing_dependencies() {

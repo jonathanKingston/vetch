@@ -39,7 +39,7 @@ export function matrix({inputs,strict,extra,dir,work}) {
   const todo = external(empty);
   const requests = [];
   for (const [label,entry] of Object.entries(report.runs)) {
-    if (entry.command!=='llbc-emit-js'||entry.arguments[0]==='--shared') continue;
+    if (entry.command!=='llbc-emit-js-legacy-reference') continue;
     const id = label.replace(/^legacy\//,'');
     const [source,,request,...args] = entry.arguments;
     const bindings = file(request);
@@ -97,8 +97,8 @@ export function matrix({inputs,strict,extra,dir,work}) {
     ['unsupported','rotate: unsupported integer method "rotate_left"','scalar Core requires local normal callees'],
     ['unsupported_match','signed_match: public inputs must be u32, i32, f64 or bool','record/scalar frontend refuses reference or unsupported type'],
     ['owned_drop','trait implementations are outside the owned collection subset','scalar Core refuses statement/effect'],
-    // Extracted from the pinned reference tree, whose result_unwrap.rs still calls `unwrap`.
-    ['result_unwrap','force: foreign Rust call "unwrap"','scalar Core refuses generic calls'],
+    // The pinned source calls unwrap. The explicit shared CLI accepts it.
+    ['result_unwrap','force: foreign Rust call "unwrap"'],
   ]) requests.push({id:name,source:extraInput(name),bindings:name==='owned_drop'?join(root,'todo-bindings.json'):common,legacy,reason});
   assert.equal(new Set(requests.map(r=>r.id)).size,requests.length);
   for (const row of requests) {

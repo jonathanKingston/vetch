@@ -7,6 +7,19 @@ impl Unit {
     /// Its scalar error side must remain an admitted owned value. The
     /// separate plain Result output ABI can also encode a unit error.
     pub fn check_owned_results(&self) -> Result<()> {
+        // Preserve the owned record policy when an enum input selects the
+        // payload codec for a module that also exports plain record results.
+        for export in self.core.exports() {
+            if let Type::Record(id) = self.core.functions()[export.function.0].ir().result
+                && !self.sums.contains_key(&id)
+                && self.core.records()[id.0]
+                    .fields
+                    .iter()
+                    .any(|f| f.name == "__proto__")
+            {
+                return Err("unsupported record field __proto__".into());
+            }
+        }
         for (id, kind) in &self.sums {
             if *kind == Sum::Result
                 && self.core.records()[id.0].fields.iter().any(|field| {

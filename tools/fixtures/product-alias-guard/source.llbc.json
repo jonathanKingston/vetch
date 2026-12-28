@@ -1,107 +1,143 @@
 {
-  "charon_version": "0.1.336",
+  "charon_version": "0.1.343",
   "translated": {
     "preset": "Aeneas",
     "crate_name": "synthetic_product_alias",
     "type_decls": [
       {
-        "def_id": 0,
-        "item_meta": {
-          "is_local": true,
-          "is_extern": false,
-          "name": [
-            {
-              "Ident": [
-                "synthetic_product_alias",
-                null
-              ]
-            },
-            {
-              "Ident": [
-                "GoodUnit",
-                null
-              ]
+        "Ok": {
+          "def_id": 0,
+          "item_meta": {
+            "is_local": true,
+            "is_extern": false,
+            "name": {
+              "Untagged": {
+                "parent": {
+                  "Untagged": {
+                    "parent": null,
+                    "elem": {
+                      "Ident": [
+                        "synthetic_product_alias",
+                        null
+                      ]
+                    }
+                  }
+                },
+                "elem": {
+                  "Ident": [
+                    "GoodUnit",
+                    null
+                  ]
+                }
+              }
             }
-          ]
-        },
-        "generics": {},
-        "kind": {
-          "Struct": []
+          },
+          "generics": {},
+          "kind": {
+            "Struct": []
+          }
         }
       },
       {
-        "def_id": 1,
-        "item_meta": {
-          "is_local": true,
-          "is_extern": false,
-          "name": [
-            {
-              "Ident": [
-                "synthetic_product_alias",
-                null
-              ]
-            },
-            {
-              "Ident": [
-                "BadWord",
-                null
-              ]
+        "Ok": {
+          "def_id": 1,
+          "item_meta": {
+            "is_local": true,
+            "is_extern": false,
+            "name": {
+              "Untagged": {
+                "parent": {
+                  "Untagged": {
+                    "parent": null,
+                    "elem": {
+                      "Ident": [
+                        "synthetic_product_alias",
+                        null
+                      ]
+                    }
+                  }
+                },
+                "elem": {
+                  "Ident": [
+                    "BadWord",
+                    null
+                  ]
+                }
+              }
             }
-          ]
-        },
-        "generics": {},
-        "kind": {
-          "Struct": []
+          },
+          "generics": {},
+          "kind": {
+            "Struct": []
+          }
         }
       },
       {
-        "def_id": 2,
-        "item_meta": {
-          "is_local": true,
-          "is_extern": false,
-          "name": [
-            {
-              "Ident": [
-                "synthetic_product_alias",
-                null
-              ]
-            },
-            {
-              "Ident": [
-                "BadFlag",
-                null
-              ]
+        "Ok": {
+          "def_id": 2,
+          "item_meta": {
+            "is_local": true,
+            "is_extern": false,
+            "name": {
+              "Untagged": {
+                "parent": {
+                  "Untagged": {
+                    "parent": null,
+                    "elem": {
+                      "Ident": [
+                        "synthetic_product_alias",
+                        null
+                      ]
+                    }
+                  }
+                },
+                "elem": {
+                  "Ident": [
+                    "BadFlag",
+                    null
+                  ]
+                }
+              }
             }
-          ]
-        },
-        "generics": {},
-        "kind": {
-          "Struct": []
+          },
+          "generics": {},
+          "kind": {
+            "Struct": []
+          }
         }
       },
       {
-        "def_id": 3,
-        "item_meta": {
-          "is_local": true,
-          "is_extern": false,
-          "name": [
-            {
-              "Ident": [
-                "synthetic_product_alias",
-                null
-              ]
-            },
-            {
-              "Ident": [
-                "BadProduct",
-                null
-              ]
+        "Ok": {
+          "def_id": 3,
+          "item_meta": {
+            "is_local": true,
+            "is_extern": false,
+            "name": {
+              "Untagged": {
+                "parent": {
+                  "Untagged": {
+                    "parent": null,
+                    "elem": {
+                      "Ident": [
+                        "synthetic_product_alias",
+                        null
+                      ]
+                    }
+                  }
+                },
+                "elem": {
+                  "Ident": [
+                    "BadProduct",
+                    null
+                  ]
+                }
+              }
             }
-          ]
-        },
-        "generics": {},
-        "kind": {
-          "Struct": []
+          },
+          "generics": {},
+          "kind": {
+            "Struct": []
+          }
         }
       }
     ],

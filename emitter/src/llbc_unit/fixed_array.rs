@@ -12,6 +12,7 @@ const SCHEDULE: &str =
 
 pub(super) enum Lookup {
     Inline(Vec<u32>),
+    Bytes(Vec<u8>),
     Bound,
 }
 
@@ -215,8 +216,8 @@ pub(super) fn check(
     Ok(Lookup::Inline(values))
 }
 
-pub(super) fn lower(values: Vec<u32>) -> c::Function {
-    let word = c::Type::UInt(c::UInt::U32);
+pub(super) fn lower<T: Into<u64>>(width: c::UInt, values: Vec<T>) -> c::Function {
+    let word = c::Type::UInt(width);
     let input = c::ValueId(0);
     let mut instructions = vec![];
     let mut emit = |operation| {
@@ -228,13 +229,13 @@ pub(super) fn lower(values: Vec<u32>) -> c::Function {
         .into_iter()
         .map(|n| {
             emit(c::Operation::Literal(c::Value::UInt {
-                ty: c::UInt::U32,
-                value: u64::from(n),
+                ty: width,
+                value: n.into(),
             }))
         })
         .collect();
     let array = emit(c::Operation::Array {
-        element: c::UInt::U32,
+        element: width,
         values,
     });
     let index = emit(c::Operation::Cast {

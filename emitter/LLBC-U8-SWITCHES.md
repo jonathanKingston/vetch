@@ -1,12 +1,15 @@
 # Typed U8 switches: scanner dependency
 
-This isolated change ports typed `u8` integer switches to the opt-in shared LLBC
-frontend on repaired PR95 head `f67540632226e54456d8fc59a9f0429f20f253b2`.
-The original feature and durable controls are retained from `2e1afbd`, `4e38f44`,
-`446c03f`, and `30b3fc9`, originally based on frozen61 `d44c8fb`. It reuses existing Core `UInt::U8`, equality,
-branches and backend representation. It changes neither Core nor the arithmetic
-policy, pointer-target metadata, public ABI or scanner/array/slice admission.
-The legacy compiler and Aeneas frontend are unchanged.
+The shared LLBC frontend used by the default compiler checks typed `u8`
+integer switches. [The focused test](../tools/verify_llbc_u8_switches.mjs)
+uses direct unit emission and the separate feature-gated legacy binary.
+The ordinary public-byte checks also run in [the syntax suite](../tools/verify_syntax.py).
+
+The original port used PR95 head `f67540632226e54456d8fc59a9f0429f20f253b2`.
+Its controls derive from `2e1afbd`, `4e38f44`, `446c03f` and `30b3fc9` on
+baseline `d44c8fb`. It reused Core `UInt::U8`, equality, branches and
+the existing backend representation. The scope and receipts below
+describe that port.
 
 The single `SwitchPlan::validate` handles original-source preflight and both live
 CPS and CFG paths. Unsigned plans carry the validated U8 or U32 kind. Tag width

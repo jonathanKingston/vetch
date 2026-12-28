@@ -191,7 +191,7 @@ pub(crate) fn check<'s>(
         return Err(SHAPE.into());
     };
     require(
-        source.charon_version == "0.1.336"
+        source.charon_version == "0.1.343"
             && source.translated.preset == "Aeneas"
             && !source.has_errors
             && callbacks.state_export == root.def_id

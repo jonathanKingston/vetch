@@ -11,10 +11,10 @@ It covers the subset the emitter, the Lean scalar runtime and the input guards
 print: module imports and exports, function declarations, block-scoped `let`
 and `const`, assignment (`=`, `+=`, `-=`) to locals and object fields, `if`,
 labelled `while`, `switch` with JavaScript fall-through, `break`, `continue`,
-`return`, `throw`, calls, object literals, fixed dense array literals and literal-index accesses,
+`return`, `throw`, calls, object literals, fixed dense array literals and own-slot accesses,
 `Uint8Array` length and indexing,
-`+`, `-`, `%`, `&`, `|`, `^`, `<<`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
-`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Object.keys` on ordinary records, `Number(x)` on numbers, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
+`+`, `-`, `*`, `%`, `&`, `|`, `^`, `<<`, `>>`, `>>>`, comparisons, strict equality, `!`, `&&`, `||`, `typeof`,
+`Number.isInteger`, `Array.isArray`, `Object.hasOwn` with a literal key, `Object.keys` on ordinary records, exact `BigInt(x)` and `Number(x)` conversions, `s.isWellFormed()` on strings, `instanceof Uint8Array` and `new Error(...)`.
 
 ## Fidelity rules
 
@@ -24,7 +24,9 @@ particular:
 
 * Numbers are integers. `+` and `-` are exact while the result's magnitude is
   at most `2^53`, where every integer is a double; beyond that the result is
-  stuck rather than rounded. `-0`, `NaN`, fractions and infinities cannot arise.
+  stuck. Multiplication on safe integers rounds to binary64. A product
+  that evaluates to negative zero is stuck unless an immediate `+ 0`
+  converts it to positive zero. `NaN`, fractions and infinities cannot arise.
 * Operators never coerce: `<` needs two numbers, `!` and conditions need a
   Boolean, a property read needs an own property. Anything else is stuck.
 * String values represent Unicode scalar sequences. On those receivers the
@@ -33,11 +35,14 @@ particular:
   a method call on a non-string receiver stuck.
 * Locals may not shadow one another, so block scoping is the prefix of the
   local list that existed when the block started.
-* The globals `undefined`, `Number`, `Array`, `Uint8Array`, `Error`, `TypeError` and
+* The globals `undefined`, `Number`, `BigInt`, `Array`, `Uint8Array`, `Error`, `TypeError` and
   `RangeError` are assumed to be the unmodified built-ins.
 * `Array.isArray` observes the array brand of modeled dense arrays only. Proxies
   (including revoked proxies), exotic objects and host mutation of intrinsics
   are outside the model. It does not inspect array properties or prototypes.
+* Dense arrays have no inherited index properties. Computed reads use integer
+  indices from 0 through 4294967294. Missing slots in this range yield
+  `undefined`. Other numeric property names are outside this rule.
 * `Object.keys` models ordinary records with distinct own enumerable string
   data properties in creation order. It sorts array-index keys before the
   other names. It does not model coercions, proxy traps, getters, non-enumerable
@@ -73,12 +78,19 @@ inductive BinOp where
   | add | sub | lt | gt | le | ge | strictEq | strictNe
   /-- `%`, modelled for a non-negative dividend and a positive divisor only. -/
   | rem
+  /-- `(x % y) | 0` converts a possibly negative zero to the Number +0. -/
+  | remI32
   /-- `&`, `|`, `^` and `>>>` on integers, through ToInt32 / ToUint32. -/
   | band | bor | bxor | ushr
-  /-- `<<`: the left operand through ToInt32, shifted by the masked count. -/
+  /-- `<<`: masked on numbers and exact on non-negative BigInts. -/
   | shl
   /-- `*` of safe integers, rounded to a double. -/
   | mul
+  /-- `(x * y) + 0` on safe integers. The addition converts -0 to +0
+      and preserves every other finite binary64 product, even after rounding. -/
+  | mulAddZero
+  /-- `>>`: sign-extending on numbers and exact on non-negative BigInts. -/
+  | shr
   deriving DecidableEq, Repr
 
 /-- A dense literal has own data properties "0", "1", ... . We only model
@@ -112,15 +124,16 @@ inductive Expr where
   | bin (op : BinOp) (left right : Expr)
   | and (left right : Expr)
   | or (left right : Expr)
-  /-- `Number(arg)`: only a number argument is modeled (it is returned as is). -/
+  /-- `Number(arg)` accepts an existing number or an exactly representable BigInt. -/
   | toNumber (arg : Expr)
   | isWellFormed (receiver : Expr)
   | isArray (arg : Expr)
   | hasOwn (arg : Expr) (key : Name)
   /-- `test ? yes : no`: only a Boolean test is modeled. -/
   | cond (test yes no : Expr)
-  /-- `Math.floor(left / right)`, the only use of `/` modeled: for a
-  non-negative integer `left` and positive integer `right` it is integer division. -/
+  /-- Integer division of a nonnegative left operand by a positive right operand.
+      Models `Math.floor(left / right)` and the magnitude step in the parsed
+      signed quotient declaration. -/
   | floorDiv (left right : Expr)
   /-- A module-level `const`, read from the module's instance. -/
   | global (name : Name)
@@ -135,6 +148,8 @@ inductive Expr where
   `len` copies of `value`, for a length that is an array index count
   (`0 ≤ len < 2^32`; other numbers throw a `RangeError`, not modeled). -/
   | arrayFill (value len : Expr)
+  /-- `BigInt(arg)` on integer Numbers in the exact range. -/
+  | toBigInt (arg : Expr)
   /-- `void Array.prototype.sort.call(array, (a, b) => a - b)`: sorts a dense
   array of numbers in place, ascending, and gives `undefined`. ES2019 requires
   a stable sort; for numbers a stable sort's result is the ascending order, and
@@ -307,9 +322,9 @@ def getField (h : Heap) (v : Value) (key : Name) : Except Fault Value :=
     | some (.record fields) => match fields.lookup key with
       | some v => .ok v
       | none => .error .stuck
-    -- A dense array's slots are `"0"`, `"1"`, ..., so its `length` is how many.
     | some (.dense fields) => match fields.lookup key with
       | some v => .ok v
+      -- Only fixed, contiguous own slots can be created, with no extension or deletion.
       | none => if key == "length" then .ok (.num fields.length) else .error .stuck
     | some (.bytes contents) =>
         if key == "length" then .ok (.num contents.length) else
@@ -352,7 +367,11 @@ def getIndex (h : Heap) (v i : Value) : Except Fault Value :=
     -- A dense array's slot `i`, `undefined` past its end (no hole and no
     -- inherited index property is modeled).
     | some (.dense fields) =>
-        if 0 ≤ i then .ok ((fields.lookup (toString i.toNat)).getD .undef) else .error .stuck
+        if 0 ≤ i then
+          match fields.lookup (toString i.toNat) with
+          | some x => .ok x
+          | none => if i < 4294967295 then .ok .undef else .error .stuck
+        else .error .stuck
     | _ => .error .stuck
   | .undef, _ | .null, _ => .error .thrown
   | _, _ => .error .stuck
@@ -465,11 +484,20 @@ def binary : BinOp → Value → Value → Except Fault Value
   | .strictNe, x, y => .ok (.bool (decide (x ≠ y)))
   -- A negative dividend may give `-0`, a zero divisor `NaN`: both are unmodelled.
   | .rem, .num x, .num y => if 0 ≤ x ∧ 0 < y then .ok (.num (x % y)) else .error .stuck
+  -- In the fused expression no code can observe the sign of a zero
+  -- remainder before ToInt32. A zero divisor remains outside the model.
+  | .remI32, .num x, .num y =>
+    if y ≠ 0 ∧ x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 then
+      .ok (bitwise Nat.lor (x.tmod y) 0)
+    else .error .stuck
   | .band, .num x, .num y => .ok (bitwise Nat.land x y)
   | .bor, .num x, .num y => .ok (bitwise Nat.lor x y)
   | .bxor, .num x, .num y => .ok (bitwise Nat.xor x y)
   -- The shift count is ToUint32 of the right operand, masked to five bits.
   | .ushr, .num x, .num y => .ok (.num ((toUint32 x) >>> (toUint32 y % 32)))
+  -- Number::signedRightShift applies ToInt32 before sign extension.
+  -- Lean's Int shift floors division by a power of two, including for negative inputs.
+  | .shr, .num x, .num y => .ok (.num (ofInt32Bits (toUint32 x) >>> (toUint32 y % 32)))
   -- Shifting the unsigned pattern and keeping 32 bits gives the same bits as ToInt32.
   | .shl, .num x, .num y => .ok (.num (ofInt32Bits ((toUint32 x <<< (toUint32 y % 32)) % 4294967296)))
   -- A product of safe integers, rounded to a double as JavaScript does; `-0`
@@ -478,10 +506,24 @@ def binary : BinOp → Value → Value → Except Fault Value
     if x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 ∧ ¬ (x * y = 0 ∧ (x < 0 ∨ y < 0)) then
       .ok (.num (roundDouble (x * y)))
     else .error .stuck
+  | .mulAddZero, .num x, .num y =>
+    if x.natAbs ≤ 2 ^ 53 ∧ y.natAbs ≤ 2 ^ 53 then
+      .ok (.num (roundDouble (x * y)))
+    else .error .stuck
   -- BigInt arithmetic is exact; comparisons of two BigInts compare their values.
   | .add, .big x, .big y => .ok (.big (x + y))
   | .sub, .big x, .big y => .ok (.big (x - y))
   | .mul, .big x, .big y => .ok (.big (x * y))
+  -- Nonnegative BigInts use all bits of both operands, without a Number conversion.
+  | .bxor, .big x, .big y =>
+    if 0 ≤ x ∧ 0 ≤ y then .ok (.big (Nat.xor x.toNat y.toNat)) else .error .stuck
+  | .rem, .big x, .big y => if 0 ≤ x ∧ 0 < y then .ok (.big (x % y)) else .error .stuck
+  -- This subset only needs non-negative BigInts and counts below 64.
+  -- Unlike a Number shift, the BigInt shift itself never truncates to a word.
+  | .shl, .big x, .big y =>
+    if 0 ≤ x ∧ 0 ≤ y ∧ y < 64 then .ok (.big (x.toNat <<< y.toNat : Nat)) else .error .stuck
+  | .shr, .big x, .big y =>
+    if 0 ≤ x ∧ 0 ≤ y ∧ y < 64 then .ok (.big (x.toNat >>> y.toNat : Nat)) else .error .stuck
   | .lt, .big x, .big y => .ok (.bool (decide (x < y)))
   | .gt, .big x, .big y => .ok (.bool (decide (x > y)))
   | .le, .big x, .big y => .ok (.bool (decide (x ≤ y)))
@@ -630,6 +672,7 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
         let (v, h) ← evalExpr f p path ls h a
         match v with
         | .num n => return (.num n, h)
+        | .big n => return (← exact n, h)
         | _ => .error .stuck
     | .isWellFormed a => do
         let (v, h) ← evalExpr f p path ls h a
@@ -682,6 +725,11 @@ def evalExpr : Nat → Program → String → Locals → Heap → Expr → Excep
           if 0 ≤ k ∧ k < 4294967296 then
             .ok (.ref h.length, h ++ [.dense ((List.range k.toNat).map fun i => (toString i, x))])
           else .error .stuck
+        | _ => .error .stuck
+    | .toBigInt a => do
+        let (v, h) ← evalExpr f p path ls h a
+        match v with
+        | .num n => if -exactLimit ≤ n ∧ n ≤ exactLimit then return (.big n, h) else .error .stuck
         | _ => .error .stuck
     | .sortNumbers d a => do
         let (v, h) ← evalExpr f p path ls h a
@@ -903,6 +951,9 @@ def declaredIn : List Stmt → List Name
   | _ :: rest => declaredIn rest
 
 structure Context where
+  /-- Locals that can already be present at entry to a nested block.
+      A declaration in that block hides such a local even before its initializer. -/
+  locals : List Name := []
   labels : List Name := []
   inLoop : Bool := false
   inBreakable : Bool := false
@@ -934,15 +985,23 @@ def stmtOk : Nat → Context → Stmt → Bool
         !cx.labels.contains l && !cx.blockLabels.contains l &&
         stmtOk f { cx with blockLabels := l :: cx.blockLabels } body
 
-/-- A statement list forming one scope: its declarations are distinct. -/
+/-- A scope cannot redeclare any existing outer local. A name from a closed
+    block can be reused later. Unbound local reads already get stuck. -/
 def listOk : Nat → Context → List Stmt → Bool
   | 0, _, _ => false
-  | f + 1, cx, body => distinct (declaredIn body) && stmtsOk f cx body
+  | f + 1, cx, body =>
+      let names := declaredIn body
+      distinct names && names.all (fun n => !cx.locals.contains n) &&
+        stmtsOk f cx body
 
 def stmtsOk : Nat → Context → List Stmt → Bool
   | 0, _, _ => false
   | _ + 1, _, [] => true
-  | f + 1, cx, s :: rest => stmtOk f cx s && stmtsOk f cx rest
+  | f + 1, cx, s :: rest =>
+      let next := match s with
+        | .decl _ bindings => { cx with locals := bindings.map (·.1) ++ cx.locals }
+        | _ => cx
+      stmtOk f cx s && stmtsOk f next rest
 end
 
 /- No statement declares any of `names`, at any depth. The parser reads
@@ -968,9 +1027,7 @@ def stmtsAvoid (names : List Name) : Nat → List Stmt → Bool
 end
 
 def Function.wellFormed (fn : Function) : Bool :=
-  distinct fn.params &&
-  fn.params.all (fun n => !(declaredIn fn.body).contains n) &&
-  listOk 100000 {} fn.body
+  distinct fn.params && listOk 100000 { locals := fn.params } fn.body
 
 def Module.localNames (m : Module) : List Name :=
   m.functions.map (·.name) ++ m.imports.flatMap (·.names.map (·.2))

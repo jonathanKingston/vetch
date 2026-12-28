@@ -1,3 +1,4 @@
+import { llbcPath } from './llbc.mjs';
 // Read the pinned Aeneas factory forms. The reader alone is insufficient.
 // Reconstruct each term independently and require the Lean kernel to check
 // its equation and the functional document before considering it evidence.
@@ -21,10 +22,10 @@ export function readSource(text, original, sites, roots) {
   assert.doesNotMatch(text, /\bsorry(?:Ax)?\b|\badmit\b/);
   const [constructor,accessor] = roots.map(ident);
   const local = id => {
-    const f = original.translated.fun_decls[word(id)];
+    const f = original.translated.fun_decls[word(id)].Ok;
     assert.equal(f.def_id,id);
-    assert.equal(f.item_meta.name.length,2);
-    return ident(f.item_meta.name[1].Ident[0]);
+    assert.equal(llbcPath(f.item_meta.name).length,2);
+    return ident(llbcPath(f.item_meta.name)[1].Ident[0]);
   };
   const blocks = text.split('\n\n').map(s => s.slice(s.indexOf(' -/\n')+4).replace(/\s+/g,' ').trim());
   const body = name => one(blocks.filter(s => s.startsWith('def '+ident(name)+' ')));

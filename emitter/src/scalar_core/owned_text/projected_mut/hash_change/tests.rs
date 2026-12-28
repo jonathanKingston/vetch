@@ -76,9 +76,9 @@ fn original_hashchange_checks_clear_capture_order_comparisons_and_setter() {
             },
         })
     );
-    let selected = "/translated/fun_decls/110/body/Structured/body/statements/16/kind/Switch/branches/6/statements";
-    let route = "/translated/fun_decls/99/body/Structured/body/statements";
-    let setter = "/translated/fun_decls/118/body/Structured/body/statements";
+    let selected = "/translated/fun_decls/110/Ok/body/Structured/body/statements/16/kind/Switch/branches/6/statements";
+    let route = "/translated/fun_decls/99/Ok/body/Structured/body/statements";
+    let setter = "/translated/fun_decls/118/Ok/body/Structured/body/statements";
     for (path, value) in [
         (
             format!("{selected}/1/kind/Assign/1/Aggregate/0/Adt/1"),

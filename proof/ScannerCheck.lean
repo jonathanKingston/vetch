@@ -21,22 +21,29 @@ set_option maxRecDepth 100000
 namespace ScannerCheck
 open Aeneas Aeneas.Std JsCore JsCore.Scalar JsCore.Sym AeneasJsCoreScalar
 
-/-- One scanner iteration on the loop state `[phase, headings, offset]`. -/
+/-- The compact LLBC byte tests, with the byte and the checked next offset in locals 3 and 4. -/
+def dispatch : Tree :=
+  .branch (.atom (.equal (.local 3) (.lit 10)))
+    (.next [.lit 0, .local 1, .local 4])
+    (.branch (.atom (.equal (.local 3) (.lit 35)))
+      (.branch (.atom (.equal (.local 0) (.lit 0)))
+        (.next [.lit 1, .local 1, .local 4])
+        (.next [.lit 2, .local 1, .local 4]))
+      (.branch (.atom (.not (.equal (.local 3) (.lit 32))))
+        (.next [.lit 2, .local 1, .local 4])
+        (.branch (.atom (.not (.equal (.local 0) (.lit 1))))
+          (.next [.lit 2, .local 1, .local 4])
+          (.bind .add (.local 1) (.lit 1) (.next [.lit 2, .local 5, .local 4])))))
+
+/-- One iteration of the installed module's while-true loop. The index guard
+and checked increment are both justified by the byte-slice length bound. -/
 def body : Tree :=
-  .branch (.atom (.less (.local 2) (.byteLen 0)))
-    (.let_ (.byteAt 0 (.local 2))
-      (.let_ (.plus (.local 2) (.lit 1))
-        (.branch (.atom (.equal (.local 3) (.lit 10)))
-          (.next [.lit 0, .local 1, .local 4])
-          (.branch (.atom (.equal (.local 3) (.lit 35)))
-            (.branch (.atom (.equal (.local 0) (.lit 0)))
-              (.next [.lit 1, .local 1, .local 4])
-              (.next [.lit 2, .local 1, .local 4]))
-            (.branch (.atom (.equal (.local 3) (.lit 32)))
-              (.branch (.atom (.equal (.local 0) (.lit 1)))
-                (.bind .add (.local 1) (.lit 1) (.next [.lit 2, .local 5, .local 4]))
-                (.next [.lit 2, .local 1, .local 4]))
-              (.next [.lit 2, .local 1, .local 4]))))))
+  .branch (.atom (.boolean true))
+    (.branch (.atom (.not (.less (.local 2) (.byteLen 0))))
+      (.exit [.local 0, .local 1, .local 2])
+      (.branch (.atom (.greaterEq (.local 2) (.lit 4294967295)))
+        .panic
+        (.let_ (.byteAt 0 (.local 2)) (.bind .add (.local 2) (.lit 1) dispatch))))
     (.exit [.local 0, .local 1, .local 2])
 
 def after : Tree := .record [("phase", .local 0), ("headings", .local 1)]
@@ -81,13 +88,24 @@ theorem body_step (p h o b : Nat) (hh : h ≤ u32Max) (ho : o < cs.length) (hcb 
     rw [evalE.eq_14, hb, evalE.eq_2]
     have c : (0 : Int) ≤ o ∧ b ≤ 255 := ⟨by omega, hb255⟩
     simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Int.toNat_natCast, hcb, ite_yes c]
-  have hplus : evalE ps ([.num p, .num h, .num o] ++ [.num b]) (.plus (.local 2) (.lit 1)) =
-      some (.num ((o + 1 : Nat) : Int)) := by
-    rw [evalE.eq_12, evalE.eq_2, lit_eval ps _ 1 (by decide)]
-    have c : (0 : Int) ≤ o ∧ (0 : Int) ≤ ((1 : Nat) : Int) ∧ (o : Int) + ((1 : Nat) : Int) ≤ u32Max := by
+  have hindex : evalE ps [.num p, .num h, .num o] (.greaterEq (.local 2) (.lit 4294967295)) =
+      some (.bool false) := by
+    rw [evalE.eq_8, evalE.eq_2, lit_eval ps _ _ (by decide)]
+    have hi : ¬ (o : Int) ≥ ((4294967295 : Nat) : Int) := by unfold u32Max at hlen; omega
+    simp only [compareNum, List.getElem?_cons_succ, List.getElem?_cons_zero, decide_eq_false hi]
+  have hplus :
+      checked .add (evalE ps ([.num p, .num h, .num o] ++ [.num b]) (.local 2))
+        (evalE ps ([.num p, .num h, .num o] ++ [.num b]) (.lit 1)) =
+      .ok (.num ((o + 1 : Nat) : Int)) := by
+    rw [evalE.eq_2, lit_eval ps _ 1 (by decide)]
+    have args : (0 : Int) ≤ o ∧ (o : Int) ≤ u32Max ∧ (0 : Int) ≤ ((1 : Nat) : Int) ∧
+        ((1 : Nat) : Int) ≤ u32Max := by unfold u32Max at hlen ⊢; omega
+    have sum : (0 : Int) ≤ (o : Int) + ((1 : Nat) : Int) ∧ (o : Int) + ((1 : Nat) : Int) ≤ u32Max := by
       unfold u32Max at hlen ⊢; omega
-    simp only [List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_zero]
-    rw [ite_yes c]
+    simp only [List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_zero,
+      checked, Op.apply]
+    rw [ite_yes args]
+    simp only [sum.1, sum.2, and_self, ite_true]
     simp only [Nat.cast_add, Nat.cast_one]
   have L2 : ∀ (k : Nat) (hk : k ≤ 4294967295) (i : Nat) (v : Value),
       ([.num p, .num h, .num o] ++ [.num b] ++ [.num ((o + 1 : Nat) : Int)])[i]? = some v →
@@ -104,7 +122,9 @@ theorem body_step (p h o b : Nat) (hh : h ≤ u32Max) (ho : o < cs.length) (hcb 
     rw [evalT.eq_7]
     simp only [evalAll, evalE.eq_2, lit_eval ps _ k hk, List.cons_append, List.nil_append, List.getElem?_cons_succ,
       List.getElem?_cons_zero, Option.bind_some, Bind.bind, Pure.pure]
-  simp only [body, evalT.eq_3, Cond.expr, hless, evalT.eq_10, hat, hplus]
+  simp only [body, evalT.eq_3, Cond.expr, evalE.eq_4, evalE.eq_11, hless, Bool.not_true, hindex, evalT.eq_10, hat]
+  rw [evalT.eq_4, hplus]
+  simp only [dispatch, evalT.eq_3, Cond.expr, evalE.eq_11]
   simp only [e3 10 (by decide), e3 35 (by decide), e3 32 (by decide), e0 0 (by decide), e0 1 (by decide),
     equalValues, nx 0 (by decide), nx 1 (by decide), nx 2 (by decide)]
   unfold ScannerJs.step
@@ -132,7 +152,7 @@ theorem body_step (p h o b : Nat) (hh : h ≤ u32Max) (ho : o < cs.length) (hcb 
       have LJ : JsLoops.u32Max = 4294967295 := rfl
       have c1 : (0 : Int) ≤ (h : Int) ∧ (h : Int) ≤ u32Max ∧ (0 : Int) ≤ ((1 : Nat) : Int) ∧
           ((1 : Nat) : Int) ≤ u32Max := by unfold u32Max at hh ⊢; omega
-      simp only [m10, m35, m', m'', LJ, eq_self_iff_true, decide_true, decide_false, true_and, and_true, false_and, and_false, ite_true, ite_false, Nat.cast_add, Nat.cast_one]
+      simp only [m10, m35, m', m'', LJ, Bool.not_true, eq_self_iff_true, decide_true, decide_false, true_and, and_true, false_and, and_false, ite_true, ite_false, Nat.cast_add, Nat.cast_one]
       rw [evalT.eq_4, evalE.eq_2, lit_eval ps _ 1 (by decide)]
       simp only [List.cons_append, List.nil_append, List.getElem?_cons_succ, List.getElem?_cons_zero, checked,
         Op.apply]
@@ -149,9 +169,9 @@ theorem body_step (p h o b : Nat) (hh : h ≤ u32Max) (ho : o < cs.length) (hcb 
           unfold u32Max; omega
         simp only [c, and_false, ite_false, room]
     · have np : decide ((p : Int) = 1) = false := by simp only [decide_eq_false_iff_not]; omega
-      simp only [m10, m35, m', m'', np, p1, eq_self_iff_true, decide_true, decide_false, true_and, and_true, false_and, and_false, ite_true, ite_false, Nat.cast_add, Nat.cast_one]
+      simp only [m10, m35, m', m'', np, p1, Bool.not_true, Bool.not_false, eq_self_iff_true, decide_true, decide_false, true_and, and_true, false_and, and_false, ite_true, ite_false, Nat.cast_add, Nat.cast_one]
   · have n32 : decide ((b : Int) = ((32 : Nat) : Int)) = false := by simp only [decide_eq_false_iff_not]; omega
-    simp only [n10, n35, n32, b10, b35, b32, eq_self_iff_true, decide_true, decide_false, true_and, and_true, false_and, and_false, ite_true, ite_false, Nat.cast_add, Nat.cast_one]
+    simp only [n10, n35, n32, b10, b35, b32, Bool.not_false, eq_self_iff_true, decide_true, decide_false, true_and, and_true, false_and, and_false, ite_true, ite_false, Nat.cast_add, Nat.cast_one]
 
 omit hbyte in
 theorem body_end (p h o : Nat) (ho : cs.length ≤ o) :

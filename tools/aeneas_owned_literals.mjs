@@ -1,9 +1,11 @@
 // Check the same owned literal as a direct export and through a fresh record.
 // Keep the raw spelling, the model-bound source and the exact-byte certificate.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync, mkdirSync, renameSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -107,16 +109,16 @@ function rebind(document, args, edit) {
 }
 const invalid = 'expected a bound String literal and optional fresh record';
 function statements(doc, name) {
-  const fn = doc.translated.fun_decls.find(d => d?.item_meta.name.at(-1).Ident?.[0] === name);
+  const fn = llbcDecls(doc.translated.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident?.[0] === name);
   return fn.body.Structured.body.statements.map(s => s.kind);
 }
 for (const [label, edit, diagnostic = invalid] of [
   ['length', (_, s, d) => rebind(d, s, input => {
-    const global = input.translated.global_decls.find(g => g?.value?.Untagged.kind.Str);
+    const global = llbcDecls(input.translated.global_decls).find(g => g?.value?.Untagged.kind.Str);
     global.ptr_metadata.Untagged.kind.Integer.Unsigned[1] = '7';
   }), 'promoted string UTF-8 byte length metadata mismatch'],
   ['privateRoot', (_, s, d) => rebind(d, s, input => {
-    const maker = input.translated.fun_decls.find(f => f?.item_meta.name.at(-1).Ident?.[0] === 'make');
+    const maker = llbcDecls(input.translated.fun_decls).find(f => f?.item_meta.name.Untagged.elem.Ident?.[0] === 'make');
     maker.item_meta.attr_info.public = false;
   })],
   ['wrongIntrinsic', (_, s, d) => rebind(d, s, input => {
@@ -151,7 +153,7 @@ const bindings = save(file('bindings.json'), {owned_collections: true, export_on
 const legacy = file('legacy.mjs');
 copyFileSync(runtime, file('scalar.mjs'));
 assert.equal(hash(runtime), hash(file('scalar.mjs')));
-f.run('legacy', join(bin, 'llbc-emit-js'), [file('Owned.llbc'), legacy, bindings]);
+f.run('legacy', legacyReference(bin), [file('Owned.llbc'), legacy, bindings]);
 const native = file('native');
 f.run('rustc', 'rustc', ['--edition=2024', '-Dwarnings', '-C', 'overflow-checks=on',
   join(root, 'tools/aeneas_owned_literals_native.rs'), '-o', native]);

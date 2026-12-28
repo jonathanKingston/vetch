@@ -43,10 +43,10 @@ fn change(input: &Value, statement: l::Id, mut update: impl FnMut(&mut Value), e
     let declarations = changed["translated"]["fun_decls"].as_array_mut().unwrap();
     let declaration = declarations
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|d| {
             d["item_meta"]["name"]
-                .as_array()
-                .and_then(|parts| parts.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == "snapshot")
         })
         .unwrap();

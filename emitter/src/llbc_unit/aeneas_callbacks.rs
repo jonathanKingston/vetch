@@ -14,7 +14,7 @@ const REFUSE: &str = "callback projection differs from the checked live transfer
 pub(crate) fn projection(original: &Value, bindings: &[u8]) -> Result<Value> {
     let source: l::Source = serde_json::from_value(original.clone()).map_err(|e| e.to_string())?;
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
     {
         return Err(REFUSE.into());
@@ -116,7 +116,7 @@ fn transfer_edits(
             if !selected.contains(&(caller as u64)) || !selected.contains(&(callee as u64)) {
                 return Err(REFUSE.into());
             }
-            let body = format!("/translated/fun_decls/{caller}/body/Structured");
+            let body = format!("/translated/fun_decls/{caller}/Ok/body/Structured");
             let local = |n| format!("{body}/locals/locals/{n}/ty");
             let assign = format!("{body}/body/statements/{}/kind/Assign", edge.assignment);
             let moved = format!(
@@ -125,7 +125,7 @@ fn transfer_edits(
                 edge.argument
             );
             let input = format!(
-                "/translated/fun_decls/{callee}/signature/inputs/{}",
+                "/translated/fun_decls/{callee}/Ok/signature/inputs/{}",
                 edge.argument
             );
             let mut pointers = vec![

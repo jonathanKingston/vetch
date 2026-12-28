@@ -57,7 +57,7 @@ for(const [id,row] of Object.entries(commands.cases)) {
   const expected=id==='payload_enum'?join(plain,'payload_enum-module-live.mjs'):expand(row.shared.argv[1]);
   check(id,expand(src),expand(config),expected,reason,args);
   if(!reason) report.paired.push(id);
-  else if(row.shared.refused) {
+  else if(row.shared.refused||commands.sharedOnly.includes(id)) {
     report.refused.push(id);
     report.diagnostics[id]=reason;
   }

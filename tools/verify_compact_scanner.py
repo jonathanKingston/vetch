@@ -1,4 +1,4 @@
-"""Build and certify both opt-in compact scanners, then serve only the accepted pairs."""
+"""Certify the installed compact LLBC scanner and its Aeneas counterpart."""
 from functools import partial
 from hashlib import sha256
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -104,7 +104,7 @@ def browser(replay, chrome, no_sandbox, revision, files):
 def verify_compact_scanner(bundle, llbc, work, chrome, no_sandbox, files, run):
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     work.mkdir()
-    # Keep feature-enabled executables away from every default and legacy check.
+    # Keep the compact-control profile distinct from ordinary Core emission.
     target = ROOT / "target/compact-scanner"
     debug = target / "debug"
     emitter = debug / "scalar-unit-emit"
@@ -114,9 +114,15 @@ def verify_compact_scanner(bundle, llbc, work, chrome, no_sandbox, files, run):
     checked = source_pair(ROOT / ROUTES["aeneas"][0])
     for route, pair in (("llbc", (llbc, ROOT / "scanner-scalar-unit.json")), ("aeneas", checked)):
         run([emitter, route, *pair, work / f"scanner-{route}.mjs"])
+    legacy = ROOT / "target/legacy-reference/dist"
+    for ext in ("mjs", "d.mts"):
+        if (work / f"scanner-llbc.{ext}").read_bytes() != (ROOT / f"dist/scanner.{ext}").read_bytes():
+            raise ValueError(f"Installed scanner.{ext} differs from the compact LLBC replay")
+    if (legacy / "scalar-add.mjs").read_bytes() != (ROOT / "dist/scalar-add.mjs").read_bytes():
+        raise ValueError("Installed scanner runtime differs from the checked oracle runtime")
     replay = work / "replay"
     run(["node", "tools/test_compact_scanner.mjs", "--compiler-revision", revision,
-         "--bundle", bundle, "--candidates", work, "--dist", ROOT / "dist",
+         "--bundle", bundle, "--candidates", work, "--dist", legacy,
          "--emitter", emitter, "--checker", debug / "scalar-unit-check",
          "--tsc", ROOT / "node_modules/typescript/bin/tsc", "--out", replay])
     browser(replay, chrome, no_sandbox, revision, files)

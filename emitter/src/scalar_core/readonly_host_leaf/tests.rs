@@ -163,10 +163,10 @@ fn method<'a>(input: &'a mut Value, name: &str) -> &'a mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| {
             decl["item_meta"]["name"]
-                .as_array()
-                .and_then(|p| p.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == name)
         })
         .unwrap()
@@ -307,6 +307,7 @@ fn fresh_readonly_leaf_identity_and_nonescape() {
             .as_array_mut()
             .unwrap()
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|decl| decl["def_id"] == notified.receiver)
             .unwrap();
         receiver["kind"]["Struct"][1]["ty"] = json!({"Untagged":{"Scalar":"Bool"}});
@@ -327,6 +328,7 @@ fn fresh_readonly_leaf_identity_and_nonescape() {
             .as_array_mut()
             .unwrap()
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|entry| entry["def_id"] == implementation_id)
             .unwrap();
         implementation["is_unsafe"] = json!(true);

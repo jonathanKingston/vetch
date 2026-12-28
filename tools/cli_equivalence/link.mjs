@@ -18,7 +18,7 @@ if (functional) {
   const [bundle, stage, lean] = paths.splice(0,4).slice(1).map(name=>realpathSync(name));
   const driver = join(root,'tools/cli_equivalence/aeneas_features/checked_export.mjs');
   assert.equal(success(run(join(bundle,'aeneas'),['-version']), 'Aeneas version').trim(),
-    'aeneas nightly-2026.12.06-7d2dc39');
+    'aeneas nightly-2026.12.21-6aaefc2');
   assert.match(success(run(lean,['--version']), 'Lean version'), /^Lean \(version 4\.36\.0,/);
   const source = reviewedHosts && paths[0] === '--dispatch-source' ? paths.splice(0,2)[1] : null;
   Object.assign(pins, {dispatch:dispatchPins(source), envelopes: hash(join(root,'tools/cli_equivalence/aeneas_features/assignment_envelopes.mjs')),

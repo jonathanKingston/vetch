@@ -1,4 +1,5 @@
 // A fresh array must contain the exact parameter copies in activation order.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {observe} from './push_observer.mjs';
 import {spawnSync} from 'node:child_process';
@@ -118,7 +119,7 @@ for(const width of ['host','wasm32']){
       ['move',bad,s=>{s[31].Assign[1].Use[0].Move.kind.Local=2;}],
     ]){
       const doc=load(input);
-      const steps=n=>doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===n)
+      const steps=n=>llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===n)
         .body.Structured.body.statements.map(t=>t.kind);
       const s=steps(name),other=steps(names.find(n=>n!==name));
       edit(s,s[8].Assign[1].Use[0].Copy,other[8].Assign[1].Use[0].Copy);

@@ -1,4 +1,5 @@
 // Replay the conditional Event::closest source proof and its authorized host input.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -86,11 +87,11 @@ report.generated = { table: sha(join(out, 'generated-bindings.json')),
 assert.deepEqual(retained.imports.dom_closest, ['./dom-checked.mjs', 'dom_closest']);
 assert.deepEqual(retained.host_signatures.dom_closest, [['u32', 'text'], 'u32']);
 
-const declarations = json(llbc).translated.fun_decls.filter(Boolean);
+const declarations = llbcDecls(json(llbc).translated.fun_decls).filter(Boolean);
 const closest = declarations.filter(decl => decl.body?.Extern?.symbol === 'dom_closest');
 assert.equal(closest.length, 1);
 const [declaration] = closest;
-assert.deepEqual(declaration.item_meta.name, [{ Ident: ['js_dom', 0] }, { Ident: ['dom_closest', 0] }]);
+assert.deepEqual(llbcPath(declaration.item_meta.name), [{ Ident: ['js_dom', 0] }, { Ident: ['dom_closest', 0] }]);
 assert.deepEqual(declaration.body, { Extern: { symbol: 'dom_closest', definition: 'Unlinked' } });
 assert.equal(declaration.item_meta.is_extern, true);
 assert.equal(declaration.item_meta.is_local, true);

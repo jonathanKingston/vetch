@@ -308,7 +308,7 @@ fn types<'a>(
 ) -> Result<Scope<'a>> {
     source.translated.pointer_width()?;
     require(
-        source.charon_version == "0.1.336"
+        source.charon_version == "0.1.343"
             && source.translated.preset == "Aeneas"
             && !source.has_errors,
     )?;
@@ -750,11 +750,11 @@ mod tests {
         assert!(super::change::wrapper(&source, 116, &change, false).is_ok());
 
         let clear_body =
-            "/translated/fun_decls/122/body/Structured/body/statements/8/kind/Loop/statements";
+            "/translated/fun_decls/122/Ok/body/Structured/body/statements/8/kind/Loop/statements";
         let erase = format!("{clear_body}/28/kind/Switch/branches/0/statements");
         let keep = format!("{clear_body}/28/kind/Switch/branches/1/statements");
         let change_body =
-            "/translated/fun_decls/115/body/Structured/body/statements/5/kind/Loop/statements";
+            "/translated/fun_decls/115/Ok/body/Structured/body/statements/5/kind/Loop/statements";
         let flip = format!(
             "{change_body}/32/kind/Switch/branches/0/statements/5/kind/Switch/branches/1/statements"
         );
@@ -850,7 +850,7 @@ mod tests {
                 .unwrap()
                 .swap(pair.0, pair.1);
         }
-        let changed = "/translated/fun_decls/117/body/Structured/body/statements/5/kind/Call/call/args/2/Const/Untagged/kind/Bool";
+        let changed = "/translated/fun_decls/117/Ok/body/Structured/body/statements/5/kind/Call/call/args/2/Const/Untagged/kind/Bool";
         *doc.pointer_mut(changed).unwrap() = json!(false);
         assert!(super::change::wrapper(&decode(&doc), 117, &change, true).is_err());
     }

@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone)]
 pub enum SchemaType {
     Bool,
+    U8,
     U32,
     I32,
     F64,
@@ -166,10 +167,18 @@ impl SchemaType {
                 Expr::binary(Binary::LessEqual, read(), Expr::i32(i32::MAX)),
                 Expr::logical_not(Expr::is_negative_zero(read())),
             ]),
-            Self::U32 => checks.extend([
+            Self::U8 | Self::U32 => checks.extend([
                 Expr::is_integer(read()),
                 Expr::binary(Binary::GreaterEqual, read(), number(0)),
-                Expr::binary(Binary::LessEqual, read(), number(u32::MAX)),
+                Expr::binary(
+                    Binary::LessEqual,
+                    read(),
+                    number(if matches!(self, Self::U8) {
+                        u8::MAX.into()
+                    } else {
+                        u32::MAX
+                    }),
+                ),
             ]),
             Self::LiveU32(LiveU32Schema(helper)) => {
                 checks.extend((0..3).map(|_| Expr::call(Expr::local(helper), vec![read()])));

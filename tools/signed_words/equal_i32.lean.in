@@ -1,0 +1,14 @@
+def equal_i32 : Spec :=
+  ⟨"equal_i32", [.i32, .i32], .equal (.param 0) (.param 1), [.num (-1), .num 1],
+    model .bool (SignedModel.equal_i32 (I32.ofIntCore (-1) (by decide)) (I32.ofIntCore 1 (by decide)))⟩
+
+def equal_i32_agreement (program : Program) : Prop :=
+  ∀ (x y : I32), Agrees (SignedModel.equal_i32 x y) .bool program "equal_i32" [.num x.val, .num y.val]
+
+theorem equal_i32_agrees (program : Program) (h : equal_i32.accepts program = true) :
+    equal_i32_agreement program := by
+  intro x y
+  refine agrees (Spec.symbol h) ?_ (decide (x = y)) rfl ?_
+  · exact pairOk x y
+  change Outcome.ok (.bool (decide (x.val = y.val))) = .ok (.bool (decide (x = y)))
+  rw [equalBits]

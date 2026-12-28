@@ -15,9 +15,9 @@ test('required real Wasm target refuses before cargo, retaining canonical prior 
  }finally{fs.rmSync(d,{recursive:true,force:true});}
 });
 test('live/dead mutation adapter retains 28 distinct controls and matched positives',()=>{
- const source=JSON.parse(fs.readFileSync(path.join(root,'emitter/tests/fixtures/switches/u32.llbc'),'utf8').replaceAll('\"U32\"','\"U8\"'));source.translated.fun_decls[0].item_meta.name.at(-1).Ident[0]='boundary';
+ const source=JSON.parse(fs.readFileSync(path.join(root,'emitter/tests/fixtures/switches/u32.llbc'),'utf8').replaceAll('\"U32\"','\"U8\"'));source.translated.fun_decls[0].Ok.item_meta.name.Untagged.elem.Ident[0]='boundary';
  const original=structuredClone(source),rows=[];assert.equal(checkMutations(source,(name,data,diagnostic)=>rows.push({name,data,diagnostic})),28);assert.deepEqual(source,original);assert.equal(rows.filter(row=>row.diagnostic===undefined).length,2);assert.equal(rows.length,30);assert.equal(new Set(rows.map(row=>row.name)).size,30);
- const duplicate=structuredClone(source);duplicate.translated.fun_decls.push(structuredClone(duplicate.translated.fun_decls[0]));assert.throws(()=>checkMutations(duplicate,()=>{}));
+ const duplicate=structuredClone(source);duplicate.translated.fun_decls.push({Ok: structuredClone(duplicate.translated.fun_decls[0].Ok)});assert.throws(()=>checkMutations(duplicate,()=>{}));
 });
 test('mandatory hooks retain strict guards, report-last publication and legacy public byte ABI check',()=>{
  const script=fs.readFileSync(path.join(root,'tools/verify_llbc_u8_switches.mjs'),'utf8');for(const needle of ['requireProcessSuccess(result','requireLeanRejection(result','freshRunDirectory(output)','publishProfiles(output,attempt,profiles)',"invoke([legacy,extracted.file,direct,oldConfig])",'sourceInputHashes','strictSwitchMutations:refusals'])assert(script.includes(needle),needle);

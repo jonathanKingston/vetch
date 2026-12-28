@@ -1,5 +1,6 @@
 // Re-emit from the single structured LLBC file in isolation. A missing
 // dependency body must fail. A changed padding byte must affect execution.
+import { llbcDecls, llbcPath } from '../../tools/llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,9 +10,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const entry = process.argv[2];
 const source = JSON.parse(readFileSync(entry.replace(/\.mjs$/, '.llbc')));
-const decls = source.translated.fun_decls.filter(Boolean);
-const name = d => d.item_meta.name.flatMap(p => p.Ident ? [p.Ident[0]] : []).join('::');
-const compiler = fileURLToPath(new URL('../../target/emitter/debug/llbc-emit-js', import.meta.url));
+const functionSlots = llbcDecls(source.translated.fun_decls);
+const decls = functionSlots.filter(Boolean);
+const name = d => llbcPath(d.item_meta.name).flatMap(p => p.Ident ? [p.Ident[0]] : []).join('::');
+const compiler = fileURLToPath(new URL('../../target/compact-scanner/debug/llbc-emit-js', import.meta.url));
 const config = fileURLToPath(new URL('digest.json', import.meta.url));
 const code = readFileSync(entry, 'utf8');
 function body(path) {
@@ -49,18 +51,18 @@ try {
   const outer = compress.statements.find(s => s.kind.Loop).kind.Loop;
   const inner = outer.statements.find(s => s.kind.Loop).kind.Loop.statements;
   const calls = path => s => s.kind.Call && name(
-    source.translated.fun_decls[s.kind.Call.call.func.Regular.kind.Fun]) === path;
+    functionSlots[s.kind.Call.call.func.Regular.kind.Fun]) === path;
   const decode = inner.findIndex(calls('core::num::from_be_bytes'));
   assert(decode > 0);
   assert.match(code, / = \$readBE\(v\d+\)/);
-  assert.match(code, /^ +\$drainBE\(v\d+\);/m);
+  assert.match(code, /^[ \t]+\$drainBE\(v\d+\);/m);
   // Change the successful branch to exit early. The optimized loop must
   // disappear and the new control flow must affect the actual digest.
   const branches = inner.find(s => s.kind.Switch).kind.Switch.branches;
   branches[1].statements.push(structuredClone(branches[0].statements[0]));
   const earlyPath = emit('early');
   branches[1].statements.pop();
-  assert.doesNotMatch(readFileSync(earlyPath, 'utf8'), /^ +\$drainBE\(/m);
+  assert.doesNotMatch(readFileSync(earlyPath, 'utf8'), /^[ \t]+\$drainBE\(/m);
   const early = await import(pathToFileURL(earlyPath));
   // Without the immediate lifetime end we must keep ordinary array copies.
   const [end] = inner.splice(decode + 1, 1);

@@ -1,13 +1,14 @@
 // Each challenge starts from the unchanged Charon output. Locate declarations
 // by their test names and assert that each edit actually changes its witness.
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 
 export function mutations(input) {
   const cases=[];
   function edit(id,change) {
     const tree=structuredClone(input);
-    const names=Object.fromEntries(tree.translated.fun_decls.filter(f=>f?.item_meta.is_local&&f.src==='Normal')
-      .map(f=>[f.item_meta.name.at(-1).Ident[0],f]));
+    const names=Object.fromEntries(llbcDecls(tree.translated.fun_decls).filter(f=>f?.item_meta.is_local&&f.src==='Normal')
+      .map(f=>[f.item_meta.name.Untagged.elem.Ident[0],f]));
     const rows=name=>names[name].body.Structured.body.statements;
     const row=(name,i)=>rows(name)[i].kind;
     const declaration=name=>names[name];

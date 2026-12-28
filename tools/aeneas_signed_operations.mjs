@@ -2,6 +2,7 @@ import {replaySelection} from './aeneas_selection_replay.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync} from 'node:fs';
 import {join, resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {falseClaim, mutateProgramCertificate, withoutSourceProofs} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -91,7 +92,7 @@ for (const [label, index, edit] of casts ? [
 const bindings = save(file('bindings.json'), {export_only: names});
 const legacy = file('legacy.mjs');
 copyFileSync(runtime, file('scalar.mjs'));
-f.run('legacy', join(bin, 'llbc-emit-js'), [file('WordBits.llbc'), legacy, bindings]);
+f.run('legacy', legacyReference(bin), [file('WordBits.llbc'), legacy, bindings]);
 const native = file('native');
 const driver = join(root, 'tools/signed_float_native.rs');
 f.run('rustc', 'rustc', ['--edition=2024', '-Dwarnings', '-C', 'overflow-checks=on', driver, '-o', native]);

@@ -17,7 +17,7 @@ for mode in baseline dispatch control; do
     if [[ $mode != baseline ]]; then options+=(--features "backend-js/compact-$mode"); fi
     if [[ ${3:-} == --audit ]]; then
         options+=(--bin scalar-unit-emit)
-        if [[ $mode == baseline ]]; then options+=(--bin llbc-emit-js --bin webidl-dom-bindgen); fi
+        if [[ $mode == baseline ]]; then options+=(--features legacy-reference --bin llbc-emit-js-legacy-reference --bin llbc-emit-js --bin webidl-dom-bindgen); fi
     fi
     cargo build --offline --locked -j 1 --manifest-path emitter/Cargo.toml --target-dir "$target" \
         "${options[@]}" --message-format=json-render-diagnostics > "$work/$mode.jsonl"

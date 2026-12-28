@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {join,resolve} from 'node:path';
 import {absent,artifacts,Contracts,hash,load,matchPair,moduleAt,pair,refusal,run,save,success}
@@ -83,7 +84,7 @@ for (const width of ['host','wasm32']) {
   const dependency = 'collection update requires private local dependencies';
   function change(label,update) {
     const doc = load(source);
-    const find = name=>doc.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===name);
+    const find = name=>llbcDecls(doc.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     const root = find('remove');
     const call = root.body.Structured.body.statements.find(s=>s.kind.Call).kind.Call.call;
     assert.equal(call.args[2].Const.Untagged.kind.Bool,true);

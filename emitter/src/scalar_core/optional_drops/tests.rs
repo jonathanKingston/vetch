@@ -60,8 +60,10 @@ fn revised_todo_result_cleanup() {
     let functions = altered["translated"]["fun_decls"].as_array_mut().unwrap();
     let storage = functions
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|fun| {
-            fun["item_meta"]["name"] == json!([{"Ident":["todomvc",0]},{"Ident":["storage",0]}])
+            crate::llbc::wire::path(fun["item_meta"]["name"].clone()).unwrap()
+                == json!([{"Ident":["todomvc",0]},{"Ident":["storage",0]}])
         })
         .unwrap();
     let drop = storage["body"]["Structured"]["body"]["statements"]
@@ -83,14 +85,18 @@ fn revised_todo_result_cleanup() {
     let functions = altered["translated"]["fun_decls"].as_array_mut().unwrap();
     let standard_result_drop = functions
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|fun| {
-            fun["item_meta"]["name"].as_array().is_some_and(|path| {
-                matches!(path.as_slice(), [core, result, ty, _, drop]
+            crate::llbc::wire::path(fun["item_meta"]["name"].clone())
+                .unwrap()
+                .as_array()
+                .is_some_and(|path| {
+                    matches!(path.as_slice(), [core, result, ty, _, drop]
                 if core == &json!({"Ident":["core",0]})
                     && result == &json!({"Ident":["result",0]})
                     && ty == &json!({"Ident":["Result",0]})
                     && drop == &json!({"Builtin":["DropGlue",0]}))
-            })
+                })
         })
         .unwrap();
     standard_result_drop["body"] = json!({"Structured":null});

@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
@@ -36,7 +37,7 @@ async function exercise(work, out, paths, id) {
       if (expected.failure) panics++;
       cases++;
     }
-    const decl = input.fun_decls.find(d => d?.item_meta.name.at(-1).Ident[0] === name);
+    const decl = llbcDecls(input.fun_decls).find(d => d?.item_meta.name.Untagged.elem.Ident[0] === name);
     const params = decl.signature.inputs;
     for (const [i, p] of params.entries()) {
       const signed = p.Untagged.Scalar.Integer.Signed === 'I32';

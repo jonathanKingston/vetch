@@ -1,10 +1,11 @@
-//! Typed subset of Charon 0.1.336's untagged LLBC JSON.
+//! Typed subset of Charon 0.1.343's untagged LLBC JSON.
 //! The full AST is version-specific. Only bodies selected for emission are decoded.
 
 pub(crate) mod callback_routes;
 pub(crate) mod enum_conversion;
 pub(crate) mod option_schema;
 pub(crate) mod result_schema;
+pub(crate) mod wire;
 
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
@@ -17,10 +18,10 @@ pub type Id = usize;
 pub type Generics = BTreeMap<String, Vec<Value>>;
 
 #[derive(Deserialize)]
+#[serde(try_from = "wire::File")]
 pub struct Source {
     pub charon_version: String,
     pub translated: Translated,
-    #[serde(default)]
     // The legacy binary intentionally does not apply shared-unit admission.
     #[allow(dead_code)]
     pub has_errors: bool,
@@ -28,6 +29,14 @@ pub struct Source {
 
 #[derive(Deserialize)]
 pub struct Translated {
+    // Derived exclusively from the live slots before decoding their typed subset.
+    #[serde(skip)]
+    pub(crate) paths: wire::Paths,
+    /// Standard Iterator::sum inherits the caller's overflow setting.
+    /// Keep legacy inputs readable without inferring that missing checks are on.
+    #[serde(default)]
+    #[allow(dead_code)] // Only the shared byte iterator frontend consumes this field.
+    pub runtime_checks: Value,
     #[serde(default)]
     #[allow(dead_code)] // Shared record admission distinguishes absent from empty.
     pub trait_impls: Option<Vec<Value>>,
@@ -38,10 +47,6 @@ pub struct Translated {
     #[serde(default)]
     #[allow(dead_code)]
     pub target_information: Vec<TargetInformation>,
-    // The opt-in integer method witness cross-checks the independent item index.
-    #[serde(default)]
-    #[allow(dead_code)]
-    pub item_names: Value,
     pub fun_decls: Vec<Option<Declaration>>,
     pub type_decls: Vec<Option<TypeDeclaration>>,
     pub global_decls: Vec<Option<GlobalDeclaration>>,
@@ -49,7 +54,7 @@ pub struct Translated {
     pub trait_decls: Vec<Option<TraitDeclaration>>,
 }
 
-/// Charon 0.1.336 stores pointer size in bytes, within a target-keyed array.
+/// Charon 0.1.343 stores pointer size in bytes, within a target-keyed array.
 /// The shared unsigned path accepts exactly one explicit target; legacy decoding
 /// can still read historical scalar fixtures without inventing target metadata.
 #[derive(Deserialize)]
@@ -111,8 +116,11 @@ pub struct Declaration {
     pub body: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ItemMeta {
+    #[serde(default)]
+    #[allow(dead_code)] // The legacy binary does not check private byte tables.
+    pub has_errors: Option<bool>,
     pub name: Vec<PathPart>,
     pub is_local: bool,
     pub is_extern: bool,
@@ -124,7 +132,7 @@ pub struct ItemMeta {
     pub attr_info: Attributes,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 pub enum PathPart {
     Ident {
@@ -156,7 +164,7 @@ impl PathPart {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Attributes {
     pub public: bool,
 }
@@ -276,6 +284,11 @@ pub struct Field {
 pub struct GlobalDeclaration {
     pub def_id: Id,
     pub global_kind: Value,
+    // Static byte-table references also carry their SizeOf and AlignOf witness.
+    #[serde(default)]
+    pub size: Value,
+    #[serde(default)]
+    pub align: Value,
     pub ty: Value,
     pub value: Value,
     #[serde(default)]
@@ -439,6 +452,7 @@ pub enum StatementKind {
         on_unwind: Value,
     },
     Call(CallStatement),
+    Assert(Box<AssertStatement>),
     Switch(Switch),
     Loop(Block),
     Break(usize),
@@ -614,8 +628,24 @@ pub struct CallStatement {
 }
 
 #[derive(Deserialize)]
+pub struct AssertStatement {
+    pub assert: Assertion,
+    pub on_failure: Value,
+    pub on_unwind: Block,
+}
+
+#[derive(Deserialize)]
+pub struct Assertion {
+    pub cond: Operand,
+    pub expected: bool,
+    pub check_kind: Value,
+    pub call: Call,
+}
+
+#[derive(Deserialize)]
 pub struct Panic {
     pub call: Call,
+    pub on_unwind: Option<Block>,
 }
 
 #[derive(Deserialize)]

@@ -1,5 +1,6 @@
 // The functional update does not authorize a writable place. Check the
 // original receiver, inherent method and call (including its cleanup).
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
 import {hash,read,save} from './cli_parity/checks.mjs';
@@ -45,8 +46,8 @@ export function wrappingControls({file,doc,cert,original,policy,manifest,invoke,
  change('companion',u=>u.functions[1].body[2][1]=2,'expected an independent checked u32 offset beside a mutable record');
  const forge=(label,mutate,reason)=>{
   const u=JSON.parse(original),spec=structuredClone(policy),input=JSON.parse(spec.source_artifacts.llbc);
-  const decls=input.translated.fun_decls;
-  const inc=decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='inc');
+  const decls=llbcDecls(input.translated.fun_decls);
+  const inc=decls.find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='inc');
   const s=inc.body.Structured.body.statements;
   const call=s[4].kind.Call,method=decls[call.call.func.Regular.kind.Fun];
   mutate(inc,s,call,method,decls);
@@ -60,7 +61,7 @@ export function wrappingControls({file,doc,cert,original,policy,manifest,invoke,
  // Rebind all digests to the forged LLBC. The companion must still
  // prove that the copied operand uses the genuine primitive dictionary.
  forge('companion-copy',(_f,_s,_call,_method,decls)=>{
-  const plus=decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='plus');
+  const plus=decls.find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='plus');
   const [step]=plus.body.Structured.body.statements.filter(x=>x.kind.Assign?.[1]?.BinaryOp);
   const role=step.kind.Assign[1].BinaryOp[1].Copy[1].Untagged.kind.TraitImpl;
   assert(Number.isSafeInteger(role.id));
@@ -74,8 +75,8 @@ export function wrappingControls({file,doc,cert,original,policy,manifest,invoke,
   use.Move=use.Copy;delete use.Copy;
  },storage);
  forge('literal',(f,s,c)=>c.call.args[1].Const.Untagged.kind.Integer.Unsigned[1]='3',mismatch);
- forge('wrong-method',(f,s,c,m)=>m.item_meta.name.at(-1).Ident[0]='wrapping_sub',identity);
- forge('wrong-binder',(f,s,c,m)=>m.item_meta.name.at(-1).Ident[1]=1,identity);
+ forge('wrong-method',(f,s,c,m)=>m.item_meta.name.Untagged.elem.Ident[0]='wrapping_sub',identity);
+ forge('wrong-binder',(f,s,c,m)=>m.item_meta.name.Untagged.elem.Ident[1]=1,identity);
  forge('local-method',(f,s,c,m)=>m.item_meta.is_local=true,identity);
  forge('return-type',(f,s,c,m)=>m.signature.output.Untagged.Scalar='Bool','invalid inherent integer method signature or call');
 

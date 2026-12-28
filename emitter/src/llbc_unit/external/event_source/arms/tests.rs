@@ -13,11 +13,8 @@ fn unchanged_todo_direct_event_arms_resolve_from_original_edges() {
     for rename in [false, true] {
         if rename {
             for id in [101, 102, 103, 104, 105, 106, 107, 108] {
-                let parts = raw["translated"]["fun_decls"][id]["item_meta"]["name"]
-                    .as_array_mut()
-                    .unwrap();
-                parts.last_mut().unwrap()["Ident"][0] =
-                    serde_json::Value::String(format!("discovered_by_edge_{id}"));
+                raw["translated"]["fun_decls"][id]["Ok"]["item_meta"]["name"]["Untagged"]["elem"]
+                    ["Ident"][0] = serde_json::Value::String(format!("discovered_by_edge_{id}"));
             }
         }
         let source: l::Source = serde_json::from_value(raw.clone()).unwrap();

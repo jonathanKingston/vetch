@@ -1,0 +1,89 @@
+import PhfDisplace.Funs
+import JsCoreParse
+import JsCoreSymSound
+import AeneasJsCoreCheck
+
+set_option maxRecDepth 20000
+set_option maxHeartbeats 4000000
+set_option Aeneas.customDoElab false
+namespace DisplaceCheck
+open Aeneas Aeneas.Std JsCore JsCore.Scalar JsCore.Sym
+
+def tys : List Ty := [.u32, .u32, .u32, .u32]
+
+-- The symbolic reader recognizes the 16-bit split-limb product. Each
+-- conversion to u32 corresponds to one Wrapping operation in the model.
+def expected : Tree :=
+  .ret (.toU32 (.sum .add
+    (.toU32 (.sum .add (.param 3) (.toU32 (.sum .mul (.param 0) (.param 2)))))
+    (.param 1)))
+
+def accepts (p : Program) : Bool :=
+  decide (symExport 100 p "fixture" "displace" tys = some expected)
+
+def args (f1 f2 d1 d2 : U32) : List Input :=
+  [.num f1.val, .num f2.val, .num d1.val, .num d2.val]
+
+theorem u32Ok (x : U32) : okTy [] (.num x.val) .u32 = true := by
+  have h : x.val < 4294967296 := x.hmax
+  change decide (0 ≤ (x.val : Int) ∧ (x.val : Int) ≤ 4294967295) = true
+  exact decide_eq_true (by omega)
+
+theorem model (f1 f2 d1 d2 : U32) :
+    DisplaceModel.displace f1 f2 d1 d2 =
+      .ok (core.num.U32.wrapping_add
+        (core.num.U32.wrapping_add d2 (core.num.U32.wrapping_mul f1 d1)) f2) := by
+  simp [DisplaceModel.displace,
+        core.num.wrapping.WrappingU32.Insts.CoreOpsArithAddWrappingU32WrappingU32.add,
+        core.num.wrapping.WrappingU32.Insts.CoreOpsArithMulWrappingU32WrappingU32.mul]
+
+def Agrees (p : Program) : Prop :=
+  ∀ f1 f2 d1 d2 : U32, ∃ r fuel heap, DisplaceModel.displace f1 f2 d1 d2 = .ok r ∧
+    callExport fuel p "fixture" "displace" (args f1 f2 d1 d2) = .ok (.num r.val, heap)
+
+theorem agrees {p : Program} (h : accepts p = true) : Agrees p := by
+  intro f1 f2 d1 d2
+  have hs : symExport 100 p "fixture" "displace" tys = some expected := of_decide_eq_true h
+  let inputs := args f1 f2 d1 d2
+  have valid : allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = true := by
+    change allOk [] [.num f1.val, .num f2.val, .num d1.val, .num d2.val] [.u32, .u32, .u32, .u32] = true
+    simp only [allOk, u32Ok, Bool.true_and]
+  have run := (symExport_sound hs inputs).1 valid 0
+  let product := core.num.U32.wrapping_mul f1 d1
+  let step := core.num.U32.wrapping_add d2 product
+  let r := core.num.U32.wrapping_add step f2
+  have value : evalT ⟨(allocateAll [] inputs).1, (allocateAll [] inputs).2, 0⟩ [] expected =
+      .ok (.num r.val) := by
+    change Outcome.ok (.num (toUint32 ((toUint32 ((d2.val : Int) +
+      toUint32 ((f1.val : Int) * d1.val)) : Int) + f2.val))) = .ok (.num r.val)
+    rw [AeneasJsCoreCheck.wrap_mul_js, AeneasJsCoreCheck.wrap_add_js, AeneasJsCoreCheck.wrap_add_js]
+  rw [value] at run
+  obtain ⟨fuel, heap, outcome⟩ := run
+  exact ⟨r, fuel, heap, model f1 f2 d1 d2, outcome⟩
+
+def Guards (p : Program) : Prop :=
+  ∀ inputs : List Input,
+    allOk (allocateAll [] inputs).2 (pad tys.length (allocateAll [] inputs).1) tys = false →
+    ∃ fuel, callExport fuel p "fixture" "displace" inputs = .error .thrown
+
+theorem guards {p : Program} (h : accepts p = true) : Guards p := by
+  have hs : symExport 100 p "fixture" "displace" tys = some expected := of_decide_eq_true h
+  exact fun inputs invalid => (symExport_sound hs inputs).2 invalid rfl
+
+-- Use distinct operands. Both the product and the final sum overflow u32.
+-- Each edit must parse and return a different number on the same input.
+def observed (p : Program) (inputs : List Input) : Option Int :=
+  match callExport 100 p "fixture" "displace" inputs with
+  | .ok (.num n, _) => some n
+  | _ => none
+
+def refutes (p altered : Program) : Bool :=
+  let f1 := 4294967295#u32
+  let f2 := 4294967294#u32
+  let d1 := 2147483647#u32
+  let d2 := 31#u32
+  let inputs := args f1 f2 d1 d2
+  !accepts altered &&
+    match (DisplaceModel.displace f1 f2 d1 d2).match, observed p inputs, observed altered inputs with
+    | .ok r, some v, some wrong => decide ((r.val : Int) = v ∧ v ≠ wrong)
+    | _, _, _ => false

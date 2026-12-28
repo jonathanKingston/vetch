@@ -534,7 +534,7 @@ impl<'a> Source<'a> {
         text: &'a owned_text::Intrinsics,
     ) -> Result<Self> {
         if source.has_errors
-            || source.charon_version != "0.1.336"
+            || source.charon_version != "0.1.343"
             || source.translated.preset != "Aeneas"
         {
             return Err("bounded Vec traversal requires pinned error-free Charon LLBC".into());

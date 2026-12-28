@@ -25,6 +25,16 @@ fn bound(value: &mut Value) {
     }
 }
 pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
+    check_inner(source, entry, None)
+}
+
+/// Only the boxed-array vector constructor can authorize this builtin
+/// owner. Its caller has already verified the exact alloc::boxed::Box type.
+pub(crate) fn check_box(source: &l::Source, entry: &Value, owner: l::Id) -> Result<l::Id> {
+    check_inner(source, entry, Some(owner))
+}
+
+fn check_inner(source: &l::Source, entry: &Value, boxed: Option<l::Id>) -> Result<l::Id> {
     let refusal = || "invalid generated Destruct metadata join".to_string();
     let id = entry["def_id"].as_u64().ok_or_else(refusal)?;
     let trait_id = entry["impl_trait"]["id"].as_u64().ok_or_else(refusal)?;
@@ -82,7 +92,7 @@ pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
     }
     expected_trait_generics["types"] = json!([]);
     expected_trait_generics["regions"] = json!([{"index":0,"name":null,"variance":"Covariant","mutability":"Unknown","late_bound":true}]);
-    expected_trait_generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":0}}}},{"Var":{"Bound":[1,0]}}]}]);
+    expected_trait_generics["outlives"] = json!([{"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":0}}}},{"Var":{"Bound":[1,0]}}]}]);
     if trait_method["params"] != expected_trait_generics {
         return Err(refusal());
     }
@@ -106,7 +116,7 @@ pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
     let l::Type::Adt(adt) = self_type.get() else {
         return Err(refusal());
     };
-    if adt.builtin.is_some() {
+    if adt.builtin.as_deref() != boxed.map(|_| "Box") || boxed.is_some_and(|id| id != adt.id) {
         return Err(refusal());
     }
     let self_declarations: Vec<_> = source
@@ -159,7 +169,15 @@ pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
     {
         return Err(refusal());
     }
-    if is_option {
+    if boxed.is_some() {
+        if types.len() != 2
+            || *self_ty
+                != json!({"Untagged":{"Adt":{"id":adt.id,"builtin":"Box",
+            "generics":args(json!([]),json!([{"Untagged":{"TypeVar":{"Free":0}}}]))}}})
+        {
+            return Err(refusal());
+        }
+    } else if is_option {
         if types.len() != 1
             || super::option_schema::payload(self_decl, adt)?
                 .is_none_or(|t| !matches!(t.get(), l::Type::TypeVar(v) if v == &json!({"Free":0})))
@@ -226,7 +244,7 @@ pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
             .as_bool()
             .ok_or_else(refusal)?
         || function.item_meta.is_extern
-        || ((is_option || is_result) && function.body != "Opaque")
+        || ((is_option || is_result || boxed.is_some()) && function.body != "Opaque")
         || function.item_meta.name.len() != name.len()
         || !function
             .item_meta
@@ -251,7 +269,7 @@ pub(crate) fn check(source: &l::Source, entry: &Value) -> Result<l::Id> {
     }
     let mut expected_generics = entry["generics"].clone();
     expected_generics["regions"] = json!([region]);
-    expected_generics["outlives"] = json!((0..types.len()).map(|i|json!({"regions":[],"outlives":[],"skip_binder":[{"Lub":{"Untagged":{"TypeVar":{"Free":i}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
+    expected_generics["outlives"] = json!((0..types.len()).map(|i|json!({"regions":[],"outlives":[],"skip_binder":[{"Llo":{"Untagged":{"TypeVar":{"Free":i}}}},{"Var":{"Free":0}}]})).collect::<Vec<_>>());
     if serde_json::to_value(&function.generics).ok() != Some(expected_generics)
         || function.src
             != json!({"TraitImpl":{"impl_ref":{"id":id,"generics":args(json!([]),json!(generic_types))},"trait_ref":entry["impl_trait"],"item_id":0,"reuses_default":false}})

@@ -620,7 +620,7 @@ fn analyze_impl(
     field_types: FieldTypes<'_>,
 ) -> Result<StoragePlan> {
     if source.has_errors
-        || source.charon_version != "0.1.336"
+        || source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
     {
         return Err("unexpected LLBC source metadata".into());

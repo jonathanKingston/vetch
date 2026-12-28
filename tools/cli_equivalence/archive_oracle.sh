@@ -17,3 +17,8 @@ if ! git cat-file -e "$revision^{commit}" 2>/dev/null; then
 fi
 [[ $(git -C "$source_repo" rev-parse "$revision^{tree}") == "$tree" ]]
 git -C "$source_repo" archive "$revision" -- "$@" | tar -xf - -C "$out"
+# Only full compiler archives need the new reader. Partial archives supply
+# the original proof sources verbatim.
+if [[ $# == 0 ]]; then
+    patch -s -F 0 -d "$out" -p1 < tools/cli_equivalence/charon-343.patch
+fi

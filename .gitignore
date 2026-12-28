@@ -7,3 +7,4 @@ __pycache__/
 /crates/*/target/
 /examples/*/target/
 /tools/fixtures/certify-crate/target/
+/tools/crate-parity/target/

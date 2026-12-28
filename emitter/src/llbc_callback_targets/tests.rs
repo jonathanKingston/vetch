@@ -242,6 +242,24 @@ fn revised_rejects_broken_transfers() {
         (listen, 3, "/Assign/1/Use/1", json!("No")),
         (
             listen,
+            3,
+            "/Assign/1/Use/0/Copy/1/Untagged/kind/BuiltinOrAuto/parent_trait_refs/0/skip_binder/Untagged/kind/TraitImpl/id",
+            json!(99999),
+        ),
+        (
+            listen,
+            3,
+            "/Assign/1/Use/0/Copy/1/Untagged/kind/BuiltinOrAuto/parent_trait_refs/0/skip_binder/Untagged/kind/TraitImpl/generics/regions/0",
+            json!({"Body":99999}),
+        ),
+        (
+            listen,
+            3,
+            "/Assign/1/Use/0/Copy/1/Untagged/kind/BuiltinOrAuto/parent_trait_refs/0/skip_binder/Untagged/kind/TraitImpl/generics/types/0",
+            json!({"Untagged":"Never"}),
+        ),
+        (
+            listen,
             4,
             "/Call/on_unwind/statements/0/kind/StorageDead",
             json!(1),

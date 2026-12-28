@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 // Shared by the retained and positional storage checks.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -73,7 +74,7 @@ export function codecControls({f, file, kernel, program, data, proof, header, ar
     const candidate=structuredClone(data),spec=structuredClone(selection);
     const source=JSON.parse(artifacts.llbc);
     const name=role.split('.').at(-1);
-    const functions=source.translated.fun_decls.filter(d=>d&&d.item_meta.name.at(-1)?.Ident?.[0]===name);
+    const functions=llbcDecls(source.translated.fun_decls).filter(d=>d&&d.item_meta.name.Untagged.elem?.Ident?.[0]===name);
     assert.equal(functions.length,1);
     const literals=[];
     function walk(x){

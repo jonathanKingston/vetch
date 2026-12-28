@@ -1,0 +1,8 @@
+theorem checked_same {a b : Str} {x y : String}
+    (ha : decode a = some x) (hb : decode b = some y) :
+    Agreement (CollectionModel.same a b) .bool Actual.program "same" [.str x, .str y] := by
+  refine ⟨_, model_same ha hb, ?_⟩
+  change Except.ok (Value.bool (decide (Value.str x = Value.str y)), []) = _
+  simp
+
+theorem guards_same : Guarded Actual.program "same" 2 := by guard_two

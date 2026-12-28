@@ -54,7 +54,7 @@ function run(label, command, argv, options) {
 }
 report.revision = run('revision', 'git', ['-C', root, 'rev-parse', 'HEAD']).trim();
 
-const pin = '7d2dc3990a5947c7769da8ef5e16c028fc49b592';
+const pin = '6aaefc2be07fd1dc53a4074c383c29b33ff369fb';
 const table = run('pinned-generated-registry', 'git', ['-C', upstream, 'show', pin + ':src/extract/ExtractBuiltinLean.ml']);
 assert.match(table, /"alloc\.vec\.Vec\.len"\s+~keep_params:\(Some \[ true; false \]\)\s+~can_fail:false ~lift:false/);
 assert.match(table, /"alloc\.vec\.Vec\.push"\s+~keep_params:\(Some \[ true; false \]\)/);

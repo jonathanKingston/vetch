@@ -2,6 +2,8 @@
 import json
 import subprocess
 
+from test_validation import require_rejection
+
 
 def verify_typed_host(emitter, llbc, temp):
     bindings = temp / "typed_host.json"
@@ -48,13 +50,14 @@ assert.deepEqual(marks, [7, 8]);
     for compact in (False, True):
         data.update(readable_locals=compact, compact_locals=compact)
         bindings.write_text(json.dumps(data))
-        module = temp / "typed-host.mjs"
+        module = temp / f"typed-host-{compact}.mjs"
         subprocess.run([emitter, llbc, module, bindings], check=True)
         subprocess.run(["node", "--input-type=module", "-e", source, module], check=True)
     data["host_signatures"]["query_value"] = [["bool"], "?text"]
     bindings.write_text(json.dumps(data))
     wrong = temp / "wrong-host.mjs"
     result = subprocess.run([emitter, llbc, wrong, bindings], text=True, capture_output=True)
-    if not result.returncode or wrong.exists() or "host signature disagrees" not in result.stderr:
-        raise SystemExit(f"Expected checked host argument mismatch:\n{result.stderr}")
+    require_rejection(result, "typed host mismatch", diagnostic="no reviewed host authority for these bindings")
+    if wrong.exists() or wrong.with_suffix(".d.mts").exists():
+        raise SystemExit("Published output for a mismatched host signature")
     print("Concrete Rust Option preserves nested absence. Host order and exceptions agreed in both emit modes. Emitter rejected a checked argument mismatch.")

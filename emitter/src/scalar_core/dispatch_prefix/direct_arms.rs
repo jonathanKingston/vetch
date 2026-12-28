@@ -241,7 +241,7 @@ mod tests {
         );
         assert_eq!(original.inline, [6]);
         let branch =
-            "/translated/fun_decls/110/body/Structured/body/statements/16/kind/Switch/branches";
+            "/translated/fun_decls/110/Ok/body/Structured/body/statements/16/kind/Switch/branches";
         for (suffix, value) in [
             ("0/statements/1/kind/Assign/1/Ref/kind", json!("Mut")),
             (

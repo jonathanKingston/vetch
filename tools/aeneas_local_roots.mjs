@@ -1,6 +1,7 @@
 // For full, pinned Charon output with an explicit selection. Aeneas
 // prepasses inspect bodies even outside ordered_decls. Keep the original
 // tables and IDs. Only unreachable local bodies may become opaque.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
@@ -18,7 +19,7 @@ export function selectLocalRoots(bytes, names) {
   assert(Buffer.isBuffer(bytes) && bytes.equals(Buffer.from(JSON.stringify(input))),
     'expected lossless compact Charon bytes');
   assert.equal(input.has_errors, false);
-  assert.equal(input.charon_version, '0.1.336');
+  assert.equal(input.charon_version, '0.1.343');
   const table = input.translated;
   assert.equal(table.preset, 'Aeneas');
   assert(Array.isArray(names) && names.length && new Set(names).size === names.length,
@@ -32,14 +33,14 @@ export function selectLocalRoots(bytes, names) {
     assert.deepEqual(group, {[tag]:{NonRec:id}});
     const entries = tag === 'Fun' ? fns : types;
     assert(!entries.has(id), 'duplicate declaration');
-    const decl = (tag === 'Fun' ? table.fun_decls : table.type_decls)[id];
+    const decl = (tag === 'Fun' ? llbcDecls(table.fun_decls) : llbcDecls(table.type_decls))[id];
     assert.equal(decl?.def_id, id, 'wrong declaration slot');
     const meta = decl.item_meta;
     assert.equal(meta.has_errors, false);
     entries.set(id, {decl, order});
     if (tag !== 'Fun') continue;
-    const name = meta.name[1]?.Ident?.[0];
-    assert.deepEqual(meta.name, [{Ident:[table.crate_name,0]}, {Ident:[name,0]}]);
+    const name = llbcPath(meta.name)[1]?.Ident?.[0];
+    assert.deepEqual(llbcPath(meta.name), [{Ident:[table.crate_name,0]}, {Ident:[name,0]}]);
     assert(typeof name === 'string' && !byName.has(name), 'ambiguous function name');
     assert(meta.is_local && !meta.is_extern && meta.opacity === 'Transparent' &&
       decl.src === 'Normal' && decl.body?.Structured, 'expected a local transparent definition');
@@ -57,7 +58,7 @@ export function selectLocalRoots(bytes, names) {
     assert(entry && entry.order < before, 'missing or late type');
     assert.deepEqual(ref.generics, empty);
     if (ref.builtin === 'Tuple') {
-      assert.deepEqual(entry.decl.item_meta.name, [{Builtin:[{Tuple:0},0]}]);
+      assert.deepEqual(llbcPath(entry.decl.item_meta.name), [{Builtin:[{Tuple:0},0]}]);
     } else {
       assert(ref.builtin === null && entry.decl.item_meta.is_local, 'expected local record');
       assert.deepEqual(entry.decl.generics, plain);
@@ -94,7 +95,7 @@ export function selectLocalRoots(bytes, names) {
   }
   for (const id of roots) visit(id, Infinity);
   const hidden = [];
-  for (const [id, decl] of table.fun_decls.entries()) {
+  for (const [id, decl] of llbcDecls(table.fun_decls).entries()) {
     if (decl?.item_meta.is_local && !live.has(id)) {
       assert(fns.has(id), 'local body outside declaration order');
       hidden.push(id);

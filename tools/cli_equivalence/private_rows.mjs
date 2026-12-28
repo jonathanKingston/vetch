@@ -1,5 +1,6 @@
 // The original private-owner fixture. Require the whole unit and the
 // public package to produce the same target, without any host authority.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {copyFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -75,7 +76,7 @@ for (const width of ['host','wasm32']) {
     ['nested-dead',cleanup,s=>{s[15].Call.on_unwind.statements[0].kind.Drop.on_unwind.statements[0].kind.StorageDead=1;}],
   ]) {
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='make_page');
+    const decl=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='make_page');
     const s=decl.body.Structured.body.statements.map(step=>step.kind);
     assert.equal(s.length,44);
     change(s);
@@ -86,7 +87,7 @@ for (const width of ['host','wasm32']) {
     report.refused.push(id);
   }
   const exposed=load(input);
-  const meta=exposed.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='make_page').item_meta;
+  const meta=llbcDecls(exposed.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='make_page').item_meta;
   Object.assign(meta.attr_info,{public:true,exported:true});
   for(const [label,llbc,flags,why] of [
     ['wire',input,['--host-bindings',empty,'--wire-views'],'call destination requires scalar/unit local'],
@@ -101,7 +102,7 @@ for (const width of ['host','wasm32']) {
   // Change the final row only. The last observation must come from
   // the new item on both paths, even when the helper supplies its id.
   const changed=load(input);
-  const body=changed.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]==='make_page').body.Structured.body;
+  const body=llbcDecls(changed.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]==='make_page').body.Structured.body;
   const value=body.statements[27].kind.Assign[1].Aggregate[1][0].Const.Untagged.kind.Integer.Unsigned;
   assert.deepEqual(value,['U32','23']);
   value[1]='4294967295';

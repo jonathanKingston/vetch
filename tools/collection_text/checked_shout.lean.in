@@ -1,0 +1,13 @@
+theorem checked_shout {a : Str} {x : String} (ha : decode a = some x) :
+    Agreement (CollectionModel.shout a) .str Actual.program "shout" [.str x] := by
+  refine ⟨_, model_shout ha, ?_⟩
+  by_cases h : x = ""
+  · subst x; rfl
+  · conv => lhs; whnf
+    simp [execList, execStmt, evalExpr, evalList, bindParams, lookup, typeName, Lit.value,
+      binary, Bind.bind, Except.bind, pure, Except.pure, callFunction]
+    conv in resolve _ _ _ _ => whnf
+    simp [execList, execStmt, execDecl, evalExpr, bindParams, lookup, Lit.value, binary,
+      Bind.bind, Except.bind, pure, Except.pure, h]
+
+theorem guards_shout : Guarded Actual.program "shout" 1 := by guard_one

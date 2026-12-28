@@ -134,6 +134,7 @@ fn replay(path: &std::path::Path, actual: bool) {
             .as_array_mut()
             .unwrap()
             .iter_mut()
+            .filter_map(|slot| slot.get_mut("Ok"))
             .find(|decl| decl["def_id"] == witness.handler)
             .unwrap();
         *declaration

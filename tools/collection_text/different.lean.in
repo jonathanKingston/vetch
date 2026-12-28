@@ -1,0 +1,6 @@
+theorem model_different {a b : Str} {x y : String}
+    (ha : decode a = some x) (hb : decode b = some y) :
+    CollectionModel.different a b = .ok (decide (x ≠ y)) := by
+  simp [CollectionModel.different, CollectionModel.alloc.string.ToString.Blanket.to_string,
+    owned ha, owned hb, core.cmp.PartialEq.ne.trait_default, core.cmp.PartialEq.ne.default,
+    CollectionModel.alloc.string.String.Insts.CoreCmpPartialEqString.eq]

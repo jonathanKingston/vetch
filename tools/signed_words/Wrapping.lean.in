@@ -1,0 +1,14 @@
+/- Each argument passes through >>> 0 before arithmetic. The final
+   >>> 0 and | 0 convert the low word back to a signed result. -/
+theorem wordArg (x : I32) : BitVec.ofInt 32 (toUint32 x.val) = x.bv := by
+  rw [bits, BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+
+theorem wordResult (n : Int) :
+    bitwise Nat.lor (toUint32 n) 0 = .num (BitVec.ofInt 32 n).toInt := by
+  have h : toUint32 n = (BitVec.ofInt 32 n).toNat := by rw [BitVec.toNat_ofInt]; rfl
+  have low : (BitVec.ofInt 32 n).toNat < 4294967296 := (BitVec.ofInt 32 n).isLt
+  have hlow : toUint32 (BitVec.ofInt 32 n).toNat = (BitVec.ofInt 32 n).toNat := by
+    unfold toUint32
+    omega
+  unfold bitwise
+  rw [h, hlow, show toUint32 0 = 0 by rfl, show ∀ m, Nat.lor m 0 = m from Nat.or_zero, signedBits]

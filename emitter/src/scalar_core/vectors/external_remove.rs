@@ -405,7 +405,7 @@ pub(crate) fn check(
     root: &l::Declaration,
     records: &RecordContext<'_>,
 ) -> Result<Witness> {
-    if source.charon_version != "0.1.336"
+    if source.charon_version != "0.1.343"
         || source.translated.preset != "Aeneas"
         || source.has_errors
         || !root.item_meta.is_local

@@ -1,0 +1,14 @@
+def and_i32 : Spec :=
+  ⟨"and_i32", [.i32, .i32], .bit .and (.param 0) (.param 1), [.num (-1), .num 1],
+    model signed (SignedModel.and_i32 (I32.ofIntCore (-1) (by decide)) (I32.ofIntCore 1 (by decide)))⟩
+
+def and_i32_agreement (program : Program) : Prop :=
+  ∀ (x y : I32), Agrees (SignedModel.and_i32 x y) signed program "and_i32" [.num x.val, .num y.val]
+
+theorem and_i32_agrees (program : Program) (h : and_i32.accepts program = true) :
+    and_i32_agreement program := by
+  intro x y
+  refine agrees (Spec.symbol h) ?_ (x &&& y) rfl ?_
+  · exact pairOk x y
+  change Outcome.ok (bitwise Nat.land x.val y.val) = .ok (signed (x &&& y))
+  rw [andBits]

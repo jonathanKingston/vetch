@@ -57,7 +57,7 @@ export function selectCycles(bytes,names,cycles,outer=false) {
   const ids=cycles.map(name=>{
     assert(names.includes(name),'unknown root');
     const id=witness.roots[names.indexOf(name)];
-    project(input.translated.fun_decls[id],next);
+    project(input.translated.fun_decls[id].Ok,next);
     return id;
   });
   return {projected:Buffer.from(JSON.stringify(input)),witness,changes:base.changes??[],ids};

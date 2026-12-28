@@ -1,0 +1,16 @@
+def u32_to_i32 : Spec :=
+  ⟨"u32_to_i32", [.u32], .bit .or (.param 0) (.lit 0), [.num 4294967294],
+    model signed (SignedModel.u32_to_i32 (U32.ofNatCore 4294967294 (by decide)))⟩
+
+def u32_to_i32_agreement (program : Program) : Prop :=
+  ∀ (x : U32), Agrees (SignedModel.u32_to_i32 x) signed program "u32_to_i32" [.num x.val]
+
+theorem u32_to_i32_agrees (program : Program) (h : u32_to_i32.accepts program = true) :
+    u32_to_i32_agreement program := by
+  intro x
+  have typed : allOk [] [.num x.val] [.u32] = true := by
+    simp only [allOk, u32Ok, Bool.true_and]
+  refine agrees (Spec.symbol h) ?_ (UScalar.hcast .I32 x) rfl ?_
+  · exact typed
+  change Outcome.ok (bitwise Nat.lor x.val 0) = .ok (signed (UScalar.hcast .I32 x))
+  rw [toSigned]

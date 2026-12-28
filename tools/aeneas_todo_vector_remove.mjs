@@ -1,4 +1,5 @@
 // Check pinned Vec::remove extraction and the retained source premises.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -58,10 +59,10 @@ function run(label, command, argv) {
   return result.stdout;
 }
 report.revision = run('revision', 'git', ['-C', root, 'rev-parse', 'HEAD']).trim();
-const charonPin = 'e24d723784bbaf54f33165d3b50ef1fe056de168';
-const aeneasPin = '7d2dc3990a5947c7769da8ef5e16c028fc49b592';
-assert.equal(run('charon-version', charon, ['version']).trim(), '0.1.336 (' + charonPin + ')');
-assert.equal(run('aeneas-version', aeneas, ['-version']).trim(), 'aeneas nightly-2026.12.06-7d2dc39');
+const charonPin = 'bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9';
+const aeneasPin = '6aaefc2be07fd1dc53a4074c383c29b33ff369fb';
+assert.equal(run('charon-version', charon, ['version']).trim(), '0.1.343 (' + charonPin + ')');
+assert.equal(run('aeneas-version', aeneas, ['-version']).trim(), 'aeneas nightly-2026.12.21-6aaefc2');
 assert.match(run('rust-version', rustc, ['-Vv']), /commit-hash: 739adecd444342128b4ef32cbbd8352856cb1651/);
 const sysroot = run('sysroot', rustc, ['--print', 'sysroot']).trim();
 const vecSource = join(sysroot, 'lib/rustlib/src/rust/library/alloc/src/vec/mod.rs');
@@ -102,8 +103,8 @@ for (const [module, crate, includes, refusals] of programs) {
   report.extraction[module] = { llbc: sha(artifact), lean: sha(output), status: result.status };
 }
 
-const decls = source => source.translated.fun_decls.filter(Boolean);
-const idents = fn => fn.item_meta.name.flatMap(e => e.Ident ? [e.Ident[0]] : []);
+const decls = source => llbcDecls(source.translated.fun_decls).filter(Boolean);
+const idents = fn => llbcPath(fn.item_meta.name).flatMap(e => e.Ident ? [e.Ident[0]] : []);
 const find = (source, name) => decls(source).find(fn => idents(fn).join('::') === name);
 function method(source, name) {
   const item = find(source, 'alloc::vec::' + name);
@@ -150,7 +151,7 @@ function removedType(root) {
   const hits = calls(root, remove.def_id);
   assert.equal(hits.length, 1);
   const element = hits[0].call.func.Regular.generics.types[0].Untagged.Adt.id;
-  return idents(original.translated.type_decls.find(decl => decl?.def_id === element)).join('::');
+  return idents(llbcDecls(original.translated.type_decls).find(decl => decl?.def_id === element)).join('::');
 }
 assert.equal(removedType(unmount), 'js_dom::Listener');
 assert.equal(removedType(clear), 'todomvc::todo::Task');

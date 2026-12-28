@@ -7,6 +7,7 @@
 mod copy;
 #[cfg(test)]
 mod direct;
+pub(crate) mod dom;
 mod flow;
 #[cfg(test)]
 mod tests;

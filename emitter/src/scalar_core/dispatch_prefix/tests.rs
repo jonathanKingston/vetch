@@ -22,10 +22,10 @@ fn function<'a>(data: &'a mut Value, name: &str) -> &'a mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|d| {
             d["item_meta"]["name"]
-                .as_array()
-                .and_then(|p| p.last())
+                .pointer("/Untagged/elem")
                 .and_then(|p| p["Ident"][0].as_str())
                 == Some(name)
         })
@@ -225,6 +225,7 @@ fn fresh_profiles_and_forged_witness_refusals() {
                     .as_array_mut()
                     .unwrap()
                     .iter_mut()
+                    .filter_map(|slot| slot.get_mut("Ok"))
                     .find(|entry| entry["def_id"] == id)
                     .unwrap();
                 entry["methods"][0]["skip_binder"]["id"] = 999.into();
@@ -268,9 +269,10 @@ fn fresh_profiles_and_forged_witness_refusals() {
                     .as_array_mut()
                     .unwrap()
                     .iter_mut()
+                    .filter_map(|slot| slot.get_mut("Ok"))
                     .find(|d| d["def_id"] == result_id)
                     .unwrap();
-                ty["item_meta"]["name"][1]["Ident"][0] = "foreign".into();
+                ty["item_meta"]["name"]["Untagged"]["elem"]["Ident"][0] = "foreign".into();
             },
             nominals::RESULT,
         );
@@ -316,6 +318,7 @@ fn fresh_profiles_and_forged_witness_refusals() {
                     .as_array_mut()
                     .unwrap()
                     .iter_mut()
+                    .filter_map(|slot| slot.get_mut("Ok"))
                     .find(|d| d["def_id"] == action)
                     .unwrap();
                 ty["kind"]["Enum"][1]["discriminant"] =

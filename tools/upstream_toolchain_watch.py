@@ -9,7 +9,8 @@ usually a new LLBC JSON format that the emitter checks for explicitly.
 
 This script reads the pins from the tree, looks up the newest Aeneas release
 and what it pins, and prints a Markdown report. Exit status: 0 when the pins
-match the newest release, 10 when an update is available, 1 on error.
+match the newest release or --apply succeeded, 10 when an update is available
+in report-only mode, 1 on error.
 
 With --apply it also attempts the bump in the working tree: it downloads the
 new Aeneas bundle to record its SHA-256, then replaces each old pin (Aeneas
@@ -208,7 +209,10 @@ def main() -> int:
         args.report.write_text(text)
     if args.apply and ours != theirs:
         changed = apply_bump(ours, theirs)
+        if local_pins() != theirs:
+            raise SystemExit("toolchain pins do not match after --apply")
         sys.stderr.write("Updated:\n" + "".join(f"  {name}\n" for name in changed))
+        return 0
     return 0 if ours == theirs else UPDATE_AVAILABLE
 
 

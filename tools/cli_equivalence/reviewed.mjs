@@ -64,7 +64,7 @@ for(const [id,row] of Object.entries(audit.cases)) {
   const hosted=direct.deniedHosts.includes(id);
   const failed=direct.refused.includes(id);
   const expected=failed?(reasons[id]??direct.diagnostics[id]):null;
-  assert.equal(Boolean(expected),Boolean(row.shared.refused),id);
+  assert.equal(Boolean(expected),Boolean(row.shared.refused||audit.sharedOnly.includes(id)),id);
   if (id==='switch-host' || id==='switch-wasm32') {
     // Keep the frozen reference and both historical shared profiles
     // pinned to their diagnostics. Independently check current admission.

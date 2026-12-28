@@ -1,5 +1,5 @@
-//! Number operations on validated u32 and u8 symbols. Operands are already evaluated.
-use core_ir::{Arithmetic, UInt, WordOp};
+//! Number operations on validated u8/u32 symbols. Operands are already evaluated.
+use core_ir::{Arithmetic, WordOp};
 use js_tooling::{Binary, BuildError, Expr, ModuleBuilder, Stmt, Symbol};
 
 fn guard(body: &mut Vec<Stmt>, condition: Expr) {
@@ -38,9 +38,81 @@ pub(super) fn bitwise(
     ))
 }
 
-pub(super) fn arithmetic(
+/// Use a distinct byte helper so word and byte addition can coexist.
+/// The explicit += binds the exact sum in JsCore before the bound check.
+pub(super) fn byte_sum(m: &mut ModuleBuilder, decls: &mut Vec<Stmt>) -> Result<Symbol, BuildError> {
+    let name = m.symbol("checkedAddU8")?;
+    let a = m.symbol("left")?;
+    let b = m.symbol("right")?;
+    let sum = m.symbol("sum")?;
+    let mut body = vec![
+        Stmt::mutable(&sum, Expr::local(&a)),
+        Stmt::add_assign(&sum, Expr::local(&b)),
+    ];
+    check_byte(&sum, &mut body)?;
+    body.push(Stmt::return_(Expr::local(&sum)));
+    decls.push(Stmt::function(&name, vec![a, b], body));
+    Ok(name)
+}
+
+pub(super) fn check_byte(value: &Symbol, body: &mut Vec<Stmt>) -> Result<(), BuildError> {
+    guard(
+        body,
+        Expr::binary(
+            Binary::Greater,
+            Expr::local(value),
+            Expr::number(u8::MAX.into())?,
+        ),
+    );
+    Ok(())
+}
+
+/// Emit each checked helper at most once per function. JsCore recognises
+/// their complete bodies, including the panic path, before modelling calls.
+#[derive(Default)]
+pub(super) struct ArithmeticHelpers {
+    mul: Option<Symbol>,
+    div: Option<Symbol>,
+    rem: Option<Symbol>,
+}
+
+impl ArithmeticHelpers {
+    pub(super) fn call(
+        &mut self,
+        m: &mut ModuleBuilder,
+        decls: &mut Vec<Stmt>,
+        op: Arithmetic,
+        a: &Symbol,
+        b: &Symbol,
+    ) -> Result<Expr, BuildError> {
+        let (slot, hint) = match op {
+            Arithmetic::Mul => (&mut self.mul, "checkedMulU32"),
+            Arithmetic::Div => (&mut self.div, "checkedDivU32"),
+            Arithmetic::Rem => (&mut self.rem, "checkedRemU32"),
+            _ => unreachable!("only multiplication, division and remainder use these helpers"),
+        };
+        let helper = match slot {
+            Some(helper) => helper,
+            None => {
+                let name = m.symbol(hint)?;
+                let left = m.symbol("left")?;
+                let right = m.symbol("right")?;
+                let mut body = Vec::new();
+                let result = arithmetic(m, op, &left, &right, &mut body)?;
+                body.push(Stmt::return_(result));
+                decls.push(Stmt::function(&name, vec![left, right], body));
+                slot.insert(name)
+            }
+        };
+        Ok(Expr::call(
+            Expr::local(helper),
+            vec![Expr::local(a), Expr::local(b)],
+        ))
+    }
+}
+
+fn arithmetic(
     m: &mut ModuleBuilder,
-    ty: UInt,
     op: Arithmetic,
     a: &Symbol,
     b: &Symbol,
@@ -50,11 +122,6 @@ pub(super) fn arithmetic(
         Arithmetic::Mul => {
             // Byte products are at most 65,025. Every in-range u32 product
             // is also exact. Larger u32 products round to at least 2^32.
-            let limit = match ty {
-                UInt::U8 => u64::from(u8::MAX),
-                UInt::U32 => u64::from(u32::MAX),
-                UInt::Usize => unreachable!("validated byte or word arithmetic"),
-            };
             let product = m.symbol("product")?;
             body.push(Stmt::constant(
                 &product,
@@ -62,7 +129,11 @@ pub(super) fn arithmetic(
             ));
             guard(
                 body,
-                Expr::binary(Binary::Greater, Expr::local(&product), Expr::number(limit)?),
+                Expr::binary(
+                    Binary::Greater,
+                    Expr::local(&product),
+                    Expr::number(u32::MAX.into())?,
+                ),
             );
             Ok(Expr::local(&product))
         }
@@ -71,7 +142,14 @@ pub(super) fn arithmetic(
                 body,
                 Expr::binary(Binary::Equal, Expr::local(b), Expr::number(0)?),
             );
-            quotient_or_remainder(op, a, b)
+            // For an unsigned word a nonintegral a/b is at least 1/b
+            // below the next integer. The rounding error is at most
+            // (a/b) * 2^-53 < 1/b. Math.floor also preserves -0.
+            Ok(if op == Arithmetic::Div {
+                Expr::floor_div(a, b)
+            } else {
+                Expr::binary(Binary::Rem, Expr::local(a), Expr::local(b))
+            })
         }
         _ => unreachable!("add and subtract have separate checked helpers"),
     }

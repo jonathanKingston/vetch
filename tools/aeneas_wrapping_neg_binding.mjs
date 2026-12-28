@@ -1,6 +1,7 @@
 // The pinned Aeneas release emits wrapping_neg and checked_neg as an opaque stdlib item.
 // Link only its exact declaration with an independent Charon identity and
 // signature. User call sites, module names and all other items stay intact.
+import { llbcDecls, llbcPath } from './llbc.mjs';
 import assert from 'node:assert/strict';
 
 const empty = {regions:[], types:[], const_generics:[], trait_clauses:[],
@@ -12,7 +13,7 @@ function optionI32(decls,ty) {
   const [q] = options;
   const meta = q.item_meta;
   assert(Number.isSafeInteger(q.def_id) && decls[q.def_id] === q);
-  assert.deepEqual(meta.name,[{Ident:['core',0]},{Ident:['option',0]},{Ident:['Option',0]}]);
+  assert.deepEqual(llbcPath(meta.name),[{Ident:['core',0]},{Ident:['option',0]},{Ident:['Option',0]}]);
   assert.deepEqual([q.src,meta.is_local,meta.is_extern,meta.has_errors,meta.opacity,meta.diagnostic_item],
     ['Normal',false,false,false,'Foreign','Option']);
   assert.deepEqual(q.generics,{...empty,types:[{index:0,name:'T',variance:'Covariant'}]});
@@ -28,27 +29,27 @@ function optionI32(decls,ty) {
 }
 
 function authority(llbc, signed, operation) {
-  assert.equal(llbc.charon_version, '0.1.336');
+  assert.equal(llbc.charon_version, '0.1.343');
   assert.equal(llbc.has_errors, false);
   assert.equal(llbc.translated.preset, 'Aeneas');
-  const decls = llbc.translated.fun_decls;
+  const decls = llbcDecls(llbc.translated.fun_decls);
   const key = signed ? 'Signed' : 'Unsigned';
   const ty = {Untagged:{Scalar:{Integer:{[key]:signed ? 'I32' : 'U32'}}}};
-  const declarations = decls.filter(d => d && d.item_meta.name[0]?.Ident?.[0] === 'core'
-    && d.item_meta.name.at(-1)?.Ident?.[0] === operation
-    && d.item_meta.name[2]?.Impl?.Ty?.skip_binder?.Untagged?.Scalar?.Integer?.[key] === (signed ? 'I32' : 'U32'));
+  const declarations = decls.filter(d => d && llbcPath(d.item_meta.name)[0]?.Ident?.[0] === 'core'
+    && d.item_meta.name.Untagged.elem?.Ident?.[0] === operation
+    && llbcPath(d.item_meta.name)[2]?.Impl?.Ty?.skip_binder?.Untagged?.Scalar?.Integer?.[key] === (signed ? 'I32' : 'U32'));
   assert.equal(declarations.length,1,'expected one primitive negation declaration');
   const [d] = declarations;
   assert(Number.isSafeInteger(d.def_id) && decls[d.def_id] === d);
   const meta = d.item_meta;
-  assert.deepEqual(meta.name,[{Ident:['core',0]},{Ident:['num',0]},
+  assert.deepEqual(llbcPath(meta.name),[{Ident:['core',0]},{Ident:['num',0]},
     {Impl:{Ty:{params:empty,skip_binder:ty,kind:'InherentImplBlock'}}},{Ident:[operation,0]}]);
   assert.deepEqual([meta.is_local,meta.is_extern,meta.has_errors,meta.opacity,meta.attr_info.public,
     meta.attr_info.rename,meta.lang_item,meta.diagnostic_item],[false,false,false,'Foreign',true,null,null,null]);
   assert.equal(d.body,'Opaque');
   assert.deepEqual(d.src,{InherentImpl:{self_ty:ty}});
   assert.deepEqual(d.generics,empty);
-  const output = operation === 'checked_neg' ? optionI32(llbc.translated.type_decls,ty) : ty;
+  const output = operation === 'checked_neg' ? optionI32(llbcDecls(llbc.translated.type_decls),ty) : ty;
   assert.deepEqual(d.signature,{is_unsafe:false,abi:'Rust',is_variadic:false,inputs:[ty],output});
 }
 

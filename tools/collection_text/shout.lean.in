@@ -1,0 +1,25 @@
+theorem model_shout {a : Str} {x : String} (ha : decode a = some x) :
+    CollectionModel.shout a = .ok (if x = "" then "empty" else x ++ "!") := by
+  have empty : a.val.isEmpty = decide (x = "") := by
+    apply Bool.eq_iff_iff.mpr
+    rw [List.isEmpty_iff, decide_eq_true_eq, ← sameText ha (decoded "" (by decide))]
+    have emptyBytes : (toStr "").val = [] := by
+      have len := congrArg List.length (toStr_values "" (by decide))
+      rw [List.length_map, List.length_map, Aeneas.Std.ByteArray.length_toList] at len
+      exact List.eq_nil_of_length_eq_zero len
+    have eq := (Slice.eq_iff a (toStr "")).symm
+    rw [emptyBytes] at eq
+    exact eq
+  have nonempty : CollectionModel.nonempty a =
+      .ok (if x = "" then none else some x) := by
+    by_cases h : x = "" <;>
+      simp [CollectionModel.nonempty, CollectionModel.core.str.Str.is_empty,
+        AeneasBorrowedText.isEmpty, empty, h, CollectionModel.alloc.string.ToString.Blanket.to_string, owned ha]
+  rw [CollectionModel.shout, nonempty]
+  split
+  · simp [CollectionModel.core.option.Option.unwrap_or_else,
+      CollectionModel.shout.closure_1.Insts.CoreOpsFunctionFnOnceTupleString.call_once,
+      CollectionModel.alloc.string.ToString.Blanket.to_string, toOwned_literal]
+  · simp [CollectionModel.core.option.Option.unwrap_or_else,
+      CollectionModel.shout.closure.Insts.CoreOpsFunctionFnOnceTupleStringString.call_once,
+      CollectionModel.alloc.string.String.Insts.CoreOpsArithAddShared0StrString.add, toOwned_literal]

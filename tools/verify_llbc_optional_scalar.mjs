@@ -1,5 +1,6 @@
 // LLBC Option<u32>/Option<bool>: native Rust, the Core reference and the
 // generated Oxc module agree, using the default emitter's null | { value }.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -56,8 +57,8 @@ assert.equal(readFileSync(join(directory, 'original.d.mts'), 'utf8'), [
 const source = JSON.parse(readFileSync(llbc, 'utf8'));
 function mutate(label, change) {
   const document = structuredClone(source);
-  const name = entry => entry?.item_meta.name.at(-1)?.Ident?.[0];
-  const read = document.translated.fun_decls.find(entry => name(entry) === 'read');
+  const name = entry => entry?.item_meta.name.Untagged.elem?.Ident?.[0];
+  const read = llbcDecls(document.translated.fun_decls).find(entry => name(entry) === 'read');
   const match = read.body.Structured.body.statements.find(statement => statement.kind.Switch).kind.Switch;
   change({ match, some: match.branches[1].statements });
   const input = join(directory, label + '.llbc');

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {checkHostedValues} from './aeneas_option_value_checks.mjs';
 import {falseClaim, mutateProgramCertificate} from './aeneas_certificate.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -94,7 +95,7 @@ export async function verifyHostedValues(f,out,bin,compact,platform,{artifacts,h
       const readable=name==='readable';
       const config=save(file('all-'+name+'.json'),{...load(policy),owned_collections:true,
         compact_locals:readable,readable_locals:readable});
-      f.run('all-'+name,join(bin,'llbc-emit-js'),[llbc,js,config]);
+      f.run('all-'+name,legacyReference(bin),[llbc,js,config]);
     } else {
       const again=file('all-'+name+'-repeat.mjs');
       for(const path of [js,again]) {

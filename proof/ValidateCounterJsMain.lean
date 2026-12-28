@@ -14,12 +14,14 @@ The first module is the entry module; the others are the modules it imports,
 keyed by the exact import specifier. INCLUDE_PATH is the path the certificate
 uses to read the file again during elaboration. -/
 
-def certificateBody (entry : String) : String :=
+-- Quote each parsed module once. The kernel still proves that the exact input
+-- characters parse to that program before the executor uses the quoted AST.
+def certificateBody (entry quoted : String) : String :=
   let e := reprStr entry
   "/-- The program the shared JsCore parser reads from those bytes. -/\n" ++
-  "def program : Program := (parseProgramChars modules).getD []\n\n" ++
+  s!"def program : Program := [{quoted}]\n\n" ++
   "theorem parses : parseProgramChars modules = some program :=\n" ++
-  "  eq_some_getD (by decide +kernel)\n\n" ++
+  "  by check_js_parse\n\n" ++
   "/-- Both exports compute the counter tree Aeneas exported for the Rust source. -/\n" ++
   s!"theorem update_computes : Computes program {e} \"update\" := by decide_closed_kernel\n\n" ++
   s!"theorem update_mut_computes : Computes program {e} \"update_mut\" := by decide_closed_kernel\n\n" ++
@@ -48,7 +50,7 @@ def certificateBody (entry : String) : String :=
 
 def axioms (ns : String) : String :=
   String.join (["update_implements_model", "update_mut_implements_model", "update_rejects",
-    "update_mut_rejects", "update_mut_bounded"].map fun t => s!"#print axioms {ns}.{t}\n")
+    "update_mut_rejects", "update_mut_bounded", "parses"].map fun t => s!"#print axioms {ns}.{t}\n")
 
 partial def triples : List String → Option (List (String × String × String))
   | [] => some []
@@ -68,6 +70,7 @@ def main (args : List String) : IO UInt32 := do
     return 1
   let mut sources := ""
   let mut keyed : List String := []
+  let mut quoted : List String := []
   let mut i := 0
   for (spec, text, incl) in texts do
     sources := sources ++
@@ -77,9 +80,10 @@ def main (args : List String) : IO UInt32 := do
       "-- Independently read the browser artifact during elaboration.\n" ++
       s!"theorem bytes_match{i} : javascript{i} = include_str {reprStr incl} := by rfl\n\n"
     keyed := keyed ++ [s!"({reprStr spec}, characters{i})"]
+    quoted := quoted ++ [s!"({reprStr spec}, jsCoreModule! javascript{i})"]
     i := i + 1
   let certificate :=
-    "import JsCoreParse\nimport JsCoreDecide\nimport CounterSpec\n\n" ++
+    "import JsCore.Reflect\nimport JsCoreDecide\nimport CounterSpec\n\n" ++
     "set_option Aeneas.customDoElab false\n" ++
     "set_option maxRecDepth 100000\n" ++
     -- A failed Computes proof must report the original kernel diagnostic.
@@ -90,7 +94,7 @@ def main (args : List String) : IO UInt32 := do
     "-- Exact module bytes read by the driver; everything below is kernel-checked.\n" ++
     sources ++
     "def modules : List (String × List Char) := [" ++ ", ".intercalate keyed ++ "]\n\n" ++
-    certificateBody entry ++
+    certificateBody entry (", ".intercalate quoted) ++
     s!"end {ns}\n" ++ axioms ns
   IO.FS.writeFile output certificate
   IO.println "Counter JavaScript parsed; generated certificate requires kernel checking."

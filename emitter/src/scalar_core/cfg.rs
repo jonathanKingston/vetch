@@ -1,4 +1,4 @@
-//! Structured LLBC loops → local-state CFG → block-argument SSA.
+//! Structured LLBC loops and scalar joins → local-state CFG → block-argument SSA.
 //! Source locals remain names until a definite-initialization fixed point has
 //! selected each block's parameters. No uninitialized Core value is invented.
 use super::*;
@@ -10,7 +10,8 @@ use std::{
 enum End<'a> {
     Missing,
     Return,
-    ExplicitPanic,
+    ExplicitPanic(&'a l::Panic),
+    Assert(&'a l::AssertStatement, usize),
     Jump(usize),
     Switch(&'a l::Switch, Vec<usize>),
     MatchOptional {
@@ -44,7 +45,7 @@ struct Graph<'a> {
 }
 impl<'a> Graph<'a> {
     fn add(&mut self, actions: Vec<&'a l::Statement>, end: End<'a>) -> Result<usize> {
-        if self.nodes.len() >= 128 {
+        if self.nodes.len() >= BLOCK_LIMIT {
             return Err("scalar Core block budget exceeded".into());
         }
         let id = self.nodes.len();
@@ -70,6 +71,7 @@ impl<'a> Graph<'a> {
                     | l::StatementKind::Break(_)
                     | l::StatementKind::Continue(_)
                     | l::StatementKind::Return
+                    | l::StatementKind::Assert(_)
                     | l::StatementKind::Panic(_)
             )
         });
@@ -77,16 +79,16 @@ impl<'a> Graph<'a> {
             return self.add(statements.iter().collect(), End::Jump(after));
         };
         let actions = statements[..position].iter().collect();
+        // Charge this block before descending into a long chain of joins.
+        // Core block IDs are assigned later in reachable traversal order.
+        let id = self.add(actions, End::Missing)?;
         let end = match &statements[position].kind {
             l::StatementKind::Return => End::Return,
-            l::StatementKind::Panic(site) => {
-                // The adjacent literal constructor and its two single-use
-                // temporaries cannot reach a continuation or a back edge.
-                if !lower.records.literal_panic.panic(site) || position + 1 != statements.len() {
-                    return Err("loop panic requires a witnessed terminal literal".into());
-                }
-                End::ExplicitPanic
+            l::StatementKind::Assert(site) => {
+                let next = self.sequence(&statements[position + 1..], after, loops, lower)?;
+                End::Assert(site, next)
             }
+            l::StatementKind::Panic(site) => End::ExplicitPanic(site),
             l::StatementKind::Break(level) | l::StatementKind::Continue(level) => {
                 let &(header, exit) = loops
                     .iter()
@@ -157,14 +159,16 @@ impl<'a> Graph<'a> {
             }
             _ => unreachable!("control split"),
         };
-        self.add(actions, end)
+        self.nodes[id].end = end;
+        Ok(id)
     }
 }
 // Only Some initializes the immediate binding and, for a nominal record,
 // retires the moved option. Other successors keep their ordinary state.
 fn targets(end: &End<'_>) -> Vec<(usize, EdgeTransfer)> {
     match end {
-        End::Jump(target) => vec![(*target, EdgeTransfer::default())],
+        // The failure edge terminates immediately and carries no local state.
+        End::Assert(_, target) | End::Jump(target) => vec![(*target, EdgeTransfer::default())],
         End::Switch(_, targets) => targets
             .iter()
             .map(|target| (*target, EdgeTransfer::default()))
@@ -175,7 +179,7 @@ fn targets(end: &End<'_>) -> Vec<(usize, EdgeTransfer)> {
             transfer,
             ..
         } => vec![(*none, EdgeTransfer::default()), (*some, *transfer)],
-        End::Missing | End::Return | End::ExplicitPanic => vec![],
+        End::Missing | End::Return | End::ExplicitPanic(_) => vec![],
     }
 }
 pub(super) fn contains_loop(block: &l::Block) -> bool {
@@ -184,6 +188,32 @@ pub(super) fn contains_loop(block: &l::Block) -> bool {
         l::StatementKind::Switch(s) => s.branches.iter().any(contains_loop),
         _ => false,
     })
+}
+
+/// Count blocks before expanding the remainder of a straight-line function
+/// into each arm. Choose the joined CFG up front if the path tree would
+/// exceed the same limit. Both lowerings still enforce their own budgets.
+/// The canonical route counts only duplicated switch continuations, a
+/// lower bound that leaves previously admitted output byte-identical.
+pub(super) fn needs_joins(block: &l::Block, policy: JoinPolicy) -> bool {
+    fn blocks(b: &l::Block, mut suffix: usize, policy: JoinPolicy) -> usize {
+        for stmt in b.statements.iter().rev() {
+            match &stmt.kind {
+                l::StatementKind::Return | l::StatementKind::Panic(_) => suffix = 1,
+                l::StatementKind::Assert(_) if policy == JoinPolicy::Compiler => {
+                    suffix = suffix.saturating_add(2)
+                }
+                l::StatementKind::Switch(s) => {
+                    suffix = s.branches.iter().fold(1usize, |n, arm| {
+                        n.saturating_add(blocks(arm, suffix, policy))
+                    });
+                }
+                _ => {}
+            }
+        }
+        suffix
+    }
+    blocks(block, 1, policy) > BLOCK_LIMIT
 }
 type LocalMoves = BTreeMap<*const l::Statement, optional_records::OwnershipMove>;
 
@@ -448,7 +478,16 @@ pub(super) fn lower(
         };
         let terminator = match &node.end {
             End::Missing => return Err("scalar Core path has no return".into()),
-            End::ExplicitPanic => c::Terminator::Trap(c::Trap::Explicit),
+            End::Assert(site, next) => lower.assertion_branch(
+                site,
+                &env,
+                &mut instructions,
+                edge(*next, EdgeTransfer::default())?,
+            )?,
+            End::ExplicitPanic(site) => {
+                lower.panic_inputs(site, &env)?;
+                c::Terminator::Trap(c::Trap::Explicit)
+            }
             End::Return => {
                 c::Terminator::Return(env.get(&0).ok_or("uninitialized return local")?.0)
             }
@@ -533,7 +572,7 @@ fn switch_end(
     // environment, while all tags for an arm share that arm's single CFG node.
     let mut tests = vec![];
     for _ in 1..cases.len() {
-        if lower.blocks.len() >= 128 {
+        if lower.blocks.len() >= BLOCK_LIMIT {
             return Err("scalar Core block budget exceeded".into());
         }
         let id = lower.blocks.len();

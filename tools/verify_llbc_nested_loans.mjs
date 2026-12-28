@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -91,7 +92,7 @@ for (const entry of [module.run, module.run_owned]) {
 
 const source = JSON.parse(readFileSync(input, 'utf8'));
 function sites(doc) {
-  const root = doc.translated.fun_decls.find(decl => decl?.item_meta.name.at(-1)?.Ident?.[0] === 'run_owned');
+  const root = llbcDecls(doc.translated.fun_decls).find(decl => decl?.item_meta.name.Untagged.elem?.Ident?.[0] === 'run_owned');
   const body = root.body.Structured.body.statements;
   const loan = body.find(stmt => stmt.kind.Assign?.[1]?.Ref?.kind === 'Mut');
   const projected = loan.kind.Assign[1].Ref.place;
@@ -127,7 +128,7 @@ const controls = [
       { kind: { Borrowck: { FakeRead: structuredClone(loan.kind.Assign[0]) } } });
   }],
   ['recursive-layout', 'recursive storage record layout', ({ owner, projected }, doc) => {
-    const model = doc.translated.type_decls.find(decl => decl?.def_id === projected.ty.Untagged.Adt.id);
+    const model = llbcDecls(doc.translated.type_decls).find(decl => decl?.def_id === projected.ty.Untagged.Adt.id);
     model.kind.Struct[0].ty = structuredClone(owner.ty);
   }],
 ];

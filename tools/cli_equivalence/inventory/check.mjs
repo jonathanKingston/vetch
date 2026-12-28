@@ -39,7 +39,7 @@ const exceptions=load(join(import.meta.dirname,'exceptions.json'));
 // Frontend locations and target-specific metadata vary across builders.
 const cohorts={
   features:'dbbed8a42756d30788291040aca97caacf84f5ed828f0a57179ebc884ad1f93a',
-  audit:'5fdd645017d8692eee96a8395b4ecfd6cf60c76a1e915edda0e564a4bcbd6d11',
+  audit:'9dff05e37f0140ea27026f017ef61f5350b5c75176e7084a078011b31a4765c2',
   isolated:'159b6a7b7c53fcbaa88e15648da440040f5ff4d8d1d9f68defca44b70535ffb9',
   extra:'76f722acadf960d4883c5a35e7943416cb314c642f3766643371d865163a298c',
   modules:'22b30a9e9ee5d2d41fbcba914b794006515911246dfc5d65d91442c4123cf60d',

@@ -1,4 +1,5 @@
 // Same Charon documents, independent reference executable, no hosted authority.
+import { llbcDecls } from '../llbc.mjs';
 import assert from 'node:assert/strict';
 import {requireLeanRejection} from '../lean_rejection.mjs';
 import {copyFileSync,mkdirSync} from 'node:fs';
@@ -267,11 +268,11 @@ for(const width of ['host','wasm32']) {
     ['inc','duplicate',bad,(d,s)=>{s[4].Call.on_unwind.statements[1].id=d.body.Structured.body.statements[2].id;}],
     ['inc','cleanup','scalar Core refuses call unwind effects',(_,s)=>{s[4].Call.on_unwind.statements[0].kind='Return';}],
     ['inc','local','invalid inherent integer method identity',(_,s,t)=>{
-      t.fun_decls[s[4].Call.call.func.Regular.kind.Fun].item_meta.is_local=true;
+      t.fun_decls[s[4].Call.call.func.Regular.kind.Fun].Ok.item_meta.is_local=true;
     }],
   ]){
     const doc=load(input);
-    const decl=doc.translated.fun_decls.find(f=>f?.item_meta.name.at(-1).Ident?.[0]===name);
+    const decl=llbcDecls(doc.translated.fun_decls).find(f=>f?.item_meta.name.Untagged.elem.Ident?.[0]===name);
     change(decl,decl.body.Structured.body.statements.map(s=>s.kind),doc.translated);
     const id=width+'-bad-'+label;
     reject(id,save(file(id+'.llbc'),doc),file(width+'-'+name+'.json'),reason);

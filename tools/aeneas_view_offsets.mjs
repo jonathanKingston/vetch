@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync, mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {target64} from './aeneas_target64_fixture.mjs';
 import {functionalFixture} from './aeneas_functional_fixture.mjs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
@@ -64,7 +65,7 @@ export async function checkViewOffsets({stage, bundle, bin, out, runtime, result
     }
     const bindings = save(file('bindings.json'), {owned_collections: true});
     copyFileSync(runtime, file('scalar.mjs'));
-    f.run('legacy', join(bin, 'llbc-emit-js'), [target.llbc, file('legacy.mjs'), bindings]);
+    f.run('legacy', legacyReference(bin), [target.llbc, file('legacy.mjs'), bindings]);
     for (const tag of ['legacy', 'aeneas']) checkOffset(await moduleAt(file(tag + '.mjs')), name, results);
     f.receipt.hashes = Object.fromEntries(['source.rs', 'Companion.llbc', 'Companion.lean', 'unit.json',
       'unit.lean', 'selection.json', 'bindings.json', 'legacy.mjs', 'legacy.d.mts', 'aeneas.mjs',

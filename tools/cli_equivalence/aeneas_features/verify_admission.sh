@@ -17,6 +17,9 @@ test -x "$chrome"
 mkdir "$6"
 out=$(cd "$6" && pwd)
 cd "$(dirname "$0")/../../.."
+# The exporter may run inside a fresh evidence directory outside the checkout.
+ELAN_TOOLCHAIN=$(cat lean-toolchain)
+export ELAN_TOOLCHAIN
 checks=tools/cli_equivalence/aeneas_features
 export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 export LEAN_NUM_THREADS=1

@@ -216,7 +216,8 @@ with tempfile.TemporaryDirectory() as folder:
         compiler_refuses([emitter, frontend, source_input, config, out], out, f"{frontend} unit argument", diagnostic="scalar unit refused: UnsupportedSignature")
     config = sequence / "legacy-unit-argument.json"
     config.write_text(json.dumps({"owned_collections": True, "export_only": ["unit_argument"]}))
-    compiler_refuses([root / "target/emitter/debug/llbc-emit-js", llbc, sequence / "legacy-unit-argument.mjs", config], sequence / "legacy-unit-argument.mjs", "legacy unit argument", diagnostic="LLBC emission failed: unit_argument: public inputs must be u32, i32, f64 or bool")
+    oracle = root / "target/emitter/debug/llbc-emit-js-legacy-reference"
+    compiler_refuses([oracle, llbc, sequence / "legacy-unit-argument.mjs", config], sequence / "legacy-unit-argument.mjs", "legacy unit argument", diagnostic="LLBC emission failed: unit_argument: public inputs must be u32, i32, f64 or bool")
     combined = sequence / "unit.json"
     combined.write_text(json.dumps({"version":1,"functions":declarations}))
     outputs = []
@@ -231,7 +232,7 @@ with tempfile.TemporaryDirectory() as folder:
     legacy_config = sequence / "legacy.json"
     legacy_config.write_text(json.dumps({"owned_collections": True, "export_only": names}))
     legacy = sequence / "legacy.mjs"
-    run([root / "target/emitter/debug/llbc-emit-js", llbc, legacy, legacy_config])
+    run([oracle, llbc, legacy, legacy_config])
     shutil.copyfile(stage / "dist/scalar.mjs", sequence / "scalar.mjs")
     outputs.append(legacy)
     # Dynamic formatting remains refused. The literal panic roots above now

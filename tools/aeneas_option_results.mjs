@@ -1,9 +1,11 @@
 // Check Rust Result as data separately from the outer Aeneas evaluation.
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {copyFileSync,mkdirSync,renameSync} from 'node:fs';
 import {bindBorrowedText} from './aeneas_borrowed_text_externals.mjs';
 import {join,resolve} from 'node:path';
+import {legacyReference} from './aeneas_legacy_reference.mjs';
 import {suites,checkInputs,nativeCases} from './aeneas_result_input_checks.mjs';
 import {names as optionNames,checkOptionResults} from './aeneas_option_result_checks.mjs';
 import {requireClosedCompletion} from './aeneas_completion.mjs';
@@ -106,7 +108,7 @@ for(const dest of [js,again]){
 matchPair(js,again);
 const bindings=save(file('bindings.json'),{owned_collections:true,export_only:names});
 const legacy=file('legacy.mjs');
-success(run(join(bin,'llbc-emit-js'),[llbc,legacy,bindings],{PATH:''}),'legacy Result fixture');
+success(run(legacyReference(bin),[llbc,legacy,bindings],{PATH:''}),'legacy Result fixture');
 const contracts=new Contracts(out);
 contracts.compare(await contracts.surface(legacy,names),await contracts.surface(js,names),
   Object.fromEntries(names.map(n=>[n,n])));
@@ -173,7 +175,7 @@ const binding='Aeneas source artifact byte binding mismatch';
 function rebound(tag,reason,alter,selected=0){
   change(tag,reason,(u,s)=>{
     const source=JSON.parse(s.source_artifacts.llbc);
-    const item=source.translated.fun_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]===names[selected]);
+    const item=llbcDecls(source.translated.fun_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]===names[selected]);
     alter(item,source.translated);
     const bytes=JSON.stringify(source);
     s.source_artifacts.llbc=bytes;
@@ -284,7 +286,7 @@ if(option){
     change('wrong-source',shape,u=>u.functions[0].body[2][1][3]=['param',0]);
     change('dropped-capture',shape,u=>u.functions[0].body[2][1]=['literal',0]);
     rebound('hidden-field','Result requires a public named record',(fn,t)=>{
-      const point=t.type_decls.find(d=>d?.item_meta.name.at(-1).Ident?.[0]==='Point');
+      const point=llbcDecls(t.type_decls).find(d=>d?.item_meta.name.Untagged.elem.Ident?.[0]==='Point');
       point.kind.Struct[0].attr_info.public=false;
     });
   }else if(suite==='signed_results'){

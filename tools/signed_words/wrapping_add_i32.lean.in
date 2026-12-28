@@ -1,0 +1,19 @@
+def wrapping_add_i32 : Spec :=
+  ⟨"wrapping_add_i32", [.i32, .i32],
+    .bit .or (.toU32 (.sum .add (.toU32 (.param 0)) (.toU32 (.param 1)))) (.lit 0),
+    [.num 2147483647, .num 1],
+    model signed (SignedModel.wrapping_add_i32 (I32.ofIntCore 2147483647 (by decide))
+      (I32.ofIntCore 1 (by decide)))⟩
+
+def wrapping_add_i32_agreement (program : Program) : Prop :=
+  ∀ (x y : I32), Agrees (SignedModel.wrapping_add_i32 x y) signed program "wrapping_add_i32"
+    [.num x.val, .num y.val]
+
+theorem wrapping_add_i32_agrees (program : Program) (h : wrapping_add_i32.accepts program = true) :
+    wrapping_add_i32_agreement program := by
+  intro x y
+  refine agrees (Spec.symbol h) ?_ (IScalar.wrapping_add x y) rfl ?_
+  · exact pairOk x y
+  change Outcome.ok (bitwise Nat.lor (toUint32 ((toUint32 x.val : Int) + toUint32 y.val)) 0) =
+    .ok (.num (x.bv + y.bv).toInt)
+  rw [wordResult, BitVec.ofInt_add, wordArg, wordArg]

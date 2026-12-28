@@ -326,6 +326,11 @@ impl Codecs<'_> {
             } => {
                 let field = member(records, self.sums, parent, variant, index)?;
                 let key = m.admit_schema_field(&field.name);
+                // A getter can replace a nested object after the entry guard.
+                // Never let a prototype supply this Rust data property.
+                if field.name == "__proto__" {
+                    body.push(check(Expr::schema_path_has_own(&input, &[], &key)));
+                }
                 body.push(Stmt::constant(
                     &value,
                     Expr::schema_field_read(&input, &key),

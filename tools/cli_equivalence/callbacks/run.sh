@@ -32,8 +32,7 @@ if [[ $# == 5 ]]; then
   cp "$joined/target-reference/debug/llbc-emit-js" "$out/reference-target/debug/"
   cmp "$joined/target-reference/debug/llbc-emit-js" "$out/reference-target/debug/llbc-emit-js"
 else
-  mkdir "$out/reference"
-  git archive 3769bd9cf01e5d05ab036a0cef144ded7c1ea92b | tar -xf - -C "$out/reference"
+  bash tools/cli_equivalence/archive_oracle.sh "$out/reference"
 fi
 extract() {
   local input=$1 name=$2

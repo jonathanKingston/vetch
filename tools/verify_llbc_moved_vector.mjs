@@ -1,3 +1,4 @@
+import { llbcDecls } from './llbc.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -107,8 +108,8 @@ const controls = [
 const source = JSON.parse(readFileSync(fixture, 'utf8'));
 for (const [label, diagnostic, modify] of controls) {
   const document = structuredClone(source);
-  const root = document.translated.fun_decls.find(item =>
-    item?.item_meta.name.at(-1)?.Ident?.[0] === 'new_model');
+  const root = llbcDecls(document.translated.fun_decls).find(item =>
+    item?.item_meta.name.Untagged.elem?.Ident?.[0] === 'new_model');
   const statements = root.body.Structured.body.statements;
   const dropIndex = statements.findIndex(statement => statement.kind.Drop);
   const drop = statements[dropIndex];

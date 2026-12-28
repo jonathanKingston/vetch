@@ -76,13 +76,16 @@ class VerifyRefusals(TestCase):
         with TemporaryDirectory() as directory:
             temp = Path(directory)
             rejected = []
+            controls = []
 
             def run(command, **kwargs):
+                if command[:2] == ["node", "tools/llbc_public_collections.mjs"]:
+                    controls.append(command[4])
                 if Path(command[0]).name == "llbc-emit-js":
                     options = json.loads(Path(command[3]).read_text())
                     if options["checked_add_only"]:
                         rejected.append((options["readable_locals"], options["compact_locals"]))
-                        return CompletedProcess(command, 1, "", "add-only runtime requested for a non-add scalar operation")
+                        return CompletedProcess(command, 1, "", "add-only requires a complete unhosted module")
                 return CompletedProcess(command, 0, "", "")
 
             with patch.object(verify, "subprocess", SimpleNamespace(run=run)), \
@@ -92,6 +95,7 @@ class VerifyRefusals(TestCase):
                 verify.verify_todo(Path("bundle"), {}, temp)
             self.assertEqual(set(rejected), {(False, False), (False, True), (True, False), (True, True)})
             self.assertEqual(len(rejected), 4)
+            self.assertEqual(controls, [verify.ROOT / "target/legacy-reference/dist/todo.mjs"] * 2)
 
 
 if __name__ == "__main__":

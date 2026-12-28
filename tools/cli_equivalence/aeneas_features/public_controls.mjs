@@ -1,3 +1,4 @@
+import { llbcDecls } from '../../llbc.mjs';
 // Exercise the linked command. Only exact, normal compiler refusals count.
 // Failure to create a fresh proof directory is tested separately.
 import assert from 'node:assert/strict';
@@ -56,8 +57,8 @@ for (const [label, change, why] of [
   ['identity', d => { d.def_id++; }, 'inconsistent LLBC function identity'],
 ]) {
   const modified = load(add);
-  const decl = modified.translated.fun_decls.find(d => d?.item_meta.is_local);
-  assert.equal(decl.item_meta.name.at(-1).Ident[0], 'checked_add');
+  const decl = llbcDecls(modified.translated.fun_decls).find(d => d?.item_meta.is_local);
+  assert.equal(decl.item_meta.name.Untagged.elem.Ident[0], 'checked_add');
   change(decl);
   check(label, save(file(label + '.llbc'), modified), {}, why);
 }

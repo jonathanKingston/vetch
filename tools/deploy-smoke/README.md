@@ -151,15 +151,15 @@ npm ci --ignore-scripts
 bash tools/deploy-smoke/build-counter.sh /absolute/path/to/charon /absolute/path/to/scalar.mjs
 ```
 
-This builds the two locked emitter binaries, extracts fresh LLBC from Rust,
-emits the legacy counter, host, shared LLBC counter and declarations under
-`target/`, then runs the browser replay in a temporary site. It uses the real
+This builds the shared compilers and a separate reference binary, extracts
+fresh LLBC and emits both counters, the shared host and declarations under
+`target/`. The replay runs in a temporary site. It uses the real
 `browser/index.html`, `browser/main.mjs`, host and d3-format. It does not run
 the full Lean verifier or change installed outputs.
 
-For a complete **legacy** package built by `tools/build.sh` with
-`counter-shared-llbc.*` and `counter-aeneas.*` alongside `counter.*`, also
-exercise the Aeneas scalar counter.
+After `tools/build.sh`, the replay reads the installed shared pair from
+`dist/` and the reference pair from `target/legacy-reference/dist/`.
+The full build adds the Aeneas scalar counter.
 
 ```sh
 npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" --aeneas
@@ -174,7 +174,7 @@ import and fetches the declaration in that same page with ordinary cache
 semantics. It exercises both buttons at every step. No routing hooks, cache
 clears, URL version changes or reload overrides are used.
 
-To reproduce the negative controls against the same legacy package, run
+To reproduce the negative controls against the same build, run
 each command separately. Both must exit nonzero at the shared step with
 `stale served` for the named file. Each makes one mutable URL fresh for ten
 minutes while replacing both files normally.
@@ -184,15 +184,16 @@ npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.mjs
 npm --prefix tools/deploy-smoke run rollback -- "$PWD/dist" dist/counter.d.mts
 ```
 
-Pass `--installer` after the arguments to `build-counter.sh` to use the real
-counter-only installer for the warm-cache replay at both `/` and `/vetch/`.
-It verifies the installed legacy fallback, unchanged host and scalar runtime,
-and fallback removal on rollback. The focused replay stages the tracked proof
-files to check publication; it does not regenerate or certify them.
+Pass `--installer` after the arguments to `build-counter.sh` to exercise the
+production publisher in a temporary site at both `/` and `/vetch/`. It checks
+that the reference pair stays outside the served directory, the old
+`dist/default` fallback disappears and the host and scalar runtime remain
+unchanged. Only this test swaps the reference pair into the served URLs.
+The full installer accepts the shared backend exclusively.
 `tools/test_install_backend.py` covers the installer's own interrupt and
 rollback cases without a browser.
 
 Before a default change, qualify the full package and proofs on the exact
 integration tree, and repeat against the deployed cache policy with the final
 served bytes. Shared TodoMVC and the Aeneas scanner need separate qualification.
-Retain the legacy replay while that backend is supported.
+Retain the separate reference replay for differential testing.

@@ -22,12 +22,12 @@ const declarations = "dist/counter.d.mts";
 const pair = [js, declarations];
 if (!input || options.length !== new Set(options).size || negative.length > 1 ||
     (stale && !pair.includes(stale)) || (withAeneas && (stale || withInstaller))) {
-  throw Error("Usage: npm run rollback -- /absolute/path/to/legacy-dist [--installer] [--aeneas|dist/counter.mjs|dist/counter.d.mts]");
+  throw Error("Usage: npm run rollback -- /absolute/path/to/dist [--installer] [--aeneas|dist/counter.mjs|dist/counter.d.mts]");
 }
 const dist = resolve(process.env.INIT_CWD ?? ".", input);
-const modules = {legacy: "counter", shared: "counter-shared-llbc", aeneas: "counter-aeneas"};
-const artifact = (backend, file) => join(dist, file.replace("dist/counter",
-  modules[backend]));
+const oracle = resolve(dist, "../target/legacy-reference/dist");
+const artifact = (backend, file) => join(backend === "legacy" ? oracle : dist,
+  file.replace("dist/counter", backend === "aeneas" ? "counter-aeneas" : "counter"));
 const expected = {};
 for (const backend of new Set(sequence)) {
   expected[backend] = {};
@@ -41,37 +41,24 @@ for (const file of pair) assert.notEqual(expected.legacy[file], expected.shared[
 
 const work = await mkdtemp(join(tmpdir(), "vetch-rollback-"));
 const site = join(work, "site");
-const stage = join(work, "stage");
-const installerFiles = ["host.mjs", "scalar.mjs", "counter.mjs", "counter.d.mts",
-  "counter-shared-llbc.mjs", "counter-shared-llbc.d.mts"];
 const run = promisify(execFile);
-
-async function prepareInstaller() {
-  await mkdir(join(stage, "dist/default"), {recursive: true});
-  await mkdir(join(stage, "proof"), {recursive: true});
-  for (const file of installerFiles) await copyFile(join(dist, file), join(stage, "dist", file));
-  for (const file of ["counter.mjs", "scalar.mjs"]) {
-    await copyFile(join(stage, "dist", file), join(stage, "dist/default", file));
-  }
-  // These tracked files exercise publication and rollback only;
-  // this focused replay does not regenerate or kernel-check certificates.
-  await cp(join(root, "proof/generated"), join(stage, "proof/generated"), {recursive: true});
-  await copyFile(join(root, "proof/generated/Counter.lean"), join(stage, "Counter.lean"));
-}
 
 async function publish(backend) {
   if (!withInstaller) {
     for (const file of pair) await copyFile(artifact(backend, file), join(site, file));
     return;
   }
-  await run("python3", [join(root, "tools/install_backend.py"),
-    backend === "shared" ? "counter" : "default", site, stage, join(work, "unused"), ...installerFiles]);
+  // Only this temporary replay swaps the reference into the served pair.
+  // Exercise the production publisher without enabling a legacy build mode.
+  await run("python3", ["-B", join(root, "tools/deploy-smoke/publish_counter.py"),
+    site, dist, oracle, backend]);
   for (const file of ["host.mjs", "scalar.mjs"]) {
     assert.equal(sha(await readFile(join(site, "dist", file))), sha(await readFile(join(dist, file))));
   }
-  const fallback = join(site, "dist/default/counter.mjs");
-  if (backend === "shared") assert.equal(sha(await readFile(fallback)), expected.legacy[js]);
-  else await assert.rejects(readFile(fallback), {code: "ENOENT"});
+  for (const file of pair) {
+    assert.equal(sha(await readFile(join(site, "target/legacy-reference", file))), expected.legacy[file]);
+  }
+  await assert.rejects(readFile(join(site, "dist/default/counter.mjs")), {code: "ENOENT"});
 }
 
 function policy(file) {
@@ -123,7 +110,10 @@ async function cycle(browser, base, requests) {
 
 try {
   await mkdir(join(site, "dist"), {recursive: true});
-  if (withInstaller) await prepareInstaller();
+  if (withInstaller) {
+    await mkdir(join(site, "dist/default"));
+    await copyFile(artifact("legacy", js), join(site, "dist/default/counter.mjs"));
+  }
   await mkdir(join(site, "browser"));
   for (const file of ["index.html", "main.mjs", "host.mjs"]) {
     await copyFile(join(root, "browser", file), join(site, "browser", file));

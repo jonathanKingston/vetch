@@ -1,0 +1,27 @@
+private theorem tryWord (n : Nat) :
+    UScalar.tryMk .U32 n =
+      if h : n < 4294967296 then .ok (UScalar.ofNatCore n h) else .fail .integerOverflow := by
+  by_cases h : n < 4294967296 <;> simp [UScalar.tryMk, UScalar.tryMkOpt, h]
+
+/-- A later operation cannot recover from overflow of a nondecreasing step.
+    This applies at the given input, without assuming monotonicity elsewhere. -/
+private theorem chainWord (n : Nat) (f : Nat → Nat) (h : n ≤ f n) :
+    Aeneas.Std.bind (UScalar.tryMk .U32 n) (fun y => UScalar.tryMk .U32 (f y.val)) =
+      UScalar.tryMk .U32 (f n) := by
+  rw [tryWord n]
+  split
+  · rw [bind_ok]
+    rfl
+  · rw [bind_fail, tryWord, dite_eq_right (by omega)]
+
+/-- Unfold both function instances, including the captured argument and both
+    applications in twice. No opaque trait implementation is supplied. -/
+private theorem generic_source (x k : U32) :
+    SignedModel.generic x k = UScalar.tryMk .U32 ((x.val + k.val) + x.val * 2 * 2) := by
+  change Aeneas.Std.bind (UScalar.tryMk .U32 (x.val + k.val)) (fun a =>
+    Aeneas.Std.bind (Aeneas.Std.bind (UScalar.tryMk .U32 (x.val * 2))
+      (fun b => UScalar.tryMk .U32 (b.val * 2))) (fun c => UScalar.tryMk .U32 (a.val + c.val))) = _
+  rw [chainWord (x.val * 2) (fun v => v * 2) (by simp; omega)]
+  have finish (a : U32) := chainWord (x.val * 2 * 2) (fun c => a.val + c) (by simp)
+  simp only [finish]
+  exact chainWord (x.val + k.val) (fun a => a + x.val * 2 * 2) (by simp)

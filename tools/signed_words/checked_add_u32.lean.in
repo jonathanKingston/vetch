@@ -1,0 +1,23 @@
+theorem checked_checked_add_u32 (x y : U32) :
+    OptionAgreement (SignedModel.checked_add_u32 x y) unsigned ((U32.checked_add x y).map unsigned)
+      Actual.program "checked_add_u32" [.num x.val, .num y.val] := by
+  refine checkedOption accepts_checked_add_u32 (validUU x y) ?_
+  have safe := exact_uadd x y
+  have info := U32.checked_add_bv_spec x y
+  simp only [U32.max_eq] at info
+  cases h : U32.checked_add x y with
+  | none =>
+    rw [h] at info
+    change 4294967295 < x.val + y.val at info
+    refine ⟨0#u32, by simp [SignedModel.checked_add_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    have high : (x.val : Int) + y.val > 4294967295 := by omega
+    option_body
+  | some z =>
+    rw [h] at info
+    have bound : x.val + y.val ≤ 4294967295 := info.1
+    have val : (z.val : Int) = (x.val : Int) + y.val := by
+      have eq : z.val = x.val + y.val := info.2.1
+      omega
+    refine ⟨z, by simp [SignedModel.checked_add_u32, Aeneas.Std.lift, SignedModel.or_zero, h], ?_⟩
+    have hi : ¬ (x.val : Int) + y.val > 4294967295 := by omega
+    option_body

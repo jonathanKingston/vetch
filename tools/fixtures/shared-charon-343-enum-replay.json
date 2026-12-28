@@ -1,0 +1,31 @@
+{
+  "parents": {
+    "decisions-narrow-long": "1dae999a9b208254be5138da0550514eaf9eeee0da7cd529ac3b0f04c41effab",
+    "mut-string": "397ca03583f8a3d04cb3c7f791dcc3f1ae805dd56bdf3641bb81a93e61f1b82b"
+  },
+  "fixtureSha256": "31c31c192c90a0cdea214a05b39b90657ad676b539f273689d7bb29eb24084ac",
+  "exporterSha256": "9500ded1cd8bd10e75a0d6ea9a054c80c132ec753db24a0fe1ea6c83fad15eaa",
+  "generatedSourceSha256": "1e50b401a8da2ae2703f361cec23d67cd81221f91cd7bd530519788c68f65bbb",
+  "cases": {
+    "record_parameter": {
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: functional enum parameters require a separate decoder\n",
+      "reason": {
+        "kind": "functional-enum",
+        "reason": "parameters"
+      }
+    },
+    "payload": {
+      "status": 1,
+      "signal": null,
+      "stdout": "",
+      "stderr": "uncaught exception: functional enum requires a closed U32 discriminant observer\n",
+      "reason": {
+        "kind": "functional-enum",
+        "reason": "observer"
+      }
+    }
+  }
+}

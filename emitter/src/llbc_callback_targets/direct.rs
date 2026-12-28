@@ -50,16 +50,16 @@ fn direct() -> (l::Source, Vec<u8>) {
                               {"kind":{"StorageDead":1}},{"kind":"Return"}]}}});
     let meta = |name: &str, external: bool| {
         json!({
-            "name":[{"Ident":["example",0]},{"Ident":[name,0]}],"is_local":true,
+            "name":{"Untagged":{"parent":{"Untagged":{"parent":null,"elem":{"Ident":["example",0]}}},"elem":{"Ident":[name,0]}}},"is_local":true,
             "is_extern":external,"attr_info":{"public":name=="start"},"opacity":"Transparent"
         })
     };
-    let source = json!({"charon_version":"0.1.336","has_errors":false,"translated":{
+    let mut source = json!({"charon_version":"0.1.343","has_errors":false,"translated":{
         "preset":"Aeneas","crate_name":"example","global_decls":[],
         "target_information":[{"key":"test","value":{"target_pointer_size":8}}],
         "type_decls":[
             {"def_id":10,"item_meta":meta("State",false),"kind":{"Struct":[]},"src":"Normal","generics":params(json!([]))},
-            {"def_id":11,"item_meta":{"name":[{"Builtin":[{"Tuple":0},0]}],"is_local":false,"is_extern":false,"attr_info":{"public":false}},"kind":"Opaque","src":{"Builtin":"Tuple"}}
+            {"def_id":11,"item_meta":{"name":{"Untagged":{"parent":null,"elem":{"Builtin":[{"Tuple":0},0]}}},"is_local":false,"is_extern":false,"attr_info":{"public":false}},"kind":"Opaque","src":{"Builtin":"Tuple"}}
         ],
         "fun_decls":[
             {"def_id":88,"item_meta":meta("tick",false),"src":"Normal","generics":params(json!([binder(true)])),
@@ -70,6 +70,11 @@ fn direct() -> (l::Source, Vec<u8>) {
              "signature":signature(json!([]),&state),"body":constructor}
         ]
     }});
+    for table in ["fun_decls", "type_decls"] {
+        for entry in source["translated"][table].as_array_mut().unwrap() {
+            *entry = json!({"Ok":entry.take()});
+        }
+    }
     let table = json!({"callback_state":"start","imports":{"register":["./host.mjs","register"]},
         "host_signatures":{"register":[["fn(&mut state)"],"unit"]}});
     (

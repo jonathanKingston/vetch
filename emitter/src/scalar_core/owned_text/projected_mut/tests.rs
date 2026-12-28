@@ -10,10 +10,10 @@ fn function(document: &Value, name: &str) -> l::Id {
         .as_array()
         .unwrap()
         .iter()
+        .filter_map(|slot| slot.get("Ok"))
         .find(|entry| {
             entry["item_meta"]["name"]
-                .as_array()
-                .and_then(|parts| parts.last())
+                .pointer("/Untagged/elem")
                 .is_some_and(|part| part["Ident"][0] == name)
         })
         .unwrap()["def_id"]
@@ -32,7 +32,7 @@ fn retained_submit_captures_model_after_the_three_effects() {
     let path = std::env::var_os("LLBC_SUBMIT_RESERVATION_ACTUAL").unwrap();
     let document = source(Path::new(&path));
     let statements =
-        document["translated"]["fun_decls"][103]["body"]["Structured"]["body"]["statements"]
+        document["translated"]["fun_decls"][103]["Ok"]["body"]["Structured"]["body"]["statements"]
             .as_array()
             .unwrap();
     let capture = statements.iter().position(|row| row["id"] == 286).unwrap();
@@ -57,7 +57,7 @@ fn fresh_projected_reservation_refuses_forged_places_cleanup_and_scope() {
     let mut document = source(Path::new(&path));
     let caller = function(&document, "submit");
     let callee = function(&document, "change");
-    let rows_path = format!("/translated/fun_decls/{caller}/body/Structured/body/statements");
+    let rows_path = format!("/translated/fun_decls/{caller}/Ok/body/Structured/body/statements");
     let rows = document.pointer(&rows_path).unwrap().as_array().unwrap();
     let capture = rows
         .iter()
@@ -167,7 +167,7 @@ fn model_add_schedule_matches_original_observations_and_refuses_changed_order_or
     };
     assert_eq!(schedule::check_body(&decode(&document), 114), Ok(expected));
     let mut modified = document.clone();
-    let body = "/translated/fun_decls/114/body/Structured/body/statements";
+    let body = "/translated/fun_decls/114/Ok/body/Structured/body/statements";
     let guarded = format!("{body}/12/kind/Switch/branches/1/statements");
     let mutate = format!("{guarded}/5/kind/Switch/branches/1/statements");
     let controls = [
@@ -250,7 +250,7 @@ fn model_add_cleanup_refuses_early_death_duplicate_drop_and_wrong_termination() 
         schedule::check_body(&source, 114)
     };
     assert!(verify(&document).is_ok());
-    let root = "/translated/fun_decls/114/body/Structured/body/statements";
+    let root = "/translated/fun_decls/114/Ok/body/Structured/body/statements";
     let branch =
         format!("{root}/12/kind/Switch/branches/1/statements/5/kind/Switch/branches/1/statements");
     let append = format!("{branch}/21/kind/Call/on_unwind/statements");

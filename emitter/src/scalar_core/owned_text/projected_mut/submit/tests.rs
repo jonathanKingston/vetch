@@ -151,6 +151,7 @@ fn function(doc: &mut Value, id: l::Id) -> &mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|decl| decl["def_id"] == id)
         .unwrap()
 }
@@ -168,6 +169,7 @@ fn cases(bytes: &[u8], binding: &[u8], actual: bool, witness: &Witness) {
         .as_array()
         .unwrap()
         .iter()
+        .filter_map(|slot| slot.get("Ok"))
         .find(|decl| decl["def_id"] == witness.declaration)
         .unwrap()["body"]["Structured"]["body"]["statements"]
         .as_array()
@@ -314,6 +316,7 @@ fn cases(bytes: &[u8], binding: &[u8], actual: bool, witness: &Witness) {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|declaration| declaration["def_id"] == promoted_id)
         .unwrap();
     let content = global["value"]["Untagged"]["kind"]["Str"].as_str().unwrap();
@@ -333,6 +336,7 @@ fn cases(bytes: &[u8], binding: &[u8], actual: bool, witness: &Witness) {
         .as_array_mut()
         .unwrap()
         .iter_mut()
+        .filter_map(|slot| slot.get_mut("Ok"))
         .find(|declaration| declaration["def_id"] == clear_promoted)
         .unwrap();
     global["value"]["Untagged"]["kind"]["Str"] = json!("x");
