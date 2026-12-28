@@ -108,13 +108,20 @@ fn generated_imports_still_require_review_before_reading_llbc() {
 }
 
 #[test]
-fn naming_is_strict_and_never_ignored_for_reviewed_imports() {
+fn shared_diagnostics_and_browser_bindings_stay_strict() {
     let case = Case::new("strict");
     let path = case.0.join("bindings.json");
+    let shared = &["--shared", "sample.llbc", "sample.mjs", "bindings.json"];
     case.generate(json!({}));
+    case.reject(shared, "unknown field `stable_host_imports`");
+    fs::write(&path, r#"{"compact_local":true}"#).unwrap();
     case.reject(
-        &["--shared", "sample.llbc", "sample.mjs", "bindings.json"],
-        "stable_host_imports requires the default compiler",
+        shared,
+        concat!(
+            "unknown field `compact_local`, expected one of `exports`, `imports`, `export_only`, ",
+            "`owned_collections`, `checked_add_only`, `readable_locals`, `compact_locals`, ",
+            "`scalar_core_root`, `host_signatures`, `callback_state` at line 1 column 16"
+        ),
     );
     for (data, error) in [
         (r#"{"stable_host_imports":null}"#, "expected a boolean"),
@@ -124,6 +131,14 @@ fn naming_is_strict_and_never_ignored_for_reviewed_imports() {
             "duplicate field",
         ),
         (r#"{"stable_host_imports":true,"extra":1}"#, "unknown field"),
+        (
+            r#"{"stable_host_imports":true,"imports":{}}"#,
+            "missing field `export_only`",
+        ),
+        (
+            r#"{"stable_host_imports":true,"export_only":["root"]}"#,
+            "missing field `imports`",
+        ),
         (
             r#"{"stable_host_imports":true,"imports":{"x":["a","x"],"x":["b","x"]}}"#,
             "duplicate binding symbol",
@@ -138,9 +153,6 @@ fn naming_is_strict_and_never_ignored_for_reviewed_imports() {
     for stable in [true, false] {
         table["stable_host_imports"] = json!(stable);
         fs::write(&path, table.to_string()).unwrap();
-        case.reject(
-            DEFAULT,
-            "stable_host_imports requires an empty imports table",
-        );
+        case.reject(DEFAULT, "unknown field `host_signatures`");
     }
 }
