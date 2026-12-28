@@ -14,6 +14,12 @@ Certification requires a separate check of the emitted program. The old
 `llbc-emit-js-legacy-reference` binary requires the `legacy-reference` Cargo
 feature and supplies comparison data only. Production never falls back to it.
 
+The direct command requires a fresh output name. If `out/lib.certified`
+remains after you clean `out/lib.mjs` and `out/lib.d.mts`, the compiler
+refuses to publish new bytes beside the old evidence. Choose another name
+or use `tools/compile_crate.sh` to retire intact Vetch evidence during a
+rebuild. Pass `--certify` to check the new module.
+
 For a typical certified scalar export, the checker compares JavaScript
 execution with the model extracted from the same LLBC.
 
