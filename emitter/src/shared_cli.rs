@@ -87,9 +87,19 @@ pub struct Bindings {
     host_signatures: Option<Signatures>,
     #[serde(deserialize_with = "present")]
     callback_state: Option<String>,
+    #[serde(deserialize_with = "present")]
+    stable_host_imports: Option<bool>,
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Bindings> {
+    let bindings = parse_compiler(bytes)?;
+    if bindings.stable_host_imports.is_some() {
+        return Err("stable_host_imports requires the default compiler".into());
+    }
+    Ok(bindings)
+}
+
+fn parse_compiler(bytes: &[u8]) -> Result<Bindings> {
     // Serde's derived struct deserializer would also accept positional arrays.
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err("expected bindings object".into());
@@ -850,6 +860,7 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
     };
     let project = jobs.len() == 1 && packaged.is_some_and(profiles::project_map);
     let mut bindings = match packaged {
+        Some(bytes) if mode == Mode::Compiler => parse_compiler(bytes)?,
         Some(bytes) => parse(bytes)?,
         None => parse(&read(Path::new(config))?)?,
     };
@@ -860,6 +871,14 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
     {
         route = selected;
         policy = Some(table.to_vec());
+    }
+    // browser-host-bindgen requests aliases and ordering by ABI symbol.
+    // Check authority first. The shared backend can honor either explicit
+    // legacy naming mode only when there are no host imports to name.
+    if bindings.stable_host_imports.is_some() && !bindings.imports.is_empty() {
+        return Err(
+            "stable_host_imports requires an empty imports table in the shared backend".into(),
+        );
     }
     if project && matches!(route, Route::Owned | Route::Live) {
         // The project table is shared. Only the explicit flag selects a codec.
