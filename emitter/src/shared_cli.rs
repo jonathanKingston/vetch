@@ -90,11 +90,42 @@ pub struct Bindings {
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Bindings> {
+    parse_object(bytes)
+}
+
+fn parse_object<T: de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     // Serde's derived struct deserializer would also accept positional arrays.
     if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
         return Err("expected bindings object".into());
     }
     serde_json::from_slice(bytes).map_err(|err| format!("shared bindings JSON: {err}"))
+}
+
+// Only browser-host-bindgen's three-field document requests legacy import
+// naming. Keep the shared, policy and proof readers on their original schema.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrowserBindings {
+    export_only: Vec<String>,
+    #[serde(deserialize_with = "unique")]
+    imports: Imports,
+    stable_host_imports: bool,
+}
+
+fn compiler_bindings(bytes: &[u8]) -> Result<(Bindings, Option<bool>)> {
+    // Inspect only the selector. Decode the original bytes so duplicate
+    // fields and duplicate symbols are still visible to the strict reader.
+    let shape: serde_json::Value = parse_object(bytes)?;
+    if shape.get("stable_host_imports").is_none() {
+        return Ok((parse(bytes)?, None));
+    }
+    let browser: BrowserBindings = parse_object(bytes)?;
+    let bindings = Bindings {
+        export_only: Some(browser.export_only),
+        imports: browser.imports,
+        ..Default::default()
+    };
+    Ok((bindings, Some(browser.stable_host_imports)))
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -849,9 +880,10 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
         _ => return Err(usage.into()),
     };
     let project = jobs.len() == 1 && packaged.is_some_and(profiles::project_map);
-    let mut bindings = match packaged {
-        Some(bytes) => parse(bytes)?,
-        None => parse(&read(Path::new(config))?)?,
+    let (mut bindings, naming) = match packaged {
+        Some(bytes) if mode == Mode::Compiler => compiler_bindings(bytes)?,
+        Some(bytes) => (parse(bytes)?, None),
+        None => (parse(&read(Path::new(config))?)?, None),
     };
     if matches!(mode, Mode::Reviewed | Mode::Compiler)
         && let Some(bytes) = packaged
@@ -860,6 +892,15 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
     {
         route = selected;
         policy = Some(table.to_vec());
+    }
+    // Check authority first. The shared backend can honor either legacy
+    // naming and ordering mode only when there are no host imports to name.
+    if let Some(stable) = naming
+        && !bindings.imports.is_empty()
+    {
+        return Err(format!(
+            "stable_host_imports={stable} requires an empty imports table"
+        ));
     }
     if project && matches!(route, Route::Owned | Route::Live) {
         // The project table is shared. Only the explicit flag selects a codec.
