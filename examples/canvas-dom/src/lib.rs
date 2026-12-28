@@ -33,7 +33,15 @@ fn status(text: &str) {
 fn draw(context: &CanvasRenderingContext2d) -> Result<(), DomError> {
     context.clear_rect(0.0, 0.0, 100.0, 50.0);
     context.set_fill_style_str("rgb(255, 0, 0)");
-    context.fill_rect(0.0, 0.0, 10.0, 10.0);
+    match context.set_transform(2.0, 0.0, 0.0, 2.0, 14.0, 4.0) {
+        Ok(()) => {}
+        Err(error) => return Err(error),
+    }
+    context.fill_rect(0.0, 0.0, 5.0, 5.0);
+    match context.reset_transform() {
+        Ok(()) => {}
+        Err(error) => return Err(error),
+    }
     context.set_fill_style_str("rgb(0, 0, 255)");
     context.begin_path();
     // `?` on js-dom results is outside the emitter subset, so match instead.

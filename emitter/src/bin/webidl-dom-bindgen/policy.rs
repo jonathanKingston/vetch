@@ -933,6 +933,8 @@ pub fn bindings(idl: &Idl<'_>) -> Result<Vec<Binding>, String> {
         ("rect", "dom_context_rect", None, false),
         ("save", "dom_context_save", None, false),
         ("restore", "dom_context_restore", None, false),
+        ("setTransform", "dom_context_set_transform", Some(6), true),
+        ("resetTransform", "dom_context_reset_transform", None, true),
         ("translate", "dom_context_translate", None, true),
         ("rotate", "dom_context_rotate", None, true),
         ("scale", "dom_context_scale", None, true),
