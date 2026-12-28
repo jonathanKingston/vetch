@@ -199,36 +199,44 @@ pub fn scalar_option_signature(source: &llbc::Source, decl: &llbc::Declaration) 
 }
 
 pub fn compile(frontend: &str, input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
-    compile_inner(frontend, input, manifest, JoinPolicy::Paths)
-}
-
-pub fn compile_standalone(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
-    compile_inner("llbc", input, manifest, JoinPolicy::Compiler)
-}
-
-/// Only the canonical unhosted adapter opts into shared scalar continuations.
-pub fn compile_canonical_llbc(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
-    compile_inner("llbc", input, manifest, JoinPolicy::CanonicalScalars)
-}
-
-fn compile_inner(
-    frontend: &str,
-    input: &[u8],
-    manifest: &[u8],
-    joins: JoinPolicy,
-) -> Result<CompilationUnit, String> {
     let manifest = checked_manifest(manifest)?;
     if frontend != "llbc" && matches!(manifest.boundary, BoundarySpec::Options) {
         return Err("checked Option inputs require LLBC".into());
     }
-    let (program, profile) = match frontend {
-        "aeneas" => aeneas_core::lower_with_profile(
-            input,
-            &manifest.roots,
-            manifest.source_artifacts.as_ref(),
-        )?,
-        "llbc" => {
-            let (source, profile) = checked_llbc(input, &manifest)?;
+    match frontend {
+        "aeneas" => {
+            let (program, profile) = aeneas_core::lower_with_profile(
+                input,
+                &manifest.roots,
+                manifest.source_artifacts.as_ref(),
+            )?;
+            close_aeneas_results(program, profile, manifest)
+        }
+        "llbc" => LlbcInput::new(input).lower(manifest, JoinPolicy::Paths),
+        _ => Err("unknown scalar frontend".into()),
+    }
+}
+
+pub fn compile_standalone(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    LlbcInput::new(input).compile_standalone(manifest)
+}
+
+/// Only the canonical unhosted adapter opts into shared scalar continuations.
+pub fn compile_canonical_llbc(input: &[u8], manifest: &[u8]) -> Result<CompilationUnit, String> {
+    LlbcInput::new(input).lower(checked_manifest(manifest)?, JoinPolicy::CanonicalScalars)
+}
+
+impl LlbcInput<'_> {
+    /// Move the probed source into lowering. Specialization can mutate it only
+    /// after the final route has been chosen and all probe borrows have ended.
+    pub fn compile_standalone(self, manifest: &[u8]) -> Result<CompilationUnit, String> {
+        self.lower(checked_manifest(manifest)?, JoinPolicy::Compiler)
+    }
+
+    fn lower(self, manifest: Manifest, joins: JoinPolicy) -> Result<CompilationUnit, String> {
+        let input = self.bytes;
+        let (program, profile) = {
+            let (source, profile) = self.into_checked(&manifest)?;
             if matches!(manifest.boundary, BoundarySpec::Scalars)
                 && let Some(program) =
                     string_arguments::char_predicates::lower(&source, &manifest.roots, profile)?
@@ -293,13 +301,9 @@ fn compile_inner(
                 },
                 profile,
             )
-        }
-        _ => return Err("unknown scalar frontend".into()),
-    };
-    if frontend == "aeneas" {
-        return close_aeneas_results(program, profile, manifest);
+        };
+        close_program(program, profile, manifest, vec![], None)
     }
-    close_program(program, profile, manifest, vec![], None)
 }
 
 fn lower_text_calls(
@@ -1342,6 +1346,19 @@ impl<'a> LlbcInput<'a> {
         let source = self.source()?;
         Ok((source, llbc_profile(source)?))
     }
+
+    fn into_checked(
+        self,
+        manifest: &Manifest,
+    ) -> Result<(llbc::Source, core_ir::PointerWidth), String> {
+        llbc_boundary(manifest)?;
+        let source = self
+            .source
+            .into_inner()
+            .unwrap_or_else(|| decode_llbc(self.bytes))?;
+        let profile = llbc_profile(&source)?;
+        Ok((source, profile))
+    }
 }
 
 #[test]
@@ -1369,7 +1386,20 @@ fn collection_probes_share_only_the_immutable_decode() {
             matches!(job.checked(&text), Err(e) if e == "borrowed text boundary requires Aeneas")
         );
         assert!(std::ptr::eq(job.checked(&manifest).unwrap().0, source));
+
+        // Final lowering owns the original allocation, without a clone or reparse.
+        let version = source.charon_version.as_ptr();
+        let (owned, width) = job.into_checked(&manifest).unwrap();
+        assert_eq!(width, expected);
+        assert_eq!(owned.charon_version.as_ptr(), version);
     }
+
+    // A structural decode is not evidence that Charon finished successfully.
+    doc["has_errors"] = json!(true);
+    let bytes = serde_json::to_vec(&doc).unwrap();
+    let rejected = LlbcInput::new(&bytes);
+    rejected.source().unwrap();
+    assert!(matches!(rejected.compile_standalone(spec), Err(e) if e == "unexpected Charon format"));
 
     // Preserve manifest-before-source diagnostics and the one-root fast path.
     let bad = LlbcInput::new(b"not JSON");
@@ -1382,6 +1412,7 @@ fn collection_probes_share_only_the_immutable_decode() {
     assert!(first.starts_with("LLBC JSON:"));
     assert!(matches!(bad.string_results(spec), Err(e) if e == first));
     assert!(matches!(bad.returned_text(spec), Err(e) if e == first));
+    assert!(matches!(bad.compile_standalone(spec), Err(e) if e == first));
 }
 
 fn decode_llbc(input: &[u8]) -> Result<llbc::Source, String> {
@@ -1412,10 +1443,7 @@ fn checked_llbc(
     input: &[u8],
     manifest: &Manifest,
 ) -> Result<(llbc::Source, core_ir::PointerWidth), String> {
-    llbc_boundary(manifest)?;
-    let source = decode_llbc(input)?;
-    let profile = llbc_profile(&source)?;
-    Ok((source, profile))
+    LlbcInput::new(input).into_checked(manifest)
 }
 
 fn close_program(

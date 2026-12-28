@@ -324,7 +324,7 @@ fn compile(
     mode: Mode,
 ) -> Result<(String, String)> {
     let input = unit.bytes();
-    let decoded = compilation::LlbcInput::new(input);
+    let mut decoded = compilation::LlbcInput::new(input);
     let source = decoded.source()?;
     let hosted = source
         .translated
@@ -562,10 +562,11 @@ fn compile(
         checked
     } else if mode == Mode::Compiler && standalone && route == Route::Extended && evidence.is_some()
     {
-        (
-            compilation::compile_standalone(input, manifest.as_bytes())?,
-            vec![],
-        )
+        let unit = decoded.compile_standalone(manifest.as_bytes())?;
+        // Optional records need a second look at the original Copy evidence.
+        // Decode it lazily, only if the lowered signature or fields require it.
+        decoded = compilation::LlbcInput::new(input);
+        (unit, vec![])
     } else if route == Route::Extended
         && !bindings.checked_add_only
         && bindings.scalar_core_root.is_none()
@@ -603,7 +604,7 @@ fn compile(
                 .any(|t| matches!(t, Type::OptionalRecord(_)))
         })
     {
-        compilation::record_options::check(source, manifest.as_bytes())?;
+        compilation::record_options::check(decoded.source()?, manifest.as_bytes())?;
         let checked = core_ir::record_options::Checked::new(&unit)?;
         let module = backend_js::record_options::lower(&checked).map_err(|e| e.to_string())?;
         return Ok((
@@ -725,7 +726,7 @@ fn compile(
         if unit.functions().len() != unit.exports().len() {
             return Err("optional fields require closed public roots".into());
         }
-        compilation::record_options::check(source, manifest.as_bytes())?;
+        compilation::record_options::check(decoded.source()?, manifest.as_bytes())?;
     }
     if unit.records().iter().flat_map(|r| &r.fields).any(|f| {
         !identifier(&f.name)
