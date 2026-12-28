@@ -11,7 +11,7 @@ toolchain=$("$bundle/charon" toolchain-version)
 test "$toolchain" = nightly-2026-11-25
 case $("$bundle/charon" version) in
     "0.1.341 (f981ec142c425fd41aa6b1087112af0cb55c9409)") version=0.1.341; release=nightly-2026.12.14-b89ab1e ;;
-    "0.1.343 (bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9)") version=0.1.343; release=nightly-2026.12.21-6aaefc2 ;;
+    "0.1.343 (bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9)") version=0.1.343; release=nightly-2026.12.28-f06cd91 ;;
     *) echo "Unexpected upstream Charon revision" >&2; exit 1 ;;
 esac
 test "$("$bundle/aeneas" -version)" = "aeneas $release"

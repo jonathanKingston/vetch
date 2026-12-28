@@ -151,8 +151,8 @@ Only a fresh certificate run checks the proofs and the changed programs.
 | Input | Pin |
 | --- | --- |
 | Rust and components | `nightly-2026-11-25` in `rust-toolchain.toml` |
-| Charon and Aeneas | `nightly-2026.12.21-6aaefc2` release bundle checked by `tools/build.sh` |
-| Lean | `leanprover/lean4:v4.36.0` in `lean-toolchain` |
+| Charon and Aeneas | `nightly-2026.12.28-f06cd91` release bundle checked by `tools/build.sh` |
+| Lean | `leanprover/lean4:v4.38.0-rc2` in `lean-toolchain` |
 | Lean dependencies | The release bundle's `lake-manifest.json` revisions and matching Mathlib cache |
 | Elan installer | `v4.5.0` |
 | Oxc wrapper | `=0.162.0` with a separate `crates/js-tooling/Cargo.lock` |

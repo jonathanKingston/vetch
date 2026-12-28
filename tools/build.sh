@@ -42,7 +42,7 @@ lean_version=$(cat "$app/lean-toolchain")
 
 if [[ $("$aeneas/charon" toolchain-version) != "$toolchain" ||
       $("$aeneas/charon" version) != *bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9* ||
-      $("$aeneas/aeneas" -version) != "aeneas nightly-2026.12.21-6aaefc2" ||
+      $("$aeneas/aeneas" -version) != "aeneas nightly-2026.12.28-f06cd91" ||
       $(cat "$aeneas/backends/lean/lean-toolchain") != "$lean_version" ]]; then
     echo "The bundle does not match the pinned Charon/Aeneas/Lean versions." >&2
     exit 1

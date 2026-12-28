@@ -273,7 +273,7 @@ separate directory. Both use Rust `nightly-2026-11-25`.
 | Release | Charon | Archive SHA-256 |
 | --- | --- | --- |
 | [December 14](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.14-b89ab1e) | 0.1.341 | `c7f37e5b603cc3c8051f91eb0f2a2a52fc3980d58c838622ea7bc2ef25108061` |
-| [December 21](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.21-6aaefc2) | 0.1.343 | `95f26748677273e24d451bc9e2e02367343121b0a6011b6f842f9f166b40ee97` |
+| [December 21](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.28-f06cd91) | 0.1.343 | `5f48a52ba54ebfc883ecdfecf9062aed2c29c5919e149b7cbe260cccecc29d3d` |
 
 ```sh
 python3 tools/verify_async.py "$AENEAS_DIR" --check-upstream "$AENEAS_DIR"

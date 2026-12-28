@@ -12,7 +12,7 @@ assert.equal(process.argv.length, 5, 'expected BUNDLE CLI_WORK NEW_DIRECTORY');
 const [bundle, work, out] = process.argv.slice(2).map(path => resolve(path));
 const src = join(work, 'inventory');
 const translator = join(bundle, 'aeneas');
-const version = 'aeneas nightly-2026.12.21-6aaefc2';
+const version = 'aeneas nightly-2026.12.28-f06cd91';
 assert.equal(success(run(translator, ['-version']), 'Aeneas version').trim(), version);
 const snapshot = load(join(src, 'report.json'));
 assert.equal(snapshot.reference, '3769bd9cf01e5d05ab036a0cef144ded7c1ea92b');

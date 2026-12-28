@@ -54,7 +54,7 @@ function run(label, command, argv) {
 }
 report.revision = run('revision', 'git', ['-C', root, 'rev-parse', 'HEAD']).trim();
 assert.equal(run('charon-version', charon, ['version']).trim(), '0.1.343 (bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9)');
-assert.equal(run('aeneas-version', aeneas, ['-version']).trim(), 'aeneas nightly-2026.12.21-6aaefc2');
+assert.equal(run('aeneas-version', aeneas, ['-version']).trim(), 'aeneas nightly-2026.12.28-f06cd91');
 assert.match(run('rust-version', rustc, ['-Vv']), /commit-hash: 739adecd444342128b4ef32cbbd8352856cb1651/);
 const sysroot = run('rust-sysroot', rustc, ['--print', 'sysroot']).trim();
 const rustLibrary = join(sysroot, 'lib/rustlib/src/rust/library/alloc/src/string.rs');

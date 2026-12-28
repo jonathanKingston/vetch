@@ -173,7 +173,7 @@ private def hasTrait (id : Nat) (functions : Array Json) : Except String Bool :=
 -- No suffix/name guessing: join Aeneas's emitted declaration ID/name table to
 -- the original LLBC table, then admit only local nongeneric empty products.
 def emptyNames (moduleText : String) (translation source : Json) : Except String (Array Name) := do
-  unless (← text translation "aeneas_version") == "nightly-2026.12.21-6aaefc2" &&
+  unless (← text translation "aeneas_version") == "nightly-2026.12.28-f06cd91" &&
       (← text translation "charon_version") == "0.1.343" &&
       (← text source "charon_version") == "0.1.343" do throw "nominal metadata version mismatch"
   let crate ← source.getObjVal? "translated"
