@@ -20,7 +20,13 @@ export function typescriptInputs(tsc) {
   if (major===5) {
     inputs.push(join(root,'lib/_tsc.js'));
   } else if (major===7) {
-    assert.equal(pkg.imports['#getExePath'],'./lib/getExePath.js');
+    // 7.0 reaches the platform lookup through the '#getExePath' import map;
+    // 7.1 imports './getExePath.js' from lib/tsc.js directly.
+    if (pkg.imports?.['#getExePath']!==undefined) {
+      assert.equal(pkg.imports['#getExePath'],'./lib/getExePath.js');
+    } else {
+      assert.match(readFileSync(join(root,'lib/tsc.js'),'utf8'),/from "\.\/getExePath\.js";/);
+    }
     inputs.push(join(root,'lib/getExePath.js'));
     const platform = '@typescript/typescript-'+process.platform+'-'+process.arch;
     const platformFile = createRequire(launcher).resolve(platform+'/package.json');

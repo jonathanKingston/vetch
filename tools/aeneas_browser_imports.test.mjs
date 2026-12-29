@@ -26,3 +26,18 @@ for (const page of ['aeneas-word-bits-test.html', 'aeneas-records-test.html']) {
     assert.ok(metafile.inputs['tools/aeneas_guarded_rem_checks.mjs']);
   });
 }
+
+test('browser import maps and the bundled host select the same d3-format entry', () => {
+  const {metafile} = buildSync({
+    absWorkingDir: root, entryPoints: ['browser/host.mjs'], platform: 'browser',
+    format: 'esm', bundle: true, write: false, metafile: true,
+  });
+  const entry = 'node_modules/d3-format/dist/d3-format.mjs';
+  assert.deepEqual(Object.keys(metafile.inputs).sort(), ['browser/host.mjs', entry]);
+  for (const page of ['index.html', 'test.html', 'aeneas-records-test.html']) {
+    const html = readFileSync(new URL('../browser/' + page, import.meta.url), 'utf8');
+    const maps = [...html.matchAll(/<script type="importmap">([\s\S]*?)<\/script>/g)];
+    assert.equal(maps.length, 1, page);
+    assert.equal(JSON.parse(maps[0][1]).imports['d3-format'], '../' + entry, page);
+  }
+});
