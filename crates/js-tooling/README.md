@@ -1,6 +1,6 @@
 # Restricted Oxc builders (shared backend PRs 1–2)
 
-This standalone crate pins `oxc = "=0.163.0"` with codegen/semantic features,
+This standalone crate pins `oxc = "=0.164.0"` with codegen/semantic features,
 default features disabled, and a separate Cargo.lock. Transitive feature
 requirements still apply. Rust nightly-2026-11-25 satisfies Oxc's Rust 1.98
 minimum. No dependencies or lockfiles changed in PR 2.
