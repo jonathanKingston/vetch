@@ -14,7 +14,7 @@ use crate::{
 };
 
 fn fixture<'a>(allocator: &'a Allocator) -> Program<'a> {
-    let ast = AstBuilder::new(allocator);
+    let ast = AstBuilder::new_fresh(allocator);
     let parameter = FormalParameter::new(
         SPAN,
         ArenaVec::new_in(&ast),

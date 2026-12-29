@@ -1089,7 +1089,7 @@ impl ModuleBuilder {
             validator.reference(symbol, &visible)?;
         }
         let allocator = Allocator::default();
-        let ast = AstBuilder::new(&allocator);
+        let ast = AstBuilder::new_fresh(&allocator);
         let mut statements = lower_statements(&body, &ast);
         // Leave the zero-import construction path and all symbol allocation
         // unchanged. Imports themselves are native owned Oxc declarations.
