@@ -28,7 +28,7 @@ use oxc::{
 pub use record_guard::{RecordSchema, SchemaType};
 
 /// The exact direct dependency release; transitive versions live in Cargo.lock.
-pub const OXC_VERSION: &str = "0.162.0";
+pub const OXC_VERSION: &str = "0.163.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
