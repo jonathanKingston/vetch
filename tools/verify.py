@@ -2053,6 +2053,25 @@ def verify_default_export_names(bundle, rust_env, temp):
         if existing:
             existing.unlink()
 
+    # Cleaning the JS and declarations can leave a previous build's report.
+    # The direct compiler cannot retire it on behalf of the crate wrapper.
+    evidence = output.with_suffix(".certified")
+    evidence.mkdir()
+    old_report = evidence / "report.json"
+    previous = json.dumps({"module_sha256": hashlib.sha256(modules[0].read_bytes()).hexdigest()})
+    old_report.write_text(previous)
+    for flags in [[], ["--export-inventory", report]]:
+        result = attempt([*command, *flags])
+        require_rejection(result, "stale certification output",
+                          diagnostic=f"existing certification output {evidence}")
+        if set(dest.rglob("*")) != {evidence, old_report} or old_report.read_text() != previous:
+            raise SystemExit("Direct compilation published files or changed previous evidence")
+    fresh = dest / "fresh.mjs"
+    run([emitter, report_llbc, fresh, bindings])
+    if (fresh.read_bytes() != (temp / "names_filtered_inventory.mjs").read_bytes()
+            or old_report.read_text() != previous):
+        raise SystemExit("Fresh output or neighbouring evidence changed unexpectedly")
+
 
 @timed("branching")
 def verify_branching(bundle, rust_env, temp):

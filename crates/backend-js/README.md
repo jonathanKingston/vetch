@@ -67,7 +67,7 @@ remain explicit refusal cases. Raw JS appears only in the test runner, not
 maintained generated helper/runtime templates.
 
 The backend has only local Core IR and js-tooling dependencies; Oxc remains
-pinned to 0.162.0. Its own lockfile pins the dependency closure. PR 5 adds the emitter path dependencies and their pinned lockfile closure;
+pinned to 0.163.0. Its own lockfile pins the dependency closure. PR 5 adds the emitter path dependencies and their pinned lockfile closure;
 the backend and js-tooling Oxc pins remain unchanged. The standard lint, verification and
 Lean build entry points include the new crate/models.
 
