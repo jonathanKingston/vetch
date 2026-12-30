@@ -4,12 +4,16 @@
 use super::Source;
 use serde::{Deserialize, de::Error};
 use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Mutex};
 
 /// Charon no longer supplies a full item-name table. Retain exact paths
 /// (including disambiguators and impl binders) from the indexed declarations.
 /// Short names are only available for a subset of the crate's definitions.
 #[derive(Default)]
-pub(crate) struct Paths(Vec<(Value, usize, Value)>);
+pub(crate) struct Paths {
+    rows: Vec<(Value, usize, Value)>,
+    singletons: Mutex<HashMap<Value, Value>>,
+}
 
 impl Paths {
     pub(crate) fn collect(krate: &Value) -> Self {
@@ -29,11 +33,14 @@ impl Paths {
                 }
             }
         }
-        Self(paths)
+        Self {
+            rows: paths,
+            singletons: Mutex::default(),
+        }
     }
 
     pub(crate) fn get(&self, key: &Value) -> Option<&Value> {
-        let mut matches = self.0.iter().filter(|(k, _, _)| k == key);
+        let mut matches = self.rows.iter().filter(|(k, _, _)| k == key);
         let (_, index, path) = matches.next()?;
         let id = key.as_object()?.values().next()?;
         (id == *index && path.is_array() && matches.next().is_none()).then_some(path)
@@ -42,8 +49,26 @@ impl Paths {
     /// Only the specified slots may carry this path. A global and its
     /// initializer are permitted to share a name.
     pub(crate) fn identifies(&self, keys: &[Value], path: &Value) -> bool {
-        keys.iter().all(|k| self.get(k) == Some(path))
-            && self.0.iter().all(|(k, _, p)| p != path || keys.contains(k))
+        // Repeated trait checks share the same immutable declaration table.
+        // Reuse only a proven sole owner and compare the complete path again.
+        if let [key] = keys
+            && let Ok(known) = self.singletons.lock()
+            && let Some(actual) = known.get(key)
+        {
+            return actual == path;
+        }
+        let valid = keys.iter().all(|k| self.get(k) == Some(path))
+            && self
+                .rows
+                .iter()
+                .all(|(k, _, p)| p != path || keys.contains(k));
+        if valid
+            && let [key] = keys
+            && let Ok(mut known) = self.singletons.lock()
+        {
+            known.insert(key.clone(), path.clone());
+        }
+        valid
     }
 }
 
@@ -153,6 +178,37 @@ pub(crate) fn tables<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Value
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cached_owners_are_exact_and_local_to_the_table() {
+        let key = json!({"Fun":0});
+        let path = json!([{"Ident":["price",0]}]);
+        let other = json!([{"Ident":["price",1]}]);
+        let decl = |id: usize, name: &Value| json!({"def_id":id,"item_meta":{"name":name}});
+        let keys = std::slice::from_ref(&key);
+        let mut input = json!({"fun_decls":[decl(0,&path)]});
+        let sole = Paths::collect(&input);
+        assert!(!sole.identifies(keys, &other));
+        assert!(sole.identifies(keys, &path));
+        assert_eq!(sole.singletons.lock().unwrap().get(&key), Some(&path));
+        assert!(!sole.identifies(keys, &other));
+        assert!(sole.identifies(keys, &path));
+
+        // A global and its initializer may share a path, but neither is sole.
+        input["global_decls"] = json!([decl(0, &path)]);
+        let shared = Paths::collect(&input);
+        let both = [key.clone(), json!({"Global":0})];
+        assert!(shared.identifies(&both, &path));
+        assert!(!shared.identifies(keys, &path));
+        assert!(shared.singletons.lock().unwrap().is_empty());
+        assert!(sole.identifies(keys, &path));
+
+        input["global_decls"] = json!([decl(3, &path)]);
+        assert!(!Paths::collect(&input).identifies(keys, &path));
+        input["global_decls"] = json!([]);
+        input["fun_decls"] = json!([decl(0, &path), decl(0, &other)]);
+        assert!(!Paths::collect(&input).identifies(keys, &path));
+    }
 
     #[test]
     fn preserve_slots_and_path_disambiguators() {
