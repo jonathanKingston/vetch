@@ -501,7 +501,7 @@ to one worker. CI selects two on pull requests and pushes. Manual dispatch
 uses one unless `parallel_aeneas_fixtures` is enabled. Use `python3 tools/validate.py --help` for
 names. Omitting a selector runs all groups in that suite.
 
-The live index, record and TodoMVC preparation checks can also overlap
+The live index, record, functional fixture and TodoMVC checks can overlap
 independent groups when both worker settings allow two and there is at
 least 9 GiB of estimated available memory. Each group uses one Lean thread.
 The [memory check](../tools/aeneas_parallel.mjs) can count up to half the
@@ -509,6 +509,17 @@ clean, unmapped file cache on a supported Linux cgroup v2 host. It falls
 back to Node's memory estimate when counters are missing. On failure the
 driver stops scheduling groups and saves the outstanding results before
 it exits. Set either worker count to one to reproduce the serial order.
+
+The [functional fixture driver](../tools/aeneas_functional_suites.mjs) runs
+28 independent checks from consumed values through paired reads. Field
+arithmetic and field paths stay serial because their combined JS certificates
+need an 8192 MiB kernel budget. The independent checks use
+the same build's staged Lean modules, pinned Aeneas bundle and emitter binaries.
+Each fixture starts with a fresh output directory and must finish its own
+kernel, mutation and parity checks with a complete report. The driver collects
+expected rejection logs in build order and joins both workers before later
+checks can consume any outputs. Use the `functional fixtures` timing row for
+elapsed time. Its child timings can overlap.
 
 - **`syntax`** checks the pinned toolchain and builds the shared emitter
   binaries needed for the selected cases once per batch. It compares native
@@ -647,8 +658,9 @@ profiles alongside their logs. Use `certificate-timings.jsonl` for the main job
 and `certificate-shard-timings.jsonl` for certificate mutations and fixture groups.
 With two workers, fixture groups overlap. Use their parent command's
 elapsed time for the wall-clock cost of that stage.
-The source-certificate phase wraps each existing top-level Lean/Node/Python
-command without changing its arguments, order, working directory or environment.
+The source-certificate phase times the individual Lean, Node and Python
+commands. Independent groups can finish out of order. Within a fixture, the
+command arguments, working directory and check order stay fixed.
 Compilation-unit successful subprocess calls also record durations. Expected
 kernel/exporter/compiler refusals time the entire strict helper, including its
 pre/post artifact-absence checks. A passed refusal row means the intended strict

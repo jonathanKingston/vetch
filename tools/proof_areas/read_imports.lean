@@ -1,4 +1,5 @@
-import Lean
+import Lean.Data.Json
+import Lean.Elab.Import
 
 open Lean
 
