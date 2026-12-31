@@ -17,3 +17,10 @@ pre{overflow:auto;max-width:100%;padding:.85rem;background:var(--pale);border-le
 @media(max-width:30rem){.size-register th,.size-register td{padding:.45rem .2rem;font-size:.83rem}.size-register th:first-child{width:49%;white-space:normal}}
 
 .masthead:has(.home-wordmark){align-items:center}.home-wordmark{display:block;width:6.75rem;height:auto}
+@media(max-width:25rem){
+  .size-section[aria-labelledby="build-types"] table{width:100%;font-size:.8125rem;border-spacing:2px .5rem}
+  .size-section[aria-labelledby="build-types"] :is(th,td){padding-inline:0}
+  .size-section[aria-labelledby="build-types"] th{letter-spacing:-.025em}
+  .size-section[aria-labelledby="build-types"] tbody th{width:33%;text-align:left;overflow-wrap:anywhere}
+  .size-section[aria-labelledby="build-types"] td{text-align:center}
+}
