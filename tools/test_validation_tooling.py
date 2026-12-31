@@ -1184,6 +1184,102 @@ class FocusedTests(unittest.TestCase):
                 self.assertIn(manifest, run.call_args.args[0])
                 self.assertIn("--locked", run.call_args.args[0])
 
+    def test_repeated_rust_selections_are_ordered_and_unique(self):
+        run = self.run_suite(["rust", "--crate", "core", "--crate", "js", "--crate", "core"])
+        commands = [c.args[0] for c in run.call_args_list]
+        self.assertEqual([cmd[cmd.index("--manifest-path") + 1] for cmd in commands],
+                         ["crates/core-ir/Cargo.toml", "crates/backend-js/Cargo.toml"])
+        self.assertTrue(all("--locked" in c.args[0] and c.kwargs["check"] for c in run.call_args_list))
+
+    def test_integration_batch_uses_one_fresh_build_and_separate_directories(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "dist").mkdir()
+            events, directories = [], []
+            pinned = {"RUSTUP_TOOLCHAIN": "test-nightly"}
+
+            def build(command, **kwargs):
+                self.assertEqual(command, ["bash", "tools/build.sh", Path("/test/bundle")])
+                self.assertTrue(kwargs["check"])
+                events.append("build")
+                for name in ("scalar.mjs", "scalar-add.mjs"):
+                    (root / "dist" / name).write_text(str(events.count("build")))
+
+            def records(bundle, env, temp):
+                self.assertEqual(env["RUSTUP_TOOLCHAIN"], "test-nightly")
+                self.assertEqual((temp / "scalar.mjs").read_text(), str(events.count("build")))
+                env["RECORDS_ONLY"] = "1"
+                (temp / "private").touch()
+                directories.append(temp)
+                events.append("records")
+
+            def calls(checkout, bundle, env, temp):
+                self.assertEqual(checkout, root)
+                self.assertEqual(bundle, Path("/test/bundle"))
+                self.assertEqual((temp / "scalar-add.mjs").read_text(), str(events.count("build")))
+                self.assertFalse((temp / "private").exists())
+                self.assertNotIn("RECORDS_ONLY", env)
+                directories.append(temp)
+                events.append("calls")
+
+            with patch.object(validate, "ROOT", root), patch.object(verify, "ROOT", root), \
+                    patch.object(validate, "extraction_env", return_value=pinned) as pins, \
+                    patch.object(validate.TIMINGS, "run", side_effect=build), \
+                    patch.object(verify, "verify_records", side_effect=records), \
+                    patch.object(verify, "verify_calls", side_effect=calls), redirect_stdout(io.StringIO()):
+                for _ in range(2):
+                    validate.main(["records", "--aeneas-dir", "/test/bundle", "--with-suite", "calls",
+                                   "--with-suite", "records", "--with-suite", "calls"])
+            self.assertEqual(pins.call_count, 2)
+            self.assertEqual(events, ["build", "records", "calls"] * 2)
+            self.assertEqual(len(set(directories)), 4)
+            self.assertTrue(all(not temp.exists() for temp in directories))
+
+    def test_mismatched_extractor_stops_before_build(self):
+        with patch.object(validate, "extraction_env", side_effect=SystemExit("wrong bundle")) as pins, \
+                patch.object(validate.TIMINGS, "run") as build, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(SystemExit, "wrong bundle"):
+                validate.main(["records", "--with-suite", "calls", "--aeneas-dir", "/test/bundle"])
+            pins.assert_called_once_with(Path("/test/bundle").resolve(), aeneas=True)
+            build.assert_not_called()
+
+    def test_certificate_shard_cannot_supply_an_integration_build(self):
+        with patch.dict(os.environ, VETCH_BUILD_SHARD="certs"), redirect_stdout(io.StringIO()), \
+                patch.object(validate.TIMINGS, "run") as build, patch.object(verify, "stage_scalar_runtimes") as stage, \
+                patch.object(verify, "verify_records"), patch.object(verify, "verify_calls"):
+            for extra in ([], ["--with-suite", "calls"]):
+                with self.subTest(extra=extra), self.assertRaisesRegex(SystemExit, "VETCH_BUILD_SHARD=certs"):
+                    validate.main(["records", "--aeneas-dir", "/test/bundle", *extra])
+            build.assert_not_called()
+            stage.assert_not_called()
+            validate.main(["build", "--aeneas-dir", "/test/bundle"])
+            build.assert_called_once()
+
+    def test_integration_batch_stops_and_records_a_suite_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "timings.json"
+            with patch.object(validate, "extraction_env", return_value={}), \
+                    patch.object(validate.TIMINGS, "run") as build, patch.object(verify, "stage_scalar_runtimes"), \
+                    patch.object(verify, "verify_records", side_effect=SystemExit("mismatch")), \
+                    patch.object(verify, "verify_calls") as calls, redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(SystemExit, "mismatch"):
+                    validate.main(["records", "--aeneas-dir", "/test/bundle", "--with-suite", "calls",
+                                   "--timings-json", str(report)])
+                build.assert_called_once()
+                calls.assert_not_called()
+            record = json.loads(report.read_text())["records"][-1]
+            self.assertEqual(record["status"], "failed")
+            self.assertIn("records calls", record["name"])
+
+    def test_build_sharing_excludes_other_routes(self):
+        for suite in ("rust", "lean-models", "build", "async", "syntax", "certificate-preflight", "certificates"):
+            for first, other in [(suite, "calls"), ("records", suite)]:
+                with self.subTest(first=first, other=other), patch.object(validate, "execute") as execute, \
+                        redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as failure:
+                    validate.main([first, "--aeneas-dir", "/test/bundle", "--with-suite", other])
+                self.assertEqual(failure.exception.code, 2)
+                execute.assert_not_called()
+
     def test_default_rust_runs_all_four_crates(self):
         self.assertEqual(self.run_suite(["rust"]).call_count, 4)
 
@@ -1326,7 +1422,8 @@ class FocusedTests(unittest.TestCase):
     def test_integration_always_builds_first(self):
         for suite in ("scanner", "branching", "records", "calls"):
             events = []
-            with self.subTest(suite=suite), patch.object(validate.TIMINGS, "run", side_effect=lambda *a, **k: events.append("build")):
+            with self.subTest(suite=suite), patch.object(validate, "extraction_env", return_value={}), \
+                    patch.object(validate.TIMINGS, "run", side_effect=lambda *a, **k: events.append("build")):
                 with patch.object(verify, "stage_scalar_runtimes", side_effect=lambda *a: events.append("stage")), \
                         patch.object(verify, f"verify_{suite}", side_effect=lambda *a: events.append("suite")):
                     with redirect_stdout(io.StringIO()):
@@ -1337,7 +1434,6 @@ class FocusedTests(unittest.TestCase):
         for suite in ("const_items", "ranges", "iterators", "closures", "collections", "unwrap"):
             with self.subTest(suite=suite), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
-                (root / "rust-toolchain.toml").write_text('channel = "test-nightly"\n')
                 events = []
 
                 def build(*args, **kwargs):
@@ -1353,6 +1449,7 @@ class FocusedTests(unittest.TestCase):
                         self.assertEqual((output / name).read_text(), name)
 
                 with patch.object(validate, "ROOT", root), patch.object(verify, "ROOT", root), \
+                        patch.object(validate, "extraction_env", return_value={}), \
                         patch.object(validate.TIMINGS, "run", side_effect=build), \
                         patch.object(verify, f"verify_{suite}", side_effect=run_suite), \
                         redirect_stdout(io.StringIO()):
@@ -1363,7 +1460,8 @@ class FocusedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / "report.json"
             failure = subprocess.CalledProcessError(9, "build")
-            with patch.object(validate.TIMINGS, "run", side_effect=failure), patch.object(verify, "verify_records") as records:
+            with patch.object(validate, "extraction_env", return_value={}), \
+                    patch.object(validate.TIMINGS, "run", side_effect=failure), patch.object(verify, "verify_records") as records:
                 with redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
                     validate.main(["records", "--aeneas-dir", "/test/bundle", "--timings-json", str(report)])
             records.assert_not_called()

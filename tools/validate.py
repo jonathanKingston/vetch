@@ -3,9 +3,9 @@ import argparse
 from functools import partial
 import os
 from pathlib import Path
-import re
 import tempfile
 
+from toolchain_preflight import extraction_env
 from validation_timing import TIMINGS
 import lean_models
 import verify
@@ -26,9 +26,11 @@ MODELS = tuple("""CoreScalar CoreUnsignedValues LlbcUnsigned CoreByteSlices Core
     CoreCalls CoreControl ScalarCallLinking CoreAddJs CoreScalarJs ScalarBitOps ScalarWrapping
     ScalarCompare ScalarRanges ScalarIterators ScalarUnwrap""".split())
 MODEL_IMPORTS = {model: lean_models.IMPORTS.get(model, ()) for model in MODELS}
-SUITES = ("rust", "lean-models", "syntax", "async", "certificates", "certificate-preflight", "build", "scanner", "branching", "signed_float",
-          "payload_enum", "result_try", "generics", "differential", "bit_ops", "wrapping_checked", "compare_not",
-          "const_items", "ranges", "iterators", "closures", "collections", "unwrap", "records", "calls")
+INTEGRATIONS = ("scanner", "branching", "signed_float", "payload_enum", "result_try", "generics",
+                "differential", "bit_ops", "wrapping_checked", "compare_not", "const_items",
+                "ranges", "iterators", "closures", "collections", "unwrap", "records", "calls")
+SUITES = ("rust", "lean-models", "syntax", "async", "certificates", "certificate-preflight", "build",
+          *INTEGRATIONS)
 
 
 def fixture_selector(name):
@@ -40,7 +42,10 @@ def fixture_selector(name):
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument("suite", choices=SUITES)
-    result.add_argument("--crate", choices=CRATES, help="only with rust; default: all four crates")
+    result.add_argument("--crate", action="append", choices=CRATES,
+                        help="rust only, repeat to select crates (default all four)")
+    result.add_argument("--with-suite", action="append", choices=INTEGRATIONS, metavar="SUITE",
+                        help="run more integration suites after the same fresh build: " + ", ".join(INTEGRATIONS))
     result.add_argument("--model", action="append", choices=MODELS, metavar="NAME",
                         help="lean-models only, repeat for a batch with imports (default all): " + ", ".join(MODELS))
     result.add_argument("--case", action="append", choices=verify_syntax.CASES, metavar="NAME",
@@ -76,7 +81,7 @@ def check_models(run, targets, jobs):
 def execute(args):
     run = partial(TIMINGS.run, cwd=ROOT, check=True)
     if args.suite == "rust":
-        for crate in ([args.crate] if args.crate else CRATES):
+        for crate in dict.fromkeys(args.crate or CRATES):
             run(["cargo", "test", "--locked", "--manifest-path", CRATES[crate],
                  "--target-dir", ROOT / "target/lint"])
         return
@@ -99,19 +104,26 @@ def execute(args):
     if args.suite == "certificates":
         verify_certificates.check(ROOT, bundle, args.fixture, args.jobs or 2)
         return
-    # Integration suites always rebuild their prerequisites; there is no stale-output bypass.
-    run(["bash", "tools/build.sh", bundle])
+    build = ["bash", "tools/build.sh", bundle]
     if args.suite == "build":
+        run(build)
         return
-    toolchain = re.search(r'^channel = "([^"]+)"$', (ROOT / "rust-toolchain.toml").read_text(), re.M)[1]
-    env = dict(os.environ, RUSTUP_TOOLCHAIN=toolchain)
-    with tempfile.TemporaryDirectory() as folder:
-        temp = Path(folder)
-        verify.stage_scalar_runtimes(temp)
-        if args.suite == "calls":
-            verify.verify_calls(ROOT, bundle, env, temp)
-        else:
-            getattr(verify, f"verify_{args.suite}")(bundle, env, temp)
+    # The certificate shard exits before installing runtimes into dist/.
+    if os.environ.get("VETCH_BUILD_SHARD") == "certs":
+        raise SystemExit("VETCH_BUILD_SHARD=certs cannot install fresh integration outputs")
+    # Check the extractors before build.sh starts its own tests. The build
+    # still verifies its pins and regenerates every prerequisite.
+    pinned = extraction_env(bundle, aeneas=True)
+    run(build)
+    for suite in dict.fromkeys([args.suite, *(args.with_suite or [])]):
+        env = pinned.copy()
+        with tempfile.TemporaryDirectory() as folder:
+            temp = Path(folder)
+            verify.stage_scalar_runtimes(temp)
+            if suite == "calls":
+                verify.verify_calls(ROOT, bundle, env, temp)
+            else:
+                getattr(verify, f"verify_{suite}")(bundle, env, temp)
 
 
 def main(argv=None):
@@ -119,6 +131,8 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if args.crate and args.suite != "rust":
         cli.error("--crate is only valid with rust")
+    if args.with_suite and args.suite not in INTEGRATIONS:
+        cli.error("--with-suite requires an integration suite")
     if args.model and args.suite != "lean-models":
         cli.error("--model is only valid with lean-models")
     if args.case and args.suite != "syntax":
@@ -130,8 +144,9 @@ def main(argv=None):
     if args.suite not in ("rust", "lean-models") and args.aeneas_dir is None:
         cli.error("this suite requires --aeneas-dir (fresh build prerequisites)")
     try:
-        selection = "".join(" " + name for name in (args.model or args.case or args.fixture or []))
-        with TIMINGS.stage(f"focused {args.suite}{selection} (not the full merge gate)"):
+        selected = args.crate or args.with_suite or args.model or args.case or args.fixture or []
+        selection = " ".join(dict.fromkeys([args.suite, *selected]))
+        with TIMINGS.stage(f"focused {selection} (not the full merge gate)"):
             execute(args)
     finally:
         TIMINGS.write(args.timings_json)

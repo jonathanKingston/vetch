@@ -428,6 +428,7 @@ python3 tools/validate.py rust --crate ast     # restricted builders / Oxc
 python3 tools/validate.py rust --crate core    # validator / interpreter
 python3 tools/validate.py rust --crate js      # Core-to-Oxc lowering
 python3 tools/validate.py rust --crate emitter
+python3 tools/validate.py rust --crate core --crate js  # both suites in order
 python3 tools/validate.py lean-models          # 22 fresh Core/model checks
 python3 tools/validate.py lean-models --model ScalarRanges --model CoreByteBoundsReuse
 
@@ -447,7 +448,8 @@ python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" \
   --fixture ConstItems.max_distance --fixture OptionPredicates --jobs 2
 python3 tools/validate.py certificates --aeneas-dir "$AENEAS_DIR" --fixture CheckedAdd
 
-# The integration commands below still rebuild all their prerequisites.
+# Each integration invocation starts with a fresh build.
+python3 tools/validate.py records --aeneas-dir "$AENEAS_DIR" --with-suite calls
 python3 tools/validate.py build --aeneas-dir "$AENEAS_DIR"
 python3 tools/validate.py records --aeneas-dir "$AENEAS_DIR"
 python3 tools/validate.py calls --aeneas-dir "$AENEAS_DIR"
@@ -477,6 +479,16 @@ python3 -m unittest discover -s tools -p test_validation_tooling.py -v
 python3 -m unittest discover -s tools -p test_syntax_batch.py -v
 python3 -m unittest discover -s tools -p test_certify_fixture_parallel.py -v
 ```
+
+Repeat `--crate` to run selected Rust crates once each in first-requested order.
+For integration checks, repeat `--with-suite` to share one fresh build within a
+single command. The validator checks the Charon and Aeneas versions first.
+The build still checks its own pins. Each selected suite gets a separate
+temporary directory and environment. A failure stops the batch. The next
+invocation rebuilds its prerequisites.
+Integration suites reject `VETCH_BUILD_SHARD=certs` because it stops before
+installing the runtime files. Syntax, async and certificate checks keep their
+own entry points and proof requirements.
 
 `lean-models`, `syntax`, `certificate-preflight` and `certificates` default
 to two workers. Use `--jobs 1` for a serial reference or if memory is tight.
