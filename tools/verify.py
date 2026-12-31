@@ -1499,16 +1499,36 @@ def verify_vec_sort(bundle, rust_env, temp):
     expected = run([native], input=lines, capture_output=True).stdout.splitlines()
     if len(expected) != len(cases):
         raise SystemExit("incomplete native Vec sort output")
+    aliases = temp / "sort_aliases.mjs"
+    bindings = temp / "sort_aliases.json"
+    bindings.write_text(json.dumps({"exports": {"sorted": "default", "sorted_signed": "class"}}))
+    run([ROOT / "target/emitter/debug/llbc-emit-js", output.with_suffix(".llbc"), aliases, bindings])
+    consumer = temp / "sort_consumer.mts"
+    consumer.write_text("""
+        import sorted, { class as signed } from "./sort_aliases.mjs";
+        const unsignedResult: number[] = sorted([2, 1]);
+        const signedResult: number[] = signed([2, -1]);
+        // @ts-expect-error The default export requires a vector.
+        sorted();
+        // @ts-expect-error The named alias preserves the element type.
+        signed(["1"]);
+    """)
+    run(["node", "node_modules/typescript/bin/tsc", "--noEmit", "--strict", "--module", "NodeNext", consumer])
     run(["node", "--input-type=module", "-e", """
         import assert from "node:assert/strict";
         import { readFileSync } from "node:fs";
         import { pathToFileURL } from "node:url";
         const js = await import(pathToFileURL(process.argv[1]));
+        const renamed = await import(pathToFileURL(process.argv[2]));
+        assert.deepEqual(Object.keys(renamed), ["class", "default"]);
         for (const [name, values, expected] of JSON.parse(readFileSync(0, "utf8"))) {
+            const copy = [...values];
             assert.deepEqual(js[name](values), expected);
             assert.deepEqual(values, expected);
+            assert.deepEqual(renamed[name === "sorted" ? "default" : "class"](copy), expected);
+            assert.deepEqual(copy, expected);
         }
-    """, output], input=json.dumps([[*case, json.loads(row)] for case, row in zip(cases, expected)]))
+    """, output, aliases], input=json.dumps([[*case, json.loads(row)] for case, row in zip(cases, expected)]))
     print(f"Rust and JavaScript agree on {len(cases)} Vec sort cases.")
     for name, ty, method, refusal in [
         ("sort_bool", "bool", "sort()", "mutable Vec dereference requires Vec<u32> or Vec<i32>"),
@@ -1743,13 +1763,16 @@ def verify_differential(bundle, rust_env, temp):
     # A partial inventory can agree on every call it makes. Check the
     # expected public names independently of the driver's Charon reader.
     expected = {
+        "assertions": ("assert_below", "debug_enabled", "unreachable_code"),
         "closure_scalars": ("show", "capture"),
         "function_id_64": ("many", "halve"),
         "mixed_records": ("increment", "update", "sum_even", "narrow", "high",
                           "shifted", "to_byte", "to_word", "signed_zero"),
     }
-    fixtures = sorted((ROOT / "tools/fixtures/differential").glob("*.rs"))
-    if {fixture.stem for fixture in fixtures} != expected.keys():
+    # Exercise debug_assert! through Charon's Cargo dev profile and the
+    # optimized native driver as well as the separate rustc-mode checks.
+    fixtures = [ROOT / "tools/assertions.rs", *sorted((ROOT / "tools/fixtures/differential").glob("*.rs"))]
+    if len(fixtures) != len(expected) or {fixture.stem for fixture in fixtures} != expected.keys():
         raise ValueError("differential Rust fixture inventory changed")
     inputs = 24
     for fixture in fixtures:
@@ -1758,6 +1781,9 @@ def verify_differential(bundle, rust_env, temp):
         directory = work / "crate-default"
         report = json.loads((directory / "cases.json").read_text())
         check_differential_calls(report, fixture.name, expected[fixture.stem], inputs)
+        if fixture.stem == "assertions" and not any(
+                case["fn"] == "debug_enabled" and case["args"][1] is False for case in report["cases"]):
+            raise ValueError("differential calls missed a failing debug assertion")
         if fixture.stem == "mixed_records":
             verify_procedures.verify(directory, verify_llbc_rejection)
     run([*common, "--seed", "1", "--programs", "40"])
@@ -2060,17 +2086,35 @@ def verify_default_export_names(bundle, rust_env, temp):
     old_report = evidence / "report.json"
     previous = json.dumps({"module_sha256": hashlib.sha256(modules[0].read_bytes()).hexdigest()})
     old_report.write_text(previous)
-    for flags in [[], ["--export-inventory", report]]:
-        result = attempt([*command, *flags])
+    # Paired jobs require distinct roots and cannot use export_only.
+    shared_bindings = temp / "shared_names.json"
+    shared_bindings.write_text(json.dumps(alias))
+    shared = [emitter, "--shared", report_llbc, output, shared_bindings]
+    other = dest / "other.mjs"
+    branch = temp / "branching.llbc"
+    for request in [
+        command,
+        [*command, "--export-inventory", report],
+        shared,
+        [*shared, "--with", branch, other],
+        [emitter, "--shared", branch, other, shared_bindings, "--with", report_llbc, output],
+    ]:
+        result = attempt(request)
         require_rejection(result, "stale certification output",
                           diagnostic=f"existing certification output {evidence}")
         if set(dest.rglob("*")) != {evidence, old_report} or old_report.read_text() != previous:
-            raise SystemExit("Direct compilation published files or changed previous evidence")
+            raise SystemExit(f"Compilation published files or changed previous evidence for {request}")
     fresh = dest / "fresh.mjs"
     run([emitter, report_llbc, fresh, bindings])
     if (fresh.read_bytes() != (temp / "names_filtered_inventory.mjs").read_bytes()
             or old_report.read_text() != previous):
         raise SystemExit("Fresh output or neighbouring evidence changed unexpectedly")
+    paired = dest / "paired.mjs"
+    run([emitter, "--shared", branch, other, shared_bindings, "--with", report_llbc, paired])
+    if (not all(path.is_file() for module in (other, paired)
+                for path in (module, module.with_suffix(".d.mts")))
+            or old_report.read_text() != previous):
+        raise SystemExit("Fresh paired output incomplete or neighbouring evidence changed")
 
 
 @timed("branching")

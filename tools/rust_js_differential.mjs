@@ -862,7 +862,9 @@ function writeDriver(dir, exports, cases, library) {
 
 function nativeResults(dir, library = false) {
   const bin = join(dir, 'native');
-  const flags = [`+${TOOLCHAIN}`, '--edition', '2024', '-C', 'overflow-checks=on', '-C', 'opt-level=1'];
+  // Match the dev profile used by Charon even with an optimized native driver.
+  const flags = [`+${TOOLCHAIN}`, '--edition', '2024', '-C', 'overflow-checks=on',
+    '-C', 'debug-assertions=on', '-C', 'opt-level=1'];
   if (library) {
     // Compile the same source as Charon, including inner attributes. Keep
     // the driver and its helpers out of the source crate's namespace.
@@ -882,7 +884,10 @@ function nativeResults(dir, library = false) {
 function charon(dir) {
   const llbc = join(dir, 'crate.llbc');
   const r = run(join(aeneas, 'charon'), ['cargo', '--preset=aeneas', '--sysroot=default', '--no-dedup-serialized-ast',
-    `--dest-file=${llbc}`], { cwd: dir, env: { ...process.env, RUSTUP_TOOLCHAIN: TOOLCHAIN, CARGO_PROFILE_DEV_OVERFLOW_CHECKS: 'true', CARGO_TARGET_DIR: join(dir, 'target') } });
+    `--dest-file=${llbc}`], { cwd: dir, env: {
+      ...process.env, RUSTUP_TOOLCHAIN: TOOLCHAIN, CARGO_TARGET_DIR: join(dir, 'target'),
+      CARGO_PROFILE_DEV_OVERFLOW_CHECKS: 'true', CARGO_PROFILE_DEV_DEBUG_ASSERTIONS: 'true',
+    } });
   if (!r.ok) return { error: `charon failed:\n${r.err.slice(-4000)}` };
   return { llbc };
 }
@@ -921,16 +926,21 @@ function jsResults(dir, module) {
 // Function names differ between crates; drop them so messages group.
 const normalize = msg => msg.split('\n')[0].replace(/\b(export_|helper|fallible)\d+/g, 'FN').slice(0, 200);
 
-// Run one crate through rustc, Charon and a backend, and classify the result.
-// kinds: ok, invalid (rustc or Charon rejected the Rust), refused, crash, mismatch.
-function check(dir, body, cases, backend, nativeCache) {
+// Prepare once per generated source. Each reduction candidate gets its own
+// preparation, while the two backends of one seed share exactly the same inputs.
+function prepare(dir, body, cases) {
   cases = writeCrate(dir, body, cases);
-  const native = nativeCache ?? nativeResults(dir);
+  const native = nativeResults(dir);
   if (native.error) return { kind: 'invalid', detail: native.error, native };
   if (native.lines.length !== cases.length) return { kind: 'invalid', detail: 'native output length', native };
   const llbc = charon(dir);
   if (llbc.error) return { kind: 'invalid', detail: llbc.error, native };
-  return compare(dir, cases, backend, native, llbc.llbc);
+  return { dir, cases, native, llbc: llbc.llbc };
+}
+
+function check(prepared, backend) {
+  if (prepared.kind === 'invalid') return prepared;
+  return compare(prepared.dir, prepared.cases, backend, prepared.native, prepared.llbc);
 }
 
 function compare(dir, cases, backend, native, llbc) {
@@ -1016,7 +1026,7 @@ function reduce(dir, body, cases, backend, failure, budget) {
   const attempt = candidate => {
     if (tests >= budget) return false;
     tests++;
-    return same(check(dir, candidate, cases, backend));
+    return same(check(prepare(dir, candidate, cases), backend));
   };
   // Drop whole items first (other exports, unused helpers), then shrink.
   let changed = true;
@@ -1045,7 +1055,7 @@ function reduce(dir, body, cases, backend, failure, budget) {
       if (changed) break;
     }
   }
-  const final = check(dir, body, cases, backend);
+  const final = check(prepare(dir, body, cases), backend);
   return { body, cases, result: final, tests };
 }
 // Drop the blank lines that deleted statements and items leave behind.
@@ -1121,8 +1131,9 @@ for (let k = 0; k < programs; k++) {
   const { program, cases } = generateProgram(seed);
   const body = program.items.join('\n\n') + '\n';
   const dir = join(workRoot, `seed-${seed}`);
+  const prepared = prepare(dir, body, cases);
   for (const backend of backends) {
-    const result = check(dir, body, cases, backend);
+    const result = check(prepared, backend);
     if (result.kind === 'invalid') {
       // rustc or Charon refused generated Rust: a generator bug.
       failures.push({ seed, backend, kind: 'invalid Rust (generator bug)', detail: result.detail });

@@ -28,7 +28,7 @@ MODELS = tuple("""CoreScalar CoreUnsignedValues LlbcUnsigned CoreByteSlices Core
 MODEL_IMPORTS = {model: lean_models.IMPORTS.get(model, ()) for model in MODELS}
 INTEGRATIONS = ("scanner", "branching", "signed_float", "payload_enum", "result_try", "generics",
                 "differential", "bit_ops", "wrapping_checked", "compare_not", "const_items",
-                "ranges", "iterators", "closures", "collections", "unwrap", "records", "calls")
+                "ranges", "iterators", "closures", "collections", "vec_sort", "unwrap", "records", "calls")
 SUITES = ("rust", "lean-models", "syntax", "async", "certificates", "certificate-preflight", "build",
           *INTEGRATIONS)
 
