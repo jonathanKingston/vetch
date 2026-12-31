@@ -42,6 +42,28 @@ tagged_reads paired-reads scalar --pairs
 const keys = cases.map(([, key]) => 'aeneas-' + key);
 // The first three commands stay serial. Both field checks run 8192 MiB kernels.
 const batch = keys.slice(3);
+// Sections and the payload module are serial barriers. The payload
+// module needs all four preceding payload and nested reports.
+const moduleCases = `
+sections sections scalar
+mixed_reads mixed-reads scalar
+mixed_result_reads mixed-result-reads scalar
+mixed_text_reads mixed-text-reads scalar
+mixed_borrowed_writes mixed-borrowed-writes scalar
+payload_records payload-records scalar
+nested_outputs nested-outputs scalar
+nested_reads nested-reads scalar
+payload_records payload-observers scalar --observe
+payload_module payload-module scalar
+scalar_dispatch scalar-dispatch scalar
+boolean_map boolean-map scalar
+indexed_edits indexed-edits scalar
+live_copy live-copy scalar
+live_copy live-selection scalar --filtered
+live_copy live-selection-second scalar --second-source
+signed_copy_records signed-copy-records scalar
+`.trim().split('\n').map(line => line.split(' '));
+const moduleKeys = moduleCases.map(([, key]) => 'aeneas-' + key);
 const stub = `
 import assert from 'node:assert/strict';
 import {appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -50,20 +72,21 @@ const {OUT, FAULT, PAIR, VETCH_EXPECTED_REJECTIONS_LOG: log} = process.env;
 const args = process.argv.slice(1);
 const dir = args.find(path => path.startsWith(OUT + sep));
 const key = basename(dir);
-const first = key === 'aeneas-consumed';
-const second = key === 'aeneas-owned-projection';
-const prefix = ['aeneas-promoted-choices', 'aeneas-field-arithmetic', 'aeneas-field-paths'];
-const serial = prefix.includes(key);
+const groups = JSON.parse(process.env.TEST_GROUPS);
+const index = groups.findIndex(group => group.includes(key));
+assert(index >= 0);
+const [one, two] = groups[index];
+const first = key === one, second = key === two, serial = !two;
 if (!FAULT) {
-  const earlier = serial ? prefix.slice(0, prefix.indexOf(key)) : prefix;
-  for (const prior of earlier) assert(existsSync(join(OUT, prior, 'report.json')), 'serial field proof unfinished');
+  for (const prior of groups.slice(0, index).flat())
+    assert(existsSync(join(OUT, prior, 'report.json')), prior + ' unfinished before ' + key);
 }
 mkdirSync(dir);
 if (PAIR && !serial) {
   for (const name of ['LEAN_NUM_THREADS', 'VETCH_LEAN_BUILD_WORKERS', 'VETCH_AENEAS_FIXTURE_WORKERS'])
     assert.equal(process.env[name], '1');
   if (first || second) {
-    const peer = join(OUT, first ? 'aeneas-owned-projection' : 'aeneas-consumed');
+    const peer = join(OUT, first ? two : one);
     const until = Date.now() + 10000;
     while (!existsSync(peer)) {
       assert(Date.now() < until, 'parallel peer never started');
@@ -71,14 +94,14 @@ if (PAIR && !serial) {
     }
   }
 } else if (!first && !serial) {
-  assert(existsSync(join(OUT, 'aeneas-consumed/report.json')));
-  if (log) assert(readFileSync(process.env.REJECTIONS, 'utf8').includes('aeneas-consumed'));
+  assert(existsSync(join(OUT, one, 'report.json')));
+  if (log) assert(readFileSync(process.env.REJECTIONS, 'utf8').includes(one));
 }
 if (log) {
   assert.equal(basename(log), serial ? 'rejections.log' : key);
   appendFileSync(log, key + '\\n');
 }
-const fault = first && FAULT;
+const fault = first && !serial && FAULT;
 if (fault !== 'missing') writeFileSync(join(dir, 'report.json'),
   JSON.stringify({args, cwd: process.cwd(), commands: fault === 'empty' ? [] : [key], complete: fault !== 'partial'}));
 if (fault === 'exit') {
@@ -87,7 +110,10 @@ if (fault === 'exit') {
 }
 `;
 
-function exercise(t, {pair = false, fault = '', edit = text => text, log = true} = {}) {
+function exercise(t, {pair = false, fault = '', edit = text => text, log = true, modules = false} = {}) {
+  const groups = modules
+    ? [[moduleKeys[0]], moduleKeys.slice(1, 9), [moduleKeys[9]], moduleKeys.slice(10)]
+    : [...keys.slice(0, 3).map(key => [key]), batch];
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'functional suites ')));
   t.after(() => rmSync(root, {recursive: true, force: true}));
   const stage = join(root, 'stage'), bundle = join(root, 'bundle'), tools = join(root, 'tools');
@@ -96,20 +122,23 @@ function exercise(t, {pair = false, fault = '', edit = text => text, log = true}
   for (const dir of [stage, tools, out, cwd]) mkdirSync(dir, {recursive: true});
   for (const name of ['aeneas_functional_suites.mjs', 'aeneas_parallel.mjs', 'validation_timing.py'])
     copyFileSync(new URL('./' + name, import.meta.url), join(tools, name));
-  for (const [script] of cases) writeFileSync(join(tools, 'aeneas_' + script + '.mjs'), stub);
+  for (const [script] of modules ? moduleCases : cases) writeFileSync(join(tools, 'aeneas_' + script + '.mjs'), stub);
   if (fault === 'stale') mkdirSync(join(out, keys.at(-1)));
   if (log) writeFileSync(rejections, 'previous\n');
   // Exercise the real Bash argument expansion and timing wrapper. Only stub
   // the expensive fixture processes and memory budget in this sandbox.
   const build = readFileSync(new URL('./build.sh', import.meta.url), 'utf8');
-  const begin = build.indexOf(fault ? 'node "$2/tools/aeneas_functional_suites.mjs"'
-    : 'check node "$2/tools/aeneas_promoted_choices.mjs"');
-  const end = build.indexOf('check node "$2/tools/aeneas_copy_projections.mjs"');
-  assert(begin > 0 && end > begin, 'functional suite block missing');
-  const command = 'validation_app=$2\n' + build.match(/check\(\) \{ python3 .*?\}/)[0] + '\n' + edit(build.slice(begin, end));
+  const start = modules ? 'sections' : 'promoted_choices';
+  const stop = modules ? 'companions' : 'copy_projections';
+  const begin = build.indexOf('check node "$2/tools/aeneas_' + start + '.mjs"');
+  const end = build.indexOf('check node "$2/tools/aeneas_' + stop + '.mjs"', begin);
+  const first = fault ? build.indexOf('node "$2/tools/aeneas_functional_suites.mjs"', begin) : begin;
+  assert(begin > 0 && first >= begin && end > first, 'functional suite block missing');
+  const command = 'validation_app=$2\n' + build.match(/check\(\) \{ python3 .*?\}/)[0] + '\n' + edit(build.slice(first, end));
   const result = spawnSync('bash', ['-euc', 'node() { command node --import "data:text/javascript,process.availableMemory=()=>16*1024**3" "$@"; }\n' +
     command, '_', stage, root, bundle], {cwd, encoding: 'utf8', timeout: 60000,
-    env: {...process.env, OUT: out, REJECTIONS: rejections, FAULT: fault, PAIR: pair ? 'yes' : '', VALIDATION_PROFILE_JSONL: profile,
+    env: {...process.env, OUT: out, REJECTIONS: rejections, FAULT: fault, TEST_GROUPS: JSON.stringify(groups),
+      PAIR: pair ? 'yes' : '', VALIDATION_PROFILE_JSONL: profile,
       VETCH_EXPECTED_REJECTIONS_LOG: log ? rejections : '', VETCH_AENEAS_FIXTURE_WORKERS: pair ? '2' : '1',
       VETCH_LEAN_BUILD_WORKERS: '2', LEAN_NUM_THREADS: '2'}});
   assert.ifError(result.error);
@@ -128,16 +157,20 @@ test('keeps both 8192 MiB combined field checks serial before the 4096 MiB group
   }
 });
 
-for (const pair of [false, true]) {
-  test('exact functional commands and ordered evidence with ' + (pair ? 'two workers' : 'one worker'), t => {
-    const {root, stage, bundle, cwd, tools, out, result, rows, rejections} = exercise(t, {pair});
+for (const modules of [false, true]) for (const pair of [false, true]) {
+  const timings = modules ? ['payload fixtures', 'edits fixtures'] : ['functional fixtures'];
+  const expected = modules ? moduleKeys : keys;
+  const label = modules ? 'module' : 'functional';
+  test('exact ' + label + ' commands and ordered evidence with ' + (pair ? 'two workers' : 'one worker'), t => {
+    const {root, stage, bundle, cwd, tools, out, result, rows, rejections} = exercise(t, {pair, modules});
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(readdirSync(out).sort(), keys.toSorted());
-    assert.equal(readFileSync(rejections, 'utf8'), ['previous', ...keys, ''].join('\n'));
-    assert.equal(rows.length, keys.length + 1);
-    assert.equal(rows.at(-1).name, 'functional fixtures');
+    assert.deepEqual(readdirSync(out).sort(), expected.toSorted());
+    assert.equal(readFileSync(rejections, 'utf8'), ['previous', ...expected, ''].join('\n'));
+    assert.equal(rows.length, expected.length + timings.length);
+    assert.deepEqual(rows.filter(row => row.name.endsWith(' fixtures')).map(row => row.name), timings);
+    assert.equal(rows.at(-1).name, timings.at(-1));
     assert(rows.every(row => row.schema === 1 && row.status === 'passed' && row.seconds >= 0));
-    for (const [script, key, ...flags] of cases) {
+    for (const [script, key, ...flags] of modules ? moduleCases : cases) {
       const dir = join(out, 'aeneas-' + key);
       const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
       const args = [join(tools, 'aeneas_' + script + '.mjs'), stage, bundle, join(root, 'target/emitter/debug')];
@@ -147,6 +180,25 @@ for (const pair of [false, true]) {
       assert.equal(report.cwd, cwd);
       assert.equal(rows.filter(row => row.name === 'command: node ' + args.join(' ')).length, 1);
     }
+  });
+}
+
+test('a failed producer prevents the payload module and all later edits', t => {
+  const {result, out, rows} = exercise(t, {modules: true, pair: true, fault: 'partial'});
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /incomplete fixture/);
+  assert.equal(rows.at(-1).name, 'payload fixtures');
+  assert.equal(rows.at(-1).status, 'failed');
+  for (const key of moduleKeys.slice(9)) assert(!existsSync(join(out, key)));
+});
+
+for (const [name, message] of [['other', /unknown fixture group/], ['edits', /incomplete edits fixture batch/]]) {
+  test('rejects a payload group labeled ' + name + ' before starting work', t => {
+    const {result, out, rows} = exercise(t, {modules: true, fault: 'group', edit: s => s.replace(' payload ', ' ' + name + ' ')});
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, message);
+    assert.deepEqual(readdirSync(out), []);
+    assert.deepEqual(rows, []);
   });
 }
 

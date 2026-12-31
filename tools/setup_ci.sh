@@ -48,8 +48,13 @@ if (( ! quick )); then
 fi
 tar -xzf "$root/downloads/elan.tar.gz" -C "$root/elan-installer"
 
+export ELAN_HOME="$root/elan"
+"$root/elan-installer/elan-init" -y --no-modify-path --default-toolchain none
+export PATH="$ELAN_HOME/bin:$PATH"
+
 # Read the project's pins rather than duplicating Rust/Lean versions here.
-python3 - "$app/rust-toolchain.toml" <<'PY'
+python3 - "$app/rust-toolchain.toml" "$app/lean-toolchain" <<'PY'
+from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
 import tomllib
@@ -62,13 +67,13 @@ for component in toolchain["components"]:
     command.extend(["--component", component])
 for target in toolchain.get("targets", []):
     command.extend(["--target", target])
-subprocess.run(command, check=True)
+# Independent install roots. Join both before publishing env.sh, even on failure.
+lean = ["elan", "toolchain", "install", Path(sys.argv[2]).read_text().strip()]
+with ThreadPoolExecutor(max_workers=1) as pool:
+    rust_install = pool.submit(subprocess.run, command, check=True)
+    subprocess.run(lean, check=True)
+    rust_install.result()
 PY
-
-export ELAN_HOME="$root/elan"
-"$root/elan-installer/elan-init" -y --no-modify-path --default-toolchain none
-export PATH="$ELAN_HOME/bin:$PATH"
-elan toolchain install "$(cat "$app/lean-toolchain")"
 
 # A portable shell environment for the remaining workflow steps and local runs.
 {

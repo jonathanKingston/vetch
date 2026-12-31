@@ -13,7 +13,10 @@ const fixtures = join(root, 'target/browser-fixtures');
 const bin = join(root, 'target/emitter/debug');
 const compact = join(root, 'target/compact-scanner/debug/scalar-unit-emit');
 const log = process.env.VETCH_EXPECTED_REJECTIONS_LOG;
-const logs = join(stage, 'functional-rejections');
+const group = args[0] === '--' ? 'functional' : args.shift();
+const sizes = new Map([['functional', 28], ['payload', 8], ['edits', 7]]);
+assert(sizes.has(group), 'unknown fixture group');
+const logs = join(stage, group + '-rejections');
 const stat = path => lstatSync(path, {throwIfNoEntry: false});
 
 // Keep the argument arrays in build.sh beside the other fixture commands.
@@ -44,7 +47,7 @@ for (const row of rows) {
   if (isMainThread) assert(!stat(out), key + ': stale fixture');
   commands.set(key, row);
 }
-assert.equal(commands.size, 28, 'incomplete functional fixture batch');
+assert.equal(commands.size, sizes.get(group), 'incomplete ' + group + ' fixture batch');
 
 function run(key) {
   const out = join(fixtures, key);
@@ -86,7 +89,7 @@ try {
   if (isMainThread) {
     flush(true);
     const seconds = (performance.now() - start) / 1000;
-    const name = 'functional fixtures';
+    const name = group + ' fixtures';
     const profile = process.env.VALIDATION_PROFILE_JSONL;
     if (profile) appendFileSync(profile, JSON.stringify({schema: 1, pid: process.pid, name, seconds, status}) + '\n');
     console.log('[validation] ' + status + ' ' + name + ': ' + seconds.toFixed(3) + 's');

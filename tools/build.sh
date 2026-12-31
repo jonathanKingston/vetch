@@ -1287,22 +1287,24 @@ time (
             check node "$2/tools/aeneas_option_field_sums.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-option-field-sums" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_word_methods.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-word-methods"
             check node "$2/tools/aeneas_sections.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-sections" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_mixed_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-reads" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_mixed_result_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-result-reads" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_mixed_text_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-text-reads" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_mixed_borrowed_writes.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-borrowed-writes" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_payload_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-records" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_nested_outputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-nested-outputs" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_nested_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-nested-reads" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_payload_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-observers" "$1/dist/scalar.mjs" --observe
+            node "$2/tools/aeneas_functional_suites.mjs" "$1" "$2" "$3" payload \
+                -- "$2/tools/aeneas_mixed_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-reads" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_mixed_result_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-result-reads" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_mixed_text_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-text-reads" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_mixed_borrowed_writes.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-mixed-borrowed-writes" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_payload_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-records" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_nested_outputs.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-nested-outputs" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_nested_reads.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-nested-reads" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_payload_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-observers" "$1/dist/scalar.mjs" --observe
             check node "$2/tools/aeneas_payload_module.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-payload-module" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_scalar_dispatch.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-scalar-dispatch" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_boolean_map.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-boolean-map" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_indexed_edits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-indexed-edits" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-copy" "$1/dist/scalar.mjs"
-            check node "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-selection" "$1/dist/scalar.mjs" --filtered
-            check node "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-selection-second" "$1/dist/scalar.mjs" --second-source
-            check node "$2/tools/aeneas_signed_copy_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-signed-copy-records" "$1/dist/scalar.mjs"
+            node "$2/tools/aeneas_functional_suites.mjs" "$1" "$2" "$3" edits \
+                -- "$2/tools/aeneas_scalar_dispatch.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-scalar-dispatch" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_boolean_map.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-boolean-map" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_indexed_edits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-indexed-edits" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-copy" "$1/dist/scalar.mjs" \
+                -- "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-selection" "$1/dist/scalar.mjs" --filtered \
+                -- "$2/tools/aeneas_live_copy.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-live-selection-second" "$1/dist/scalar.mjs" --second-source \
+                -- "$2/tools/aeneas_signed_copy_records.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-signed-copy-records" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_companions.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures" "$1/dist/scalar.mjs"
             check node "$2/tools/aeneas_companions.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures" "$1/dist/scalar.mjs" --live
             check node "$2/tools/aeneas_word_bits.mjs" "$1" "$3" "$2/target/emitter/debug" "$2/target/browser-fixtures/aeneas-wrapping-words" --wrapping
