@@ -2,7 +2,7 @@
 // The comparison itself needs rustc, Charon and the emitter, and runs in verify.py.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -92,12 +92,15 @@ function sharedRun(t, control, flags = ['--shared-ci']) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = (name, body) => writeFileSync(join(dir, name), '#!/bin/sh\nset -eu\n' + body, { mode: 0o755 });
   script('rustc', `
+    printf '%s\\n' "rustc $*" >> "$TMPDIR/preparations"
     while [ "$1" != -o ]; do shift; done
     echo '#!/bin/sh' > "$2"
     sed -n 's/^    show(.*/echo panic/p' "$3" >> "$2"
     chmod +x "$2"
   `);
-  script('charon', 'exit 0');
+  script('charon', `
+    printf '%s\\n' "charon \${CARGO_PROFILE_DEV_DEBUG_ASSERTIONS:-unset} $CARGO_PROFILE_DEV_OVERFLOW_CHECKS $(pwd -P)" >> "$TMPDIR/preparations"
+  `);
   script('emitter', `
     body='throw Error("Rust panic");'
     if [ "$1" = --shared ]; then
@@ -127,16 +130,30 @@ function sharedRun(t, control, flags = ['--shared-ci']) {
     sed -n "s/^pub fn \\([^(]*\\).*/export function \\1() { $body }/p" "$src" > "$2"
     : > "\${2%.mjs}.d.mts"
   `);
-  return spawnSync(process.execPath, [tool, ...flags, '--aeneas', dir, '--emitter', join(dir, 'emitter'),
-    '--reduce-budget', '0'], {
+  const keep = join(dir, 'retained');
+  const result = spawnSync(process.execPath, [tool, ...flags, '--aeneas', dir, '--emitter', join(dir, 'emitter'),
+    ...(control === 'normal' ? ['--keep', keep] : []), '--reduce-budget', '0'], {
     encoding: 'utf8', env: { ...process.env, PATH: dir + ':' + process.env.PATH, TMPDIR: dir, CONTROL: control },
   });
+  return { ...result, dir, keep };
 }
 
 test('the pinned shared profile compares all required seeds and accepts exact refusals', t => {
   const result = sharedRun(t, 'normal');
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(result.stdout, /shared backend: compared 9, refused 3/);
+  const calls = readFileSync(join(result.dir, 'preparations'), 'utf8').trimEnd().split('\n');
+  assert.equal(calls.length, 24);
+  for (let i = 0; i < 12; i++) {
+    const seed = join(result.keep, `seed-${5000 + i}`);
+    assert.ok(calls[2 * i].startsWith('rustc ') && calls[2 * i].endsWith(join(seed, 'native.rs')));
+    assert.match(calls[2 * i], /-C debug-assertions=on\b/);
+    assert.match(calls[2 * i], /-C overflow-checks=on\b/);
+    assert.equal(calls[2 * i + 1], `charon true true ${realpathSync(seed)}`);
+    for (const backend of [5001, 5003, 5010].includes(5000 + i) ? ['default'] : ['default', 'shared']) {
+      for (const file of ['crate.mjs', 'crate.d.mts']) readFileSync(join(seed, backend, file));
+    }
+  }
 });
 
 test('a shared JS mismatch fails and does not count as a comparison', t => {

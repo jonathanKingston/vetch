@@ -146,19 +146,25 @@ pub fn lower(unit: &Checked) -> Result<(String, String), String> {
     }
     let mut types = String::new();
     let mut exports = vec![];
-    for (id, name) in unit.exports() {
+    for (position, (id, name)) in unit.exports().iter().enumerate() {
         js_tooling::validate_export_name(name).map_err(|e| e.to_string())?;
         let f = &unit.functions()[id];
         let args = (1..=f.arguments)
             .map(|i| format!("v{i}: {}", ts(f.locals[i])))
             .collect::<Vec<_>>()
             .join(", ");
-        writeln!(
-            types,
-            "export function {name}({args}): {};",
-            ts(f.locals[0])
-        )
-        .unwrap();
+        let result = ts(f.locals[0]);
+        if js_tooling::validate_binding_name(name).is_ok() {
+            writeln!(types, "export function {name}({args}): {result};").unwrap();
+        } else {
+            // Like scalar declarations, export keywords through private bindings.
+            let mut local = format!("$Export{position}");
+            while unit.exports().iter().any(|(_, export)| export == &local) {
+                local.push('$');
+            }
+            writeln!(types, "declare function {local}({args}): {result};").unwrap();
+            writeln!(types, "export {{ {local} as {name} }};").unwrap();
+        }
         exports.push(format!("$f{id} as {name}"));
     }
     writeln!(code, "export {{ {} }};", exports.join(", ")).unwrap();

@@ -1420,7 +1420,7 @@ class FocusedTests(unittest.TestCase):
                 execute.assert_not_called()
 
     def test_integration_always_builds_first(self):
-        for suite in ("scanner", "branching", "records", "calls"):
+        for suite in ("scanner", "branching", "vec_sort", "differential", "records", "calls"):
             events = []
             with self.subTest(suite=suite), patch.object(validate, "extraction_env", return_value={}), \
                     patch.object(validate.TIMINGS, "run", side_effect=lambda *a, **k: events.append("build")):

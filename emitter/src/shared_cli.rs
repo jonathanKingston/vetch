@@ -880,6 +880,10 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
         }
         _ => return Err(usage.into()),
     };
+    // Preflight both module names before compiling either half of a pair.
+    for (_, output) in &jobs {
+        llbc_emit_js::publication::check_module_output(Path::new(output))?;
+    }
     let project = jobs.len() == 1 && packaged.is_some_and(profiles::project_map);
     let (mut bindings, naming) = match packaged {
         Some(bytes) if mode == Mode::Compiler => compiler_bindings(bytes)?,
@@ -927,9 +931,6 @@ pub fn run_with(args: &[OsString], packaged: Option<&[u8]>, mode: Mode) -> Resul
     };
     for (input, output) in jobs {
         let output = PathBuf::from(output);
-        if output.extension().is_none_or(|s| s != "mjs") {
-            return Err("expected .mjs output".into());
-        }
         let unit = if let Some(paths) = roots {
             let paths = paths
                 .iter()

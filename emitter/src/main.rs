@@ -18,30 +18,15 @@ fn run() -> Result<(), String> {
     };
     let path = Path::new(config);
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let output = Path::new(output);
-    if output.extension().is_none_or(|s| s != "mjs") {
-        return Err("expected .mjs output".into());
-    }
-    // Only compile_crate.sh can validate and retire an earlier certificate
-    // tree. A partial clean may have removed both the module and its types.
-    let evidence = output.with_extension("certified");
-    match evidence.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(format!("{}: {e}", evidence.display())),
-        Ok(_) => {
-            return Err(format!(
-                "refusing to publish beside existing certification output {}. \
-                 Choose a fresh module name or rebuild with tools/compile_crate.sh",
-                evidence.display()
-            ));
-        }
-    }
+
     // Byte profiles have dedicated extraction policies. An explicit binding
     // selects one before ordinary compilation. Both reject unrelated keys.
     if let [input, _, _] = args.as_slice()
         && let Ok(config) = serde_json::from_slice::<serde_json::Value>(&bytes)
         && (config.get("monomorphic").is_some() || config.get("fixed_arrays").is_some())
     {
+        let output = Path::new(output);
+        llbc_emit_js::publication::check_module_output(output)?;
         let input = fs::read(input).map_err(|e| e.to_string())?;
         let (js, types) = if config.get("monomorphic").is_some() {
             llbc_emit_js::mono_llbc::emit(&input, &bytes)?
