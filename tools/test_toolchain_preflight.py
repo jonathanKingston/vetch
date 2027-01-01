@@ -1,4 +1,5 @@
 """Run the documented short circuit with inert tools and a disposable Git checkout."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -33,6 +34,58 @@ class ToolchainWatch(unittest.TestCase):
     def test_incomplete_apply_still_fails(self):
         with self.assertRaisesRegex(SystemExit, "pins do not match"):
             self.run_watch("--apply", after=watch.local_pins())
+
+
+class InstallToolchains(unittest.TestCase):
+    def test_both_installs_must_succeed_before_publishing_environment(self):
+        # Exercise the actual installer after bootstrap, without any downloads.
+        script = Path(__file__).with_name("setup_ci.sh").read_text()
+        start = script.index('python3 - "$app/rust-toolchain.toml"')
+        shell = script[:script.index("quick=0")] + script[start:]
+        stub = """#!/bin/sh
+exec python3 - "${0##*/}" "$@" <<'PY'
+import json, os, sys, time
+from pathlib import Path
+
+tool = sys.argv[1]
+Path(tool + ".args").write_text(json.dumps(sys.argv[2:]))
+peer = Path("elan.args" if tool == "rustup" else "rustup.args")
+deadline = time.monotonic() + 5
+while not peer.exists():
+    if time.monotonic() >= deadline:
+        sys.exit("Install commands did not overlap")
+    time.sleep(0.01)
+if Path("env.sh").exists():
+    sys.exit("Environment was visible during installation")
+sys.exit(7 if tool in os.environ["FAIL"].split() else 0)
+PY
+"""
+        for fail in ("", "rustup", "elan", "rustup elan"):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "python3").symlink_to(sys.executable)
+                for name in ("rustup", "elan", "lean"):
+                    (root / name).write_text(stub if name != "lean" else '#!/bin/sh\ntest "$1" = --version\n')
+                    (root / name).chmod(0o755)
+                (root / "rust-toolchain.toml").write_text(
+                    '[toolchain]\nchannel="test"\nprofile="minimal"\ncomponents=["rust-src", "clippy"]\ntargets=["wasm"]')
+                (root / "lean-toolchain").write_text("leanprover/lean4:test\n")
+                env = dict(PATH=tmp, ELAN_HOME=tmp, app=tmp, root=tmp, quick="1", FAIL=fail)
+                result = subprocess.run(["/bin/bash", "-c", shell], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertNotIn("did not overlap", result.stderr)
+                self.assertEqual(result.returncode == 0, not fail, result.stderr)
+                self.assertEqual((root / "env.sh").exists(), not fail)
+                if fail:
+                    self.assertIn("returned non-zero exit status 7", result.stderr)
+                else:
+                    self.assertIn("export ELAN_HOME=", (root / "env.sh").read_text())
+                self.assertEqual(
+                    json.loads((root / "rustup.args").read_text()),
+                    ["toolchain", "install", "test", "--profile", "minimal", "--component", "rust-src",
+                     "--component", "clippy", "--target", "wasm"])
+                self.assertEqual(json.loads((root / "elan.args").read_text()),
+                                 ["toolchain", "install", "leanprover/lean4:test"])
 
 
 class Preflight(unittest.TestCase):

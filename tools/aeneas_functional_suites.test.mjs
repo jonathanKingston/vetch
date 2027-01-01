@@ -64,6 +64,17 @@ live_copy live-selection-second scalar --second-source
 signed_copy_records signed-copy-records scalar
 `.trim().split('\n').map(line => line.split(' '));
 const moduleKeys = moduleCases.map(([, key]) => 'aeneas-' + key);
+// Serial checks and bounded batches between the functional and payload groups.
+// The two consumers need the LLBC just produced by selected-loops.
+const loopGroups = [
+  ['copy-projections'], ['instances', 'generic-module', 'selected-loops'],
+  ['outer-break'], ['loop-module'], ['enum-helpers', 'option-field-sums', 'word-methods'], ['sections'],
+].map(group => group.map(name => 'aeneas-' + name));
+function loopScript(key) {
+  const prefix = key === 'aeneas-outer-break' || key === 'aeneas-loop-module' ? 'verify_' : '';
+  return prefix + key.replaceAll('-', '_') + '.mjs';
+}
+
 const stub = `
 import assert from 'node:assert/strict';
 import {appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
@@ -101,7 +112,10 @@ if (log) {
   assert.equal(basename(log), serial ? 'rejections.log' : key);
   appendFileSync(log, key + '\\n');
 }
-const fault = first && !serial && FAULT;
+if (key === 'aeneas-selected-loops') writeFileSync(join(dir, 'Full.llbc'), 'fresh');
+if (key === 'aeneas-outer-break' || key === 'aeneas-loop-module')
+  assert.equal(readFileSync(args.at(-1), 'utf8'), 'fresh');
+const fault = (process.env.TEST_FAULT_KEY ? key === process.env.TEST_FAULT_KEY : first && !serial) && FAULT;
 if (fault !== 'missing') writeFileSync(join(dir, 'report.json'),
   JSON.stringify({args, cwd: process.cwd(), commands: fault === 'empty' ? [] : [key], complete: fault !== 'partial'}));
 if (fault === 'exit') {
@@ -110,8 +124,9 @@ if (fault === 'exit') {
 }
 `;
 
-function exercise(t, {pair = false, fault = '', edit = text => text, log = true, modules = false} = {}) {
-  const groups = modules
+function exercise(t, {pair = false, fault = '', edit = text => text, log = true, modules = false,
+  loops = false, faultKey = ''} = {}) {
+  const groups = loops ? loopGroups : modules
     ? [[moduleKeys[0]], moduleKeys.slice(1, 9), [moduleKeys[9]], moduleKeys.slice(10)]
     : [...keys.slice(0, 3).map(key => [key]), batch];
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'functional suites ')));
@@ -122,22 +137,25 @@ function exercise(t, {pair = false, fault = '', edit = text => text, log = true,
   for (const dir of [stage, tools, out, cwd]) mkdirSync(dir, {recursive: true});
   for (const name of ['aeneas_functional_suites.mjs', 'aeneas_parallel.mjs', 'validation_timing.py'])
     copyFileSync(new URL('./' + name, import.meta.url), join(tools, name));
-  for (const [script] of modules ? moduleCases : cases) writeFileSync(join(tools, 'aeneas_' + script + '.mjs'), stub);
+  const scripts = loops ? loopGroups.flat().map(loopScript)
+    : (modules ? moduleCases : cases).map(([name]) => 'aeneas_' + name + '.mjs');
+  for (const script of scripts) writeFileSync(join(tools, script), stub);
   if (fault === 'stale') mkdirSync(join(out, keys.at(-1)));
   if (log) writeFileSync(rejections, 'previous\n');
   // Exercise the real Bash argument expansion and timing wrapper. Only stub
   // the expensive fixture processes and memory budget in this sandbox.
   const build = readFileSync(new URL('./build.sh', import.meta.url), 'utf8');
-  const start = modules ? 'sections' : 'promoted_choices';
+  const start = loops ? 'copy_projections' : modules ? 'sections' : 'promoted_choices';
   const stop = modules ? 'companions' : 'copy_projections';
   const begin = build.indexOf('check node "$2/tools/aeneas_' + start + '.mjs"');
-  const end = build.indexOf('check node "$2/tools/aeneas_' + stop + '.mjs"', begin);
+  const end = build.indexOf(loops ? 'node "$2/tools/aeneas_functional_suites.mjs" "$1" "$2" "$3" payload '
+    : 'check node "$2/tools/aeneas_' + stop + '.mjs"', begin);
   const first = fault ? build.indexOf('node "$2/tools/aeneas_functional_suites.mjs"', begin) : begin;
   assert(begin > 0 && first >= begin && end > first, 'functional suite block missing');
   const command = 'validation_app=$2\n' + build.match(/check\(\) \{ python3 .*?\}/)[0] + '\n' + edit(build.slice(first, end));
   const result = spawnSync('bash', ['-euc', 'node() { command node --import "data:text/javascript,process.availableMemory=()=>16*1024**3" "$@"; }\n' +
     command, '_', stage, root, bundle], {cwd, encoding: 'utf8', timeout: 60000,
-    env: {...process.env, OUT: out, REJECTIONS: rejections, FAULT: fault, TEST_GROUPS: JSON.stringify(groups),
+    env: {...process.env, OUT: out, REJECTIONS: rejections, FAULT: fault, TEST_FAULT_KEY: faultKey, TEST_GROUPS: JSON.stringify(groups),
       PAIR: pair ? 'yes' : '', VALIDATION_PROFILE_JSONL: profile,
       VETCH_EXPECTED_REJECTIONS_LOG: log ? rejections : '', VETCH_AENEAS_FIXTURE_WORKERS: pair ? '2' : '1',
       VETCH_LEAN_BUILD_WORKERS: '2', LEAN_NUM_THREADS: '2'}});
@@ -180,6 +198,42 @@ for (const modules of [false, true]) for (const pair of [false, true]) {
       assert.equal(report.cwd, cwd);
       assert.equal(rows.filter(row => row.name === 'command: node ' + args.join(' ')).length, 1);
     }
+  });
+}
+
+for (const pair of [false, true]) {
+  test('generic and method checks preserve order and LLBC with ' + (pair ? 'two workers' : 'one worker'), t => {
+    const {root, stage, bundle, cwd, tools, out, result, rows, rejections} = exercise(t, {pair, loops: true});
+    assert.equal(result.status, 0, result.stderr);
+    const expected = loopGroups.flat();
+    assert.deepEqual(readdirSync(out).sort(), expected.toSorted());
+    assert.equal(readFileSync(rejections, 'utf8'), ['previous', ...expected, ''].join('\n'));
+    assert.equal(rows.length, expected.length + 2);
+    assert.deepEqual(rows.filter(row => row.name.endsWith(' fixtures')).map(row => row.name),
+      ['generics fixtures', 'methods fixtures']);
+    assert(rows.every(row => row.status === 'passed'));
+    for (const key of expected) {
+      const dir = join(out, key);
+      const report = JSON.parse(readFileSync(join(dir, 'report.json'), 'utf8'));
+      const args = [join(tools, loopScript(key)), stage, bundle, join(root, 'target/emitter/debug'), dir];
+      if (key !== 'aeneas-word-methods') args.push(join(stage, 'dist/scalar.mjs'));
+      if (loopScript(key).startsWith('verify_')) args.push(join(out, 'aeneas-selected-loops/Full.llbc'));
+      assert.deepEqual(report.args, args);
+      assert.equal(report.cwd, cwd);
+      assert.equal(rows.filter(row => row.name === 'command: node ' + args.join(' ')).length, 1);
+    }
+  });
+}
+
+for (const [faultKey, timing, next] of [['aeneas-selected-loops', 'generics fixtures', 2],
+                                       ['aeneas-word-methods', 'methods fixtures', 5]]) {
+  test('an incomplete ' + faultKey + ' blocks all later consumers', t => {
+    const {result, out, rows} = exercise(t, {loops: true, pair: true, fault: 'partial', faultKey});
+    assert.notEqual(result.status, 0);
+    assert(result.stderr.includes(faultKey + ': incomplete fixture'));
+    assert.equal(rows.at(-1).name, timing);
+    assert.equal(rows.at(-1).status, 'failed');
+    for (const key of loopGroups.slice(next).flat()) assert(!existsSync(join(out, key)));
   });
 }
 
