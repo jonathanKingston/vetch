@@ -1,0 +1,43 @@
+name: Measure pinned setup
+on:
+  push:
+    branches: [ci/measure-pinned-setup-6b10453b]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [quick, full]
+        first: [serial, overlap]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: 3.12.12
+      - name: Install Chromium system libraries
+        if: matrix.tier == 'full'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            ca-certificates curl unzip fonts-liberation libasound2t64 \
+            libatk-bridge2.0-0 libatk1.0-0 libcups2 libdrm2 libgbm1 \
+            libnspr4 libnss3 libx11-6 libxcb1 libxcomposite1 libxdamage1 \
+            libxext6 libxfixes3 libxkbcommon0 libxrandr2
+      - name: Restore pinned downloads only
+        id: downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/compiler-toolchains/downloads
+          key: toolchain-downloads-${{ matrix.tier == 'quick' && 'quick-' || '' }}${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/setup_ci.sh', 'rust-toolchain.toml', 'lean-toolchain') }}
+      - name: Compare setup and installed tool versions
+        env:
+          ARCHIVE_HIT: ${{ steps.downloads.outputs.cache-hit }}
+        run: python3 .github/benchmarks/setup.py "${{ matrix.tier }}" "${{ matrix.first }}"
