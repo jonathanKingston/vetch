@@ -1,0 +1,80 @@
+{
+  "landed": [
+    {
+      "pr": 570,
+      "title": "A single red pixel could hide a broken canvas",
+      "paragraphs": [
+        "The Canvas test used to sample one pixel. A rectangle could shift, shrink or partly disappear and still leave that pixel red.",
+        "The test now checks the whole 10 × 10 square, its transparent margin and the final transform. That last check catches state that could move the next drawing. The drawing code stays the same."
+      ],
+      "evidence": "jobs",
+      "note": "The browser test belongs to full verification."
+    },
+    {
+      "pr": 569,
+      "title": "Run independent checks together",
+      "paragraphs": [
+        "Two tool installers can now run at the same time. Verification waits for both to finish before using the toolchain. A failure in either installer still stops the job.",
+        "Eight payload builders and seven edit checks also run in bounded groups. Memory-heavy checks still run one at a time. This follows #566 and #567, which reused fresh builds across compatible suites and grouped independent proof fixtures."
+      ],
+      "evidence": "completed",
+      "note": "A matched before-and-after timing is unavailable."
+    },
+    {
+      "pr": 568,
+      "title": "Keep Rust export names usable in JavaScript",
+      "paragraphs": [
+        "A public export can have a name that JavaScript reserves for its own syntax. Vetch now uses a private binding for those collection exports, preserving the public name without producing an invalid declaration.",
+        "The differential runner also prepares each input once and keeps both outputs. When the results disagree, both sides start from the same input."
+      ],
+      "evidence": {
+        "ref": "landed",
+        "path": "docs/rust-support.md#text-and-collections",
+        "label": "Collection support"
+      },
+      "note": ""
+    },
+    {
+      "pr": 560,
+      "title": "Keep the report with the bytes it checked",
+      "paragraphs": [
+        "Deleting an emitted module can leave its previous certificate report behind. The direct emitter now refuses to write a replacement beside stale evidence. A fresh output path keeps the original report intact.",
+        "A certificate applies to the named export in one exact module. Rebuilding or minifying it can change those bytes."
+      ],
+      "evidence": {
+        "ref": "snapshot",
+        "path": "docs/proofs.md",
+        "label": "What the proof covers"
+      },
+      "note": ""
+    },
+    {
+      "pr": 553,
+      "title": "One default path from Rust to JavaScript",
+      "paragraphs": [
+        "Ordinary builds now go through shared Core and Oxc. The old emitter remains available for comparison behind a feature flag. An unsupported translation stops at the point of failure.",
+        "The benchmark still labels the old path “default”. The dashboard calls it “legacy” so readers can identify the code a new build actually uses."
+      ],
+      "evidence": {
+        "ref": "snapshot",
+        "path": "README.md#shared-compiler",
+        "label": "Shared compiler"
+      },
+      "note": ""
+    }
+  ],
+  "experimental": {
+    "title": "Where async checking stops",
+    "body": "Selected async tasks already lower to synchronous Rust. Current checks start from that lowered model. Extending support requires accounting for how tasks suspend and resume. Browser scheduling and arbitrary Rust coroutines remain outside this claim.",
+    "links": [
+      [
+        "SYNTAX-ROADMAP.md#async-milestones-and-blockers",
+        "Async milestones"
+      ],
+      [
+        "examples/async-proof-spike/README.md",
+        "Tested examples"
+      ]
+    ]
+  }
+}
