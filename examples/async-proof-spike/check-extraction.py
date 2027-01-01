@@ -40,7 +40,7 @@ ENV = dict(os.environ, RUSTUP_TOOLCHAIN=RUST, RUSTUP_AUTO_INSTALL="0")
 BUNDLES = {
     "historical": ("0.1.336", "e24d723784bbaf54f33165d3b50ef1fe056de168", "nightly-2026.12.06-7d2dc39"),
     "upstream": ("0.1.341", REVISIONS["0.1.341"], "nightly-2026.12.14-b89ab1e"),
-    "pinned": (INDEXED, REVISIONS[INDEXED], "nightly-2026.12.21-6aaefc2"),
+    "pinned": (INDEXED, REVISIONS[INDEXED], "nightly-2026.12.28-f06cd91"),
 }
 FIXTURES = ("ordinary", "noawait", "ready", "pending", "wake_once", "suspended", "controlled", "sequence")
 STAGES = ("default", "built", "promoted", "elaborated", "optimized")

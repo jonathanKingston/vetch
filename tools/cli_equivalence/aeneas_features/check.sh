@@ -15,7 +15,7 @@ export ELAN_TOOLCHAIN
 toolchain=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 if [[ $("$bundle/charon" toolchain-version) != "$toolchain" ||
       $("$bundle/charon" version) != *bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9* ||
-      $("$bundle/aeneas" -version) != "aeneas nightly-2026.12.21-6aaefc2" ||
+      $("$bundle/aeneas" -version) != "aeneas nightly-2026.12.28-f06cd91" ||
       $(cat "$bundle/backends/lean/lean-toolchain") != "$(cat lean-toolchain)" ]]; then
     echo "The bundle does not match the pinned Charon/Aeneas/Lean versions." >&2
     exit 1

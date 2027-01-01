@@ -182,7 +182,7 @@ async function checked() {
     return result;
   };
   const kernel = (label, args) => run(label, lean, [...f.kernel, ...args]);
-  assert.equal(f.run('version', translator, ['-version']).trim(), 'aeneas nightly-2026.12.21-6aaefc2');
+  assert.equal(f.run('version', translator, ['-version']).trim(), 'aeneas nightly-2026.12.28-f06cd91');
   if (dispatch) {
     const plan = request.subarray(0, split).toString('utf8');
     const result = await checkedDispatch({input, plan, file, identity, names, policy, f, stage, bundle, lean});

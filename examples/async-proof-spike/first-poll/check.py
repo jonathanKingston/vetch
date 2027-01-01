@@ -49,7 +49,7 @@ BUNDLES = {
     ("1eda60cf6e35188a06f00d26e2b615cfa3a85cb4999d5d926011186a20105ac7",
      "dbc9425a21a4eafddcb737a30ed2718c18f738468e39cee0a2863cd9ab6b456c",
      "3cf2e22d6c8a8c596505ad5587c7f42dec2a457fd028cf350141f749cb6baad3"):
-        ("0.1.343", "bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9", "nightly-2026.12.21-6aaefc2"),
+        ("0.1.343", "bea3fcc27f625ee05ffe2a1acd1d761e8d2f32b9", "nightly-2026.12.28-f06cd91"),
 }
 RUST = ["--edition=2024", "-Funsafe-code", "-Coverflow-checks=on"]
 FOUNDATIONS = "depends on axioms: [propext, Classical.choice, Quot.sound]"
@@ -62,7 +62,7 @@ def require(condition, message):
 
 def run(folder, label, *command, status=0, timeout=90, **extra):
     env = dict(os.environ, RUSTUP_TOOLCHAIN="nightly-2026-11-25", RUSTUP_AUTO_INSTALL="0",
-               ELAN_TOOLCHAIN="leanprover/lean4:v4.36.0", **extra)
+               ELAN_TOOLCHAIN="leanprover/lean4:v4.38.0-rc2", **extra)
     result = subprocess.run(command, cwd=folder, env=env, text=True, timeout=timeout,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     log = folder / (label + ".log")
@@ -371,7 +371,7 @@ def main():
     require(run(root, "rustc", "rustc", "--version").strip() == "rustc 1.102.0-nightly (739adecd4 2026-11-24)",
             "unexpected Rust compiler")
     project = args.pinned.resolve() / "backends/lean"
-    require((project / "lean-toolchain").read_text().strip() == "leanprover/lean4:v4.36.0", "wrong Lean pin")
+    require((project / "lean-toolchain").read_text().strip() == "leanprover/lean4:v4.38.0-rc2", "wrong Lean pin")
     libraries = run(root, "libraries", "lake", "--dir", project, "--keep-toolchain", "env", "printenv",
                     "LEAN_PATH", LEAN_PATH="").strip()
     cases = ("pending",) if args.pending else CASES

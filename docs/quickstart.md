@@ -3,7 +3,7 @@
 The shared compiler produces `crate.mjs`, `crate.d.mts` and the extracted
 `crate.llbc`. For the example below the module is self-contained. The setup
 commands target Linux x86-64. On macOS use the pinned Aeneas bundle
-for your architecture from the [same release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.21-6aaefc2).
+for your architecture from the [same release](https://github.com/AeneasVerif/aeneas/releases/tag/nightly-2026.12.28-f06cd91).
 
 ### 1. Install the pinned tools (once)
 
@@ -16,11 +16,11 @@ rustup toolchain install nightly-2026-11-25 --profile minimal \
   --component rustc-dev --component rust-src --component llvm-tools
 
 # Lean 4.36.0 (elan reads ./lean-toolchain)
-elan toolchain install leanprover/lean4:v4.36.0
+elan toolchain install leanprover/lean4:v4.38.0-rc2
 
 # Charon and Aeneas: the pinned release bundle
 mkdir -p ../aeneas-bundle
-curl -L https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.21-6aaefc2/aeneas-linux-x86_64.tar.gz \
+curl -L https://github.com/AeneasVerif/aeneas/releases/download/nightly-2026.12.28-f06cd91/aeneas-linux-x86_64.tar.gz \
   | tar -xz -C ../aeneas-bundle
 ```
 
