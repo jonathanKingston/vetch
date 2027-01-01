@@ -1,3 +1,4 @@
+import {compareSignals} from './experiment.mjs';
 const by=id=>document.getElementById(id);
 const c=by('city'),ctx=c.getContext('2d'), W=20,H=14,N=W*H,S=40;
 const palettes=['#d3e8ee','#9fd7cf','#c8daea','#e0d8eb'];
@@ -12,7 +13,8 @@ function controls(){
 try {
 const res=await fetch('./traffic.wasm');if(!res.ok)throw Error('Wasm unavailable');
 const bytes=await res.arrayBuffer();by('size').textContent=bytes.byteLength.toLocaleString()+' bytes raw';
-const {instance:{exports:k}}=await WebAssembly.instantiate(bytes);
+const module=await WebAssembly.compile(bytes);
+const {exports:k}=await WebAssembly.instantiate(module);
 const road=new Uint8Array(k.memory.buffer,k.roads(),N), car=new Uint8Array(k.memory.buffer,k.cars(),N);
 const signal=new Uint8Array(k.memory.buffer,k.signals(),N), age=new Uint16Array(k.memory.buffer,k.waits(),N);
 const block=(x,y)=>y*W+x;
@@ -132,6 +134,7 @@ function render(){
 function tick(){waiting=k.step(...controls());render();}
 function stop(){running=false;clearInterval(timer);by('play').textContent='Play';}
 function update(i,tool){
+ invalidateComparison();
  if(tool==='road')open[i]=1;
  else if(tool==='erase'){open[i]=0;signal[i]=0;car[i]=0;age[i]=0;}
  else if(open[i])signal[i]=(signal[i]+1)%3;
@@ -160,5 +163,30 @@ for(const id of ['flow','cycle','green'])by(id).addEventListener('input',render)
 by('step').onclick=()=>{stop();tick();};
 by('reset').onclick=()=>{stop();initial();};
 by('play').onclick=()=>{if(running){stop();return;}running=true;by('play').textContent='Pause';tick();timer=setInterval(tick,220);};
-initial();for(const id of ['play','step','reset'])by(id).disabled=false;by('status').textContent='';
+let comparisonEpoch=0;
+function invalidateComparison(){
+ comparisonEpoch++;by('comparison').hidden=true;by('comparison-status').textContent='';
+}
+for(const id of ['flow','cycle','green'])by(id).addEventListener('input',invalidateComparison);
+by('reset').addEventListener('click',invalidateComparison);
+by('compare').onclick=async()=>{
+ const epoch=++comparisonEpoch;
+ by('comparison').hidden=true;
+ const demand=controls(), roads=road.slice(), lights=signal.slice();
+ by('comparison-status').textContent='Comparing…';
+ try{
+  const results=await compareSignals(async()=> (await WebAssembly.instantiate(module)).exports,roads,lights,demand);
+  if(epoch!==comparisonEpoch)return;
+  for(const [i,key] of ['sync','offset'].entries()){
+   by(key+'-exits').textContent=results[i].exited;
+   by(key+'-peak').textContent=results[i].peak;
+   by(key+'-mean').textContent=results[i].mean.toFixed(1);
+  }
+  by('comparison').hidden=false;
+  by('comparison-status').textContent='Comparison complete. Your simulation is unchanged.';
+ }catch{
+  if(epoch===comparisonEpoch)by('comparison-status').textContent='Could not run the comparison.';
+ }
+};
+initial();for(const id of ['play','step','reset','compare'])by(id).disabled=false;by('status').textContent='';
 }catch(error){by('status').textContent='Could not start the simulation.';throw error;}
