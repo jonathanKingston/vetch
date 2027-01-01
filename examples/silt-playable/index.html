@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Silt Relay • Vetch</title>
+<link rel="stylesheet" href="./style.css">
+<header><a href="../">Vetch</a><h1>Silt Relay</h1></header>
+<main>
+ <div class="viewport">
+ <canvas id="stage" width="640" height="400" aria-label="Silt Relay flooded station"></canvas>
+ <!-- v10 drawWrench silhouette and grip, in thousandths of the original units. -->
+ <div id="tool" aria-hidden="true">
+  <svg viewBox="0 0 640 400" focusable="false">
+   <defs>
+    <linearGradient id="steel" gradientUnits="userSpaceOnUse" x1="-63" y1="-600" x2="69" y2="-520" spreadMethod="reflect">
+     <stop stop-color="#181e25"/><stop offset=".48" stop-color="#788390"/>
+     <stop offset=".68" stop-color="#c8bcaa"/><stop offset="1" stop-color="#293039"/>
+    </linearGradient>
+   </defs>
+   <g class="arm"><g transform="scale(.32)">
+    <path fill="url(#steel)" stroke="#101723" stroke-width="14" stroke-linejoin="round" paint-order="stroke"
+      d="M-46 30 L-55 -363 -94 -409 -105 -476 -77 -555 -48 -562 -55 -479 11 -453 53 -490 50 -553 80 -550 109 -487 87 -408 47 -367 45 30Z"/>
+    <path stroke="#e7e1d4" stroke-width="5" opacity=".65" fill="none" d="M-41 -237 L-46 -368 -86 -414 -95 -475 -73 -538"/>
+    <rect x="-40" y="-220" width="77" height="270" fill="#715446"/>
+    <path stroke="#b1845c" stroke-width="14" d="M-37 -199h70 M-37 -133h70 M-37 -67h70 M-37 -1h70"/>
+    <path stroke="#382e30" stroke-width="14" d="M-37 -166h70 M-37 -100h70 M-37 -34h70"/>
+    <rect class="band" x="-43" y="-236" width="83" height="16" fill="#d39b5e"/>
+   </g></g>
+  </svg>
+ </div>
+ </div>
+ <p id="status" role="status"></p>
+ <div id="controls">
+  <button id="left" aria-label="Turn left">↶</button>
+  <button id="forward" aria-label="Walk forward">↑</button>
+  <button id="back" aria-label="Walk backward">↓</button>
+  <button id="right" aria-label="Turn right">↷</button>
+  <button id="tune">Use</button>
+  <button id="repair">Repair</button>
+  <button id="map-toggle" aria-pressed="false" aria-keyshortcuts="M" aria-controls="stage">Map</button>
+  <button id="restart">Restart</button>
+ </div>
+ <p>Arrow keys or WASD to move and turn. E to use a station, F to repair, M for the map.</p>
+</main>
+<script type="module" src="./stage-host.mjs"></script>
+</html>
