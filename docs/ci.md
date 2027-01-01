@@ -511,15 +511,19 @@ driver stops scheduling groups and saves the outstanding results before
 it exits. Set either worker count to one to reproduce the serial order.
 
 The [functional fixture driver](../tools/aeneas_functional_suites.mjs) runs
-28 independent checks from consumed values through paired reads. Field
-arithmetic and field paths stay serial because their combined JS certificates
-need an 8192 MiB kernel budget. The independent checks use
-the same build's staged Lean modules, pinned Aeneas bundle and emitter binaries.
-Each fixture starts with a fresh output directory and must finish its own
-kernel, mutation and parity checks with a complete report. The driver collects
-expected rejection logs in build order and joins both workers before later
-checks can consume any outputs. Use the `functional fixtures` timing row for
-elapsed time. Its child timings can overlap.
+three groups in build order. The first checks 28 fixtures from consumed
+values through paired reads. After the serial sections check, eight mixed
+and payload fixtures finish before the payload module reads their reports.
+Then seven dispatch and edit fixtures finish before the companion checks.
+Field arithmetic, field paths, sections and field stores retain their serial
+8192 MiB kernel budgets.
+
+Each group uses the same build's staged Lean modules, pinned Aeneas bundle
+and emitter binaries. Each fixture needs a fresh directory and a complete
+report from its own kernel, mutation and parity checks. The driver collects
+expected rejection logs in build order and joins both workers before the
+next command. Measure elapsed time with the `functional fixtures`,
+`payload fixtures` and `edits fixtures` rows. Child timings can overlap.
 
 - **`syntax`** checks the pinned toolchain and builds the shared emitter
   binaries needed for the selected cases once per batch. It compares native
