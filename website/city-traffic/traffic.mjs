@@ -134,6 +134,7 @@ function render(){
 function tick(){waiting=k.step(...controls());render();}
 function stop(){running=false;clearInterval(timer);by('play').textContent='Play';}
 function update(i,tool){
+ invalidateComparison();
  if(tool==='road')open[i]=1;
  else if(tool==='erase'){open[i]=0;signal[i]=0;car[i]=0;age[i]=0;}
  else if(open[i])signal[i]=(signal[i]+1)%3;
@@ -167,11 +168,10 @@ function invalidateComparison(){
  comparisonEpoch++;by('comparison').hidden=true;by('comparison-status').textContent='';
 }
 for(const id of ['flow','cycle','green'])by(id).addEventListener('input',invalidateComparison);
-c.addEventListener('pointerdown',invalidateComparison);
-c.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')invalidateComparison();});
 by('reset').addEventListener('click',invalidateComparison);
 by('compare').onclick=async()=>{
  const epoch=++comparisonEpoch;
+ by('comparison').hidden=true;
  const demand=controls(), roads=road.slice(), lights=signal.slice();
  by('comparison-status').textContent='Comparing…';
  try{

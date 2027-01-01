@@ -1,9 +1,9 @@
 {
   "traffic.mjs": {
-    "raw": 9329,
-    "gzip": 3706,
-    "brotli": 3223,
-    "sha256": "6cadd33f684bd335ce9c13931acd705b1e0c6b67d4f8a14a486528fb0990e810"
+    "raw": 9237,
+    "gzip": 3697,
+    "brotli": 3229,
+    "sha256": "6ee591713a96b3c0522ab143824a78d0b3b200b7b4248a7f597e262ebaccbd99"
   },
   "experiment.mjs": {
     "raw": 569,
