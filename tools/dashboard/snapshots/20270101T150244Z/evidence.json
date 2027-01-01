@@ -1,0 +1,449 @@
+{
+  "comparison": {
+    "benchmark": {
+      "chrome": "Google Chrome for Testing 131.0.6778.85",
+      "n": 100,
+      "rounds": 7,
+      "variants": {
+        "default": {
+          "sizes": {
+            "counter.mjs": {
+              "gzip": 556,
+              "min": 747,
+              "min_gzip": 388,
+              "raw": 1433
+            },
+            "scanner.mjs": {
+              "gzip": 499,
+              "min": 547,
+              "min_gzip": 355,
+              "raw": 1166
+            },
+            "todo-app.mjs": {
+              "gzip": 22134,
+              "min": 48695,
+              "min_gzip": 13501,
+              "raw": 116582
+            }
+          },
+          "timings": {
+            "add_100": 72.80000000074506,
+            "clear_completed": 1.5,
+            "filter_30_routes": 96.90000000037253,
+            "scanner_headings": 31495,
+            "scanner_mib_per_s": 316.9572107784164,
+            "startup_100_saved": 30.399999998509884,
+            "startup_empty": 24.199999999254942,
+            "toggle_all_twice": 3.600000001490116,
+            "toggle_each_100": 99.20000000111759
+          }
+        },
+        "shared": {
+          "sizes": {
+            "counter.mjs": {
+              "gzip": 932,
+              "min": 1016,
+              "min_gzip": 397,
+              "raw": 3964
+            },
+            "scanner.mjs": {
+              "gzip": 623,
+              "min": 901,
+              "min_gzip": 437,
+              "raw": 1703
+            },
+            "todo-app.mjs": {
+              "gzip": 56733,
+              "min": 104990,
+              "min_gzip": 19735,
+              "raw": 430141
+            }
+          },
+          "timings": {
+            "add_100": 133.2000000011176,
+            "clear_completed": 1.699999999254942,
+            "filter_30_routes": 106.90000000037253,
+            "scanner_headings": 31495,
+            "scanner_mib_per_s": 315.9557661983113,
+            "startup_100_saved": 40.899999998509884,
+            "startup_empty": 28.90000000037253,
+            "toggle_all_twice": 4,
+            "toggle_each_100": 127.10000000149012
+          }
+        }
+      }
+    },
+    "benchmark_sha256": "d888b298565a2460a98a0bedd73a3143452daad8a79353bb7a8c1f3208497a55",
+    "compiler": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+    "configuration": {
+      "lean": "Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)",
+      "node": "v24.22.1",
+      "rust": "rustc 1.102.0-nightly (739adecd4 2026-11-24)"
+    },
+    "counter_seeded_per_replay": 16000,
+    "emitter_seconds": {
+      "host": 1.9583986590005225,
+      "wasm": 1.9207302119993983
+    },
+    "replay_file": "vetch/vetch/target/retirement-cbr99v38/compact/replay/report.json",
+    "scanner": {
+      "aeneas": {
+        "browser": "SCANNER UNIT AENEAS PASS",
+        "histories": 4247,
+        "module": {
+          "bytes": 1718,
+          "sha256": "76557141fccc32a938677bb50c83cd75707bfd522942f691908f95f9fdd27032"
+        },
+        "mutations": 24,
+        "todo_abi": 13,
+        "transitions": 6526
+      },
+      "llbc": {
+        "browser": "SCANNER UNIT LLBC PASS",
+        "histories": 4247,
+        "module": {
+          "bytes": 1503,
+          "sha256": "cd3b535a1d4f6d825db07665ed2394c63eaedb83196fbabf0a88bbdeacd6f8e5"
+        },
+        "mutations": 22,
+        "todo_abi": 13,
+        "transitions": 6526
+      }
+    },
+    "scanner_inputs_sha256": {
+      "native": "2dd868445ce042519eae19538e27eb438a9ec85d6e63a9fda96dfabfc27928dd",
+      "node": "e32e2d16081cf644f88392934288086e7662529d0d43277c34f7aad2207cfafb",
+      "scanner_unit.mjs": "29cbccdb6d0007d6672df2eab07ef21907536ed6d479574ed2a5725717c15b19",
+      "scanner_unit_cases.mjs": "a786261f0b82cf5d5e3eb15dc378be5f6dded79fe70c0d9f296d35477addb18b"
+    }
+  },
+  "coverage": {
+    "exports": 324,
+    "exports_without_mutations": [],
+    "fixtures": 85,
+    "local": {
+      "feature_functions": 372,
+      "overlap": 10,
+      "percent": 80.1,
+      "shared_aeneas": 130,
+      "shared_llbc": 178,
+      "unique": 298
+    },
+    "manifest_sha256": "d124819f16cf1123109fd02748da6ffb2235b210dac189c2102fde154bd73766",
+    "mutations": 1012,
+    "omitted_exports": [],
+    "registry_exports": [
+      "MinimalLexical.lower_n_halfway",
+      "MinimalLexical.lower_n_mask",
+      "MinimalLexical.nth_bit",
+      "PhfPtrhash.fast_reduct32",
+      "PhfPtrhash.hash_pilot",
+      "NomPredicates.is_alphabetic",
+      "NomPredicates.is_digit",
+      "NomPredicates.is_hex_digit",
+      "NomPredicates.is_oct_digit",
+      "NomPredicates.is_alphanumeric",
+      "NomPredicates.is_space",
+      "NomPredicates.is_newline",
+      "PhfDisplace.displace",
+      "VsimdHex.unhex",
+      "OxcHints.likely",
+      "OxcHints.unlikely"
+    ],
+    "scanner_controls": {
+      "bytes": 1,
+      "executor": 19,
+      "parser": 7,
+      "total": 27
+    }
+  },
+  "identical_manifest": true,
+  "previous_certificate": {
+    "exports": 324,
+    "exports_without_mutations": [],
+    "fixtures": 85,
+    "local": {
+      "feature_functions": 372,
+      "overlap": 10,
+      "percent": 80.1,
+      "shared_aeneas": 130,
+      "shared_llbc": 178,
+      "unique": 298
+    },
+    "manifest_sha256": "d124819f16cf1123109fd02748da6ffb2235b210dac189c2102fde154bd73766",
+    "mutations": 1012,
+    "omitted_exports": [],
+    "registry_exports": [
+      "MinimalLexical.lower_n_halfway",
+      "MinimalLexical.lower_n_mask",
+      "MinimalLexical.nth_bit",
+      "PhfPtrhash.fast_reduct32",
+      "PhfPtrhash.hash_pilot",
+      "NomPredicates.is_alphabetic",
+      "NomPredicates.is_digit",
+      "NomPredicates.is_hex_digit",
+      "NomPredicates.is_oct_digit",
+      "NomPredicates.is_alphanumeric",
+      "NomPredicates.is_space",
+      "NomPredicates.is_newline",
+      "PhfDisplace.displace",
+      "VsimdHex.unhex",
+      "OxcHints.likely",
+      "OxcHints.unlikely"
+    ],
+    "scanner_controls": {
+      "bytes": 1,
+      "executor": 19,
+      "parser": 7,
+      "total": 27
+    }
+  },
+  "registration": {
+    "percent": 80.1,
+    "registered": 298,
+    "total": 372,
+    "unregistered_by_file": {
+      "tools/aeneas_byte_matches_fixture.rs": 2,
+      "tools/aeneas_loop_fixture.rs": 2,
+      "tools/aeneas_unsigned_fixture.rs": 3,
+      "tools/branching.rs": 1,
+      "tools/closures.rs": 8,
+      "tools/collections.rs": 12,
+      "tools/const_items.rs": 1,
+      "tools/generics.rs": 1,
+      "tools/iterators.rs": 9,
+      "tools/llbc_fieldless_enum_fixture.rs": 1,
+      "tools/payload_enum.rs": 4,
+      "tools/ranges.rs": 6,
+      "tools/result_try.rs": 5,
+      "tools/signed_float.rs": 18,
+      "tools/wrapping_checked.rs": 1
+    }
+  },
+  "source": {
+    "artifacts": {
+      "certificates": {
+        "created": "2027-01-01T12:13:56Z",
+        "expires": "2027-01-08T12:13:55Z",
+        "head": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+        "id": 18400511954,
+        "name": "certificate-shard-log",
+        "run": 53127519797,
+        "sha256": "bfbf25c4e30186eaca33f61b9d919ca32e2adaaacd7aa5994fb983aba11f8b0c",
+        "size": 61611
+      },
+      "previous": {
+        "created": "2027-01-01T12:13:56Z",
+        "expires": "2027-01-08T12:13:55Z",
+        "head": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+        "id": 18400511954,
+        "name": "certificate-shard-log",
+        "run": 53127519797,
+        "sha256": "bfbf25c4e30186eaca33f61b9d919ca32e2adaaacd7aa5994fb983aba11f8b0c",
+        "size": 61611
+      },
+      "verification": {
+        "created": "2027-01-01T14:59:05Z",
+        "expires": "2027-01-08T14:59:03Z",
+        "head": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+        "id": 18406914974,
+        "name": "compiler-verification-log",
+        "run": 53127519797,
+        "sha256": "3af33de725f262768a20326c61a58f791587825e01bc600215aba280c5dd4e1a",
+        "size": 1501866
+      }
+    },
+    "as_of": "2027-01-01T15:02:44Z",
+    "assets": {
+      "CNAME": "ded8576caaa62d0cdee66c5aa3f42cf5cdd84771",
+      "architecture/index.html": "b02047050149d729c1614d408a01208febba0b7c",
+      "dist/scalar-add.mjs": "5ffead70a8035e614c8a3ce3414ff6be9885f48d",
+      "dist/scanner.mjs": "eab0dadd219e0f36148562d950c5fc9b3f7d8405",
+      "index.html": "198d73ce9108e205515021376025ca2adfb90fd2",
+      "scanner/index.html": "925dea9fc55a1f00bb75549cef3258b66decbfee",
+      "scanner/kernel.mjs": "c90f2ad1c4593e54374e36d82972c5421c5f3d58",
+      "scanner/measurements.json": "14b60da8550bf3e4d60ac305df6dc8430aa01a9c",
+      "scanner/run.mjs": "0b314022f34792f673552199fd2694141e4fbdb8",
+      "scanner/scanner-js-vm.mjs": "eb66a9d2343d0fa059abee7e9274f0278530f73f",
+      "scanner/scanner-kernel.bin": "3571209c39d076205cd8e98fd26cf1e13cfabb56",
+      "scanner/scanner-vm.wasm": "a93b9a4628ea5259e549b8acec1b4c6f5450f5f9",
+      "scanner/scanner-wasm-vm.mjs": "cfffa31f9e050fe4db6991b6230e91fe93f2aa53",
+      "scanner/scanner.wasm": "8b4f83922158a13e0ae4a59d54606f66d8649371",
+      "site-header.css": "e823740b905b1b3111377650f8161fc27d47874b",
+      "sizes/index.html": "7be6ab1ac4390f7e2ccd338a8b69791cb3c75781",
+      "style.css": "afd71522b2f8a4192ca425ac9400cf0a60164a95",
+      "vetch-pod.svg": "89b26d1ed7095e88449247709e0f3a5d75a3cfc5",
+      "vetch-wordmark.svg": "4aba442189a0665e6cf53e85a3df02b3d2dba970"
+    },
+    "commits": {
+      "553": {
+        "landed": "2026-12-28T01:56:49Z",
+        "sha": "44db7cb02c0ef82c317e0bd0247b54f3b7eaf049",
+        "title": "Use shared Core and Oxc by default, update Charon and expand Rust coverage (#553)"
+      },
+      "560": {
+        "landed": "2026-12-29T04:54:45Z",
+        "sha": "8a5716b8a16400e45c7663426b5206c6fd850df8",
+        "title": "Refuse direct module emission beside stale certification evidence (#560)"
+      },
+      "566": {
+        "landed": "2026-12-31T01:09:45Z",
+        "sha": "2fea5d8e136fe88333d625663ab4cb9670d6800a",
+        "title": "Share a fresh build across selected validation suites (#566)"
+      },
+      "567": {
+        "landed": "2026-12-31T10:13:57Z",
+        "sha": "43e3ec2b5be7b8b5da7788bcdc4e232a78b81f30",
+        "title": "Speed up Lean header checks and independent proof fixtures (#567)"
+      },
+      "568": {
+        "landed": "2026-12-31T17:21:47Z",
+        "sha": "4675e564f30baba22ebda070c211339fdc44f61f",
+        "title": "Fix collection declarations, shared output checks and differential runs (#568)"
+      },
+      "569": {
+        "landed": "2027-01-01T01:55:29Z",
+        "sha": "60a650e086a600ccf9c994e5e82f7539ab585ba2",
+        "title": "Overlap pinned setup and group independent payload and edit checks (#569)"
+      },
+      "570": {
+        "landed": "2027-01-01T10:45:51Z",
+        "sha": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+        "title": "Test the full Canvas square and the final transform (#570)"
+      }
+    },
+    "comparisonRun": 53127519797,
+    "compiler": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+    "inputs": {
+      "SYNTAX-ROADMAP.md": "d49b8268d8575e527749ba938dd8447735f6aec7",
+      "tools/proof_coverage.json": "f07764bb7c96c6f7d581bcf83853733fb288b191"
+    },
+    "pages": "a7a4d926dd6279710df88a90c21a33fe29b494ac",
+    "proofRun": 53127519797,
+    "runs": {
+      "53072298605": {
+        "attempt": 1,
+        "branch": "main",
+        "event": "push",
+        "id": 53072298605,
+        "jobs": [
+          {
+            "attempt": 1,
+            "end": "2027-01-01T01:59:29Z",
+            "head": "60a650e086a600ccf9c994e5e82f7539ab585ba2",
+            "id": 164342451420,
+            "name": "Quick checks",
+            "result": "success",
+            "run": 53072298605,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T01:55:51Z",
+            "status": "completed"
+          },
+          {
+            "attempt": 1,
+            "end": "2027-01-01T03:51:03Z",
+            "head": "60a650e086a600ccf9c994e5e82f7539ab585ba2",
+            "id": 164343728505,
+            "name": "Pinned Linux certificates",
+            "result": "success",
+            "run": 53072298605,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T01:59:31Z",
+            "status": "completed"
+          },
+          {
+            "attempt": 1,
+            "end": "2027-01-01T06:37:41Z",
+            "head": "60a650e086a600ccf9c994e5e82f7539ab585ba2",
+            "id": 164343728588,
+            "name": "Pinned Linux verification",
+            "result": "success",
+            "run": 53072298605,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T01:59:31Z",
+            "status": "completed"
+          },
+          {
+            "attempt": 1,
+            "end": "2027-01-01T06:37:49Z",
+            "head": "60a650e086a600ccf9c994e5e82f7539ab585ba2",
+            "id": 164435796316,
+            "name": "Vetch merge gate",
+            "result": "success",
+            "run": 53072298605,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T06:37:43Z",
+            "status": "completed"
+          }
+        ],
+        "result": "success",
+        "sha": "60a650e086a600ccf9c994e5e82f7539ab585ba2",
+        "start": "2027-01-01T01:55:32Z",
+        "status": "completed",
+        "workflow": ".github/workflows/verify.yml"
+      },
+      "53127519797": {
+        "attempt": 1,
+        "branch": "main",
+        "event": "push",
+        "id": 53127519797,
+        "jobs": [
+          {
+            "attempt": 1,
+            "end": "2027-01-01T10:49:54Z",
+            "head": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+            "id": 164516464533,
+            "name": "Quick checks",
+            "result": "success",
+            "run": 53127519797,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T10:46:12Z",
+            "status": "completed"
+          },
+          {
+            "attempt": 1,
+            "end": "2027-01-01T12:14:04Z",
+            "head": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+            "id": 164517655075,
+            "name": "Pinned Linux certificates",
+            "result": "success",
+            "run": 53127519797,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T10:49:56Z",
+            "status": "completed"
+          },
+          {
+            "attempt": 1,
+            "end": "2027-01-01T14:59:17Z",
+            "head": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+            "id": 164517655120,
+            "name": "Pinned Linux verification",
+            "result": "success",
+            "run": 53127519797,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T10:49:56Z",
+            "status": "completed"
+          },
+          {
+            "attempt": 1,
+            "end": "2027-01-01T14:59:27Z",
+            "head": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+            "id": 164603639664,
+            "name": "Vetch merge gate",
+            "result": "success",
+            "run": 53127519797,
+            "runner": "ubuntu-24.04",
+            "start": "2027-01-01T14:59:20Z",
+            "status": "completed"
+          }
+        ],
+        "result": "success",
+        "sha": "09fa1ecd786a50e9df1e5725bccc5b4b7fc0c391",
+        "start": "2027-01-01T10:45:54Z",
+        "status": "completed",
+        "workflow": ".github/workflows/verify.yml"
+      }
+    },
+    "schema": 1
+  }
+}
