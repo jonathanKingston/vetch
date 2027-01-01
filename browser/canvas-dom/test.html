@@ -26,6 +26,19 @@ try {
   const context = canvas.getContext("2d");
   const pixel = (x, y) => [...context.getImageData(x, y, 1, 1).data];
   equal(pixel(5, 5), [255, 0, 0, 255], "red square");
+  // Check the complete square and its clear margin before the blue disc.
+  const box = context.getImageData(0, 0, 36, 24);
+  for (let y = 0; y < box.height; y++) {
+    for (let x = 0; x < box.width; x++) {
+      const offset = 4 * (y * box.width + x);
+      const red = x < 10 && y < 10 ? 255 : 0;
+      if (box.data[offset] !== red || box.data[offset + 1] !== 0 ||
+          box.data[offset + 2] !== 0 || box.data[offset + 3] !== red) {
+        throw new Error(`red square extent at ${x},${y}`);
+      }
+    }
+  }
+  equal(context.getTransform().isIdentity, true, "identity transform");
   equal(pixel(50, 25), [0, 0, 255, 255], "blue disc");
   equal(pixel(30, 25), [0, 0, 0, 0], "empty");
   equal(pixel(80, 25)[1] > 0 && pixel(80, 25)[3] > 0, true, "green line");
