@@ -1,0 +1,26 @@
+{
+  "core": "./canvas-download-core.mjs",
+  "entry": "mount",
+  "exports": ["mount", "save", "dispatched"],
+  "bindings": {
+    "download_png": {
+      "args": ["&str", "&str", "u32"],
+      "op": {"download_png": {"callback": "dispatched"}}
+    },
+    "download_click": {
+      "args": ["&str", "u32"], "result": "handle", "guarded": true,
+      "op": {"listen": {
+        "on": {"call": {"on": {"global": "document"}, "method": "getElementById", "args": [{"arg": 0}]}},
+        "event": "click", "callback": "save", "args": [{"arg": 1}], "once": false
+      }}
+    },
+    "download_release": {"args": ["u32"], "op": {"release": 0}},
+    "download_status": {
+      "args": ["&str", "&str"], "guarded": true,
+      "op": {"set": {
+        "on": {"call": {"on": {"global": "document"}, "method": "getElementById", "args": [{"arg": 0}]}},
+        "key": "textContent", "value": {"arg": 1}
+      }}
+    }
+  }
+}

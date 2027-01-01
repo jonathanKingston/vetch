@@ -1,0 +1,31 @@
+{
+  "core": "./canvas-pixels-core.mjs",
+  "entry": "mount",
+  "exports": ["mount"],
+  "bindings": {
+    "pixel_context": {"args": ["&str"], "result": "handle", "guarded": true, "op": {"read": {"call": {
+      "on": {"call": {"on": {"global": "document"}, "method": "getElementById", "args": [{"arg": 0}]}},
+      "method": "getContext", "args": [{"literal": "2d"}, {"literal": {"willReadFrequently": true}}]
+    }}}},
+    "pixel_create": {"args": ["u32", "u32", "u32"], "result": "handle", "guarded": true, "op": {"read": {"call": {
+      "on": {"handle": 0}, "method": "createImageData", "args": [{"arg": 1}, {"arg": 2}]
+    }}}},
+    "pixel_get": {"args": ["u32", "u32", "u32"], "result": "handle", "guarded": true, "op": {"read": {"call": {
+      "on": {"handle": 0}, "method": "getImageData", "args": [{"literal": 0}, {"literal": 0}, {"arg": 1}, {"arg": 2}]
+    }}}},
+    "pixel_put": {"args": ["u32", "u32"], "result": "bool", "guarded": true, "op": {"try_call": {"call": {
+      "on": {"handle": 0}, "method": "putImageData", "args": [{"handle": 1}, {"literal": 0}, {"literal": 0}]
+    }}}},
+    "pixel_length": {"args": ["u32"], "result": "word", "op": {"read": {"member": [{"member": [{"handle": 0}, "data"]}, "length"]}}},
+    "pixel_read": {"args": ["u32", "u32"], "result": "word", "op": {"read": {"index": [{"member": [{"handle": 0}, "data"]}, 1]}}},
+    "pixel_write": {"args": ["u32", "u32", "f64", "f64", "f64", "f64"], "result": "bool", "guarded": true, "op": {"try_call": {"call": {
+      "on": {"member": [{"handle": 0}, "data"]}, "method": "set",
+      "args": [{"array": [{"arg": 2}, {"arg": 3}, {"arg": 4}, {"arg": 5}]}, {"arg": 1}]
+    }}}},
+    "pixel_release": {"args": ["u32"], "op": {"release": 0}},
+    "pixel_status": {"args": ["&str", "&str"], "guarded": true, "op": {"set": {
+      "on": {"call": {"on": {"global": "document"}, "method": "getElementById", "args": [{"arg": 0}]}},
+      "key": "textContent", "value": {"arg": 1}
+    }}}
+  }
+}
