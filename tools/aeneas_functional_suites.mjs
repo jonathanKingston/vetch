@@ -14,7 +14,7 @@ const bin = join(root, 'target/emitter/debug');
 const compact = join(root, 'target/compact-scanner/debug/scalar-unit-emit');
 const log = process.env.VETCH_EXPECTED_REJECTIONS_LOG;
 const group = args[0] === '--' ? 'functional' : args.shift();
-const sizes = new Map([['functional', 28], ['payload', 8], ['edits', 7]]);
+const sizes = new Map([['functional', 28], ['generics', 3], ['methods', 3], ['payload', 8], ['edits', 7]]);
 assert(sizes.has(group), 'unknown fixture group');
 const logs = join(stage, group + '-rejections');
 const stat = path => lstatSync(path, {throwIfNoEntry: false});
