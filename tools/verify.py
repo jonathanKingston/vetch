@@ -2911,7 +2911,7 @@ def verify_all(args):
                  retirement / "cli"])
         with TIMINGS.stage("packaged CLI, production reference and scanner certificates"):
             run(["bash", "tools/cli_equivalence/verify.sh", bundle, ROOT / "target/cli-package",
-                 retirement / "cli", retirement / "compact/replay"])
+                 retirement / "cli", retirement / "compact/replay", ROOT / "target/emitter"])
         with TIMINGS.stage("functional CLI refusal and byte control checks"):
             run(["bash", "tools/cli_equivalence/aeneas_features/verify_admission.sh",
                  bundle, retirement / "functional-stage", retirement / "cli/build", retirement / "cli",

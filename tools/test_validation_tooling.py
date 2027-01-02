@@ -1592,7 +1592,8 @@ class FocusedTests(unittest.TestCase):
         self.assertLess(commands.index(views), commands.index(cli))
         [package] = [c for c in commands if c[:2] == ["bash", "tools/cli_equivalence/verify.sh"]]
         self.assertEqual(package[2:], [Path("/bundle"), root / "target/cli-package",
-                                       audit[3] / "cli", audit[3] / "compact/replay"])
+                                       audit[3] / "cli", audit[3] / "compact/replay",
+                                       root / "target/emitter"])
         self.assertLess(commands.index(cli), commands.index(package))
         [admission] = [c for c in commands if c[:2] == [
             "bash", "tools/cli_equivalence/aeneas_features/verify_admission.sh"]]

@@ -1,23 +1,26 @@
 #!/usr/bin/env bash
 # Reuse only the fresh inputs and completed strict adapter comparison.
 set -euo pipefail
-if [[ $# != 4 ]]; then
-    echo 'usage: bash tools/cli_equivalence/verify.sh BUNDLE ISOLATED_TARGET CLI_ROOT COMPACT_REPLAY' >&2
+if [[ $# != 4 && ( $# != 5 || ! -d ${5-} ) ]]; then
+    echo 'usage: bash tools/cli_equivalence/verify.sh BUNDLE ISOLATED_TARGET CLI_ROOT COMPACT_REPLAY [CHECK_TARGET]' >&2
     exit 2
 fi
 bundle=$(cd "$1" && pwd)
 mkdir -p "$2"
-target=$(cd "$2" && pwd)
+package_target=$(cd "$2" && pwd)
+# Only the default checker and lib tests can use the main emitter target.
+# Cargo still validates the locked inputs and runs every requested test.
+target=$(cd -- "${5-$package_target}" && pwd)
 work=$(cd "$3" && pwd)
 compact=$(cd "$4" && pwd)
 cd "$(dirname "$0")/../.."
 RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
 export RUSTUP_TOOLCHAIN CARGO_BUILD_JOBS=1 CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 LEAN_NUM_THREADS=1
 test -s "$work/audit/report.json"
-bash tools/cli_equivalence/build.sh "$target" "$work/build" --audit
+bash tools/cli_equivalence/build.sh "$package_target" "$work/build" --audit
 bash tools/cli_equivalence/reference.sh "$bundle" "$work"
 node tools/cli_equivalence/check.mjs "$work" "$work/build" "$work/build/package" "$work/equivalence" "$work/audit"
-bash tools/cli_equivalence/callbacks/run.sh "$bundle" "$target" "$work/callbacks" "$work" "$work/build"
+bash tools/cli_equivalence/callbacks/run.sh "$bundle" "$package_target" "$work/callbacks" "$work" "$work/build"
 node tools/cli_equivalence/callbacks/join.mjs "$work/equivalence" "$work/callbacks/audit"
 bash tools/cli_equivalence/scalar_options/run.sh "$bundle" "$target" "$work" "$work/build" "$work/scalar-options"
 bash tools/cli_equivalence/aggregate.sh record_options "$bundle" "$work" "$work/build" "$work/record-options"
